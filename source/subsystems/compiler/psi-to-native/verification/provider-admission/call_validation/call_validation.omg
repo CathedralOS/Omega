@@ -1387,6 +1387,12 @@ public machine validate_installed_provider_calls(
                         _ -> {
                             let st: u64 = validate_operations(input, 0, ops_n, @inst, inst_n, @bdecl, bdecl_n, @mach, mach_n, domains_n, @mutable out);
                             out.status = st;
+                            match st != VALIDATION_OK {
+                                true -> {
+                                    out.call_count = 0;
+                                },
+                                _ -> {}
+                            };
                             out
                         }
                     }

@@ -869,14 +869,19 @@ public machine build_review_context(
                                                         m_n
                                                     );
                                                     ctx.status = st;
-                                                    ctx.boundary_count = b_n;
-                                                    ctx.boundaries = bounds;
-                                                    ctx.mechanism_count = m_n;
-                                                    ctx.mechanisms = mechs;
-                                                    ctx.component_count = c_n;
-                                                    ctx.components = input.components;
-                                                    ctx.candidate_count = cand_n;
-                                                    ctx.candidates = input.candidates;
+                                                    match st == RC_OK {
+                                                        true -> {
+                                                            ctx.boundary_count = b_n;
+                                                            ctx.boundaries = bounds;
+                                                            ctx.mechanism_count = m_n;
+                                                            ctx.mechanisms = mechs;
+                                                            ctx.component_count = c_n;
+                                                            ctx.components = input.components;
+                                                            ctx.candidate_count = cand_n;
+                                                            ctx.candidates = input.candidates;
+                                                        },
+                                                        _ -> {}
+                                                    };
                                                     ctx
                                                 }
                                             }
@@ -899,7 +904,7 @@ public machine lookup_boundary(
     ctx: @ReviewContext,
     bid: u64
 ) -> LookupResult {
-    transition ctx.boundary_count > MAX_BOUNDARIES {
+    transition ctx.status != RC_OK || ctx.boundary_count > MAX_BOUNDARIES {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
             let n: u64 = ctx.boundary_count;
@@ -920,7 +925,7 @@ public machine lookup_mechanism(
     ctx: @ReviewContext,
     bid: u64
 ) -> LookupResult {
-    transition ctx.mechanism_count > MAX_MECHANISMS {
+    transition ctx.status != RC_OK || ctx.mechanism_count > MAX_MECHANISMS {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
             let n: u64 = ctx.mechanism_count;
@@ -941,7 +946,7 @@ public machine lookup_native_binding(
     ctx: @ReviewContext,
     bid: u64
 ) -> LookupResult {
-    transition ctx.mechanism_count > MAX_MECHANISMS {
+    transition ctx.status != RC_OK || ctx.mechanism_count > MAX_MECHANISMS {
         true -> LookupResult { found: false, value: 0, extra: 0 },
         _ -> {
             let n: u64 = ctx.mechanism_count;
@@ -993,24 +998,28 @@ public machine component_authority(
     ctx: @ReviewContext,
     bid: u64
 ) -> StatusValueResult {
-    transition ctx.component_count > MAX_COMPONENTS {
-        true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-        _ -> {
-            let n: u64 = ctx.component_count;
-            let acc: MatchAcc = scan_component_auth(@ctx.components, 0, n, bid, MatchAcc { count: 0, value: 0 });
-            match acc.count > 1 {
-                true -> StatusValueResult {
-                        status: RC_ERR_COMPONENT_AUTH_COMPETING,
-                        found: false,
-                        value: 0
-                    },
-                _ ->
-                    match acc.count == 1 {
-                        true -> StatusValueResult { status: RC_OK, found: true, value: acc.value },
-                        _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
+    transition ctx.status != RC_OK {
+        true -> StatusValueResult { status: ctx.status, found: false, value: 0 },
+        _ ->
+            match ctx.component_count > MAX_COMPONENTS {
+                true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
+                _ -> {
+                    let n: u64 = ctx.component_count;
+                    let acc: MatchAcc = scan_component_auth(@ctx.components, 0, n, bid, MatchAcc { count: 0, value: 0 });
+                    match acc.count > 1 {
+                        true -> StatusValueResult {
+                                status: RC_ERR_COMPONENT_AUTH_COMPETING,
+                                found: false,
+                                value: 0
+                            },
+                        _ ->
+                            match acc.count == 1 {
+                                true -> StatusValueResult { status: RC_OK, found: true, value: acc.value },
+                                _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
+                            }
                     }
+                }
             }
-        }
     }
 }
 
@@ -1047,48 +1056,52 @@ public machine checked_adapter(
     requirement_id: u64,
     spec: @SelectedAdapterSpec
 ) -> StatusValueResult {
-    transition spec.plan_target != ctx.target_profile {
-        true -> StatusValueResult { status: RC_ERR_TARGET_MISMATCH, found: false, value: 0 },
+    transition ctx.status != RC_OK {
+        true -> StatusValueResult { status: ctx.status, found: false, value: 0 },
         _ ->
-            match spec.binding_kind > BIND_CHECKED_ADAPTER {
-                true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
+            match spec.plan_target != ctx.target_profile {
+                true -> StatusValueResult { status: RC_ERR_TARGET_MISMATCH, found: false, value: 0 },
                 _ ->
-                    match spec.binding_kind != BIND_CHECKED_ADAPTER {
-                        true -> StatusValueResult { status: RC_OK, found: false, value: 0 },
+                    match spec.binding_kind > BIND_CHECKED_ADAPTER {
+                        true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
                         _ ->
-                            match spec.provider_id == 0 || spec.machine_identity == 0 || spec.machine_package_id != spec.origin_package_id {
-                                true -> StatusValueResult {
-                                        status: RC_ERR_ADAPTER_CUSTODY_INVALID,
-                                        found: false,
-                                        value: 0
-                                    },
+                            match spec.binding_kind != BIND_CHECKED_ADAPTER {
+                                true -> StatusValueResult { status: RC_OK, found: false, value: 0 },
                                 _ ->
-                                    match ctx.candidate_count > MAX_ADAPTERS {
-                                        true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-                                        _ -> {
-                                            let real_id: u64 = match spec.has_specialization {
-                                                true -> spec.specialized_machine_identity,
-                                                _ -> spec.machine_identity
-                                            };
-                                            let n: u64 = ctx.candidate_count;
-                                            let acc: MatchAcc = scan_adapter_candidates(
-                                                @ctx.candidates,
-                                                0,
-                                                n,
-                                                requirement_id,
-                                                spec.provider_id,
-                                                real_id,
-                                                MatchAcc { count: 0, value: 0 }
-                                            );
-                                            match acc.count == 0 {
-                                                true -> StatusValueResult { status: RC_ERR_ADAPTER_NOT_INSTALLED, found: false, value: 0 },
-                                                _ ->
-                                                    match acc.count > 1 {
-                                                        true -> StatusValueResult { status: RC_ERR_ADAPTER_DUPLICATE, found: false, value: 0 },
-                                                        _ -> StatusValueResult { status: RC_OK, found: true, value: acc.value }
+                                    match spec.provider_id == 0 || spec.machine_identity == 0 || spec.machine_package_id != spec.origin_package_id {
+                                        true -> StatusValueResult {
+                                                status: RC_ERR_ADAPTER_CUSTODY_INVALID,
+                                                found: false,
+                                                value: 0
+                                            },
+                                        _ ->
+                                            match ctx.candidate_count > MAX_ADAPTERS {
+                                                true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
+                                                _ -> {
+                                                    let real_id: u64 = match spec.has_specialization {
+                                                        true -> spec.specialized_machine_identity,
+                                                        _ -> spec.machine_identity
+                                                    };
+                                                    let n: u64 = ctx.candidate_count;
+                                                    let acc: MatchAcc = scan_adapter_candidates(
+                                                        @ctx.candidates,
+                                                        0,
+                                                        n,
+                                                        requirement_id,
+                                                        spec.provider_id,
+                                                        real_id,
+                                                        MatchAcc { count: 0, value: 0 }
+                                                    );
+                                                    match acc.count == 0 {
+                                                        true -> StatusValueResult { status: RC_ERR_ADAPTER_NOT_INSTALLED, found: false, value: 0 },
+                                                        _ ->
+                                                            match acc.count > 1 {
+                                                                true -> StatusValueResult { status: RC_ERR_ADAPTER_DUPLICATE, found: false, value: 0 },
+                                                                _ -> StatusValueResult { status: RC_OK, found: true, value: acc.value }
+                                                            }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -1102,34 +1115,39 @@ public machine exact_mechanism(
     binding_kind: u64,
     syscall_number: u64
 ) -> StatusValueResult {
-    transition ctx.mechanism_count > MAX_MECHANISMS {
-        true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-        _ -> {
-            let n: u64 = ctx.mechanism_count;
-            let idx: u64 = bsearch_mech(@ctx.mechanisms, 0, n, bid);
-            match idx >= n {
-                true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
+    transition ctx.status != RC_OK {
+        true -> StatusValueResult { status: ctx.status, found: false, value: 0 },
+        _ ->
+            match ctx.mechanism_count > MAX_MECHANISMS {
+                true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                 _ -> {
-                    let m: MechanismIndexRow = ctx.mechanisms[idx];
-                    let role_ok: bool = match binding_kind == BIND_COMPILER_INTRINSIC && m.mech_kind == MECH_COMPILER_INTRINSIC {
-                        true -> true,
-                        _ ->
-                            match binding_kind == BIND_IMPORT && m.mech_kind == MECH_NORMALIZED_FOREIGN {
+                    let n: u64 = ctx.mechanism_count;
+                    let idx: u64 = bsearch_mech(@ctx.mechanisms, 0, n, bid);
+                    match idx >= n {
+                        true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
+                        _ -> {
+                            let m: MechanismIndexRow = ctx.mechanisms[idx];
+                            let role_ok: bool = match binding_kind == BIND_COMPILER_INTRINSIC && m.mech_kind == MECH_COMPILER_INTRINSIC {
                                 true -> true,
                                 _ ->
-                                    (binding_kind == BIND_SYSCALL && m.mech_kind == MECH_SYSCALL && m.syscall_number == syscall_number && m.syscall_target == ctx.target_profile)
+                                    match binding_kind == BIND_IMPORT && m.mech_kind == MECH_NORMALIZED_FOREIGN {
+                                        true -> true,
+                                        _ ->
+                                            (binding_kind == BIND_SYSCALL && m.mech_kind == MECH_SYSCALL && m.syscall_number == syscall_number
+                                                && m.syscall_target == ctx.target_profile)
+                                    }
+                            };
+                            match !role_ok {
+                                true -> StatusValueResult {
+                                        status: RC_ERR_BINDING_ROLE_SUBSTITUTED,
+                                        found: false,
+                                        value: 0
+                                    },
+                                _ -> StatusValueResult { status: RC_OK, found: true, value: m.mechanism_id }
                             }
-                    };
-                    match !role_ok {
-                        true -> StatusValueResult {
-                                status: RC_ERR_BINDING_ROLE_SUBSTITUTED,
-                                found: false,
-                                value: 0
-                            },
-                        _ -> StatusValueResult { status: RC_OK, found: true, value: m.mechanism_id }
+                        }
                     }
                 }
             }
-        }
     }
 }

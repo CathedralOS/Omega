@@ -352,5 +352,6 @@ public machine test_validation_boundary_and_claims()
 
     mutable bad_op_kind: |ir|::CallValidationInput = make_valid_call_input();
     bad_op_kind.ops[2].op_kind = 99;
-    require_true(|ir|::validate_installed_provider_calls(@bad_op_kind).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    let r_bad_kind: |ir|::CallValidationResult = |ir|::validate_installed_provider_calls(@bad_op_kind);
+    require_true(r_bad_kind.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_bad_kind.call_count == 0);
 }
