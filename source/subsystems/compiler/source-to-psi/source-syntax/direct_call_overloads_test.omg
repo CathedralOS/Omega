@@ -300,3 +300,19 @@ public machine test_boundary_waiting_contracts()
         @mutable workspace
     ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 }
+
+public machine test_qualified_direct_overload_selection()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    calls(
+        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool) -> bool { x } machine main() { let a:bool = N::choose(true); let b:u8 = N::choose(2u8); }",
+        2,
+        0,
+        1
+    );
+    refused(
+        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool) -> bool { x } machine main() { let a:bool = N::choose(2u16); }",
+        |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
+    );
+}
