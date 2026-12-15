@@ -149,7 +149,9 @@ pub(crate) fn native_calling_results(
                 .enumerate()
                 .map(|(index, signature)| (signature.boundary, index))
                 .collect();
-            indexed.sort_unstable_by_key(|&(boundary, _)| boundary);
+            if !indexed.is_sorted_by_key(|&(boundary, _)| boundary) {
+                indexed.sort_unstable_by_key(|&(boundary, _)| boundary);
+            }
             Some(indexed)
         } else {
             None
@@ -162,7 +164,9 @@ pub(crate) fn native_calling_results(
             .map(|(index, _)| index)
             .collect();
         // Stable sort preserves first-match semantics when duplicate ABIs exist.
-        indexed.sort_by(|&left, &right| selected[left].abi.cmp(&selected[right].abi));
+        if !indexed.is_sorted_by(|&left, &right| selected[left].abi <= selected[right].abi) {
+            indexed.sort_by(|&left, &right| selected[left].abi.cmp(&selected[right].abi));
+        }
         Some(indexed)
     } else {
         None
