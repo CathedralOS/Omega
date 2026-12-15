@@ -258,7 +258,7 @@ public machine plan_target(
         },
         false -> {
             |err|::ErrorConsole::write("omega: build plan accepted for `");
-            let name_span: |planner|::ManifestTextSpan = match plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
+            let name_span: |planner|::ManifestTextSpan = match plan.default_main_slot.exists || plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
                 true -> plan.entry_path,
                 false -> plan.product_name
             };

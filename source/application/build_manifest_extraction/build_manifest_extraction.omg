@@ -1233,7 +1233,13 @@ public machine extract_root_machine_into_manifest(
                 false ->
                     match is_main {
                         true -> {
-                            out_manifest.has_free_main_machine = true;
+                            // Only zero, one and ambiguous matter to default entry selection.
+                            match out_manifest.free_main_machine_count < 2u64 {
+                                true -> {
+                                    out_manifest.free_main_machine_count = out_manifest.free_main_machine_count + 1u64;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     }
