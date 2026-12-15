@@ -74,6 +74,29 @@ machine bsearch_comp_name_step(
     }
 }
 
+machine comp_names_strictly_sorted(
+    rows: @[CompNameRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition rows.length <= 1u64 {
+        true -> true,
+        false -> {
+            transition idx >= rows.length - 1u64 {
+                true -> true,
+                false -> {
+                    transition rows[idx].source_key < rows[idx + 1u64].source_key {
+                        true -> comp_names_strictly_sorted(rows, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `computation_names.binary_search_by` with empty-slice fast path.
 public machine lookup_computation_name(
     rows: @[CompNameRow],
@@ -81,7 +104,30 @@ public machine lookup_computation_name(
 ) -> u64 {
     transition rows.length == 0u64 {
         true -> 0u64,
-        false -> bsearch_comp_name_step(rows, 0u64, rows.length, source_key)
+        false -> {
+            transition !comp_names_strictly_sorted(rows, 0u64) {
+                true -> rows.length,
+                false -> bsearch_comp_name_step(rows, 0u64, rows.length, source_key)
+            }
+        }
+    }
+}
+
+machine parts_tags_valid_step(
+    parts: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= parts.length
+    terminates by parts.length - idx
+{
+    transition idx == parts.length {
+        true -> true,
+        false -> {
+            transition parts[idx] <= PART_UNBOUND {
+                true -> parts_tags_valid_step(parts, idx + 1u64),
+                false -> false
+            }
+        }
     }
 }
 
@@ -133,39 +179,44 @@ machine connective_step(
         },
         false -> {
             let p: u8 = parts[idx];
-            transition p == deciding {
-                true -> {
-                    transition !requires_complete {
+            transition p > PART_UNBOUND {
+                true -> ConnectiveResult { kind: CONN_ERR_UNBOUND, kept_count: 0u64 },
+                false -> {
+                    transition p == deciding {
                         true -> {
-                            transition conjunction {
-                                true -> ConnectiveResult { kind: CONN_FALSEHOOD, kept_count: 0u64 },
-                                false -> ConnectiveResult { kind: CONN_TRUTH, kept_count: 0u64 }
+                            transition !requires_complete {
+                                true -> {
+                                    transition conjunction {
+                                        true -> ConnectiveResult { kind: CONN_FALSEHOOD, kept_count: 0u64 },
+                                        false -> ConnectiveResult { kind: CONN_TRUTH, kept_count: 0u64 }
+                                    }
+                                },
+                                false -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, has_unbound, true)
                             }
                         },
-                        false -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, has_unbound, true)
-                    }
-                },
-                false -> {
-                    transition p == unit {
-                        true -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, has_unbound, decided),
                         false -> {
-                            transition p == PART_UNBOUND {
-                                true -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, true, decided),
+                            transition p == unit {
+                                true -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, has_unbound, decided),
                                 false -> {
-                                    transition kept < parts.length {
-                                        false -> ConnectiveResult { kind: CONN_COMPOUND, kept_count: kept },
-                                        true ->
-                                            connective_step(
-                                                parts,
-                                                idx + 1u64,
-                                                conjunction,
-                                                requires_complete,
-                                                deciding,
-                                                unit,
-                                                kept + 1u64,
-                                                has_unbound,
-                                                decided
-                                            )
+                                    transition p == PART_UNBOUND {
+                                        true -> connective_step(parts, idx + 1u64, conjunction, requires_complete, deciding, unit, kept, true, decided),
+                                        false -> {
+                                            transition kept < parts.length {
+                                                false -> ConnectiveResult { kind: CONN_COMPOUND, kept_count: kept },
+                                                true ->
+                                                    connective_step(
+                                                        parts,
+                                                        idx + 1u64,
+                                                        conjunction,
+                                                        requires_complete,
+                                                        deciding,
+                                                        unit,
+                                                        kept + 1u64,
+                                                        has_unbound,
+                                                        decided
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -191,9 +242,14 @@ public machine fold_connective(
             }
         },
         false -> {
-            transition conjunction {
-                true -> connective_step(parts, 0u64, true, requires_complete, PART_FALSEHOOD, PART_TRUTH, 0u64, false, false),
-                false -> connective_step(parts, 0u64, false, requires_complete, PART_TRUTH, PART_FALSEHOOD, 0u64, false, false)
+            transition !parts_tags_valid_step(parts, 0u64) {
+                true -> ConnectiveResult { kind: CONN_ERR_UNBOUND, kept_count: 0u64 },
+                false -> {
+                    transition conjunction {
+                        true -> connective_step(parts, 0u64, true, requires_complete, PART_FALSEHOOD, PART_TRUTH, 0u64, false, false),
+                        false -> connective_step(parts, 0u64, false, requires_complete, PART_TRUTH, PART_FALSEHOOD, 0u64, false, false)
+                    }
+                }
             }
         }
     }

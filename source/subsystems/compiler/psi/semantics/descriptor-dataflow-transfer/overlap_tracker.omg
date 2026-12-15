@@ -125,6 +125,27 @@ public data InsertOutcome [copy] {
     count: u64;
 }
 
+machine entries_valid_and_sorted(
+    entries: @[WriteDestination],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let loc: Location4 = entries[idx].location;
+            transition {
+                loc.root == 0u64 || loc.len > 4u64 -> false,
+                idx > 0u64 && entries[idx - 1u64].location.root > loc.root -> false,
+                _ -> entries_valid_and_sorted(entries, count, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Start with count zero and reuse the returned count with the same storage.
 // Entries stay grouped in ascending root order. Only an accepted destination
 // changes the prefix. Parameter zero is a valid argument position.
@@ -138,7 +159,7 @@ public machine overlap_tracker_check_and_insert(
     requires count <= entries.length
     ensures result.count <= entries.length
 {
-    transition location.root == 0u64 || location.len > 4u64 {
+    transition location.root == 0u64 || location.len > 4u64 || !entries_valid_and_sorted(@entries[..count], count, 0u64) {
         true -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
         false -> {
             let candidate: WriteDestination = WriteDestination { location: location, strong: strong, parameter: parameter };
@@ -267,6 +288,27 @@ machine compact_locations_loop(
     }
 }
 
+machine locations_valid_and_sorted(
+    locations: @[Location4],
+    item_count: u64,
+    idx: u64
+) -> bool
+    requires item_count <= locations.length && idx <= item_count
+    terminates by item_count - idx
+{
+    transition idx >= item_count {
+        true -> true,
+        false -> {
+            let loc: Location4 = locations[idx];
+            transition {
+                loc.root == 0u64 || loc.len > 4u64 -> false,
+                idx > 0u64 && location_order(locations[idx - 1u64], loc) == LocationOrder::After -> false,
+                _ -> locations_valid_and_sorted(locations, item_count, idx + 1u64)
+            }
+        }
+    }
+}
+
 /// In-place subsumption compaction over a sorted slice of `Location4` targets
 /// (mirrors `compact_sorted_write_targets` in `write_frames.rs` / `storage_queries.rs`).
 public machine compact_sorted_locations_in_place(
@@ -276,9 +318,13 @@ public machine compact_sorted_locations_in_place(
     requires item_count <= locations.length
     ensures result <= item_count
 {
-    match item_count <= 1u64 {
-        true -> item_count,
-        false -> compact_locations_loop(locations, item_count, 1u64, 1u64)
+    match !locations_valid_and_sorted(@locations[..item_count], item_count, 0u64) {
+        true -> 0u64,
+        false ->
+            match item_count <= 1u64 {
+                true -> item_count,
+                false -> compact_locations_loop(locations, item_count, 1u64, 1u64)
+            }
     }
 }
 
@@ -431,6 +477,26 @@ machine lower_bound(
 
 const DIRECT_LOOKUP_LIMIT: u64 = 8u64;
 
+machine keyed_rows_valid_and_strictly_sorted(
+    rows: @[KeyedUpdateRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx >= rows.length {
+        true -> true,
+        false -> {
+            let loc: Location4 = rows[idx].location;
+            transition {
+                loc.root == 0u64 || loc.len > 4u64 -> false,
+                idx > 0u64 && location_order(rows[idx - 1u64].location, loc) != LocationOrder::Before -> false,
+                _ -> keyed_rows_valid_and_strictly_sorted(rows, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Slots are the sorted, unique rows from the current state. Assignments
 // arrive in the same order after duplicate origins have been joined.
 // Only a successful result publishes the compacted prefix.
@@ -438,7 +504,10 @@ public machine retain_changed_assignments(
     slots: @[KeyedUpdateRow],
     assigned: @mutable [KeyedUpdateRow]
 ) -> UpdateBatch {
-    compact(slots, assigned, 0u64, 0u64, 0u64, false)
+    transition !keyed_rows_valid_and_strictly_sorted(slots, 0u64) || !keyed_rows_valid_and_strictly_sorted(@assigned[..], 0u64) {
+        true -> UpdateBatch::InvalidLocation,
+        false -> compact(slots, assigned, 0u64, 0u64, 0u64, false)
+    }
 
     machine compact(
         slots: @[KeyedUpdateRow],

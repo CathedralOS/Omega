@@ -82,6 +82,24 @@ machine bind_fixed_read_step(
     }
 }
 
+machine fixed_read_path_valid(
+    path: @[ReadProjStep],
+    idx: u64
+) -> bool
+    requires idx <= path.length
+    terminates by path.length - idx
+{
+    transition idx == path.length {
+        true -> true,
+        false -> {
+            transition path[idx].kind <= PROJ_INDEX_NONNEG {
+                true -> fixed_read_path_valid(path, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 // Mirrors `bind_fixed_read` projection lowering (empty path fast-path + fixed index resolution).
 public machine bind_fixed_read_path(
     path: @[ReadProjStep],
@@ -90,7 +108,7 @@ public machine bind_fixed_read_path(
     transition path.length == 0u64 {
         true -> FixedReadResult { ok: true, len: 0u64 },
         false -> {
-            transition path.length <= out.length {
+            transition path.length <= out.length && fixed_read_path_valid(path, 0u64) {
                 false -> FixedReadResult { ok: false, len: 0u64 },
                 true -> bind_fixed_read_step(path, 0u64, out)
             }
@@ -139,12 +157,10 @@ machine copy_u32_slice(
     terminates by src.length - src_idx
 {
     transition src_idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition dst_idx < dst.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     dst[dst_idx] = src[src_idx];
                     copy_u32_slice(src, src_idx + 1u64, dst, dst_idx + 1u64)
