@@ -29,6 +29,7 @@ public data RepresentationViewMeta [copy] {
     allocation_id: u64;
     storage_offset: u64;
     storage_byte_len: u64;
+    // Byte offset in storage, followed by the number of elements.
     start: u64;
     length: u64;
     stride: u64;
@@ -203,40 +204,23 @@ public machine provider_byte_window(
                 byte_len: 0u64
             },
         false -> {
-            let r_start: u64 = rep.start;
-            let r_len: u64 = rep.length;
-            let stride: u64 = rep.stride;
-            let s_off: u64 = rep.storage_offset;
-            let s_len: u64 = rep.storage_byte_len;
-            transition (window_end < window_start || r_start > U64_MAX_REP - window_start || r_start > U64_MAX_REP - window_end || r_start > U64_MAX_REP - r_len) {
+            transition (window_end < window_start || window_end > rep.length || rep.stride == 0u64) {
                 true -> fail_provider_window(),
                 false -> {
-                    let start_elem: u64 = r_start + window_start;
-                    let end_elem: u64 = r_start + window_end;
-                    transition (end_elem > r_start + r_len || stride == 0u64) {
+                    // The accumulator holds the byte base. Only the indices scale.
+                    let first: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_start, rep.start);
+                    let end: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_end, rep.start);
+                    transition (!first.ok || !end.ok || end.value < first.value || end.value > rep.storage_byte_len || rep.storage_offset > U64_MAX_REP - first.value
+                            || rep.storage_offset > U64_MAX_REP - end.value) {
                         true -> fail_provider_window(),
-                        false -> {
-                            let rs: CheckedMulRep = checked_mul_rep_loop(stride, start_elem, 0u64);
-                            let re: CheckedMulRep = checked_mul_rep_loop(stride, end_elem, 0u64);
-                            transition (!rs.ok || !re.ok) {
-                                true -> fail_provider_window(),
-                                false -> {
-                                    let rel_start: u64 = rs.value;
-                                    let rel_end: u64 = re.value;
-                                    transition (rel_end > s_len || rel_end < rel_start || s_off > U64_MAX_REP - rel_start) {
-                                        true -> fail_provider_window(),
-                                        false ->
-                                            ProviderByteWindow {
-                                                ok: true,
-                                                has_window: true,
-                                                allocation_id: rep.allocation_id,
-                                                byte_offset: s_off + rel_start,
-                                                byte_len: rel_end - rel_start
-                                            }
-                                    }
-                                }
+                        false ->
+                            ProviderByteWindow {
+                                ok: true,
+                                has_window: true,
+                                allocation_id: rep.allocation_id,
+                                byte_offset: rep.storage_offset + first.value,
+                                byte_len: end.value - first.value
                             }
-                        }
                     }
                 }
             }
@@ -313,28 +297,15 @@ public machine rep_scalar_position(
                                     transition (width == 0u64 || stride == 0u64 || off > U64_MAX_REP - width || off + width > stride) {
                                         true -> fail_scalar_pos(),
                                         false -> {
-                                            let mul_res: CheckedMulRep = checked_mul_rep_loop(stride, elem, 0u64);
-                                            transition (!mul_res.ok) {
+                                            let base: CheckedMulRep = checked_mul_rep_loop(stride, elem, r_start);
+                                            transition (!base.ok || base.value > U64_MAX_REP - off) {
                                                 true -> fail_scalar_pos(),
-                                                false -> {
-                                                    let elem_off: u64 = mul_res.value;
-                                                    transition (r_start > U64_MAX_REP - elem_off) {
-                                                        true -> fail_scalar_pos(),
-                                                        false -> {
-                                                            let base: u64 = r_start + elem_off;
-                                                            transition (base > U64_MAX_REP - off) {
-                                                                true -> fail_scalar_pos(),
-                                                                false ->
-                                                                    ScalarPositionResult {
-                                                                        ok: true,
-                                                                        byte_position: base + off,
-                                                                        width: width,
-                                                                        leaf_idx: lidx
-                                                                    }
-                                                            }
-                                                        }
+                                                false -> ScalarPositionResult {
+                                                        ok: true,
+                                                        byte_position: base.value + off,
+                                                        width: width,
+                                                        leaf_idx: lidx
                                                     }
-                                                }
                                             }
                                         }
                                     }
