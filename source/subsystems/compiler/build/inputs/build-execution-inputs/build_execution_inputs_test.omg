@@ -1,3 +1,5 @@
+use build_imports.omg as authored;
+use {syntax_trees_text}/identifiers.omg as ids;
 use prelude_sources.omg as prelude;
 use {source_admission}/custody.omg;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
@@ -343,20 +345,48 @@ public machine test_prelude_selects_only_admitted_build_sources()
     selection.flag_len = 1;
     selection.flags[0] = true;
     let decision: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, has_alias_for: true, alias_source_id: 0 };
-    let short_pool: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..28], 27, @mutable selection);
-    let short_rows: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..9], 1, @mutable pool[..], 27, @mutable selection);
+    mutable no_imports: |authored|::EntryImports;
+    let short_pool: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @no_imports,
+        decision,
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..28],
+        27,
+        @mutable selection
+    );
+    let short_rows: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @no_imports,
+        decision,
+        0,
+        @mutable files[..9],
+        1,
+        @mutable pool[..],
+        27,
+        @mutable selection
+    );
     require_true(short_pool.units.status == |prelude|::PRELUDE_CAPACITY && short_rows.units.status == |prelude|::PRELUDE_CAPACITY);
     require_true(short_pool.import_count == 0 && short_rows.import_count == 0);
     require_true(selection.flag_len == 1 && !selection.flags[1] && files[1].path.len == 0 && pool[27] == 0);
-    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..], 27, @mutable selection);
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @no_imports,
+        decision,
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        27,
+        @mutable selection
+    );
     require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 25 && prepared.byte_count > 27 && selection.flag_len == 25);
     require_true(|prelude|::prelude_selected(@prepared.units, @selection) && pool[0] == 98 && pool[26] == 125);
     require_true(prepared.units.source_ids[12] == 13 && prepared.units.source_ids[13] == 14);
     require_true(prepared.roots.shared_count == 1 && prepared.roots.namespace_count == 8);
     let namespace: |sources|::SourceNamespace = prepared.roots.namespaces[0];
     require_true(namespace.source_id == 2 && prepared.roots.namespaces[7].source_id == 9);
-    require_true(namespace.name_start < namespace.name_end && namespace.name_end <= pool.length
-        && namespace.name_end - namespace.name_start == 5 && pool[namespace.name_start] == 66 && pool[namespace.name_end - 1] == 100);
+    require_true(namespace.name_start < namespace.name_end && namespace.name_end <= pool.length && namespace.name_end - namespace.name_start == 5
+        && pool[namespace.name_start] == 66 && pool[namespace.name_end - 1] == 100);
     require_true(prepared.import_count == 34);
     require_true(prepared.imports[3].importer_source_id == 1 && prepared.imports[3].import_ordinal == 3 && prepared.imports[3].declaration_source_id == 13);
     require_true(prepared.imports[4].importer_source_id == 1 && prepared.imports[4].import_ordinal == 4 && prepared.imports[4].declaration_source_id == 14);
@@ -423,7 +453,16 @@ public machine test_prelude_selects_only_admitted_build_sources()
     selection.flag_len = 2;
     selection.flags[1] = false;
     let used: u64 = files[1].source.start +| files[1].source.len;
-    let reused: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 2, @mutable pool[..], used, @mutable selection);
+    let reused: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @no_imports,
+        decision,
+        0,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        used,
+        @mutable selection
+    );
     require_true(reused.units.status == |prelude|::PRELUDE_OK && reused.file_count == 25 && reused.units.source_ids[9] == 1);
     require_true(reused.units.source_ids[0] == 2 && selection.flags[1] && |prelude|::prelude_selected(@reused.units, @selection));
     require_true(reused.roots.namespaces[0].source_id == 3 && reused.roots.namespaces[7].source_id == 10);
@@ -448,5 +487,73 @@ public machine test_prelude_selects_only_admitted_build_sources()
         }
         machine done() {
         }
+    }
+}
+
+public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable_pages()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use {omega}/build/dependency.omg;";
+    let root: |ids|::Identifier = name(5, 10);
+    mutable path: [|ids|::Identifier; 2];
+    path[0] = name(12, 17);
+    path[1] = name(18, 28);
+    mutable requests: |authored|::EntryImports;
+    require_true(!|authored|::request(source, 1, 1, root, @path[..], 0, @mutable requests));
+    require_true(!|authored|::request(source, 0, 2, root, @path[..], 0, @mutable requests));
+    require_true(!|authored|::request("use {omega}/build/dependencx.omg;", 0, 1, root, @path[..], 0, @mutable requests));
+    require_true(|authored|::request("use {other}/build/dependency.omg;", 0, 1, root, @path[..], 0, @mutable requests));
+    require_true(requests.count == 0);
+    require_true(|authored|::request(source, 0, 1, root, @path[..], 1, @mutable requests));
+    require_true(|authored|::request(source, 0, 1, root, @path[..], 2, @mutable requests));
+    path[1] = name(18, 25);
+    require_true(|authored|::request("use {omega}/build/network.omg;", 0, 1, root, @path[..], 3, @mutable requests));
+
+    mutable selection: |sources|::SourceSelection;
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::FILE_CAPACITY];
+    mutable pool: [u8; 393216];
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = 1;
+    selection.flags[0] = true;
+    let decision: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, .. };
+    let short: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @requests,
+        decision,
+        0,
+        @mutable files[..28],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(short.units.status == |prelude|::PRELUDE_CAPACITY && selection.flag_len == 1 && !selection.flags[1]);
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @requests,
+        decision,
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 29 && prepared.import_count == 40);
+    require_true(selection.flag_len == 29 && selection.flags[25] && selection.flags[28] && !selection.flags[29]);
+    require_true(prepared.imports[0].importer_source_id == 0 && prepared.imports[0].import_ordinal == 1 && prepared.imports[0].declaration_source_id == 25);
+    require_true(prepared.imports[1].import_ordinal == 2 && prepared.imports[1].declaration_source_id == 25);
+    require_true(prepared.imports[2].import_ordinal == 3 && prepared.imports[2].declaration_source_id == 26);
+    require_true(files[25].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[25].path.len == 20 && files[25].source.len > 0);
+    require_true(prepared.imports[37].importer_source_id == 26 && prepared.imports[37].declaration_source_id == 27);
+    require_true(prepared.imports[38].importer_source_id == 26 && prepared.imports[38].declaration_source_id == 28);
+    require_true(prepared.imports[39].importer_source_id == 28 && prepared.imports[39].declaration_source_id == 27);
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
     }
 }

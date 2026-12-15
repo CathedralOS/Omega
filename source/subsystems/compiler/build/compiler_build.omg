@@ -1,3 +1,4 @@
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -252,6 +253,7 @@ public machine run_project_build_driver(
 }
 
 public machine prepare_build_sources(
+    imports: @|authored|::EntryImports,
     plan: @|manifest_planner|::SelectedStage,
     files: @mutable [|custody|::SourceFile],
     file_count: u64,
@@ -264,6 +266,6 @@ public machine prepare_build_sources(
                 units: |prelude|::PreludeSources { status: |prelude|::PRELUDE_INVALID_SOURCE, .. },
                 ..
             },
-        true -> |prelude|::prepare_sources(plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection)
+        true -> |prelude|::prepare_sources(imports, plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection)
     }
 }

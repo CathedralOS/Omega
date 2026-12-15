@@ -1,3 +1,4 @@
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
@@ -166,7 +167,16 @@ public machine test_root_manifest_planner_wiring()
         "linux_x86_64",
         request
     );
-    let prepared: |prelude|::PreparedSources = |root_build|::prepare_build_sources(@stage, @mutable files[..], 1, @mutable pool[..], 27, @mutable selection);
+    mutable no_imports: |authored|::EntryImports;
+    let prepared: |prelude|::PreparedSources = |root_build|::prepare_build_sources(
+        @no_imports,
+        @stage,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        27,
+        @mutable selection
+    );
     require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 25 && prepared.byte_count > 27);
     require_true(prepared.units.count == 24 && selection.flag_len == 25 && |prelude|::prelude_selected(@prepared.units, @selection));
 
