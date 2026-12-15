@@ -18,6 +18,7 @@ use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/float_spelling.omg as floats;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -25,7 +26,6 @@ use {syntax_trees_text}/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
-use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as app_sigs;
 use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
@@ -33,7 +33,6 @@ use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {stage03_declarations_and_progress}/cohort_dispatch_and_const_lookup.omg as decl_cohort;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
 use {stage03_items_and_atomics}/items.omg as item_rules;
-use {stage03_items_and_atomics}/machine_and_data_lowering.omg as item_mach;
 use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_lowered_expression_index}/lowered_expression_index.omg as expr_idx;
 use {stage03_selections}/equality_preparation.omg as sel_eq;
@@ -56,7 +55,6 @@ const EXPR_WORKLIST_CAP: u64 = 512u64;
 const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
 const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
-const SIGNATURE_SCOPE_CAPACITY: u64 = 32u64;
 const ARRAY_CARRIER_SCRATCH_CAPACITY: u64 = 64u64;
 const MATCH_ARM_SCRATCH_CAPACITY: u64 = 64u64;
 
@@ -1433,6 +1431,122 @@ machine check_overload(
     }
 }
 
+// declarations/items/proposition.rs retains binder and parameter symbols.
+// Only a callable needs a contiguous range in the type argument pool.
+public machine type_proposition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |math|::PrimitiveProposition,
+    owner: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition {
+        !|tside|::is_ok(typed) -> {},
+        lookup_symbol_kind(resolved, owner) != |rside|::KIND_PROPOSITION ->
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
+                declaration.name.source_span.span.start,
+                declaration.name.source_span.span.end,
+                0,
+                0
+            ),
+        _ -> {
+            bind_const_parameters(tables, resolved, owner, declaration.type_parameters, 0, typed);
+            lower_state_parameters(tables, resolved, parameters, declaration.parameters, owner, ParameterDestination::Symbols, typed)
+        }
+    }
+}
+
+data ParameterDestination [copy] {
+    case Symbols;
+    case MachineArguments(first: u64);
+}
+
+machine lower_state_parameters(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    span: |rel|::PageHandleSpan,
+    owner: u32,
+    destination: ParameterDestination,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    transition {
+        count == 0 || !|tside|::is_ok(typed) -> {},
+        first == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let base: u64 = first - 1;
+            transition base <= parameters.items.length && count <= parameters.items.length - base && base + count <= (parameters.used as u64) {
+                true -> lower(tables, resolved, parameters, owner, base, 0, count, destination, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            }
+        }
+    }
+
+    machine lower(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        owner: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        destination: ParameterDestination,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= parameters.items.length && count <= parameters.items.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let slot: u64 = base + offset;
+                let parameter: |machines|::StateParameterNode = parameters.items[slot];
+                let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_PARAMETER);
+                let ty: u32 = lower_type_reference(tables, resolved, parameter.type_reference, typed);
+                match symbol == |rside|::SYMBOL_NONE {
+                    true ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
+                            parameter.name.source_span.span.start,
+                            parameter.name.source_span.span.end,
+                            0,
+                            0
+                        ),
+                    false -> set_sym_type(typed, symbol, ty)
+                };
+                store_argument(destination, offset, ty, typed);
+                lower(tables, resolved, parameters, owner, base, offset + 1, count, destination, typed)
+            },
+            false -> {}
+        }
+    }
+
+    machine store_argument(
+        destination: ParameterDestination,
+        offset: u64,
+        ty: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        transition destination {
+            ParameterDestination::Symbols -> {},
+            ParameterDestination::MachineArguments { first } -> {
+                transition first < |tside|::MAX_TYPE_ARGS && offset < |tside|::MAX_TYPE_ARGS - first {
+                    true -> {
+                        let slot: u64 = first + offset;
+                        typed.pool.args[slot] = ty;
+                    },
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
+                }
+            }
+        }
+    }
+}
+
 // Lowers parameter types and return type for a machine (and its nested machines)
 // into `TY_KIND_MACHINE` entries in `typed.sym_types`.
 public machine type_machine_signature(
@@ -1465,27 +1579,15 @@ public machine type_machine_signature(
     ) {
         bind_const_parameters(tables, resolved, machine_sym, declaration.generics.type_parameters, 0, typed);
         let span: |rel|::PageHandleSpan = declaration.parameters;
-        let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let start: u64 = typed.pool.args_count as u64;
         transition {
             start > |tside|::MAX_TYPE_ARGS || count > |tside|::MAX_TYPE_ARGS - start ->
-                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-            count > 0 && first == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
             _ -> {
-                // Reserve the complete parameter range before lowering any
-                // generic argument lists into the same argument pool.
+                // Nested generic arguments must follow the complete signature.
                 typed.pool.args_count = (start + count) as u32;
-                match count > 0 && first > 0 {
-                    true -> {
-                        let base: u64 = first - 1;
-                        match base <= parameters.items.length && count <= parameters.items.length - base && base + count <= (parameters.used as u64) {
-                            true -> lower_params(tables, resolved, parameters, machine_sym, base, 0u64, count, start, typed),
-                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-                        };
-                    },
-                    false -> {}
-                };
+                lower_state_parameters(tables, resolved, parameters, span, machine_sym, ParameterDestination::MachineArguments { first: start }, typed);
                 let ret: u32 = match declaration.return_type.arena_index == 0u32 {
                     true -> |tside|::TYPE_UNIT,
                     false -> lower_type_reference(tables, resolved, declaration.return_type, typed)
@@ -1501,80 +1603,12 @@ public machine type_machine_signature(
                                     true -> check_overload(resolved, parameters, (machine_sym - 1) as u64, ty, typed),
                                     false -> {}
                                 };
-                                let sig_plan: |sig_life|::SignatureLoweringPlan = |sig_life|::plan_state_signature_fast_paths(
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    typed.metrics.lowered_type_refs as u64,
-                                    machine_sym != |rside|::SYMBOL_NONE
-                                );
-                                let header_plan: |item_mach|::HeaderLoweringPlan = |item_mach|::plan_machine_header_fast_paths(false, 0u32);
-                                match sig_plan.needs_conformance_bounds || header_plan.needs_enclosing_parameters {
-                                    true -> {},
-                                    false -> {}
-                                };
-                                mutable scope_bucket: |app_sigs|::ScopeBucketState = |app_sigs|::new_scope_bucket_state();
-                                mutable scope_entries: [|app_sigs|::ScopeBucketEntry; SIGNATURE_SCOPE_CAPACITY];
-                                mutable scope_slots: [u64; SIGNATURE_SCOPE_CAPACITY];
-                                let scope_coord: |app_sigs|::ScopeCoordinateKey = |app_sigs|::ScopeCoordinateKey {
-                                    kind: 0u8,
-                                    owner_index: machine_sym,
-                                    owner_generation: 1u32,
-                                    supplying_index: machine_sym,
-                                    supplying_generation: 1u32,
-                                    parameters_start: start as u32,
-                                    parameters_count: span.count,
-                                    result_index: ret,
-                                    contract_index: 0u32
-                                };
-                                _ = |app_sigs|::scope_bucket_insert(
-                                    @mutable scope_bucket,
-                                    @mutable scope_entries[..],
-                                    @mutable scope_slots[..],
-                                    scope_coord,
-                                    machine_sym as u64
-                                );
-                                typed.metrics.callable_contract_checks = increment_metric_u32(typed.metrics.callable_contract_checks);
                             }
                         }
                     },
                     false -> {}
                 }
             }
-        }
-    }
-
-    machine lower_params(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        parameters: @|machines|::ParameterPage,
-        machine_sym: u32,
-        base: u64,
-        offset: u64,
-        count: u64,
-        start: u64,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires offset <= count
-            && base <= parameters.items.length
-            && count <= parameters.items.length - base
-            && start <= |tside|::MAX_TYPE_ARGS
-            && count <= |tside|::MAX_TYPE_ARGS - start
-        terminates by count - offset
-    {
-        transition offset < count && |tside|::is_ok(typed) {
-            true -> {
-                let param_slot: u64 = base + offset;
-                let param: |machines|::StateParameterNode = parameters.items[param_slot];
-                let param_ty: u32 = lower_type_reference(tables, resolved, param.type_reference, typed);
-                let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, param_slot as u32, |rside|::KIND_PARAMETER);
-                set_sym_type(typed, param_sym, param_ty);
-                typed.pool.args[start + offset] = param_ty;
-                lower_params(tables, resolved, parameters, machine_sym, base, offset + 1u64, count, start, typed)
-            },
-            false -> {}
         }
     }
 
