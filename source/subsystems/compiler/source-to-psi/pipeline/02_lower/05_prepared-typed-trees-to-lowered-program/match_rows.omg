@@ -43,24 +43,6 @@ machine valid(
     index > 0 && expression.generation == generation && index <= table.count && index <= table.nodes.length
 }
 
-public machine captured(
-    table: @|exprs|::ExpressionTable,
-    capture: |rel|::PageHandle,
-    generation: u32
-) -> |rel|::PageHandle {
-    let at: u64 = capture.arena_index as u64;
-    transition at > 0 && capture.generation == generation && at <= table.subject_count as u64 && at <= table.subjects.length {
-        false -> |rel|::PageHandle { .. },
-        true -> {
-            let entry: |exprs|::MatchSubjectCapture = table.subjects[at - 1];
-            match valid(table, entry.subject, generation) {
-                true -> entry.subject,
-                false -> |rel|::PageHandle { .. }
-            }
-        }
-    }
-}
-
 machine boolean_pattern(
     table: @|exprs|::ExpressionTable,
     pattern_expr: |rel|::PageHandle
@@ -160,7 +142,7 @@ machine captures_subject(
         true -> {
             let capture: |rel|::PageHandle = tables.statements.dispatches.patterns[pattern].capture;
             let index: u64 = capture.arena_index as u64;
-            let saved: |rel|::PageHandle = captured(@tables.expressions, capture, subject.generation);
+            let saved: |rel|::PageHandle = |exprs|::captured_subject(@tables.expressions, capture, subject.generation);
             index > 0 && index <= tables.expressions.subjects.length && (tables.expressions.subjects[index - 1].purpose in |exprs|::SubjectCapturePurpose::Transition)
                 && saved.arena_index == subject.arena_index
         }

@@ -27,33 +27,27 @@ public machine subject_type(
     span: |rel|::SyntaxSpan,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
-    let capture: u64 = slot(saved.capture, 0);
-    transition generation != 0 && saved.capture.generation == generation && capture < table.subject_count as u64 && capture < table.subjects.length {
+    let original: |rel|::PageHandle = |exprs|::captured_subject(table, saved.capture, generation);
+    let at: u64 = slot(original, 0);
+    transition original.arena_index != 0 && at < typed.expr_types.length {
         false -> invalid(span, typed),
         true -> {
-            let original: |rel|::PageHandle = table.subjects[capture].subject;
-            let at: u64 = slot(original, 0);
-            transition original.generation == generation && at < table.count && at < typed.expr_types.length {
-                false -> invalid(span, typed),
-                true -> {
-                    let subject: u32 = typed.expr_types[at];
-                    let head: u64 = slot(saved.pattern_head, 0);
-                    transition {
-                        subject == |types|::TYPE_NONE || saved.component != |semantics|::PATTERN_COMPONENT_FIELDS -> invalid(span, typed),
-                        saved.pattern_head.arena_index == 0 -> subject,
-                        saved.pattern_head.generation == generation && head < table.count && head < resolved.expr_syms.length -> {
-                            let target: u32 = resolved.expr_syms[head];
-                            transition matches(typed, subject, target) {
-                                true -> subject,
-                                false -> {
-                                    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, target, subject);
-                                    |types|::TYPE_NONE
-                                }
-                            }
-                        },
-                        _ -> invalid(span, typed)
+            let subject: u32 = typed.expr_types[at];
+            let head: u64 = slot(saved.pattern_head, 0);
+            transition {
+                subject == |types|::TYPE_NONE || saved.component != |semantics|::PATTERN_COMPONENT_FIELDS -> invalid(span, typed),
+                saved.pattern_head.arena_index == 0 -> subject,
+                saved.pattern_head.generation == generation && head < table.count && head < resolved.expr_syms.length -> {
+                    let target: u32 = resolved.expr_syms[head];
+                    transition matches(typed, subject, target) {
+                        true -> subject,
+                        false -> {
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, target, subject);
+                            |types|::TYPE_NONE
+                        }
                     }
-                }
+                },
+                _ -> invalid(span, typed)
             }
         }
     }

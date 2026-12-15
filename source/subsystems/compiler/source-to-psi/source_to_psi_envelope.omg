@@ -958,6 +958,12 @@ machine supported_integer_operation(
     }
 }
 
+machine scalar_value(
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_BOOL || integer_scalar(type_id)
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -973,6 +979,18 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
+                // Checked matches use the same block parameters and jump
+                // arguments as other scalar joins.
+                |values|::ExpressionNode::Match { .. } ->
+                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || scalar_value(typed.expr_types[index])),
+                // The parser keeps a binding template as well as its typed
+                // uses. Check the operand they all read, including unused bindings.
+                |values|::ExpressionNode::SavedSubject { value } -> {
+                    let original: |rel|::PageHandle = |values|::captured_subject(@roots.tables.expressions, value.capture, value.capture.generation);
+                    let id: u64 = original.arena_index as u64;
+                    value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS && id > 0 && id <= typed.expr_types.length
+                        && scalar_value(typed.expr_types[id - 1])
+                },
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
