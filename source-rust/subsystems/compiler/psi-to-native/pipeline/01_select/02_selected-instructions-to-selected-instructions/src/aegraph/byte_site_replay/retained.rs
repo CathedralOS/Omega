@@ -1,6 +1,7 @@
 //! Close retained calls against the sealed main inventory. Each selected
 //! snapshot must independently exhaust it. Visit and output audits check
 //! the actual register declarations and writers against those contracts.
+mod entries;
 mod source;
 use super::{
     Plan,
@@ -8,11 +9,12 @@ use super::{
     sealed,
     visits::{ScalarInput, ScalarOrigin, field, list},
 };
+pub(super) use entries::Entries;
+pub(super) use source::Source;
 use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedCallableTarget};
 
 #[derive(Default)]
 pub(super) struct Audit {
-    source: source::Source,
     calls: Vec<Call>,
     providers: Vec<((usize, u64, u32), u64, u64)>,
     formals: Vec<((usize, u64), Vec<Scalar>)>,
@@ -79,10 +81,6 @@ fn actuals(text: &str) -> Vec<Scalar> {
 
 impl Audit {
     pub(super) fn record(&mut self, line: &str) {
-        if line.starts_with("DAGPSI") {
-            self.source.record(line);
-            return;
-        }
         if let Some(row) = line.strip_prefix("DAGFUNC1 ") {
             let mut fields = row.split(' ');
             let serial = fields.next().unwrap().parse().unwrap();
@@ -309,6 +307,7 @@ impl Audit {
 
     pub(super) fn finish(
         mut self,
+        source: &Source,
         plans: &[Plan],
         sealed: &sealed::Audit,
         passes: &[(usize, super::Visit)],
@@ -325,7 +324,7 @@ impl Audit {
                 .all(|pair| pair[0].key() != pair[1].key()),
             "duplicate retained call"
         );
-        let (module, fingerprint) = self.source.decode();
+        let (module, fingerprint) = source.decode();
         for (caller, root) in outputs.sources() {
             let machine = module
                 .machine(semantic_vocabulary::MachineId::new(caller).unwrap())
@@ -336,7 +335,7 @@ impl Audit {
         let mut installed = 0;
         let mut observed = 0;
         for plan in plans {
-            let main = sealed.main(plan.owner, fingerprint);
+            let main = sealed.main(plan.owner, *fingerprint);
             let mut substitutions = 0;
             let forwards = plans
                 .iter()

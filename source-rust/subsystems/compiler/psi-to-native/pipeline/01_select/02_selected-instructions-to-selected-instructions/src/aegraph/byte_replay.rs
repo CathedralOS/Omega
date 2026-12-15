@@ -790,6 +790,14 @@ fn compare_production_traces() {
         if std::env::var_os("OMEGA_DAG_REQUIRE_CALLS").is_some_and(|value| value == "1") {
             coverage.require_retained_calls();
         }
+        coverage.require_entries =
+            std::env::var_os("OMEGA_DAG_REQUIRE_PSI_ENTRIES").is_some_and(|value| value == "1");
+        if coverage.require_entries
+            || std::env::var_os("OMEGA_DAG_PSI_ENTRIES").is_some_and(|value| value == "1")
+        {
+            coverage.require_sealed_invocations();
+            coverage.audit_entries = true;
+        }
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
         }

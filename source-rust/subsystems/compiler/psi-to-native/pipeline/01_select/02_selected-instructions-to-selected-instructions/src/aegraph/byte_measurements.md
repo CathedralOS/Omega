@@ -387,6 +387,38 @@ Set `OMEGA_DAG_REQUIRE_SHIFTS=1` to require a nonempty x86 shift
 inventory and fail if the catalog audit skips even one observed shift.
 This checks the captured shift family only.
 
+### Check the caller bounds behind conditional regions
+
+A selected parameter can carry a narrower range than its type. Test that
+range against the captured Psi program and sealed invocation inventory.
+Use the same single-program capture as [retained calls](#verify-retained-calls).
+Run from the workspace root with the trace path set to your capture.
+
+```sh
+OMEGA_DAG_PSI_ENTRIES=1 OMEGA_DAG_COVERAGE=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_TRACES=/tmp/omega-calls.trace timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+```
+
+For each conditional region, repeat the correspondence check with only
+the independently supported entry ranges. Count a region as supported
+when these suffice. Set `OMEGA_DAG_REQUIRE_PSI_ENTRIES=1` to require at
+least one conditional region in each capture and reject any unresolved
+region in that population.
+
+The checker binds the entry register to its unsigned Psi parameter by
+position, value ID and type. For a range from zero through an inclusive
+maximum, every sealed incoming call must supply a literal within the
+range, an argument guarded by a single incoming true edge comparing
+that value with a literal, or a parameter proved at all its own callers.
+The checker compares direct call counts with Psi across the reached
+machines and checks each call site and its ordered arguments. Roots,
+cycles, forwarding paths beyond 32 parameters and unresolved targets
+cannot establish a bound.
+
+This check assumes the sealed reach inventory and the typed Psi program.
+It establishes source values only. The region remains conditional in
+the machine-word report until separate checks establish the values
+through inlining and ABI transport, including any required extension.
+
 ### Verify retained calls
 
 The inline copy audit misses arguments when selection keeps the call.

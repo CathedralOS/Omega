@@ -62,6 +62,10 @@ pub(super) struct Coverage {
     origins: Option<origins::Audit>,
     sealed: sealed::Audit,
     retained: Option<retained::Audit>,
+    source: retained::Source,
+    pub(super) audit_entries: bool,
+    psi_supported: usize,
+    pub(super) require_entries: bool,
     pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
@@ -354,6 +358,10 @@ impl Coverage {
             self.sealed.record(line);
             return None;
         }
+        if line.starts_with("DAGPSI") && (self.retained.is_some() || self.audit_entries) {
+            self.source.record(line);
+            return None;
+        }
         if let Some(retained) = &mut self.retained {
             retained.record(line);
         }
@@ -456,6 +464,27 @@ impl Coverage {
                 }
                 Err(Failure::Invalid(reason)) => Err(format!("{span:?} {reason}: {observation}")),
             };
+            if self.audit_entries && matches!(verdict, Ok(Evidence::Conditional)) {
+                let (_, visit) = self
+                    .passes
+                    .iter()
+                    .find(|(_, visit)| visit.serial == span.visit)
+                    .unwrap();
+                let owner = visit.argument_owner.expect("missing entry argument owner");
+                let entries = retained::Entries::new(&self.source, &self.sealed, owner);
+                let declarations = &self.pending[index].psi_entries;
+                premises.entries.retain(|&(register, low, high)| {
+                    declarations.iter().any(|(index, declaration)| {
+                        *index == register && entries.proves(visit.machine, declaration, low, high)
+                    })
+                });
+                if !premises.entries.is_empty()
+                    && verify(witness, span.width, region, &premises, true).is_ok()
+                {
+                    self.psi_supported += 1;
+                    eprintln!("DAG Psi bounds {span:?} entries={:?}", premises.entries);
+                }
+            }
             if let Some(origins) = &premises.exact_origins {
                 let expected = match &verdict {
                     Ok(Evidence::Scalar(counts) | Evidence::Packed(counts))
@@ -580,7 +609,10 @@ impl Coverage {
                 outputs.visit(serial, machine, architecture);
             }
             if remaining != 0 || !scalars.is_empty() || (arguments.is_some() && operands != "!!") {
-                let input = bindings::Input::new(serial, remaining, sites, operands);
+                let mut input = bindings::Input::new(serial, remaining, sites, operands);
+                if self.audit_entries && remaining != 0 {
+                    input.record_entries(operands);
+                }
                 input.check_scalar_inputs(&scalars);
                 if let Some(outputs) = &mut self.outputs {
                     outputs.inputs(&input, &scalars, operands);
@@ -744,6 +776,7 @@ impl Coverage {
         self.compare_operations();
         if let Some(retained) = self.retained.take() {
             retained.finish(
+                &self.source,
                 &self.plans,
                 &self.sealed,
                 &self.passes,
@@ -751,6 +784,21 @@ impl Coverage {
             );
         }
         std::mem::take(&mut self.sealed).finish();
+        if self.audit_entries {
+            eprintln!(
+                "DAG Psi entry ranges conditional={} supported={} unresolved={}",
+                self.conditional,
+                self.psi_supported,
+                self.conditional - self.psi_supported
+            );
+            if self.require_entries {
+                assert!(self.conditional > 0, "empty conditional region population");
+                assert_eq!(
+                    self.psi_supported, self.conditional,
+                    "unproved Psi entry bounds"
+                );
+            }
+        }
         if let Some(origins) = self.origins.take() {
             origins.finish(&self.plans, &self.functions, &self.passes);
         }

@@ -58,6 +58,7 @@ struct Site {
 
 pub(super) struct Input {
     pub(super) serial: usize,
+    pub(super) psi_entries: Vec<(u32, String)>,
     remaining: usize,
     blocks: Vec<usize>,
     registers: Vec<Register>,
@@ -293,6 +294,7 @@ impl Input {
         );
         Self {
             serial,
+            psi_entries: Vec::new(),
             remaining,
             blocks,
             registers,
@@ -300,6 +302,20 @@ impl Input {
             rows,
             fresh: Vec::new(),
             flow,
+        }
+    }
+
+    pub(super) fn record_entries(&mut self, stream: &str) {
+        for (index, (register, declaration)) in self
+            .registers
+            .iter()
+            .zip(stream.split('!').next().unwrap().split_terminator(';'))
+            .enumerate()
+        {
+            if register.entry_range.is_some() && register.definitions == 1 && register.class == 0 {
+                self.psi_entries
+                    .push((index as u32, declaration.to_owned()));
+            }
         }
     }
 
