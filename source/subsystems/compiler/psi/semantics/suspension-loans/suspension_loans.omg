@@ -298,7 +298,10 @@ public machine retain_backing_roots(
                         births.length,
                         0u64
                     );
-                    backing_dfs(births, surviving, @mutable visited[..], @mutable stack[..], p0.sp, p0.rem_unvisited, out_roots, 0u64)
+                    match p0.overflow {
+                        true -> ROOT_CAPACITY_OVERFLOW,
+                        _ -> backing_dfs(births, surviving, @mutable visited[..], @mutable stack[..], p0.sp, p0.rem_unvisited, out_roots, 0u64)
+                    }
                 }
             }
     }
@@ -749,6 +752,7 @@ machine all_same_backing(
 data PushSurvivingOutcome [copy] {
     sp: u64;
     rem_unvisited: u64;
+    overflow: bool;
 }
 
 machine backing_dfs(
@@ -803,11 +807,16 @@ machine backing_dfs(
                                         rem_unvisited,
                                         0u64
                                     );
-                                    let sp2: u64 = p2.sp;
-                                    let rem2: u64 = p2.rem_unvisited;
-                                    match sp2 <= MAX_BIRTHS && rem2 <= MAX_BIRTHS && 2u64 * rem2 + sp2 < 2u64 * rem_unvisited + sp {
-                                        true -> backing_dfs(births, surviving, visited, stack, sp2, rem2, out_roots, rcount),
-                                        _ -> ROOT_CAPACITY_OVERFLOW
+                                    match p2.overflow {
+                                        true -> ROOT_CAPACITY_OVERFLOW,
+                                        _ -> {
+                                            let sp2: u64 = p2.sp;
+                                            let rem2: u64 = p2.rem_unvisited;
+                                            match sp2 <= MAX_BIRTHS && rem2 <= MAX_BIRTHS && 2u64 * rem2 + sp2 < 2u64 * rem_unvisited + sp {
+                                                true -> backing_dfs(births, surviving, visited, stack, sp2, rem2, out_roots, rcount),
+                                                _ -> ROOT_CAPACITY_OVERFLOW
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -835,35 +844,60 @@ machine push_surviving(
     ensures result.sp <= MAX_BIRTHS && result.rem_unvisited <= MAX_BIRTHS
     terminates by surviving.length - idx
 {
-    match idx >= surviving.length || num_births > MAX_BIRTHS || visited.length < MAX_BIRTHS || stack.length < MAX_BIRTHS || sp >= MAX_BIRTHS || rem_unvisited == 0u64 {
-        true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited },
-        _ -> {
-            let e: SurvivingEntry = surviving[idx];
-            match e.pos == at_pos && e.loc == loc && e.birth_idx < num_births && (!has_exclude || e.birth_idx != exclude) {
-                true ->
-                    match !visited[e.birth_idx] {
-                        true -> {
-                            visited[e.birth_idx] = true;
-                            stack[sp] = e.birth_idx;
-                            push_surviving(
-                                num_births,
-                                surviving,
-                                at_pos,
-                                loc,
-                                has_exclude,
-                                exclude,
-                                visited,
-                                stack,
-                                sp + 1u64,
-                                rem_unvisited - 1u64,
-                                idx + 1u64
-                            )
-                        },
-                        _ -> push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, idx + 1u64)
-                    },
-                _ -> push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, idx + 1u64)
+    match idx >= surviving.length {
+        true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: false },
+        _ ->
+            match num_births > MAX_BIRTHS || visited.length < MAX_BIRTHS || stack.length < MAX_BIRTHS {
+                true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: true },
+                _ -> {
+                    let e: SurvivingEntry = surviving[idx];
+                    match e.pos == at_pos && e.loc == loc && (!has_exclude || e.birth_idx != exclude) {
+                        false -> push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, idx + 1u64),
+                        true ->
+                            match e.birth_idx >= num_births {
+                                true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: true },
+                                _ ->
+                                    match visited[e.birth_idx] {
+                                        true ->
+                                            push_surviving(
+                                                num_births,
+                                                surviving,
+                                                at_pos,
+                                                loc,
+                                                has_exclude,
+                                                exclude,
+                                                visited,
+                                                stack,
+                                                sp,
+                                                rem_unvisited,
+                                                idx + 1u64
+                                            ),
+                                        _ ->
+                                            match sp >= MAX_BIRTHS || rem_unvisited == 0u64 {
+                                                true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: true },
+                                                _ -> {
+                                                    visited[e.birth_idx] = true;
+                                                    stack[sp] = e.birth_idx;
+                                                    push_surviving(
+                                                        num_births,
+                                                        surviving,
+                                                        at_pos,
+                                                        loc,
+                                                        has_exclude,
+                                                        exclude,
+                                                        visited,
+                                                        stack,
+                                                        sp + 1u64,
+                                                        rem_unvisited - 1u64,
+                                                        idx + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
             }
-        }
     }
 }
 

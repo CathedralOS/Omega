@@ -333,6 +333,11 @@ public machine test_birth_emission_common_backing_and_joins()
     mutable one_root: [u64; 1] = [0u64];
     require_true(|sl|::retain_backing_roots(@ooo_births[..], @ooo_surv[..], 1u64, 10u64, @mutable one_root[..]) == |sl|::ROOT_CAPACITY_OVERFLOW);
 
+    // Matching surviving entry with out-of-range birth_idx must fail closed with ROOT_CAPACITY_OVERFLOW.
+    let bad_surv: [|sl|::SurvivingEntry; 1] = [|sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 99u64 }];
+    mutable two_roots: [u64; 2] = [0u64, 0u64];
+    require_true(|sl|::retain_backing_roots(@ooo_births[..], @bad_surv[..], 1u64, 10u64, @mutable two_roots[..]) == |sl|::ROOT_CAPACITY_OVERFLOW);
+
     // Unknown place_kind in classify_argument_origin fails closed with ORIGIN_INVALID.
     let empty_p: [|sl|::ArgPathSeg; 0] = [];
     require_true(|sl|::classify_argument_origin(1u64, 99u8, |sl|::ACCESS_SHARED, false, false, |sl|::ACCESS_SHARED, @empty_p[..]).kind == |sl|::ORIGIN_INVALID);
