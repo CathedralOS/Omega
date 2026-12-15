@@ -2,11 +2,14 @@
 // separate from the guard so a failed comparison skips the guard entirely.
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {stage05_lower_conditions_content_joins}/conditions.omg;
 
 public data Row [copy] {
     comparison: |rel|::PageHandle;
+    destructure: bool;
     guard: |rel|::PageHandle;
     value: |rel|::PageHandle;
     refusal: u8;
@@ -65,9 +68,17 @@ public machine read(
                     match selector {
                         |exprs|::MatchPattern::Wildcard -> plain,
                         |exprs|::MatchPattern::Destructure { pattern } ->
-                            match pattern.subject_binding.arena_index != 0 && pattern.fields.count == 0 && pattern.head.arena_index == 0 {
-                                true -> plain,
-                                false -> unsupported
+                            match {
+                                pattern.proof_selectors.count != 0 || pattern.guard.arena_index != 0 -> unsupported,
+                                pattern.head.arena_index != 0 && !valid(table, pattern.head, generation) -> invalid,
+                                !bindings_only(table, pattern.fields, generation, pattern.fields.count) -> unsupported,
+                                _ -> Row {
+                                        comparison: pattern.head,
+                                        destructure: true,
+                                        guard: arm.guard,
+                                        value: arm.value,
+                                        ..
+                                    }
                             },
                         |exprs|::MatchPattern::Value { value } ->
                             match valid(table, value, generation) {
@@ -85,7 +96,7 @@ public machine read(
 
 // A last literal is a fallback only if a preceding unguarded Boolean
 // test excludes its complement on every path that reaches this row.
-public machine remaining_boolean(
+machine remaining_boolean(
     table: @|exprs|::ExpressionTable,
     arms: |rel|::PageHandleSpan,
     remaining: u32,
@@ -130,6 +141,118 @@ public machine boolean_pattern(
                     }
                 }
             }
+        }
+    }
+}
+
+// A field equality is a further test. Until it has its own comparison
+// edge it must not be mistaken for an unconditional binding.
+machine bindings_only(
+    table: @|exprs|::ExpressionTable,
+    fields: |rel|::PageHandleSpan,
+    generation: u32,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> true,
+        true -> {
+            let at: u64 = match fields.start.arena_index > 0 {
+                true -> ((fields.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
+                false -> table.match_fields.length
+            };
+            transition fields.start.generation == generation && at < table.match_field_count as u64 && at < table.match_fields.length {
+                false -> false,
+                true -> {
+                    let entry: |exprs|::TableMatchField = table.match_fields[at];
+                    transition entry.action {
+                        |exprs|::MatchFieldAction::Equal { .. } -> false,
+                        _ -> bindings_only(table, fields, generation, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine head_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    head: |rel|::PageHandle
+) -> u32 {
+    let id: u64 = head.arena_index as u64;
+    match id > 0 && id <= resolved.expr_syms.length {
+        true -> resolved.expr_syms[id - 1],
+        false -> 0
+    }
+}
+
+// read/bodies/dispatch.rs::case_exclusion. Only an unconditional
+// occurrence eliminates a case on the remaining edge. Use the owning
+// carrier's actual case symbols, independent of spelling and tag order.
+public machine covered(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    arms: |rel|::PageHandleSpan,
+    last: u32,
+    literal: u8
+) -> bool {
+    let limit: u64 = resolved.symbol_count as u64;
+    let variant: u64 = last as u64;
+    transition {
+        literal != 0 && arms.count > 0 -> remaining_boolean(table, arms, arms.count - 1, literal),
+        variant == 0 || variant > limit || limit > |types|::MAX_TYPED_SYMBOLS || variant > typed.variant_owner.length -> false,
+        _ -> {
+            let owner: u32 = typed.variant_owner[variant - 1];
+            mutable seen: [bool; |types|::MAX_TYPED_SYMBOLS] = zero_value::<[bool; |types|::MAX_TYPED_SYMBOLS]>();
+            collect(table, resolved, arms, arms.count, @mutable seen[..]);
+            owner != 0 && all_cases(typed, owner, @seen[..], limit)
+        }
+    }
+
+    machine collect(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        arms: |rel|::PageHandleSpan,
+        remaining: u32,
+        seen: @mutable [bool]
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                let row: Row = read(table, arms, remaining - 1);
+                let symbol: u64 = head_symbol(resolved, row.comparison) as u64;
+                match row.guard.arena_index == 0 && symbol > 0 && symbol <= seen.length {
+                    true -> {
+                        seen[symbol - 1] = true;
+                    },
+                    false -> {}
+                };
+                collect(table, resolved, arms, remaining - 1, seen)
+            }
+        }
+    }
+
+    machine all_cases(
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        seen: @[bool],
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > 0 && remaining <= typed.variant_owner.length && remaining <= seen.length -> {
+                transition typed.variant_owner[remaining - 1] != owner || seen[remaining - 1] {
+                    true -> all_cases(typed, owner, seen, remaining - 1),
+                    false -> false
+                }
+            },
+            _ -> false
         }
     }
 }

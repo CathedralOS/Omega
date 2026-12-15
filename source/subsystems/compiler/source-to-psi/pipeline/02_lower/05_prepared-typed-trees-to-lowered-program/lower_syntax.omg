@@ -943,7 +943,7 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::SavedSubject { value } -> {
                                     let captured: |rel|::PageHandle = |rows|::captured(@tables.expressions, value.capture, handle.generation);
                                     let saved: u32 = get_expr_val(val_map, captured);
-                                    match saved != |lpir|::VALUE_NONE && value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
+                                    match saved != |lpir|::VALUE_NONE && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
                                         true -> saved,
                                         false -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
@@ -1134,6 +1134,8 @@ machine finish_lower_expr(
 // value and deliver their selected result to the same block parameter.
 machine expand_match_expr(
     table: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     work: LowerWorkItem,
     expression: |exprs|::TableMatchExpression,
     result: u32,
@@ -1154,19 +1156,24 @@ machine expand_match_expr(
     };
     let end: u64 = (arms.start.arena_index as u64) + (arms.count as u64);
     let row: |rows|::Row = |rows|::read(table, arms, offset);
-    let tests_value: bool = row.comparison.arena_index != 0;
+    let target: u32 = |rows|::head_symbol(resolved, row.comparison);
+    let variant: bool = |tside|::is_variant(typed, target);
+    let tests_value: bool = variant || (!row.destructure && row.comparison.arena_index != 0);
     let guarded: bool = row.guard.arena_index != 0;
     let tag: u8 = |rows|::boolean_pattern(table, row.comparison);
-    let last: bool = (offset as u64) + 1 == arms.count as u64;
+    let last: bool = (offset as u64) + 1 == arms.count as u64 || (!tests_value && !guarded);
     transition {
         subjects.count > 1 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, 0),
         end >(table.arm_count as u64) + 1 || end > table.arms.length + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation || (subjects.count == 1 && subject.arena_index == 0) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         row.refusal != 0 -> |lpir|::record_refusal(program, row.refusal, span.start, span.end, 0),
+        row.destructure && row.comparison.arena_index != 0 && !variant && !(target > 0 && target as u64 <= resolved.symbol_kind.length && resolved.symbol_kind[(target -1) as u64] == |rside|::KIND_DATA) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, target),
+        variant && !|tside|::case_matches_subject(typed, target, get_expr_type(typed, subject)) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, target),
         tests_value && subject.arena_index == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
-        last && (guarded || (tests_value && !|rows|::remaining_boolean(table, arms, offset, tag))) ->
+        last && (guarded || (tests_value && !|rows|::covered(table, resolved, typed, arms, target, tag))) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
-        !last && !tests_value && !guarded -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         _ -> {
             let selected: u32 = match last {
@@ -1221,7 +1228,11 @@ machine expand_match_expr(
                         },
                         tests_value -> {
                             push_work_ext(stack, WORK_MATCH_BRANCH, subject, row.comparison, hit, missed, program);
-                            push_work(stack, WORK_EXPR_EXPAND, row.comparison, 0, program);
+                            // A case selector denotes a tag, never a constructed value.
+                            match !variant {
+                                true -> push_work(stack, WORK_EXPR_EXPAND, row.comparison, 0, program),
+                                false -> {}
+                            };
                         },
                         _ -> {}
                     };
@@ -1705,6 +1716,8 @@ machine drain_lower_worklist(
                                                         true ->
                                                             expand_match_expr(
                                                                 @tables.expressions,
+                                                                resolved,
+                                                                typed,
                                                                 work,
                                                                 value,
                                                                 typed.expr_types[slot],
@@ -1933,12 +1946,15 @@ machine drain_lower_worklist(
                         },
                         work.kind == WORK_MATCH_BRANCH -> {
                             let subj_val: u32 = get_expr_val(val_map, work.handle);
-                            let cond_val: u32 = match work.aux_handle.arena_index != 0u32 {
-                                true -> {
+                            let selector: u32 = |rows|::head_symbol(resolved, work.aux_handle);
+                            let cond_val: u32 = match {
+                                work.aux_handle.arena_index == 0 -> subj_val,
+                                |tside|::is_variant(typed, selector) ->
+                                    |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_TEST, |tside|::TYPE_BOOL, subj_val, 0, selector as u64),
+                                _ -> {
                                     let pat_val: u32 = get_expr_val(val_map, work.aux_handle);
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_EQ, |tside|::TYPE_BOOL, subj_val, pat_val, 0u64)
-                                },
-                                false -> subj_val
+                                }
                             };
                             |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_BRANCH, cond_val, 0u32, work.local_id, work.aux_u32);
                             block_id
