@@ -867,7 +867,16 @@ machine read_operands(
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             transition {
                 !entry || source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len != 1 -> false,
-                path.segments[0].tag != |places|::SEG_FIXED_INDEX || !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
+                !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
+                path.segments[0].tag == |places|::SEG_FIELD -> {
+                    let index: u64 = |local_records|::field_position(locals, source.value, path.segments[0].field_index as u64, true);
+                    pos.offset = reader.offset;
+                    op.left = source.value;
+                    op.constant = index;
+                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    index < locals.ids.length
+                },
+                path.segments[0].tag != |places|::SEG_FIXED_INDEX -> false,
                 _ -> {
                     pos.offset = reader.offset;
                     op.left = source.value;
@@ -880,7 +889,7 @@ machine read_operands(
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let path: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let index: u64 = |local_records|::field_position(locals, place.value, field.value);
+            let index: u64 = |local_records|::field_position(locals, place.value, field.value, false);
             op.left = place.value;
             op.constant = index;
             transition {
