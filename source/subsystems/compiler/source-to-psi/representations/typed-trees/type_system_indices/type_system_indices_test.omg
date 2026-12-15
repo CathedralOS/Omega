@@ -201,3 +201,43 @@ public machine test_last_resolved_symbol_has_a_typed_row()
     require_true(resolved.refusal.kind == |symbols|::REFUSAL_CAPACITY && resolved.refusal.span_start == 5 && resolved.refusal.span_end == 6);
     require_true(resolved.symbol_kind[slot] == |symbols|::KIND_VARIANT);
 }
+
+public machine test_reused_typed_workspace_clears_selections_and_types()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    let symbol: u32 = |symbols|::MAX_SYMBOLS as u32;
+    let row: u64 = |symbols|::MAX_SYMBOLS - 1;
+    let expression: u64 = |side|::MAX_EXPR_TYPES - 1;
+    let reference: u64 = |side|::MAX_TYPE_REF_TYPES - 1;
+    let fact: u64 = typed.fact_targets.length - 1;
+    let argument: u64 = typed.static_types.length - 1;
+
+    typed.sym_types[row] = |side|::TYPE_U64;
+    typed.variant_owner[row] = |symbols|::ROOT_SYMBOL;
+    typed.variant_arity[row] = 1;
+    typed.sym_storage_usage[row] = 1;
+    typed.domain_predicates[row] = |side|::DomainPredicate { subject: symbol, direct_const_indices: true, .. };
+    typed.domain_predicates[row].indices.count = 1;
+    typed.membership_domains[expression] = symbol;
+    typed.fact_targets[fact] = symbol;
+    typed.static_types[argument] = |side|::TYPE_U64;
+    typed.type_ref_types[reference] = |side|::TYPE_U64;
+    typed.expr_types[expression] = |side|::TYPE_U64;
+    typed.call_targets[expression] = symbol;
+    typed.expr_meaning_kinds[expression] = 1;
+    typed.expr_result_routes[expression] = 1;
+
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(typed.sym_types[row] == |side|::TYPE_NONE && typed.sym_storage_usage[row] == 0);
+    require_true(!|side|::is_variant(@typed, symbol) && typed.variant_arity[row] == 0);
+    require_true(|side|::domain_arity_matches(@typed, symbol, 0));
+    require_true(typed.domain_predicates[row].subject == 0 && !typed.domain_predicates[row].direct_const_indices);
+    require_true(typed.membership_domains[expression] == 0 && typed.fact_targets[fact] == 0);
+    require_true(typed.static_types[argument] == |side|::TYPE_NONE && typed.type_ref_types[reference] == |side|::TYPE_NONE);
+    require_true(typed.expr_types[expression] == |side|::TYPE_NONE && typed.call_targets[expression] == 0);
+    require_true(typed.expr_meaning_kinds[expression] == 0 && typed.expr_result_routes[expression] == 0);
+    require_true(|side|::type_kind(@typed.pool, |side|::TYPE_U64) == |side|::TY_KIND_INT);
+}
