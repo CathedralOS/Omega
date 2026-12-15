@@ -134,6 +134,148 @@ machine local_admission(
     }
 }
 
+public machine test_publish_selected_build_receiver_before_main(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    // A closed one-field fixture isolates selection from the installed plan's full layout.
+    let plan: u32 = insert(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "BuildPlan");
+    let marker: u32 = insert(@mutable resolved, |resolved_table|::KIND_FIELD, plan, "marker");
+    let selected: u32 = insert(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build");
+    let builder: u32 = insert(@mutable resolved, |resolved_table|::KIND_PARAMETER, selected, "builder");
+    let application: u32 = insert(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "main");
+    require_ok(plan > 0 && (plan as u64) <= program.records.length && (plan as u64) <= typed.sym_types.length);
+    require_ok(marker > 0 && (marker as u64) <= typed.sym_types.length && selected > 0 && (selected as u64) <= typed.sym_types.length);
+    require_ok(builder > 0 && (builder as u64) <= typed.sym_types.length && application > 0 && (application as u64) <= typed.sym_types.length);
+    resolved.build_plan = plan;
+    let record: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, plan, 0, 0);
+    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, record, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    let start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    typed.sym_types[(plan - 1) as u64] = record;
+    typed.sym_types[(marker - 1) as u64] = |typed_table|::TYPE_U64;
+    typed.sym_types[(builder - 1) as u64] = borrow;
+    typed.sym_types[(selected - 1) as u64] = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, start, 1, |typed_table|::TYPE_UNIT);
+    typed.sym_types[(application - 1) as u64] = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0, 0, |typed_table|::TYPE_UNIT);
+    program.records[(plan - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |lowered_ir|::SourceField { symbol: marker, type_id: |typed_table|::TYPE_U64, .. };
+    program.field_count = 1;
+    let receiver: u32 = |lowered_ir|::append_local(@mutable program, builder, borrow, true, false);
+    let first: u32 = |lowered_ir|::append_block(@mutable program);
+    _ = |lowered_ir|::append_inst(@mutable program, first, |lowered_ir|::OP_PARAM, borrow, receiver, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, first, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: selected,
+        spec_id: 1,
+        param_count: 1,
+        local_count: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: first,
+        block_count: 1,
+        ..
+    };
+    let second: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, second, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: application,
+        spec_id: 2,
+        return_type: |typed_table|::TYPE_UNIT,
+        local_start: 1,
+        entry_block: second,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    require_ok(|canonical_stage07|::select_entry(@resolved, @program, "main") == 2);
+    require_ok(|canonical_stage07|::select_entry(@resolved, @program, "build") == 0);
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let size: u64 = publication.result.written;
+    require_ok(publication.result.ok && publication.result.entry_machine_id == 1 && size > 0 && size <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..size], @publication.closed_module.identity, 1, 2));
+    require_ok(!local_admission(@bufs.out_bytes[..size], @publication.closed_module.identity, 2, 2));
+    require_ok(bufs.workspace.input.machines[0].param_count == 0 && bufs.workspace.input.machines[0].structural_param_count == 1);
+    require_ok(bufs.workspace.input.structural_params[0].position == 0 && bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_MUTABLE_BORROW);
+    require_ok(bufs.workspace.input.structural_params[0].structural_type == bufs.workspace.input.structural_types[0].id);
+
+    // The source selection, lowered machine, and installed declaration must still agree on reuse.
+    refused(@resolved, @typed, @program, @verdict, @custody, 2, selected, plan, bufs);
+    refused(@resolved, @typed, @program, @verdict, @custody, 1, application, plan, bufs);
+    refused(@resolved, @typed, @program, @verdict, @custody, 1, selected, marker, bufs);
+    resolved.symbol_parent[(builder - 1) as u64] = application;
+    refused(@resolved, @typed, @program, @verdict, @custody, 1, selected, plan, bufs);
+    resolved.symbol_parent[(builder - 1) as u64] = selected;
+    program.residual_requires[0] = true;
+    refused(@resolved, @typed, @program, @verdict, @custody, 1, selected, plan, bufs);
+    program.residual_requires[0] = false;
+    let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, record, |typed_table|::REF_ACCESS_SHARED, 0);
+    program.locals[0].type_id = shared;
+    program.insts[0].type_id = shared;
+    refused(@resolved, @typed, @program, @verdict, @custody, 1, selected, plan, bufs);
+
+    machine insert(
+        table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        kind: u8,
+        owner: u32,
+        text: @[u8]
+    ) -> u32 {
+        let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
+        |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
+    }
+
+    machine refused(
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+        types: @|typed_table|::TypedSyntaxSideTable,
+        lowered: @|lowered_ir|::LoweredProgram,
+        checked: @|checked_verdict|::CheckedProgramVerdict,
+        owner: @|canonical_stage07|::CanonicalPublicationCustody,
+        id: u32,
+        symbol: u32,
+        plan_symbol: u32,
+        buffers: @mutable CanonicalPsiartTestBufs
+    )
+        crashes? Trap
+    {
+        let attempt: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+            symbols,
+            types,
+            lowered,
+            checked,
+            owner,
+            id,
+            symbol,
+            plan_symbol,
+            @mutable buffers.workspace,
+            @mutable buffers.out_bytes[..]
+        );
+        require_ok(!attempt.result.ok && attempt.result.written == 0);
+    }
+}
+
 public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     bufs: @mutable CanonicalPsiartTestBufs
 )

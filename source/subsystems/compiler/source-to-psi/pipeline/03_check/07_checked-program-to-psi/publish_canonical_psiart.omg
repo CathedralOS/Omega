@@ -15,6 +15,7 @@ use storage_types.omg as storage;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use field_projection.omg as projection;
 use division.omg;
+use build_entry.omg;
 use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
@@ -1126,7 +1127,7 @@ public machine publish_canonical_psiart_with_custody(
     publish_for_entry(resolved, typed, program, verdict, custody, "", workspace, output)
 }
 
-// An explicit Build binding must select a unique nullary unit machine.
+// An application binding must select a unique nullary unit machine.
 // Only unbound codec callers may fall back to the last declaration.
 public machine publish_for_entry(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
@@ -1135,6 +1136,43 @@ public machine publish_for_entry(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
     entry_name: @[u8],
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    let entry: u64 = select_entry(resolved, program, entry_name);
+    publish_selected(resolved, typed, program, verdict, custody, entry, |typed_table|::TYPE_NONE, entry_name.length == 0, workspace, output)
+}
+
+// Publish checked code only. The activation still owns admission and the
+// live BuildPlan loan. Neither is granted by a portable artifact.
+public machine publish_build_entry(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    machine_id: u32,
+    machine_symbol: u32,
+    build_plan_symbol: u32,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
+    transition record == |typed_table|::TYPE_NONE {
+        true -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        false -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, record, false, workspace, output)
+    }
+}
+
+machine publish_selected(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    entry_id: u64,
+    receiver_type: u32,
+    default_entry: bool,
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -1164,7 +1202,6 @@ public machine publish_for_entry(
                                                 @mutable workspace.local_types,
                                                 0u64
                                             );
-                                            let entry_id: u64 = select_entry(resolved, program, entry_name);
                                             let translate_error: u8 = match entry_id == 0 {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
                                                 false ->
@@ -1175,8 +1212,10 @@ public machine publish_for_entry(
                                             };
                                             transition {
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
-                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || entry_name.length != 0) ->
+                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || !default_entry) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
+                                                receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
+                                                    failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
                                                 _ -> {
                                                     workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
                                                     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(

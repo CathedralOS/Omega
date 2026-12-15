@@ -1059,6 +1059,78 @@ public machine publish_checked_application(
     }
 }
 
+// A checked Build is compiled for the evaluator's host. Its bytes stay in
+// scratch, separate from any Product, and grant no right to lend a BuildPlan.
+public data BuildPublication [copy] {
+    case Refused(status: u8);
+    case Published(machine_id: u32, machine_symbol: u32, build_plan_symbol: u32, written: u64, fingerprint: [u8; 32]);
+}
+
+public machine publish_checked_build(
+    machine_id: u32,
+    machine_symbol: u32,
+    build_plan_symbol: u32,
+    host: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> BuildPublication
+    crashes? Trap
+{
+    transition host == 0 {
+        true -> BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_CUSTODY_REFUSED },
+        false -> {
+            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+            custody.requested_target_id = host as u32;
+            custody.selection_target_id = host as u32;
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_build_entry(
+                @workspace.resolved,
+                @workspace.typed,
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                machine_id,
+                machine_symbol,
+                build_plan_symbol,
+                @mutable publish_workspace.publication,
+                output
+            );
+            transition {
+                !published.result.ok -> BuildPublication::Refused { status: published.result.error_code },
+                published.result.entry_machine_id != (machine_id as u64) ->
+                    BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY },
+                published.result.written == 0 || published.result.written > output.length ->
+                    BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_ENCODE_FAILED },
+                _ ->
+                    BuildPublication::Published {
+                        machine_id: machine_id,
+                        machine_symbol: machine_symbol,
+                        build_plan_symbol: build_plan_symbol,
+                        written: published.result.written,
+                        fingerprint: published.fingerprint
+                    }
+            }
+        }
+    }
+}
+
+public machine build_publication_refusal(
+    status: u8
+) -> @[u8] {
+    transition status {
+        |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY -> "Build publication lost the selected entry or its BuildPlan receiver",
+        |stage07_canonical|::CANONICAL_PUB_UNSUPPORTED_TYPE -> "unsupported storage type in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_UNSUPPORTED_OP -> "unsupported operation in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_CAPACITY -> "Build publication exceeds hosted storage",
+        |stage07_canonical|::CANONICAL_PUB_BUFFER_TOO_SMALL -> "Build publication exceeds the output buffer",
+        |stage07_canonical|::CANONICAL_PUB_CUSTODY_REFUSED -> "could not establish Build publication custody for the host",
+        |stage07_canonical|::CANONICAL_PUB_INVALID_CFG -> "invalid control flow in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_INVALID_OPERAND -> "invalid operand in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_ENCODE_FAILED -> "could not encode or verify the selected Build program",
+        _ -> "could not publish the selected Build program to checked Psi"
+    }
+}
+
 public machine verify_canonical_psiart_v4_bytes(
     bytes: @[u8]
 ) -> u64 {
