@@ -1056,3 +1056,345 @@ machine test_derived_rows_syscall_and_float_builders(
         }
     }
 }
+
+machine test_register_model_fail_closed(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    let names: @[u8] = "r0.lor0.hir0e0gprtestres0";
+    let units: [|rv|::RegisterUnit; 2] = [
+        |rv|::RegisterUnit {
+            id: 0u16,
+            name: |rv|::slice_range(0u64, 5u64),
+            bits: 32u16,
+            kind: |rv|::UNIT_KIND_INTEGER_LANE
+        },
+        |rv|::RegisterUnit {
+            id: 1u16,
+            name: |rv|::slice_range(5u64, 5u64),
+            bits: 32u16,
+            kind: |rv|::UNIT_KIND_INTEGER_LANE
+        }
+    ];
+    let unit_pool: [u16; 2] = [0u16, 1u16];
+    let view_pool: [u16; 2] = [0u16, 1u16];
+    let views: [|rv|::RegisterView; 2] = [
+        |rv|::RegisterView {
+            id: 0u16,
+            name: |rv|::slice_range(10u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 2u64),
+            write_units: |rv|::slice_range(0u64, 2u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 1u16,
+            name: |rv|::slice_range(12u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 1u64),
+            write_units: |rv|::slice_range(0u64, 2u64),
+            bits: 32u16,
+            write_semantics: |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT,
+            allocatable: true
+        }
+    ];
+    let classes: [|rv|::RegisterClass; 1] = [|rv|::RegisterClass { id: 0u16, name: |rv|::slice_range(14u64, 3u64), views: |rv|::slice_range(0u64, 2u64) }];
+    let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(17u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
+    let res: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
+
+    // Positive physical model.
+    let valid_model: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(valid_model.error == |rm|::REG_MODEL_OK);
+
+    // Negative physical model: unknown architecture, unit kind, write_semantics, reservation reason.
+    let bad_arch: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        99u8,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_arch.error == |rm|::REG_MODEL_ERR_INVALID_TAG);
+
+    mutable bad_kind_units: [|rv|::RegisterUnit; 2] = units;
+    bad_kind_units[1u64].kind = 99u8;
+    let bad_kind: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @bad_kind_units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_kind.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_kind.bad_id == 1u16);
+
+    mutable bad_sem_views: [|rv|::RegisterView; 2] = views;
+    bad_sem_views[0u64].write_semantics = 99u8;
+    let bad_sem: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @bad_sem_views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_sem.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_sem.bad_id == 0u16);
+
+    mutable bad_reason_res: [|rm|::RegisterReservationOverlay; 1] = res;
+    bad_reason_res[0u64].reason = 99u8;
+    let bad_reason: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @bad_reason_res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_reason.error == |rm|::REG_MODEL_ERR_INVALID_TAG);
+
+    // Constraint catalog: encode_constraint_key, invalid arch, invalid key family, invalid op access, out-of-bounds ops range.
+    require_true(|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 1u32)).ok);
+    require_true(!|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(99u8, 1u32)).ok);
+
+    let req_ok: [|cc|::RegisterConstraintKey; 1] = [|cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, 0u32)];
+    let op_ok: [|cc|::RegisterOperandConstraint; 1] = [|cc|::RegisterOperandConstraint { operand: 0u16, access: |cc|::OP_ACCESS_USE, class_id: 0u16, has_fixed_view: true, fixed_view: 0u16, has_tied_to: false, tied_to: 0u16, early_clobber: false }];
+    let row_ok: [|cc|::RegisterInstructionConstraint; 1] = [|cc|::RegisterInstructionConstraint { id: 0u16, key: req_ok[0u64], operands: |rv|::slice_range(0u64, 1u64), implicit_uses: |rv|::slice_range(0u64, 0u64), implicit_defs: |rv|::slice_range(0u64, 0u64), clobbers: |rv|::slice_range(0u64, 0u64) }];
+    let empty_units: [u16; 0] = [];
+    let cc_valid: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_valid.error == |cc|::CCAT_OK);
+
+    // Matching invalid catalog_arch == model_arch == 99u8 must fail closed.
+    let cc_bad_arch: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        99u8,
+        99u8,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_bad_arch.error == |cc|::CCAT_ERR_ARCH_MISMATCH);
+
+    // Single-element invalid key.family must fail closed.
+    let req_bad_fam: [|cc|::RegisterConstraintKey; 1] = [|cc|::constraint_key(99u8, 0u32)];
+    mutable row_bad_fam: [|cc|::RegisterInstructionConstraint; 1] = row_ok;
+    row_bad_fam[0u64].key = req_bad_fam[0u64];
+    let cc_bad_fam: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_bad_fam[..],
+        @row_bad_fam[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_bad_fam.error == |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS);
+
+    // Invalid op.access == 99u8 must fail closed.
+    mutable op_bad_acc: [|cc|::RegisterOperandConstraint; 1] = op_ok;
+    op_bad_acc[0u64].access = 99u8;
+    let cc_bad_acc: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_bad_acc[..],
+        @empty_units[..]
+    );
+    require_true(cc_bad_acc.error == |cc|::CCAT_ERR_NON_CANONICAL_OPERANDS);
+
+    // Direct identity encoder must fail closed on out-of-bounds operands SliceRange.
+    mutable row_oob_ops: [|cc|::RegisterInstructionConstraint; 1] = row_ok;
+    row_oob_ops[0u64].operands = |rv|::SliceRange { start: 0u64, end: 9u64 };
+    let cc_oob_id: |cc|::ConstraintCatalogResult = |cc|::compute_register_constraint_catalog_identity(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        @req_ok[..],
+        @row_oob_ops[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_oob_id.error == |cc|::CCAT_ERR_BUFFER_TOO_SMALL);
+
+    // Reservation profile: rejects matching invalid arch, invalid object_format, and single out-of-bounds overlay range.
+    let active_ok: [|rv|::SliceRange; 1] = [|rv|::slice_range(0u64, 4u64)];
+    let active_oob: [|rv|::SliceRange; 1] = [|rv|::SliceRange { start: 0u64, end: 9u64 }];
+    let target_ok: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_valid: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_ok[..],
+        "res0",
+        target_ok,
+        |tp|::ARCH_X86_64,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_valid.error == |rp|::RES_PROF_OK);
+
+    let target_bad_arch: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: 99u8,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_bad_arch: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_ok[..],
+        "res0",
+        target_bad_arch,
+        99u8,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_bad_arch.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
+
+    let target_bad_fmt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: 99u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_bad_fmt: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_ok[..],
+        "res0",
+        target_bad_fmt,
+        |tp|::ARCH_X86_64,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_bad_fmt.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
+
+    let rp_oob: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_oob[..],
+        "res0",
+        target_ok,
+        |tp|::ARCH_X86_64,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_oob.error == |rp|::RES_PROF_ERR_NON_CANONICAL_OVERLAY_NAMES);
+
+    // Preservation storage: out-of-bounds group name SliceRange must fail as PRES_STOR_ERR_EMPTY_GROUP_NAME.
+    let ps_groups_oob: [|ps|::PreservationStorageGroup; 1] = [|ps|::PreservationStorageGroup { id: 0u16, name: |rv|::SliceRange { start: 0u64, end: 99u64 }, preserved_units: |rv|::slice_range(0u64, 2u64), storage_view: 0u16, size_bytes: 8u64, alignment_bytes: 8u64 }];
+    let ps_oob: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        @valid_model.identity,
+        @valid_model.identity,
+        "test",
+        @ps_groups_oob[..],
+        "g0",
+        @unit_pool[..],
+        2u64,
+        @views[..],
+        @convs[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(ps_oob.error == |ps|::PRES_STOR_ERR_EMPTY_GROUP_NAME);
+}
