@@ -1,3 +1,4 @@
+use {stage03_typing_queries}/result_types.omg as results;
 // expressions/result_types.rs::instantiate_declared_call_result keeps
 // written substitutions and walks the arguments for remaining binders.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -101,9 +102,84 @@ machine closed(
     kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_DATA
 }
 
-// Only a direct formal naming this binder determines a substitution.
-// The ordinary argument check verifies every repeated occurrence after
-// the complete signature has been instantiated.
+// Preserve the one-based TypePool handles, including generic argument
+// spans, when querying the result_types.rs inference walk.
+const NODE_SLOTS: u64 = |types|::MAX_TYPES + 1;
+
+machine project(
+    pool: @|types|::TypePool,
+    nodes: @mutable [|results|::InferTypeNode; NODE_SLOTS],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= |types|::MAX_TYPES
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> {},
+        true -> {
+            let kind: u8 = pool.kind[index];
+            let a: u32 = pool.data_a[index];
+            let tag: u32 = match {
+                kind == |types|::TY_KIND_GENERIC_PARAM -> |results|::TNODE_NAMED,
+                kind == |types|::TY_KIND_GENERIC_INSTANCE -> |results|::TNODE_GENERIC,
+                kind == |types|::TY_KIND_REFERENCE -> |results|::TNODE_REFERENCE,
+                kind == |types|::TY_KIND_SLICE -> |results|::TNODE_SLICE,
+                kind == |types|::TY_KIND_ARRAY -> |results|::TNODE_FIXED_ARRAY,
+                _ -> |results|::TNODE_OTHER
+            };
+            nodes[index + 1] = |results|::InferTypeNode {
+                kind: tag,
+                symbol: a,
+                inner: a,
+                arg_start: pool.data_b[index],
+                arg_count: pool.data_c[index]
+            };
+            project(pool, nodes, index + 1, limit)
+        }
+    }
+}
+
+machine binding(
+    pool: @|types|::TypePool,
+    binder: u32,
+    formal: u32,
+    actual: u32
+) -> u32 {
+    let kind: u8 = |types|::type_kind(pool, formal);
+    let count: u64 = pool.count as u64;
+    let args: u64 = pool.args_count as u64;
+    transition {
+        formal == 0 || actual == 0 || count > |types|::MAX_TYPES || args > |types|::MAX_TYPE_ARGS -> |types|::TYPE_NONE,
+        kind == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(pool, formal) == binder -> actual,
+        kind != |types|::type_kind(pool, actual) -> |results|::RESULT_ABSENT,
+        kind != |types|::TY_KIND_GENERIC_INSTANCE && kind != |types|::TY_KIND_REFERENCE && kind != |types|::TY_KIND_SLICE && kind != |types|::TY_KIND_ARRAY ->
+            |results|::RESULT_ABSENT,
+        _ -> {
+            mutable nodes: [|results|::InferTypeNode; NODE_SLOTS];
+            project(pool, @mutable nodes, 0, count);
+            mutable stack: [|results|::TypePairWork; |types|::MAX_TYPE_ARGS];
+            mutable names: [u32; 1];
+            mutable substitutions: [u32; 1];
+            names[0] = binder;
+            substitutions[0] = |results|::RESULT_ABSENT;
+            let ok: bool = |results|::infer_declared_type_arguments_iterative(
+                @nodes[..count + 1],
+                @pool.args[..args],
+                @names[..],
+                formal,
+                actual,
+                @mutable substitutions[..],
+                @mutable stack[..]
+            );
+            transition ok {
+                true -> substitutions[0],
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
 machine infer(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|types|::TypedSyntaxSideTable,
@@ -121,14 +197,19 @@ machine infer(
             let formal: u32 = operand(@typed.pool, |types|::type_data_a(@typed.pool, signature), offset);
             let slot: u64 = ((arguments.start.arena_index - 1) as u64) + (offset as u64);
             transition {
-                |types|::type_kind(@typed.pool, formal) != |types|::TY_KIND_GENERIC_PARAM || |types|::type_data_a(@typed.pool, formal) != binder ->
-                    infer(tables, typed, signature, binder, arguments, offset + 1),
                 slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) -> |types|::TYPE_NONE,
                 _ -> {
                     let arg: |rel|::PageHandle = tables.expressions.expression_handles[slot];
                     transition arg.generation == arguments.start.generation {
                         false -> |types|::TYPE_NONE,
-                        true -> argument_type(tables, typed, arg.arena_index)
+                        true -> {
+                            let ty: u32 = argument_type(tables, typed, arg.arena_index);
+                            let found: u32 = binding(@typed.pool, binder, formal, ty);
+                            transition {
+                                found != |results|::RESULT_ABSENT -> found,
+                                _ -> infer(tables, typed, signature, binder, arguments, offset + 1)
+                            }
+                        }
                     }
                 }
             }

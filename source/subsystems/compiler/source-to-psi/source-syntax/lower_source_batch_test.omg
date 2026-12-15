@@ -779,3 +779,84 @@ public machine test_inferred_structures_share_explicit_machine_keys()
         check(|envelope|::parse_through_check_text(wrong_result, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
     }
 }
+
+public machine test_declared_inference_matches_nested_formals()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    inferred(
+        "machine carry<T>(x: @T) -> @T { x } machine run(x: @u64) -> @u64 { carry(x) }",
+        "machine carry<T>(x: @T) -> @T { x } machine run(x: @u64) -> @bool { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine carry<T>(x: @mutable T) -> @mutable T { x } machine run(x: @mutable u64) -> @mutable u64 { carry(x) }",
+        "machine carry<T>(x: @mutable T) -> @mutable T { x } machine run(x: @mutable u64) -> @mutable bool { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 2]) -> [u64; 2] { carry(x) }",
+        "machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 2]) -> [bool; 2] { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine carry<T>(x: @[T]) -> @[T] { x } machine run(x: @[u64]) -> @[u64] { carry(x) }",
+        "machine carry<T>(x: @[T]) -> @[T] { x } machine run(x: @[u64]) -> @[bool] { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "data Box<T> { value: T; } machine carry<T>(x: Box<T>) -> Box<T> { x } machine run(x: Box<u64>) -> Box<u64> { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: Box<T>) -> Box<T> { x } machine run(x: Box<u64>) -> Box<bool> { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "data Box<T> { value: T; } machine carry<T>(x: @Box<T>) -> @Box<T> { x } machine run(x: @Box<u64>) -> @Box<u64> { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: @Box<T>) -> @Box<T> { x } machine run(x: @Box<u64>) -> @Box<bool> { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "data Box<T> { value: T; } machine carry<T>(x: @[Box<T>]) -> @[Box<T>] { x } machine run(x: @[Box<u64>]) -> @[Box<u64>] { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: @[Box<T>]) -> @[Box<T>] { x } machine run(x: @[Box<u64>]) -> @[Box<bool>] { carry(x) }",
+        @mutable work
+    );
+    inferred(
+        "data Box<T> { value: T; } machine carry<T>(x: Box<Box<T>>) -> Box<Box<T>> { x } machine run(x: Box<Box<u64>>) -> Box<Box<u64>> { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: Box<Box<T>>) -> Box<Box<T>> { x } machine run(x: Box<Box<u64>>) -> Box<Box<bool>> { carry(x) }",
+        @mutable work
+    );
+    check(|envelope|::parse_through_check_text(
+        "data Pair<A,B> { left: A; right: B; } machine swap<T,U>(x: Pair<U,T>) -> Pair<U,T> { x } machine run(x: Pair<u64,bool>) -> Pair<u64,bool> { swap(x) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.specs.type_args_count == 2 && work.prepared.specs.type_args[0] != work.prepared.specs.type_args[1]);
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { value: T; } machine one<T>(x: Box<T>, y: T) -> T { y } machine run(x: Box<u64>, y: u64) -> u64 { one(x,y) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.specs.type_args_count == 1 && work.lowered.machines[0].return_type == |types|::TYPE_U64);
+    check(|envelope|::parse_through_check_text("machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 3]) -> [u64; 2] { carry(x) }", @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { value: T; } data Other<T> { value: T; } machine carry<T>(x: Box<T>) -> Box<T> { x } machine run(x: Other<u64>) -> Box<u64> { carry(x) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { value: T; } machine one<T>(x: Box<T>, y: T) -> T { y } machine run(x: Box<u64>, y: bool) -> bool { one(x,y) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+
+    machine inferred(
+        source: @[u8],
+        wrong_result: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        check(work.prepared.specs.type_args_count == 1 && work.prepared.specs.type_args[0] != 0 && work.prepared.specs.structured_types[0] == 0);
+        let result_type: u32 = work.lowered.machines[1].return_type;
+        check(work.lowered.machines[0].return_type == result_type && work.lowered.insts[4].type_id == result_type);
+        check(work.lowered.insts[4].op == |ir|::OP_CALL && work.lowered.insts[4].arg_a == work.lowered.machines[0].spec_id);
+        check(|envelope|::parse_through_check_text(wrong_result, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    }
+}
