@@ -449,8 +449,17 @@ pub(crate) fn split_mixed_identity_conjunction(
 pub(crate) struct VerifiedArrivalEvidence {
     used_assumptions: Vec<Proposition>,
     used_axioms: Vec<Proposition>,
-    proof_evidence: ProofEvidenceEnvelope,
-    fact: AcceptedFact,
+    proof: ArrivalProof,
+}
+
+enum ArrivalProof {
+    Retained {
+        proof_evidence: ProofEvidenceEnvelope,
+        fact: AcceptedFact,
+    },
+    // A final pass may revisit an arrival when its premises weaken. Keep the
+    // exact judgment for that lookup, but never expose it as replayable evidence.
+    Verified(Proposition),
 }
 
 /// Controls how `decide_indexed_with_arrivals` returns and caches a verified
@@ -466,10 +475,13 @@ pub(crate) enum ArrivalDisposition {
     /// Return full `Evidence` without caching it back, moving out any cached
     /// hit.
     ReturnOnce,
+    /// Final scalar verdict only. Retain the exact dependencies if another round is possible.
+    VerifyOnly { cache: bool },
 }
 
 /// Result of proving a join arrival check.
 pub(crate) enum ArrivalOutcome {
+    Verified,
     Evidence(Evidence),
     Cached {
         slot: usize,
@@ -547,7 +559,11 @@ impl VerifiedArrivalEvidence {
         Vec<terminal_check_tables::KnowledgeId>,
         Vec<terminal_check_tables::KnowledgeId>,
     )> {
-        if self.fact.proposition != *goal {
+        let conclusion = match &self.proof {
+            ArrivalProof::Retained { fact, .. } => &fact.proposition,
+            ArrivalProof::Verified(conclusion) => conclusion,
+        };
+        if conclusion != goal {
             return None;
         }
         let assumption_rows = resolve_hypothesis_rows(
@@ -567,14 +583,21 @@ impl VerifiedArrivalEvidence {
         self,
         assumptions: Vec<terminal_check_tables::KnowledgeId>,
         axioms: Vec<terminal_check_tables::KnowledgeId>,
-    ) -> Evidence {
-        Evidence {
-            goal: self.fact.proposition.clone(),
+    ) -> Option<Evidence> {
+        let ArrivalProof::Retained {
+            proof_evidence,
+            fact,
+        } = self.proof
+        else {
+            return None;
+        };
+        Some(Evidence {
+            goal: fact.proposition.clone(),
             assumptions,
             axioms,
-            proof_evidence: self.proof_evidence,
-            fact: self.fact,
-        }
+            proof_evidence,
+            fact,
+        })
     }
 }
 
@@ -612,7 +635,21 @@ pub(crate) fn decide_indexed_with_arrivals(
         let mut guard = verified_arrivals.lock().expect("verified arrivals");
         let cell = guard.get_mut(slot)?;
         let (assumptions, axioms) = cell.as_ref()?.resolve_rows(goal, hypotheses)?;
+        if let ArrivalDisposition::VerifyOnly { cache } = disposition {
+            if !cache {
+                cell.take();
+            }
+            return Some(ArrivalOutcome::Verified);
+        }
+        let ArrivalProof::Retained {
+            proof_evidence,
+            fact,
+        } = &cell.as_ref()?.proof
+        else {
+            return None;
+        };
         match disposition {
+            ArrivalDisposition::VerifyOnly { .. } => unreachable!(),
             ArrivalDisposition::CacheOnly => Some(ArrivalOutcome::Cached {
                 slot,
                 assumptions,
@@ -621,19 +658,16 @@ pub(crate) fn decide_indexed_with_arrivals(
             ArrivalDisposition::ReturnOnce => {
                 let entry = cell.take()?;
                 Some(ArrivalOutcome::Evidence(
-                    entry.into_evidence(assumptions, axioms),
+                    entry.into_evidence(assumptions, axioms)?,
                 ))
             }
-            ArrivalDisposition::ReturnAndCache => {
-                let entry = cell.as_ref()?;
-                Some(ArrivalOutcome::Evidence(Evidence {
-                    goal: goal.clone(),
-                    assumptions,
-                    axioms,
-                    proof_evidence: entry.proof_evidence.clone(),
-                    fact: entry.fact.clone(),
-                }))
-            }
+            ArrivalDisposition::ReturnAndCache => Some(ArrivalOutcome::Evidence(Evidence {
+                goal: goal.clone(),
+                assumptions,
+                axioms,
+                proof_evidence: proof_evidence.clone(),
+                fact: fact.clone(),
+            })),
         }
     };
     let finish = |evidence: Evidence,
@@ -641,6 +675,19 @@ pub(crate) fn decide_indexed_with_arrivals(
                   used_axioms: Vec<Proposition>|
      -> ArrivalOutcome {
         match disposition {
+            ArrivalDisposition::VerifyOnly { cache } => {
+                if cache {
+                    let mut guard = verified_arrivals.lock().expect("verified arrivals");
+                    if let Some(cell) = guard.get_mut(slot) {
+                        *cell = Some(VerifiedArrivalEvidence {
+                            used_assumptions,
+                            used_axioms,
+                            proof: ArrivalProof::Verified(evidence.goal),
+                        });
+                    }
+                }
+                ArrivalOutcome::Verified
+            }
             ArrivalDisposition::CacheOnly => {
                 let mut guard = verified_arrivals.lock().expect("verified arrivals");
                 if let Some(cell) = guard.get_mut(slot) {
@@ -654,8 +701,10 @@ pub(crate) fn decide_indexed_with_arrivals(
                     *cell = Some(VerifiedArrivalEvidence {
                         used_assumptions,
                         used_axioms,
-                        proof_evidence,
-                        fact,
+                        proof: ArrivalProof::Retained {
+                            proof_evidence,
+                            fact,
+                        },
                     });
                     return ArrivalOutcome::Cached {
                         slot,
@@ -671,8 +720,10 @@ pub(crate) fn decide_indexed_with_arrivals(
                     *cell = Some(VerifiedArrivalEvidence {
                         used_assumptions,
                         used_axioms,
-                        proof_evidence: evidence.proof_evidence.clone(),
-                        fact: evidence.fact.clone(),
+                        proof: ArrivalProof::Retained {
+                            proof_evidence: evidence.proof_evidence.clone(),
+                            fact: evidence.fact.clone(),
+                        },
                     });
                 }
                 ArrivalOutcome::Evidence(evidence)
@@ -1308,6 +1359,33 @@ mod arrival_resolution_tests {
 
     fn knowledge(raw: u64) -> KnowledgeId {
         KnowledgeId::new(raw).expect("nonzero knowledge id")
+    }
+
+    #[test]
+    fn verified_arrival_needs_exact_goal_and_both_premise_sets_and_cannot_supply_evidence() {
+        let arrival = super::VerifiedArrivalEvidence {
+            used_assumptions: vec![atom(1)],
+            used_axioms: vec![atom(2)],
+            proof: super::ArrivalProof::Verified(atom(3)),
+        };
+        let mut hypotheses = super::Hypotheses {
+            assumptions: vec![atom(4), atom(1)],
+            assumption_rows: vec![knowledge(8), knowledge(9)],
+            axioms: vec![atom(2)],
+            axiom_rows: vec![knowledge(10)],
+        };
+        let (assumptions, axioms) = arrival
+            .resolve_rows(&atom(3), &hypotheses)
+            .expect("exact judgment survives a premise reorder");
+        assert_eq!(assumptions, vec![knowledge(9)]);
+        assert_eq!(axioms, vec![knowledge(10)]);
+        assert!(arrival.resolve_rows(&atom(4), &hypotheses).is_none());
+        hypotheses.assumptions[1] = atom(2);
+        assert!(arrival.resolve_rows(&atom(3), &hypotheses).is_none());
+        hypotheses.assumptions[1] = atom(1);
+        hypotheses.axioms[0] = atom(1);
+        assert!(arrival.resolve_rows(&atom(3), &hypotheses).is_none());
+        assert!(arrival.into_evidence(assumptions, axioms).is_none());
     }
 
     #[test]
