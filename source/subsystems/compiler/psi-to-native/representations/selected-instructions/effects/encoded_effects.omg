@@ -215,11 +215,13 @@ machine encode_u16_list(
     }
 }
 
+public const MEM_ATOMIC_FORM_COUNT: u8 = 41u8;
+
 public machine encode_memory_effect(
     out: @mutable EncodedEffectBytes,
     m: EncodedMemoryEffect
 ) {
-    match m.tag >= 39u8 {
+    match m.tag == 8u8 || m.tag >= 39u8 || (m.tag == MEM_ATOMIC_POINTER && m.atomic_ordinal >= MEM_ATOMIC_FORM_COUNT) {
         true -> mark_failed(out),
         false -> {
             push_u8(out, m.tag);
@@ -230,7 +232,6 @@ public machine encode_memory_effect(
                 28u8 -> {},
                 6u8 -> push_u16_le(out, m.u16_0),
                 7u8 -> push_u16_le(out, m.u16_0),
-                8u8 -> push_u16_le(out, m.u16_0),
                 11u8 -> {
                     push_u16_le(out, m.u16_0);
                     push_u8(out, m.atomic_ordinal);
