@@ -579,112 +579,183 @@ public machine test_lower_selected_rankings()
     }
 }
 
-// Exercise the Stage 02 supply contract directly so these small tests
-// need no copy of the installed math library. The batch resolver owns
-// the file authentication tests.
 public machine test_lower_explicit_descending()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    expect("machine walk(n: u8) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
-    expect("machine walk(n: u64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
-    expect("machine walk(n: @u64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
-    expect("machine walk(n: i64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
-    expect("machine walk(n: address) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
-    expect("machine walk(n: u128) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+    check_catalog("machine walk(n: u8) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
+    check_catalog("machine walk(n: u64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
+    check_catalog("machine walk(n: @u64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
+    check_catalog("machine walk(n: i64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+    check_catalog("machine walk(n: address) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+    check_catalog("machine walk(n: u128) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+}
 
-    machine expect(
-        source: @[u8],
-        accepted: bool
-    )
-        crashes? Trap
-    {
-        mutable file: |syntax|::ParsedText;
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
-        mutable typed: |types|::TypedSyntaxSideTable;
-        mutable prepared: |prep|::PreparedSyntaxSideTable;
-        mutable program: |ir|::LoweredProgram;
-        check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-        let roots: @|parser|::ParsedRootItems = @file.roots;
-        check(roots.count == 2);
-        let caller: |machines|::Machine = header(roots.items[0]);
-        let catalog: |machines|::Machine = header(roots.items[1]);
-        |resolver|::init_side_table(@mutable symbols);
-        |spelled_integers|::install(source, @roots.tables, @mutable symbols);
-        let walk: u32 = |resolver|::index_machine_declaration(
-            source,
-            @roots.tables,
-            @roots.members[..],
-            |side|::ROOT_SYMBOL,
-            caller,
-            0,
-            false,
-            @mutable symbols
-        );
-        let target: u32 = |resolver|::index_machine_declaration(
-            source,
-            @roots.tables,
-            @roots.members[..],
-            |side|::ROOT_SYMBOL,
-            catalog,
-            1,
-            false,
-            @mutable symbols
-        );
-        |natural_ranking|::check_supply(source, roots, @catalog, target, true, @mutable symbols);
-        |resolver|::resolve_machine_body(
-            source,
-            @roots.tables,
-            @roots.signatures,
-            @roots.parameters,
-            @roots.clauses,
-            @roots.members[..],
-            caller,
-            walk,
-            @mutable symbols
-        );
-        |resolver|::resolve_machine_body(
-            source,
-            @roots.tables,
-            @roots.signatures,
-            @roots.parameters,
-            @roots.clauses,
-            @roots.members[..],
-            catalog,
-            target,
-            @mutable symbols
-        );
-        check(|side|::is_ok(@symbols));
-        |type_batch|::type_resolved_file(source, roots, @symbols, @mutable typed);
-        check(|types|::is_ok(@typed));
-        |prepare|::prepare_typed_file(roots, @symbols, @typed, @mutable prepared);
-        check(|prep|::is_ok(@prepared));
-        check(prepared.specs.count == 1 && prepared.specs.template_sym[0] == walk);
-        check(|prep|::has_sym_flag_bits(@prepared, target, |prep|::SYM_FLAG_BODYLESS));
-        |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
-        match accepted {
-            true -> {
-                check(|ir|::is_ok(@program) && program.machine_count == 1);
-                check(walk > 0 && (walk as u64) <= symbols.ranking_views.length);
-                symbols.ranking_views[(walk - 1) as u64] = |side|::RankingViewSelection::Unresolved;
-                |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
-            },
-            false -> {}
-        };
-        check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == walk);
-        check(program.machine_count == 0 && program.block_count == 0);
-    }
+public machine test_lower_bounded_distance()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    check_catalog(
+        "machine walk(a: u8, b: u8) terminates by (a, b) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u16) terminates by (0, a) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by (a, 255) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        true
+    );
+    check_catalog("machine walk() terminates by (10, 2) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;", true);
+    check_catalog(
+        "machine walk(a: u8) terminates by (a, 12u8) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by (a, 256) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        false
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by (256, a) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        false
+    );
+    check_catalog(
+        "machine walk(a: u8, b: u16) terminates by (a, b) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        false
+    );
+    check_catalog(
+        "machine walk(a: address) terminates by (0, a) -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        false
+    );
+    check_catalog("machine walk(a: u64) terminates by a -> Nat::BoundedDistance {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;", false);
+    check_catalog(
+        "machine walk(a: u64) terminates by (a, 4) -> Nat::BoundedDistance(5) {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        false
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by (a, 255) -> Nat::BoundedDistance in 0u64..=255u64 {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
+        false
+    );
+}
 
-    machine header(
-        root: |parser|::Root
-    ) -> |machines|::Machine
-        crashes? Trap
-    {
-        transition root {
-            |parser|::Root::Machine { declaration } -> declaration,
-            _ -> {
-                crash Trap;
-            }
+public machine test_lower_increasing_to()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    check_catalog(
+        "machine walk(a: u8, b: u8) terminates by a -> Nat::IncreasingTo(b) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog("machine walk(a: u8) terminates by a -> Nat::IncreasingTo(255) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
+    check_catalog("machine walk(a: u16) terminates by 0 -> Nat::IncreasingTo(a) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
+    check_catalog("machine walk() terminates by 0 -> Nat::IncreasingTo(10) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo(255) in 0u8..=255u8 {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog("machine walk(a: @u16) terminates by a -> Nat::IncreasingTo(9) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
+    check_catalog("machine walk(a: u8) terminates by a -> Nat::IncreasingTo(256) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+    check_catalog("machine walk(a: u8) terminates by a -> Nat::IncreasingTo(10u16) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+    check_catalog("machine walk(a: i64) terminates by a -> Nat::IncreasingTo(8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+    check_catalog("machine walk(a: u128) terminates by a -> Nat::IncreasingTo(5) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+    check_catalog("machine walk(a: u64) terminates by a -> Nat::IncreasingTo {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+    check_catalog(
+        "machine walk(a: u64) terminates by (a, 4) -> Nat::IncreasingTo(4) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        false
+    );
+    check_catalog("machine walk(a: u64) terminates by a -> Nat::IncreasingTo(4, 5) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+    check_catalog("machine walk(a: u64) terminates by a -> Nat::IncreasingTo(-1) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
+}
+
+// Exercise the Stage 02 supply contract directly so these small tests
+// need no copy of the installed math library. The batch resolver owns
+// the file authentication tests.
+machine check_catalog(
+    source: @[u8],
+    accepted: bool
+)
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let roots: @|parser|::ParsedRootItems = @file.roots;
+    check(roots.count == 2);
+    let caller: |machines|::Machine = header(roots.items[0]);
+    let catalog: |machines|::Machine = header(roots.items[1]);
+    |resolver|::init_side_table(@mutable symbols);
+    |spelled_integers|::install(source, @roots.tables, @mutable symbols);
+    let walk: u32 = |resolver|::index_machine_declaration(source, @roots.tables, @roots.members[..], |side|::ROOT_SYMBOL, caller, 0, false, @mutable symbols);
+    let target: u32 = |resolver|::index_machine_declaration(source, @roots.tables, @roots.members[..], |side|::ROOT_SYMBOL, catalog, 1, false, @mutable symbols);
+    |natural_ranking|::check_supply(source, roots, @catalog, target, true, @mutable symbols);
+    |resolver|::resolve_machine_body(
+        source,
+        @roots.tables,
+        @roots.signatures,
+        @roots.parameters,
+        @roots.clauses,
+        @roots.members[..],
+        caller,
+        walk,
+        @mutable symbols
+    );
+    |resolver|::resolve_machine_body(
+        source,
+        @roots.tables,
+        @roots.signatures,
+        @roots.parameters,
+        @roots.clauses,
+        @roots.members[..],
+        catalog,
+        target,
+        @mutable symbols
+    );
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    check(prepared.specs.count == 1 && prepared.specs.template_sym[0] == walk);
+    check(|prep|::has_sym_flag_bits(@prepared, target, |prep|::SYM_FLAG_BODYLESS));
+    |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+    match accepted {
+        true -> {
+            check(|ir|::is_ok(@program) && program.machine_count == 1);
+            check(walk > 0 && (walk as u64) <= symbols.ranking_views.length);
+            let slot: u64 = (walk - 1) as u64;
+            check(slot < typed.ranking_expression_custody.length);
+            let rank: |types|::RankingExpressionCustody = typed.ranking_expression_custody[slot];
+            match rank.view_arguments.count != 0 {
+                true -> {
+                    typed.ranking_expression_custody[slot].view_arguments.start.generation = 0;
+                    |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+                    check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE && program.machine_count == 0);
+                    typed.ranking_expression_custody[slot] = rank;
+                },
+                false -> {}
+            };
+            symbols.ranking_views[slot] = |side|::RankingViewSelection::Unresolved;
+            |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+        },
+        false -> {}
+    };
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == walk);
+    check(program.machine_count == 0 && program.block_count == 0);
+}
+
+machine header(
+    root: |parser|::Root
+) -> |machines|::Machine
+    crashes? Trap
+{
+    transition root {
+        |parser|::Root::Machine { declaration } -> declaration,
+        _ -> {
+            crash Trap;
         }
     }
 }
