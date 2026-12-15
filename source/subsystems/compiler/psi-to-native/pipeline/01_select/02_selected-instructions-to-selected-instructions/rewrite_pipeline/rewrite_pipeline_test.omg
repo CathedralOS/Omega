@@ -771,3 +771,102 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
     require_ok(bufs.selected_program.instructions[2u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
 }
+
+public machine test_local_value_numbering_cse_commutative_and_invalidation(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. Positive commutative LVN/CSE + copy propagation + DCE:
+    //    v2 = v0 + v1; v3 = v1 + v0; v4 = v2 * v3; return v4
+    //    LVN hits on v3 -> COPY(v2), copy prop rewrites v4 = v2 * v2, DCE removes v3 -> 2 instructions!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 2u64,
+        source_right_vreg: 3u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    let cse_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(cse_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[0u64].destination_vreg == 2u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MUL_RR && bufs.selected_program.instructions[1u64].source_left_vreg == 2u64
+        && bufs.selected_program.instructions[1u64].source_right_vreg == 2u64);
+
+    // 2. Negative/invalidation case: overwriting an input operand (`v0`) invalidates cached `v0 + v1`:
+    //    v2 = v0 + v1; v0 = v0 + 1; v3 = v0 + v1; v4 = v2 + v3; return v4
+    //    `v3` MUST NOT be CSE'd to `v2`, so all 4 instructions survive.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 4u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 4u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 0u64,
+        source_left_vreg: 0u64,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 2u64,
+        source_right_vreg: 3u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(inv_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[2u64].destination_vreg == 3u64);
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[3u64].source_left_vreg == 2u64
+        && bufs.selected_program.instructions[3u64].source_right_vreg == 3u64);
+}

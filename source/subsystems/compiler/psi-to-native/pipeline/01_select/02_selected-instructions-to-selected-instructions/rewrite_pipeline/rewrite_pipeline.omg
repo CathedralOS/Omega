@@ -21,6 +21,116 @@ data ConstantTrackTable {
     clean_bits: [u8; 64];
     has_copy_of: [bool; 64];
     copy_of: [u64; 64];
+    lvn_valid: [bool; 64];
+    lvn_opcode: [u8; 64];
+    lvn_lhs: [u64; 64];
+    lvn_rhs: [u64; 64];
+    lvn_imm: [u64; 64];
+    lvn_aux: [u8; 64];
+    lvn_shift: [u8; 64];
+    lvn_dst: [u64; 64];
+    lvn_count: u64;
+}
+
+data LvnLookupResult [copy] {
+    found: bool;
+    dst_vreg: u64;
+}
+
+machine opcode_is_cse_eligible(
+    opcode: u8
+) -> bool {
+    opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI
+        || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_OR_RR
+        || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR
+        || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
+        || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
+}
+
+machine opcode_is_commutative_rr(
+    opcode: u8
+) -> bool {
+    opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR
+        || opcode == |selected_ir|::SEL_OP_XOR_RR
+}
+
+machine find_lvn_match(
+    constants: @ConstantTrackTable,
+    opcode: u8,
+    lhs: u64,
+    rhs: u64,
+    imm: u64,
+    aux: u8,
+    shift: u8
+) -> LvnLookupResult {
+    let limit: u64 = match constants.lvn_count <= MAX_REWRITE_VREGS {
+        true -> constants.lvn_count,
+        false -> MAX_REWRITE_VREGS
+    };
+    scan_lvn(constants, opcode, lhs, rhs, imm, aux, shift, 0u64, limit)
+
+    machine scan_lvn(
+        table: @ConstantTrackTable,
+        opc: u8,
+        left_vreg: u64,
+        right_vreg: u64,
+        imm_val: u64,
+        aux_kind: u8,
+        shift_amt: u8,
+        entry_index: u64,
+        entry_limit: u64
+    ) -> LvnLookupResult
+        requires entry_index <= entry_limit && entry_limit <= MAX_REWRITE_VREGS
+        terminates by entry_limit - entry_index
+    {
+        transition entry_index >= entry_limit {
+            true -> LvnLookupResult { found: false, dst_vreg: 0u64 },
+            false -> {
+                let matched: bool = table.lvn_valid[entry_index] && table.lvn_opcode[entry_index] == opc && table.lvn_lhs[entry_index] == left_vreg
+                    && table.lvn_rhs[entry_index] == right_vreg && table.lvn_imm[entry_index] == imm_val && table.lvn_aux[entry_index] == aux_kind
+                    && table.lvn_shift[entry_index] == shift_amt;
+                match matched {
+                    true -> LvnLookupResult { found: true, dst_vreg: table.lvn_dst[entry_index] },
+                    false -> scan_lvn(table, opc, left_vreg, right_vreg, imm_val, aux_kind, shift_amt, entry_index + 1u64, entry_limit)
+                }
+            }
+        }
+    }
+}
+
+machine invalidate_lvn_for_vreg(
+    constants: @mutable ConstantTrackTable,
+    written_vreg: u64
+) {
+    let limit: u64 = match constants.lvn_count <= MAX_REWRITE_VREGS {
+        true -> constants.lvn_count,
+        false -> MAX_REWRITE_VREGS
+    };
+    invalidate_lvn_loop(constants, written_vreg, 0u64, limit);
+
+    machine invalidate_lvn_loop(
+        table: @mutable ConstantTrackTable,
+        target_vreg: u64,
+        entry_index: u64,
+        entry_limit: u64
+    )
+        requires entry_index <= entry_limit && entry_limit <= MAX_REWRITE_VREGS
+        terminates by entry_limit - entry_index
+    {
+        transition entry_index >= entry_limit {
+            true -> {},
+            false -> {
+                match table.lvn_valid[entry_index] && (table.lvn_dst[entry_index] == target_vreg || table.lvn_lhs[entry_index] == target_vreg
+                        || table.lvn_rhs[entry_index] == target_vreg) {
+                    true -> {
+                        table.lvn_valid[entry_index] = false;
+                    },
+                    false -> {}
+                };
+                invalidate_lvn_loop(table, target_vreg, entry_index + 1u64, entry_limit)
+            }
+        }
+    }
 }
 
 machine resolve_copy_alias(
@@ -255,6 +365,7 @@ machine to_ccmp_cond(
 machine clear_constant_track(
     constants: @mutable ConstantTrackTable
 ) {
+    constants.lvn_count = 0u64;
     clear_loop(constants, 0u64);
 
     machine clear_loop(
@@ -271,6 +382,7 @@ machine clear_constant_track(
                 table.clean_bits[vreg_index] = 64u8;
                 table.has_copy_of[vreg_index] = false;
                 table.copy_of[vreg_index] = 0u64;
+                table.lvn_valid[vreg_index] = false;
                 clear_loop(table, vreg_index + 1u64)
             },
             false -> {}
@@ -816,6 +928,42 @@ machine rewrite_block_instructions_loop(
                     match mem_status != |selected_ir|::REWRITE_OK {
                         true -> record_rewrite_refusal(program, mem_status, cursor),
                         false -> {
+                            // 3b. In-block Local Value Numbering (CSE) on pure side-effect-free expressions.
+                            let cse_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            match opcode_is_cse_eligible(cse_inst.opcode) && !cse_inst.writes_flags {
+                                true -> {
+                                    let is_comm: bool = opcode_is_commutative_rr(cse_inst.opcode);
+                                    let canon_lhs: u64 = match is_comm && cse_inst.source_left_vreg > cse_inst.source_right_vreg {
+                                        true -> cse_inst.source_right_vreg,
+                                        false -> cse_inst.source_left_vreg
+                                    };
+                                    let canon_rhs: u64 = match is_comm && cse_inst.source_left_vreg > cse_inst.source_right_vreg {
+                                        true -> cse_inst.source_left_vreg,
+                                        false -> cse_inst.source_right_vreg
+                                    };
+                                    let lvn_hit: LvnLookupResult = find_lvn_match(
+                                        constants,
+                                        cse_inst.opcode,
+                                        canon_lhs,
+                                        canon_rhs,
+                                        cse_inst.immediate_value,
+                                        cse_inst.auxiliary_kind,
+                                        cse_inst.shift_amount
+                                    );
+                                    match lvn_hit.found {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                            program.instructions[cursor].source_left_vreg = lvn_hit.dst_vreg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.instructions[cursor].shift_amount = 0u8;
+                                            program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
                             // 4. Mark trivial self-copies (`COPY_I64 dst == src`) as NOPs for compaction.
                             let updated: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                             match updated.opcode == |selected_ir|::SEL_OP_COPY_I64 && updated.destination_vreg == updated.source_left_vreg {
@@ -830,6 +978,38 @@ machine rewrite_block_instructions_loop(
                             match opcode_writes_destination(final_inst.opcode) {
                                 true -> {
                                     invalidate_copy_aliases_of(constants, final_inst.destination_vreg);
+                                    invalidate_lvn_for_vreg(constants, final_inst.destination_vreg);
+                                    match opcode_is_cse_eligible(final_inst.opcode) && !final_inst.writes_flags && constants.lvn_count < MAX_REWRITE_VREGS {
+                                        true -> {
+                                            let rec_comm: bool = opcode_is_commutative_rr(final_inst.opcode);
+                                            let rec_lhs: u64 = match rec_comm && final_inst.source_left_vreg > final_inst.source_right_vreg {
+                                                true -> final_inst.source_right_vreg,
+                                                false -> final_inst.source_left_vreg
+                                            };
+                                            let rec_rhs: u64 = match rec_comm && final_inst.source_left_vreg > final_inst.source_right_vreg {
+                                                true -> final_inst.source_left_vreg,
+                                                false -> final_inst.source_right_vreg
+                                            };
+                                            let reads_right: bool = opcode_reads_right_operand(final_inst.opcode);
+                                            let self_clobber: bool = final_inst.destination_vreg == rec_lhs || (reads_right && final_inst.destination_vreg == rec_rhs);
+                                            match !self_clobber {
+                                                true -> {
+                                                    let slot_idx: u64 = constants.lvn_count;
+                                                    constants.lvn_valid[slot_idx] = true;
+                                                    constants.lvn_opcode[slot_idx] = final_inst.opcode;
+                                                    constants.lvn_lhs[slot_idx] = rec_lhs;
+                                                    constants.lvn_rhs[slot_idx] = rec_rhs;
+                                                    constants.lvn_imm[slot_idx] = final_inst.immediate_value;
+                                                    constants.lvn_aux[slot_idx] = final_inst.auxiliary_kind;
+                                                    constants.lvn_shift[slot_idx] = final_inst.shift_amount;
+                                                    constants.lvn_dst[slot_idx] = final_inst.destination_vreg;
+                                                    constants.lvn_count = slot_idx + 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
