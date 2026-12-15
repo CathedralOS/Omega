@@ -23,6 +23,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+use {stage02_top_level_declarations}/machine_satisfaction_and_origins.omg as origins;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public const MAX_NAME_BYTES: u64 = |rside|::MAX_NAME_BYTES;
@@ -1002,6 +1003,91 @@ machine push_nested_machine_span(
     }
 }
 
+// Rust parse_machine_path retains the full spelling and splits off
+// only its final component when looking up the attached data owner.
+machine machine_path(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    path: |rel|::PageHandleSpan,
+    owner_only: bool,
+    scratch: @mutable |ids|::IdentifierTextArena,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> |ids|::Identifier {
+    let first: u64 = path.start.arena_index as u64;
+    let count: u64 = path.count as u64;
+    |ids|::ident_text_arena_init(scratch);
+    transition {
+        first > 0 && first <= members.length && count > 1 -> {
+            let start: u64 = first - 1;
+            let end: u64 = start + count;
+            transition start < end && end <= members.length {
+                true -> {
+                    let name: |ids|::Identifier = match owner_only {
+                        true -> |ids|::ident_join_path_with(source, scratch, @members[start..end - 1], "::"),
+                        false -> |ids|::ident_join_path_with(source, scratch, @members[start..end], "::")
+                    };
+                    match name.kind == |ids|::IDENT_KIND_MISSING {
+                        true -> {
+                            let leaf: |ids|::Identifier = machine_leaf_identifier(path, members);
+                            record_refusal(resolved, REFUSAL_CAPACITY, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
+                        },
+                        false -> {}
+                    };
+                    name
+                },
+                false -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                    |ids|::ident_missing()
+                }
+            }
+        },
+        _ -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |ids|::ident_missing()
+        }
+    }
+}
+
+// Resolve after the complete module has been indexed, including data
+// declared after the machine or on a later page in the same module.
+public machine resolve_machine_attachment(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    declaration: |machines|::Machine,
+    symbol: u32,
+    toolchain: bool,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let index: u64 = symbol as u64;
+    transition declaration.path.count > 1 && index > 0 && index <= MAX_SYMBOLS && is_ok(resolved) {
+        false -> {},
+        true -> {
+            mutable scratch: |ids|::IdentifierTextArena;
+            let owner: |ids|::Identifier = machine_path(source, members, declaration.path, true, @mutable scratch, resolved);
+            match owner.kind == |ids|::IDENT_KIND_OWNED && scratch.owned_len <= scratch.owned_bytes.length {
+                false -> {},
+                true -> {
+                    let id: u32 = lookup_name_id(@resolved.names, @scratch.owned_bytes[..scratch.owned_len]);
+                    let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, id, |rside|::KIND_DATA);
+                    resolved.machine_attached_data[index - 1] = data_sym;
+                    let entry: |ids|::Identifier = |machines|::entry_name(declaration.path, members);
+                    let leaf: u32 = intern_identifier(source, @scratch, entry, resolved);
+                    let defaults: bool = |rside|::name_equals(@resolved.names, leaf, "provider_defaults");
+                    // This pass visits selected pages only. Other namespace
+                    // groups have already been skipped by the page driver.
+                    match |origins|::is_data_owned_machine_refused(data_sym != SYMBOL_NONE, true, !declaration.bodyless, toolchain, defaults) {
+                        true -> {
+                            let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
+                            record_refusal(resolved, |rside|::REFUSAL_DATA_OWNED_MACHINE, span.start, span.end, data_sym, symbol);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    }
+}
+
 machine index_single_machine(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1013,7 +1099,16 @@ machine index_single_machine(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let leaf: |ids|::Identifier = machine_leaf_identifier(declaration.path, members);
-    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, leaf, resolved);
+    let qualified: bool = !is_nested && declaration.path.count > 1;
+    mutable scratch: |ids|::IdentifierTextArena;
+    let name: |ids|::Identifier = match qualified {
+        true -> machine_path(source, members, declaration.path, false, @mutable scratch, resolved),
+        false -> leaf
+    };
+    let name_id: u32 = match qualified {
+        true -> intern_identifier(source, @scratch, name, resolved),
+        false -> intern_identifier(source, @tables.type_references.generated_names, leaf, resolved)
+    };
     transition name_id != 0u32 && is_ok(resolved) {
         false -> SYMBOL_NONE,
         true -> {
@@ -1026,10 +1121,10 @@ machine index_single_machine(
             let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.path.count == 1 && !declaration.spelling.found
                 && declaration.generics.type_parameters.count == 0 && !constrained && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
             let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
-            let peer: bool = free && prior > 0 && (prior as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(prior - 1) as u64].free && resolved.machine_name_spans[(prior - 1) as u64].source_id == leaf.source_span.source_id;
+            let peer: bool = free && prior > 0 && (prior as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(prior - 1) as u64].free && resolved.machine_name_spans[(prior - 1) as u64].source_id == name.source_span.source_id;
             let machine_sym: u32 = match {
                 prior != SYMBOL_NONE && !peer -> {
-                    record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, leaf.source_span.span.start, leaf.source_span.span.end, prior, SYMBOL_NONE);
+                    record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, name.source_span.span.start, name.source_span.span.end, prior, SYMBOL_NONE);
                     SYMBOL_NONE
                 },
                 _ ->
@@ -1040,8 +1135,8 @@ machine index_single_machine(
                         name_id,
                         declaration.is_public,
                         decl_index,
-                        leaf.source_span.span.start,
-                        leaf.source_span.span.end
+                        name.source_span.span.start,
+                        name.source_span.span.end
                     )
             };
             transition machine_sym != SYMBOL_NONE && is_ok(resolved) {
@@ -1049,7 +1144,7 @@ machine index_single_machine(
                 true -> {
                     match machine_sym > 0 && (machine_sym as u64) <= MAX_SYMBOLS && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                         true -> {
-                            resolved.machine_name_spans[(machine_sym - 1u32) as u64] = leaf.source_span;
+                            resolved.machine_name_spans[(machine_sym - 1u32) as u64] = name.source_span;
                             resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
                                 free: free,
                                 group: prior,
