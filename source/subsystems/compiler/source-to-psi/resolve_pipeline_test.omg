@@ -188,6 +188,75 @@ public machine test_membership_checks_the_operand_indices_and_ambiguity()
     };
 }
 
+public machine test_case_membership_requires_the_selected_owner_and_no_indices()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let same_leaf: @[u8] = "data A { case One; } data B { case One; } machine f(x: B) -> bool { x in A::One }";
+    match |envelope|::parse_resolve_and_type_text(same_leaf, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH);
+            require_ok(refusal.expected_type != refusal.found_type);
+        },
+        _ -> require_ok(false)
+    };
+    let scalar: @[u8] = "data A { case One; } machine f(x: u8) -> bool { x in A::One }";
+    match |envelope|::parse_resolve_and_type_text(scalar, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let indexed: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::One::<u8> }";
+    match |envelope|::parse_resolve_and_type_text(indexed, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_ARITY_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let applied: @[u8] = "data A<T> { case One(value: T); case Two; } machine f(x: A<u8>) -> bool { x in A::One }";
+    require_ok(|envelope|::parse_resolve_and_type_text(applied, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    require_ok(workspace.typed.expr_types[1] == |envelope|::STAGE03_TYPE_BOOL);
+}
+
+public machine test_case_membership_checks_the_tag_without_constructing_payload()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data A { case One(value: u8); case Two; } data Alias = A; machine f(x: @Alias) -> bool { x in Alias::One }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 3);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_PARAM && workspace.lowered.insts[1].op == |lpir|::OP_LOAD_LOCAL);
+    let test: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    require_ok(test.op == |lpir|::OP_CASE_TEST && test.type_id == |envelope|::STAGE03_TYPE_BOOL);
+    require_ok(test.arg_a == 2 && test.arg_b == 0 && test.imm_u64 == (workspace.resolved.expr_syms[1] as u64));
+    require_ok(workspace.lowered.arg_count == 0);
+
+    let plain: @[u8] = "data A { case One; } data B { case One; } machine f(x: A) -> bool { x in A::One } machine g(y: B) -> bool { y in B::One }";
+    require_ok(|envelope|::parse_through_check_text(plain, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let first: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    let second: |lpir|::LoweredInst = workspace.lowered.insts[5];
+    require_ok(first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.imm_u64 != second.imm_u64);
+    workspace.lowered.insts[2].imm_u64 = second.imm_u64;
+    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    require_ok(!workspace.verdict.admitted);
+    workspace.lowered.insts[2] = first;
+    workspace.lowered.insts[2].arg_a = 0;
+    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    require_ok(!workspace.verdict.admitted);
+    workspace.lowered.insts[2] = first;
+    workspace.lowered.insts[2].type_id = |envelope|::STAGE03_TYPE_U64;
+    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    require_ok(!workspace.verdict.admitted);
+}
+
+public machine test_membership_does_not_lower_an_unknown_target_as_a_case()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage05Workspace;
+    let source: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::Missing }";
+    require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
+}
+
 public machine test_domain_constraints_require_the_complete_domain_name()
     satisfies ResolvePipelineTests::run
     crashes? Trap

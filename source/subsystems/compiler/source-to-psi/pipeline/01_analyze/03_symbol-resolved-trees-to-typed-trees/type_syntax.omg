@@ -1946,7 +1946,30 @@ machine finish_expression_type(
                                 false -> |tside|::TYPE_UNIT
                             },
                         |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value.arms, typed),
-                        |exprs|::ExpressionNode::Membership { .. } -> |tside|::TYPE_BOOL,
+                        |exprs|::ExpressionNode::Membership { expression } -> {
+                            let selected: u32 = resolved.expr_syms[slot];
+                            let subject: u32 = get_expr_type(typed, expression.value);
+                            match {
+                                !|tside|::is_variant(typed, selected) -> |tside|::TYPE_BOOL,
+                                expression.domain_arguments.count != 0 -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
+                                        span_start,
+                                        span_end,
+                                        0,
+                                        expression.domain_arguments.count
+                                    );
+                                    |tside|::TYPE_NONE
+                                },
+                                !|tside|::case_matches_subject(typed, selected, subject) -> {
+                                    let expected: u32 = get_sym_type(typed, selected);
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, expected, subject);
+                                    |tside|::TYPE_NONE
+                                },
+                                _ -> |tside|::TYPE_BOOL
+                            }
+                        },
                         |exprs|::ExpressionNode::Range { .. } -> |tside|::TYPE_UNIT,
                         |exprs|::ExpressionNode::SavedSubject { .. } -> |tside|::TYPE_UNIT
                     };
