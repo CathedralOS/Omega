@@ -721,6 +721,18 @@ public machine test_lower_ranking_arithmetic()
     crashes? Trap
 {
     check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo(0 as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: @u8) terminates by a -> Nat::IncreasingTo(a as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo(a + (256 - 256)) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
         "machine walk(a: u8) terminates by a -> Nat::IncreasingTo(a + 0u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
         true
     );
