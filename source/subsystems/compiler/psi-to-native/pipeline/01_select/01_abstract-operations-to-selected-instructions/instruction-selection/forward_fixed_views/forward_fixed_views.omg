@@ -86,7 +86,7 @@ public machine views_conflict(
     view_b: u64,
     mask_b: u64
 ) -> bool {
-    view_a == view_b || (mask_a & mask_b) != 0u64
+    (view_a != NO_VIEW && view_a == view_b) || (mask_a & mask_b) != 0u64
 }
 
 public machine inst_clobbers_mask(
@@ -111,8 +111,7 @@ machine clear_sources_loop(
     terminates by sources.length - idx
 {
     match idx >= sources.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             sources[idx] = FixedSourceEntry {
                 active: false,
@@ -133,8 +132,7 @@ machine clear_aliases_loop(
     terminates by aliases.length - idx
 {
     match idx >= aliases.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             aliases[idx] = FixedAliasEntry {
                 active: false,
@@ -157,8 +155,7 @@ machine clear_bool_loop(
     terminates by buf.length - idx
 {
     match idx >= buf.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = false;
             clear_bool_loop(buf, idx + 1u64)
@@ -199,8 +196,7 @@ machine insert_source_loop(
     terminates by sources.length - idx
 {
     match idx >= sources.length {
-        true -> {
-        },
+        true -> {},
         false ->
             match !sources[idx].active {
                 true -> {
@@ -242,8 +238,7 @@ machine insert_alias_loop(
     terminates by aliases.length - idx
 {
     match idx >= aliases.length {
-        true -> {
-        },
+        true -> {},
         false ->
             match !aliases[idx].active {
                 true -> {
@@ -327,8 +322,7 @@ machine invalidate_sources_by_mask_loop(
     terminates by sources.length - idx
 {
     match idx >= sources.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let s: FixedSourceEntry = sources[idx];
             match s.active && (views_conflict(s.fixed_view, s.view_mask, view, mask) || (s.view_mask & mask) != 0u64) {
@@ -340,8 +334,7 @@ machine invalidate_sources_by_mask_loop(
                         view_mask: 0u64
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             invalidate_sources_by_mask_loop(sources, idx + 1u64, view, mask)
         }
@@ -358,8 +351,7 @@ machine invalidate_aliases_by_mask_loop(
     terminates by aliases.length - idx
 {
     match idx >= aliases.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let a: FixedAliasEntry = aliases[idx];
             match a.active && (views_conflict(a.fixed_view, a.view_mask, view, mask) || (a.view_mask & mask) != 0u64) {
@@ -373,8 +365,7 @@ machine invalidate_aliases_by_mask_loop(
                         copy_inst_idx: 0u64
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             invalidate_aliases_by_mask_loop(aliases, idx + 1u64, view, mask)
         }
@@ -391,8 +382,7 @@ machine invalidate_by_def_reg_loop(
     terminates by sources.length - idx
 {
     match idx >= sources.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             match sources[idx].active && sources[idx].reg == def_reg {
                 true -> {
@@ -403,8 +393,7 @@ machine invalidate_by_def_reg_loop(
                         view_mask: 0u64
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             match aliases[idx].active && (aliases[idx].copy_reg == def_reg || aliases[idx].source_reg == def_reg) {
                 true -> {
@@ -417,8 +406,7 @@ machine invalidate_by_def_reg_loop(
                         copy_inst_idx: 0u64
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             invalidate_by_def_reg_loop(sources, aliases, idx + 1u64, def_reg)
         }
@@ -434,8 +422,7 @@ machine seed_entry_sources_loop(
     terminates by vregs.length - idx
 {
     match idx >= vregs.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let v: VregInfo = vregs[idx];
             match v.entry_fixed_view != NO_VIEW && v.total_defs == 0u64 && v.single_block && !v.used_in_term && !has_conflicting_source_loop(
@@ -448,8 +435,7 @@ machine seed_entry_sources_loop(
                 true -> {
                     insert_source_loop(sources, 0u64, idx, v.entry_fixed_view, v.entry_view_mask);
                 },
-                false -> {
-                }
+                false -> {}
             };
             seed_entry_sources_loop(vregs, idx + 1u64, sources)
         }
@@ -492,7 +478,7 @@ machine bump_source_use(
     requires idx < vregs.length
 {
     let v: VregInfo = vregs[idx];
-    let next_uses: u64 = match v.total_uses < 1000000u64 {
+    let next_uses: u64 = match v.total_uses < 18446744073709551615u64 {
         true -> v.total_uses + 1u64,
         false -> v.total_uses
     };
@@ -530,12 +516,12 @@ machine forward_step_loop(
         true -> rewritten,
         false -> {
             let inst: InstEntry = insts[idx];
-            mutable forwarded_view: u64 = NO_VIEW;
-            mutable recorded_copy_reg: u64 = NO_IDX;
+            mutable forwarded_view_mask: u64 = 0u64;
+            mutable has_recorded_copy: bool = false;
+            mutable recorded_copy_reg: u64 = 0u64;
             mutable next_rewritten: u64 = rewritten;
             match is_pure_copy_inst(inst) && inst.src_reg < vregs.length && inst.dst_reg < vregs.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let src: u64 = inst.src_reg;
                     let dst: u64 = inst.dst_reg;
@@ -561,22 +547,20 @@ machine forward_step_loop(
                                             copy_inst_idx: idx
                                         }
                                     );
+                                    has_recorded_copy = true;
                                     recorded_copy_reg = dst;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             }
                         },
                         false -> {
                             let alias_pos: u64 = find_alias_by_copy_reg_loop(aliases, 0u64, src);
                             match alias_pos != NO_IDX && alias_pos < aliases.length {
-                                false -> {
-                                },
+                                false -> {},
                                 true -> {
                                     let a: FixedAliasEntry = aliases[alias_pos];
                                     match a.source_reg < vregs.length {
-                                        false -> {
-                                        },
+                                        false -> {},
                                         true -> {
                                             let orig_v: VregInfo = vregs[a.source_reg];
                                             let dist_ok: bool = idx >= a.copy_inst_idx && idx - a.copy_inst_idx <= MAX_FORWARD_WINDOW;
@@ -587,13 +571,12 @@ machine forward_step_loop(
                                             };
                                             match dst_v.total_uses == 1u64 && dst_v.single_block && !dst_v.use_ambiguous && dst_v.single_use_idx > idx
                                                     && dst_v.single_use_view == a.fixed_view && dist_ok && orig_v.class_id == dst_v.class_id && orig_v.scalar_type == dst_v.scalar_type
-                                                    && orig_v.single_block && !orig_v.used_in_term && max_use_ok && idx + 1u64 <= use_limit {
-                                                false -> {
-                                                },
+                                                    && orig_v.single_block && !orig_v.used_in_term && max_use_ok && use_limit <= insts.length
+                                                    && idx + 1u64 <= use_limit {
+                                                false -> {},
                                                 true ->
                                                     match path_clear_loop(insts, vregs, idx + 1u64, use_limit, a.fixed_view, a.view_mask) {
-                                                        false -> {
-                                                        },
+                                                        false -> {},
                                                         true -> {
                                                             insts[idx] = InstEntry {
                                                                 kind: inst.kind,
@@ -616,8 +599,7 @@ machine forward_step_loop(
                                                                 true -> {
                                                                     dead_copies[a.copy_inst_idx] = true;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             aliases[alias_pos] = FixedAliasEntry {
                                                                 active: false,
@@ -628,13 +610,12 @@ machine forward_step_loop(
                                                                 copy_inst_idx: 0u64
                                                             };
                                                             invalidate_sources_by_mask_loop(sources, 0u64, a.fixed_view, a.view_mask);
-                                                            forwarded_view = a.fixed_view;
-                                                            match next_rewritten < 1000000u64 {
+                                                            forwarded_view_mask = a.view_mask;
+                                                            match next_rewritten < 18446744073709551615u64 {
                                                                 true -> {
                                                                     next_rewritten = next_rewritten + 1u64;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             }
                                                         }
                                                     }
@@ -660,46 +641,45 @@ machine forward_step_loop(
                             invalidate_aliases_by_mask_loop(aliases, 0u64, NO_VIEW, inst.clobber_mask);
                             invalidate_sources_by_mask_loop(sources, 0u64, NO_VIEW, inst.clobber_mask);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match inst.src_fixed_view != NO_VIEW {
                         true -> {
                             invalidate_aliases_by_mask_loop(aliases, 0u64, inst.src_fixed_view, inst.src_view_mask);
                             invalidate_sources_by_mask_loop(sources, 0u64, inst.src_fixed_view, inst.src_view_mask);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match inst.dst_fixed_view != NO_VIEW {
                         true -> {
                             invalidate_aliases_by_mask_loop(aliases, 0u64, inst.dst_fixed_view, inst.dst_view_mask);
                             invalidate_sources_by_mask_loop(sources, 0u64, inst.dst_fixed_view, inst.dst_view_mask);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match inst.has_dst {
                         true -> {
-                            match recorded_copy_reg != inst.dst_reg {
+                            match !has_recorded_copy || recorded_copy_reg != inst.dst_reg {
                                 true -> {
                                     invalidate_by_def_reg_loop(sources, aliases, 0u64, inst.dst_reg);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
-                            match inst.dst_reg < vregs.length && vregs[inst.dst_reg].fixed_view_mask != 0u64 && forwarded_view == NO_VIEW {
+                            match inst.dst_reg < vregs.length {
                                 true -> {
-                                    let fmask: u64 = vregs[inst.dst_reg].fixed_view_mask;
-                                    invalidate_aliases_by_mask_loop(aliases, 0u64, NO_VIEW, fmask);
-                                    invalidate_sources_by_mask_loop(sources, 0u64, NO_VIEW, fmask);
+                                    let other_mask: u64 = vregs[inst.dst_reg].fixed_view_mask & (forwarded_view_mask ^ 18446744073709551615u64);
+                                    match other_mask != 0u64 {
+                                        true -> {
+                                            invalidate_aliases_by_mask_loop(aliases, 0u64, NO_VIEW, other_mask);
+                                            invalidate_sources_by_mask_loop(sources, 0u64, NO_VIEW, other_mask);
+                                        },
+                                        false -> {}
+                                    }
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             }
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 }
             };
@@ -718,12 +698,10 @@ machine forward_step_loop(
                         true -> {
                             insert_source_loop(sources, 0u64, inst.dst_reg, inst.dst_fixed_view, inst.dst_view_mask);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
 
             forward_step_loop(insts, len, idx + 1u64, vregs, sources, aliases, dead_copies, next_rewritten)
@@ -804,8 +782,7 @@ public machine forward_fixed_views_block(
                 true -> {
                     seed_entry_sources_loop(vregs, 0u64, sources);
                 },
-                false -> {
-                }
+                false -> {}
             };
             let rewritten: u64 = forward_step_loop(insts, len, 0u64, vregs, sources, aliases, dead_copies, 0u64);
             build_prefix_loop(dead_copies, len, 0u64, 0u64, settlement_prefix);

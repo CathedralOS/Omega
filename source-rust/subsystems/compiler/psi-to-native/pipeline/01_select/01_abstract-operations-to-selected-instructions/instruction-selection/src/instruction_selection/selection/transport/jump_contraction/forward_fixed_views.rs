@@ -732,7 +732,9 @@ fn forward_fixed_views_inner(
     }
 
     if !settlement_remaps.is_empty() {
-        settlement_remaps.sort_unstable_by_key(|(block_id, _)| *block_id);
+        if !settlement_remaps.is_sorted_by_key(|(block_id, _)| *block_id) {
+            settlement_remaps.sort_unstable_by_key(|(block_id, _)| *block_id);
+        }
         let contracts = std::sync::Arc::make_mut(&mut function.contracts);
         for settlement in &mut contracts.boundary_settlements {
             if let Ok(pos) =
