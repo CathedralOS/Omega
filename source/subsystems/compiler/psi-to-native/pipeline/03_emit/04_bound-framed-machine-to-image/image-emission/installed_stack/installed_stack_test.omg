@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -57,6 +56,17 @@ public machine test_effects_resolution_and_fault_surface()
     assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_OTHER, false, 0u64, |ist|::TRAP_MAY_ARCHITECTURAL_FAULT, true) == |ist|::STATUS_OK);
     // Retained explicit trap rejects even on memory/stack op.
     assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_MEMORY_OR_STACK, false, 0u64, |ist|::TRAP_HOSTED_OR_EXPLICIT, false) == |ist|::ERR_RETAINED_TRAP);
+
+    // Unknown branch_kind and trap_behavior fail closed in resolve_instruction_effects.
+    assert_true(|ist|::resolve_instruction_effects(true, |ist|::TRAP_NEVER, 99u64, 0u64).status == |ist|::ERR_MISSING_EFFECTS);
+    assert_true(|ist|::resolve_instruction_effects(true, 99u64, |ist|::BRANCH_NONE, 0u64).status == |ist|::ERR_RETAINED_TRAP);
+    assert_true(|ist|::resolve_instruction_effects(false, 0u64, |ist|::BRANCH_JUMP, 99u64).status == |ist|::ERR_RETAINED_TRAP);
+
+    // Unknown op_kind and unsorted/duplicate machine tables fail closed in check_installed_fault_surface.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], 99u64, false, 0u64, |ist|::TRAP_NEVER, false) == |ist|::ERR_UNDISCHARGED_FAULT);
+    let unsorted_machines: [u64; 3] = [40u64, 10u64, 25u64];
+    assert_true(|ist|::check_installed_fault_surface(@unsorted_machines[..], |ist|::OP_CALL, true, 10u64, |ist|::TRAP_NEVER, false) == |ist|::ERR_CALLEE_OUTSIDE_CLOSURE);
+    assert_true(|ist|::check_installed_fault_surface(@dup_machines[..], |ist|::OP_CALL, true, 10u64, |ist|::TRAP_NEVER, false) == |ist|::ERR_CALLEE_OUTSIDE_CLOSURE);
 }
 
 public machine test_root_reserve_and_provision()
