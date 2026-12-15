@@ -1,6 +1,8 @@
 // token_input/file_qualifiers.rs::mark_build_call. Argument delimiters
 // include nested applications and types but exclude the runtime arguments.
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
@@ -11,7 +13,7 @@ public machine mark(
     table: @|values|::ExpressionTable,
     rows: @mutable [|uses|::Occurrence]
 ) {
-    transition table.static_count > 0 && table.count <= table.nodes.length {
+    transition table.count <= table.nodes.length {
         true -> visit(source, table, rows, table.count),
         false -> {}
     }
@@ -50,6 +52,7 @@ machine mark_call(
     let first: u64 = call.machine_arguments.start.arena_index as u64;
     let count: u64 = call.machine_arguments.count as u64;
     transition {
+        count == 0 && at == 0 && call.target_is_static && call.arguments.count == 1 -> mark_description(source, table, call, rows),
         count == 0 || first == 0 || first - 1 + count >(table.static_count as u64) || first - 1 + count > table.static_argument_ends.length -> {},
         at == 0 || at > table.count || at > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
         _ -> {
@@ -96,6 +99,66 @@ machine mark_call(
                 arguments(operation, ends, rows, end, i + 1)
             },
             false -> {}
+        }
+    }
+}
+
+// A reflection call takes a symbolic name as its single value argument.
+// The expression span includes any nested static application. The API's
+// import can appear later in the file, so retain its alias until grouping.
+machine mark_description(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    call: |values|::TableCallExpression,
+    rows: @mutable [|uses|::Occurrence]
+) {
+    let slot: u64 = call.arguments.start.arena_index as u64;
+    let api: |rel|::SyntaxSpan = |uses|::alias_at(rows, call.target.source_span.span.start);
+    transition {
+        api.start >= api.end || api.end > source.length -> {},
+        slot == 0 || slot >(table.handle_count as u64) || slot > table.expression_handles.length -> {},
+        !description_member(source, @table.path_text, call.target, api.end - api.start) -> {},
+        _ -> {
+            let index: u64 = table.expression_handles[slot - 1].arena_index as u64;
+            match index > 0 && index <= table.count && index <= table.nodes.length && index <= table.spans.length && table.nodes[index - 1] in |values|::ExpressionNode::Name {
+                true -> {
+                    let span: |rel|::SyntaxSpan = table.spans[index - 1].span;
+                    |uses|::mark_range(rows, span.start, span.end, |uses|::QualifierUse::Description { api: api });
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+// The parser keeps a qualified head as one identifier. Whitespace and
+// comments between its tokens move the normalized spelling into path_text.
+machine description_member(
+    source: @[u8],
+    text: @|ids|::IdentifierTextArena,
+    target: |ids|::Identifier,
+    alias_length: u64
+) -> bool {
+    let span: |rel|::SyntaxSpan = target.source_span.span;
+    let start: u64 = target.owned_start;
+    transition {
+        target.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+            matches(@source[span.start..span.end], alias_length),
+        target.kind == |ids|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && target.owned_len <= text.owned_len - start ->
+            matches(@text.owned_bytes[start..start + target.owned_len], alias_length),
+        _ -> false
+    }
+
+    machine matches(
+        name: @[u8],
+        length: u64
+    ) -> bool {
+        transition name.length >= 4 && length <= name.length - 4 {
+            false -> false,
+            true -> {
+                let member: @[u8] = @name[length + 4..];
+                |keywords|::lexeme_equals(member, "field") || |keywords|::lexeme_equals(member, "parameter") || |keywords|::lexeme_equals(member, "case_of")
+            }
         }
     }
 }
