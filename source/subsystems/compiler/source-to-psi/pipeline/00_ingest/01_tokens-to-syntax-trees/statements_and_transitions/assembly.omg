@@ -9,7 +9,6 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/statements/assembly.omg as ir;
 use {syntax_trees_text}/relocation.omg as spans;
@@ -30,14 +29,6 @@ public data Result [copy] {
     case Expected(code: u8, site: |input|::ParserCursor);
     case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
     case Incomplete;
-}
-
-machine spelling(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
-) -> @[u8] {
-    |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos))
 }
 
 machine location(
@@ -138,7 +129,7 @@ machine read_contract(
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let clause: u32 = |rules|::classify_assembly_clause_word(spelling(source, stream, cursor));
+    let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
     transition {
         remaining == 0 -> Result::Incomplete,
         label && code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Parsed { rest: after },
@@ -183,7 +174,7 @@ machine read_contract(
         clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS && contract.has_clobbers -> Result::Invalid { issue: Issue::DuplicateClobbers, site: cursor },
         clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS -> {
             let first: u32 = table.statements.assembly.used.clobbers;
-            let result: Result = match |keywords|::lexeme_equals(spelling(source, stream, after), "none") {
+            let result: Result = match |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "none") {
                 true -> Result::Parsed { rest: |input|::cursor_advance(stream, after) },
                 false -> clobbers(source, stream, after, generation, @mutable table.statements.assembly, first, |tokens|::COMPACT_MAX_TOKENS)
             };
@@ -208,7 +199,7 @@ machine
     let code: u8 = |input|::cursor_code(stream, cursor);
     let slot: u64 = page.used.clobbers as u64;
     transition {
-        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || |rules|::classify_assembly_clause_word(spelling(source, stream, cursor)) != |rules|::ASSEMBLY_CLAUSE_OTHER -> {
+        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos))) != |rules|::ASSEMBLY_CLAUSE_OTHER -> {
             transition first == page.used.clobbers {
                 true -> Result::Invalid { issue: Issue::EmptyClobbers, site: cursor },
                 false -> Result::Parsed { rest: cursor }
@@ -294,7 +285,7 @@ machine starts_label(
     cursor: |input|::ParserCursor
 ) -> bool {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let word: @[u8] = spelling(source, stream, after);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
     let next: u32 = match {
         |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> |rules|::ASM_TOK_COLON,
         |keywords|::lexeme_equals(word, "requires") -> |rules|::ASM_TOK_REQUIRES,
@@ -324,7 +315,7 @@ machine instructions(
     crashes? Trap
 {
     let slot: u64 = table.statements.assembly.used.instructions as u64;
-    let word: @[u8] = spelling(source, stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE || starts_label(source, stream, cursor) -> Result::Parsed { rest: cursor },
         remaining == 0 || slot >= table.statements.assembly.instructions.length -> Result::Incomplete,
