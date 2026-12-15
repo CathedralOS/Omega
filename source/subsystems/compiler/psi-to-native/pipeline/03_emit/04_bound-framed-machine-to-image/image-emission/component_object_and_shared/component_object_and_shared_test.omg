@@ -11,8 +11,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -224,6 +223,20 @@ public machine test_component_export_symbol_and_prepare_plan()
     // 4. Zero slot commitment is refused.
     input.slot_commitment = zeros;
     require_true(|cos|::prepare_component_function_plan(@input, @regions[..]).status == |cos|::COMP_OBJ_ERR_INVALID_SLOT_OR_ENTRY);
+    input.slot_commitment = commit;
+
+    // 5. OOB bridge call relocation and zero-length bridge are refused.
+    input.bridge_call_relocation_offset = 12u64;
+    require_true(|cos|::prepare_component_function_plan(@input, @regions[..]).status == |cos|::COMP_OBJ_ERR_BRIDGE_CALL_OFFSET_OVERFLOW);
+    input.bridge_call_relocation_offset = 4u64;
+    input.bridge_byte_len = 0u64;
+    require_true(|cos|::prepare_component_function_plan(@input, @regions[..]).status == |cos|::COMP_OBJ_ERR_BRIDGE_OFFSET_OVERFLOW);
+    input.bridge_byte_len = 12u64;
+
+    // 6. Body entry span exceeding body_text_len is refused.
+    input.has_entry_bridge = false;
+    input.body_entry_size = 24u64;
+    require_true(|cos|::prepare_component_function_plan(@input, @regions[..]).status == |cos|::COMP_OBJ_ERR_INVALID_SLOT_OR_ENTRY);
 }
 
 public machine test_component_shared_stack_demand_and_container_dispatch()
@@ -240,6 +253,11 @@ public machine test_component_shared_stack_demand_and_container_dispatch()
     // Unaligned sum rounds up to alignment: 64 + 8 + 0 = 72 -> 80 (16-aligned).
     let rounded: |cos|::ComponentStackDemandResult = |cos|::component_shared_stack_demand(64u64, 16u32, true, 8u32, 0u32, 16u16, 16u16);
     require_true(rounded.status == |cos|::COMP_OBJ_OK && rounded.demand_bytes == 80u64 && rounded.stack_alignment == 16u32);
+
+    // Zero or non-power-of-two alignments fail closed.
+    require_true(|cos|::component_shared_stack_demand(64u64, 0u32, false, 0u32, 0u32, 16u16, 16u16).status == |cos|::COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW);
+    require_true(|cos|::component_shared_stack_demand(64u64, 12u32, false, 0u32, 0u32, 16u16, 16u16).status == |cos|::COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW);
+    require_true(|cos|::component_shared_stack_demand(64u64, 16u32, true, 8u32, 0u32, 12u16, 16u16).status == |cos|::COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW);
 
     // Container format dispatch.
     require_true(|cos|::select_shared_container_format(|cos|::OBJECT_FORMAT_ELF) == |cos|::CONTAINER_ELF);

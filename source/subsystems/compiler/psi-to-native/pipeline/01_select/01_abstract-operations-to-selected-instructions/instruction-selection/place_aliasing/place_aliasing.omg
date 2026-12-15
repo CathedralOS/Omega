@@ -174,8 +174,7 @@ public machine scan_straight_line_deferred_local(
                                                             true -> {
                                                                 visited_stamp[block_pos] = walk_stamp;
                                                             },
-                                                            false -> {
-                                                            }
+                                                            false -> {}
                                                         };
                                                         let already_seen: bool = visited_stamp[next_pos] == walk_stamp;
                                                         match already_seen {
@@ -306,7 +305,7 @@ public machine scan_straight_line_deferred_local(
                         transition offset_u64 <= block_len {
                             false ->
                                 BlockScanStep {
-                                    stopped: false,
+                                    stopped: true,
                                     result: DeferredLocalWalkResult {
                                         outcome: DeferredLocalWalkOutcome::None,
                                         store_operation_id: 0u32,
@@ -649,20 +648,51 @@ public data MentionRange [copy] {
     count: u64;
 }
 
+machine entries_sorted_by_place_id_step(
+    entries: @[PlaceMentionEntry],
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx < entries.length {
+        true ->
+            match entries[idx - 1u64].place_id <= entries[idx].place_id {
+                true -> entries_sorted_by_place_id_step(entries, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine entries_sorted_by_place_id(
+    entries: @[PlaceMentionEntry]
+) -> bool {
+    match entries.length <= 1u64 {
+        true -> true,
+        false -> entries_sorted_by_place_id_step(entries, 1u64)
+    }
+}
+
 // Mirrors `PlaceMentionIndex::mentions_of` binary search over sorted
 // `(place_id, block_index, inst_index)` tuples.
 public machine find_place_mention_range(
     entries: @[PlaceMentionEntry],
     target_place: u32
 ) -> MentionRange {
-    let start_pos: u64 = lower_bound(entries, target_place, 0u64, entries.length);
-    transition start_pos <= entries.length {
+    match entries_sorted_by_place_id(entries) {
         false -> MentionRange { start_index: entries.length, count: 0u64 },
         true -> {
-            let end_pos: u64 = upper_bound(entries, target_place, start_pos, entries.length - start_pos);
-            transition end_pos <= entries.length && start_pos <= end_pos {
-                true -> MentionRange { start_index: start_pos, count: end_pos - start_pos },
-                false -> MentionRange { start_index: start_pos, count: 0u64 }
+            let start_pos: u64 = lower_bound(entries, target_place, 0u64, entries.length);
+            transition start_pos <= entries.length {
+                false -> MentionRange { start_index: entries.length, count: 0u64 },
+                true -> {
+                    let end_pos: u64 = upper_bound(entries, target_place, start_pos, entries.length - start_pos);
+                    transition end_pos <= entries.length && start_pos <= end_pos {
+                        true -> MentionRange { start_index: start_pos, count: end_pos - start_pos },
+                        false -> MentionRange { start_index: start_pos, count: 0u64 }
+                    }
+                }
             }
         }
     }
@@ -747,14 +777,19 @@ public machine place_escapes_same_block_window(
     owner_block_index: u32,
     def_inst_index: u32
 ) -> bool {
-    let opaque_blocks: bool = scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, 0u64);
-    match opaque_blocks {
+    match !entries_sorted_by_place_id(entries) {
         true -> true,
         false -> {
-            let range: MentionRange = find_place_mention_range(entries, target_place);
-            transition range.start_index <= entries.length && range.count <= entries.length - range.start_index {
-                false -> true,
-                true -> scan_place_range(entries, range.start_index, range.start_index + range.count, owner_block_index, def_inst_index)
+            let opaque_blocks: bool = scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, 0u64);
+            match opaque_blocks {
+                true -> true,
+                false -> {
+                    let range: MentionRange = find_place_mention_range(entries, target_place);
+                    transition range.start_index <= entries.length && range.count <= entries.length - range.start_index {
+                        false -> true,
+                        true -> scan_place_range(entries, range.start_index, range.start_index + range.count, owner_block_index, def_inst_index)
+                    }
+                }
             }
         }
     }
