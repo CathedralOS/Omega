@@ -77,6 +77,11 @@ public const SEL_CSEL_ZERO: u8 = 4u8; // cond ? lhs : 0  (CSEL Xd, Xn, XZR, cond
 public const SEL_CSEL_ONE: u8 = 5u8; // cond ? lhs : 1  (CSINC Xd, Xn, XZR, cond)
 public const SEL_CSEL_ALL_ONES: u8 = 6u8; // cond ? lhs : !0 (CSINV Xd, Xn, XZR, cond)
 
+// Compare-register variants (`auxiliary_kind` on `SEL_OP_CMP_RR`; non-zero variants are AArch64-only).
+public const SEL_CMP_RR_PLAIN: u8 = 0u8;
+public const SEL_CMP_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR}
+public const SEL_CMP_RR_EXTENDED: u8 = 2u8; // shift_amount = (option<<3)|imm3, option in {0..2,4..6}, imm3 in 0..=4
+
 // Selected terminator kinds.
 public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
 public const SEL_TERM_RETURN_UNIT: u8 = 2u8;

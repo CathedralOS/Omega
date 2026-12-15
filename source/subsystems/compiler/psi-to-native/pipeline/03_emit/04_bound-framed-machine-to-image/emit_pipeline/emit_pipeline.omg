@@ -53,6 +53,7 @@ const ARM64_OPC_UBFM_X: u32 = 3544186880u32; // 0xD340_0000
 const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000
 const ARM64_OPC_MOV_W: u32 = 704644064u32; // 0x2A00_03E0 (ORR Wd, WZR, Wm)
 const ARM64_OPC_CMP_X_REG: u32 = 3942645791u32; // 0xEB00_001F (SUBS XZR, Xn, Xm)
+const ARM64_OPC_CMP_X_EXT: u32 = 3944742943u32; // 0xEB20_001F (SUBS XZR, Xn, Wm, <ext> #imm3)
 const ARM64_OPC_CMP_X_IMM: u32 = 4043309087u32; // 0xF100_001F (SUBS XZR, Xn, #0)
 const ARM64_OPC_CMN_X_IMM: u32 = 2969567263u32; // 0xB100_001F (ADDS XZR, Xn, #0)
 const ARM64_OPC_B: u32 = 335544320u32; // 0x1400_0000
@@ -2687,14 +2688,22 @@ machine encode_x86_64_instruction(
             }
         },
         op == |selected_ir|::SEL_OP_CMP_RR -> {
-            transition lhs >= 16u8 || rhs >= 16u8 {
-                true -> EncodeCursor {
+            match {
+                inst.auxiliary_kind != |selected_ir|::SEL_CMP_RR_PLAIN || inst.shift_amount != 0u8 ->
+                    EncodeCursor {
+                        status: EMIT_REFUSAL_UNSUPPORTED_OP,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                lhs >= 16u8 || rhs >= 16u8 ->
+                    EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
                         site: site,
                         text_len: 0u64,
                         encoded_count: cursor.encoded_count
                     },
-                false -> {
+                _ -> {
                     let rex: u8 = 72u8 | (
                         match rhs >= 8u8 {
                             true -> 4u8,
@@ -3934,6 +3943,43 @@ machine encode_aarch64_mov_imm64(
     }
 }
 
+machine encode_aarch64_cmp_rr_word(
+    lhs: u8,
+    rhs: u8,
+    cmp_aux: u8,
+    cmp_sh: u8
+) -> u32
+    requires lhs <= 30u8
+    requires rhs <= 30u8
+{
+    match cmp_aux {
+        |selected_ir|::SEL_CMP_RR_PLAIN ->
+            match cmp_sh == 0u8 {
+                true -> ARM64_OPC_CMP_X_REG | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32),
+                false -> 0u32
+            },
+        |selected_ir|::SEL_CMP_RR_SHIFTED -> {
+            let sh_kind: u8 = (cmp_sh >> 6u8) & 3u8;
+            match sh_kind < 3u8 {
+                true -> {
+                    let sh_imm: u32 = (cmp_sh & 63u8) as u32;
+                    ARM64_OPC_CMP_X_REG | ((sh_kind as u32) << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32)
+                },
+                false -> 0u32
+            }
+        },
+        |selected_ir|::SEL_CMP_RR_EXTENDED -> {
+            let ext_opt: u8 = (cmp_sh >> 3u8) & 7u8;
+            let ext_imm3: u8 = cmp_sh & 7u8;
+            match cmp_sh < 64u8 && ext_opt != 3u8 && ext_opt != 7u8 && ext_imm3 <= 4u8 {
+                true -> ARM64_OPC_CMP_X_EXT | ((rhs as u32) << 16u32) | ((ext_opt as u32) << 13u32) | ((ext_imm3 as u32) << 10u32) | ((lhs as u32) << 5u32),
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    }
+}
+
 machine encode_aarch64_instruction(
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -4493,21 +4539,31 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let word: u32 = ARM64_OPC_CMP_X_REG | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32);
-                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
-                    match next_len > MAX_TEXT_BYTES {
+                    let word: u32 = encode_aarch64_cmp_rr_word(lhs, rhs, inst.auxiliary_kind, inst.shift_amount);
+                    match word == 0u32 {
                         true -> EncodeCursor {
-                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                status: EMIT_REFUSAL_UNSUPPORTED_OP,
                                 site: site,
                                 text_len: 0u64,
                                 encoded_count: cursor.encoded_count
                             },
-                        false -> EncodeCursor {
-                                status: EMIT_OK,
-                                site: 0u64,
-                                text_len: next_len,
-                                encoded_count: cursor.encoded_count +% 1u64
+                        false -> {
+                            let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
+                            match next_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: next_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
                             }
+                        }
                     }
                 }
             }
