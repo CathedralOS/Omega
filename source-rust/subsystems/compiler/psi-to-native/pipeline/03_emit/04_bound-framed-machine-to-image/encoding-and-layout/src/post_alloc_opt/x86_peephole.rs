@@ -2686,3 +2686,98 @@ fn split_lane_reload(bytes: &[u8]) -> Option<Vec<u8>> {
     out.push(1);
     Some(out)
 }
+
+/// Stack aggregates with word-aligned fields may have been constructed with
+/// independent qword stores. Read each field at its original width so the
+/// core can forward those stores, preserving the final XMM register value.
+pub(super) fn split_aggregate_copies(rows: &mut [FunctionFragmentInstructionSpan]) -> bool {
+    let mut changed = false;
+    for group in 0..rows.len().saturating_sub(4) {
+        let rows = &mut rows[group..group + 5];
+        let Some((src, from)) = match_lea64(&rows[0].bytes) else {
+            continue;
+        };
+        let Some((dst, to)) = match_lea64(&rows[1].bytes) else {
+            continue;
+        };
+        if src == 4 || dst == 4 || src == dst {
+            continue;
+        }
+        let (Some((4, a)), Some((4, b))) = (from.base_and_offset(), to.base_and_offset()) else {
+            continue;
+        };
+        if a < 0 || b < 0 || (a - b).abs() < 48 || (a | b) & 7 != 0 {
+            continue;
+        }
+        let Some(VectorMove::LoadWide(base, 0, tmp)) = vector_move(&rows[2].bytes) else {
+            continue;
+        };
+        if base != src
+            || !matches!(vector_move(&rows[3].bytes), Some(VectorMove::StoreWide(reg,0)) if reg == dst)
+            || VexPrefix::parse(&rows[3].bytes)
+                .is_none_or(|v| (v.r << 3 | ((rows[3].bytes[v.modrm_idx] >> 3) & 7)) != tmp)
+        {
+            continue;
+        }
+        let Some(v) = VexPrefix::parse(&rows[4].bytes) else {
+            continue;
+        };
+        if (v.map, v.l, v.pp, v.vvvv, v.opcode) != (1, 0, 0, 0, 0x10) {
+            continue;
+        }
+        let Some((low, addr, end)) = MemAddr::parse(&rows[4].bytes, v.modrm_idx, v.x, v.b) else {
+            continue;
+        };
+        if end != rows[4].bytes.len()
+            || (low | v.r << 3) != tmp
+            || addr.base_and_offset() != Some((4, a + 32))
+        {
+            continue;
+        }
+        rows[2].bytes = load_word_pair(tmp, src, 0);
+        rows[3].bytes = store_word_pair(tmp, dst, 0);
+        rows[3].bytes.extend(load_word_pair(tmp, src, 16));
+        rows[3].bytes.extend(store_word_pair(tmp, dst, 16));
+        rows[4].bytes = load_word_pair(tmp, src, 32);
+        changed = true;
+    }
+    changed
+}
+
+fn emit_word_move(bytes: &mut Vec<u8>, reg: u8, base: u8, offset: u8, opcode: u8) {
+    let vex = VexPrefix {
+        r: reg >> 3,
+        x: 0,
+        b: base >> 3,
+        map: 1,
+        w: 0,
+        vvvv: if opcode == 0x16 { reg } else { 0 },
+        l: 0,
+        pp: if opcode == 0x7e { 2 } else { 0 },
+        opcode,
+        modrm_idx: 3,
+    };
+    vex.emit(bytes);
+    let disp = offset != 0 || base & 7 == 5;
+    let addr = MemAddr {
+        rex_x: 0,
+        rex_b: base >> 3,
+        mod_bits: u8::from(disp),
+        rm_low: base & 7,
+        sib: (base & 7 == 4).then_some(0x24),
+        disp_len: u8::from(disp),
+        disp: [offset, 0, 0, 0],
+    };
+    addr.emit(reg, bytes);
+}
+fn load_word_pair(reg: u8, base: u8, offset: u8) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(14);
+    emit_word_move(&mut bytes, reg, base, offset, 0x7e);
+    emit_word_move(&mut bytes, reg, base, offset + 8, 0x16);
+    bytes
+}
+fn store_word_pair(reg: u8, base: u8, offset: u8) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(7);
+    emit_word_move(&mut bytes, reg, base, offset, 0x11);
+    bytes
+}

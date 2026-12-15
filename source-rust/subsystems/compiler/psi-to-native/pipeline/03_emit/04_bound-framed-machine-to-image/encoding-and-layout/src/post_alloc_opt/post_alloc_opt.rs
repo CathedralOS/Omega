@@ -719,6 +719,7 @@ fn optimize_region(
     }
 
     changed |= x86_peephole::forward_stack_lanes(region);
+    changed |= x86_peephole::split_aggregate_copies(region);
     changed | x86_peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end)
 }
 

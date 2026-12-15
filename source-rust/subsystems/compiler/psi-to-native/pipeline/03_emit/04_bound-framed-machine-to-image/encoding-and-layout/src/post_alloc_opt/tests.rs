@@ -2510,3 +2510,86 @@ fn x86_conditional_self_move_keeps_live_flags_and_updates_offsets() {
             .bytes
     );
 }
+
+#[test]
+fn split_aggregate_copies_requires_disjoint_addresses_and_dead_wide_result() {
+    let original: [&[u8]; 6] = [
+        &[0x48, 0x8d, 0x4c, 0x24, 56],
+        &[0x48, 0x8d, 0x44, 0x24, 112],
+        &[0xc5, 0xfc, 0x10, 1],
+        &[0xc5, 0xfc, 0x11, 0],
+        &[0xc5, 0xf8, 0x10, 0x44, 0x24, 88],
+        &[0xc5, 0xf8, 0x11, 0x84, 0x24, 144, 0, 0, 0],
+    ];
+    let mut frag = make_x86_single_block_fragment(&original);
+    let rows = &mut frag.blocks[0].instructions;
+    assert!(super::x86_peephole::split_aggregate_copies(rows));
+    assert_eq!(
+        rows[2].bytes,
+        [0xc5, 0xfa, 0x7e, 1, 0xc5, 0xf8, 0x16, 0x41, 8]
+    );
+    assert_eq!(
+        rows[3].bytes,
+        [
+            0xc5, 0xf8, 0x11, 0, 0xc5, 0xfa, 0x7e, 0x41, 16, 0xc5, 0xf8, 0x16, 0x41, 24, 0xc5,
+            0xf8, 0x11, 0x40, 16,
+        ]
+    );
+    assert_eq!(
+        rows[4].bytes,
+        [0xc5, 0xfa, 0x7e, 0x41, 32, 0xc5, 0xf8, 0x16, 0x41, 40]
+    );
+    assert_eq!(rows[5].bytes, original[5]);
+    let cases: &[(usize, &[u8])] = &[
+        (1, &[0x48, 0x8d, 0x4c, 0x24, 112]),
+        (1, &[0x48, 0x8d, 0x64, 0x24, 112]),
+        (2, &[0xc5, 0xfc, 0x28, 1]),
+        (3, &[0xc5, 0xfc, 0x11, 8]),
+        (4, &[0xc5, 0xf8, 0x10, 0x4c, 0x24, 88]),
+        (4, &[0xc5, 0xf8, 0x10, 0x44, 0x24, 87]),
+        (4, &[0xc5, 0xf8, 0x10, 0x44, 0x24, 88, 0x90]),
+    ];
+    for &(index, replacement) in cases {
+        let mut insns = original;
+        insns[index] = replacement;
+        let mut frag = make_x86_single_block_fragment(&insns);
+        assert!(!super::x86_peephole::split_aggregate_copies(
+            &mut frag.blocks[0].instructions
+        ));
+    }
+    let mut overlap = original;
+    overlap[1] = &[0x48, 0x8d, 0x44, 0x24, 96];
+    overlap[5] = &[0xc5, 0xf8, 0x11, 0x84, 0x24, 128, 0, 0, 0];
+    let mut frag = make_x86_single_block_fragment(&overlap);
+    assert!(!super::x86_peephole::split_aggregate_copies(
+        &mut frag.blocks[0].instructions
+    ));
+}
+
+#[test]
+fn split_aggregate_copies_encodes_extended_registers_and_sib() {
+    // R12 needs a SIB and R13 needs a zero displacement. XMM14 is both the
+    // merge input and destination for each high qword.
+    let mut frag = make_x86_single_block_fragment(&[
+        &[0x4c, 0x8d, 0x64, 0x24, 56],
+        &[0x4c, 0x8d, 0x6c, 0x24, 112],
+        &[0xc4, 0x41, 0x7c, 0x10, 0x34, 0x24],
+        &[0xc4, 0x41, 0x7c, 0x11, 0x75, 0],
+        &[0xc5, 0x78, 0x10, 0x74, 0x24, 88],
+    ]);
+    let rows = &mut frag.blocks[0].instructions;
+    assert!(super::x86_peephole::split_aggregate_copies(rows));
+    assert_eq!(
+        rows[2..]
+            .iter()
+            .flat_map(|row| row.bytes.iter().copied())
+            .collect::<Vec<_>>(),
+        [
+            0xc4, 0x41, 0x7a, 0x7e, 0x34, 0x24, 0xc4, 0x41, 0x08, 0x16, 0x74, 0x24, 8, 0xc4, 0x41,
+            0x78, 0x11, 0x75, 0, 0xc4, 0x41, 0x7a, 0x7e, 0x74, 0x24, 16, 0xc4, 0x41, 0x08, 0x16,
+            0x74, 0x24, 24, 0xc4, 0x41, 0x78, 0x11, 0x75, 16, 0xc4, 0x41, 0x7a, 0x7e, 0x74, 0x24,
+            32, 0xc4, 0x41, 0x08, 0x16, 0x74, 0x24, 40,
+        ]
+    );
+    assert!(!super::x86_peephole::split_aggregate_copies(rows));
+}
