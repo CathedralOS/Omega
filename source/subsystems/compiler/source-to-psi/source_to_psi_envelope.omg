@@ -431,43 +431,6 @@ public machine lower_prepared_file(
         true -> lower_roots(source, roots, resolved, typed, prepared, 0u64, item_count, program)
     }
 
-    machine lower_crashes(
-        page: @|machine_decl|::ClausePage,
-        slot: u64,
-        remaining: u64,
-        machine_id: u32,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 || !|lpir|::is_ok(program) -> {},
-            slot >= page.items.length || slot >= page.used as u64 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_id),
-            _ -> {
-                let clause: |machine_decl|::OperationalClause = page.items[slot];
-                match clause.kind {
-                    |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
-                        let output: u64 = program.crash_route_count;
-                        match output < |lpir|::MAX_CRASH_ROUTES {
-                            true -> {
-                                program.crash_routes[output] = |lpir|::LoweredCrashRoute {
-                                    machine_id: machine_id,
-                                    cause: cause,
-                                    unconditional: clause.facts.count == 0,
-                                    guaranteed: modality == |semantics|::MODALITY_MUST
-                                };
-                                program.crash_route_count = output + 1;
-                            },
-                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_id)
-                        };
-                    },
-                    _ -> {}
-                };
-                lower_crashes(page, slot + 1, remaining - 1, machine_id, program)
-            }
-        }
-    }
-
     machine lower_roots(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
@@ -487,20 +450,18 @@ public machine lower_prepared_file(
                 match root_entry {
                     |parser|::Root::Machine { declaration } -> {
                         let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        let prior: u32 = program.machine_count;
-                        |stage05_lower|::lower_machine(source, @roots.tables, resolved, typed, prepared, @roots.parameters, declaration, machine_sym, program);
-                        match |stage05_lower|::is_ok(program) && program.machine_count > prior && declaration.clauses.count > 0 {
-                            true -> {
-                                let start: u64 = declaration.clauses.start.arena_index as u64;
-                                let count: u64 = declaration.clauses.count as u64;
-                                let used: u64 = roots.clauses.used as u64;
-                                match start > 0 && used <= roots.clauses.items.length {
-                                    true -> lower_crashes(@roots.clauses, start - 1, count, program.machine_count, program),
-                                    false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
-                                };
-                            },
-                            false -> {}
-                        };
+                        |stage05_lower|::lower_machine(
+                            source,
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            @roots.parameters,
+                            @roots.clauses,
+                            declaration,
+                            machine_sym,
+                            program
+                        );
                     },
                     _ -> {}
                 };

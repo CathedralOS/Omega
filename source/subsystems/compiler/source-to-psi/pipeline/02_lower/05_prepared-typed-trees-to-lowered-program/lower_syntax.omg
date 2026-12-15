@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
 //
@@ -2369,6 +2370,7 @@ machine lower_single_machine(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
@@ -2486,7 +2488,60 @@ machine lower_single_machine(
                         local_count: local_count
                     };
                     program.machine_count = (mslot + 1u64) as u32;
+                    // A nested machine has its own clauses on the same syntax
+                    // page. Assign routes before advancing to another machine.
+                    match declaration.clauses.count > 0 && |lpir|::is_ok(program) {
+                        true -> {
+                            let start: u64 = declaration.clauses.start.arena_index as u64;
+                            let count: u64 = declaration.clauses.count as u64;
+                            let used: u64 = clauses.used as u64;
+                            let owner: u32 = program.machine_count;
+                            match start > 0 && used <= clauses.items.length {
+                                true -> lower_crashes(clauses, start - 1, count, owner, machine_sym, program),
+                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                            };
+                        },
+                        false -> {}
+                    };
                 }
+            }
+        }
+    }
+
+    machine lower_crashes(
+        page: @|machines|::ClausePage,
+        slot: u64,
+        remaining: u64,
+        machine_id: u32,
+        machine_sym: u32,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || !|lpir|::is_ok(program) -> {},
+            slot >= page.items.length || slot >= page.used as u64 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
+            _ -> {
+                let clause: |machines|::OperationalClause = page.items[slot];
+                match clause.kind {
+                    |machines|::ClauseKind::Crashes { cause, modality } -> {
+                        let output: u64 = program.crash_route_count;
+                        match output < |lpir|::MAX_CRASH_ROUTES {
+                            true -> {
+                                program.crash_routes[output] = |lpir|::LoweredCrashRoute {
+                                    machine_id: machine_id,
+                                    cause: cause,
+                                    unconditional: clause.facts.count == 0,
+                                    guaranteed: modality == |semantics|::MODALITY_MUST
+                                };
+                                program.crash_route_count = output + 1;
+                            },
+                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym)
+                        };
+                    },
+                    _ -> {}
+                };
+                lower_crashes(page, slot + 1, remaining - 1, machine_id, machine_sym, program)
             }
         }
     }
@@ -2528,15 +2583,16 @@ public machine lower_machine(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    lower_single_machine(source, tables, resolved, typed, prepared, parameters, declaration, machine_sym, program);
+    lower_single_machine(source, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
     mutable nested_stack: MachineLowerStack;
     nested_stack.len = 0u64;
     enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
-    drain_nested(source, tables, resolved, typed, prepared, parameters, @mutable nested_stack, program, 512u64);
+    drain_nested(source, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, 512u64);
 
     machine drain_nested(
         source: @[u8],
@@ -2545,6 +2601,7 @@ public machine lower_machine(
         typed: @|tside|::TypedSyntaxSideTable,
         prepared: @|pside|::PreparedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
+        clauses: @|machines|::ClausePage,
         stack: @mutable MachineLowerStack,
         program: @mutable |lpir|::LoweredProgram,
         fuel: u64
@@ -2563,7 +2620,7 @@ public machine lower_machine(
                         match mslot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
-                                lower_single_machine(source, tables, resolved, typed, prepared, parameters, nested_decl, item.machine_sym, program);
+                                lower_single_machine(source, tables, resolved, typed, prepared, parameters, clauses, nested_decl, item.machine_sym, program);
                                 enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, program);
                             },
                             false -> {}
@@ -2571,7 +2628,7 @@ public machine lower_machine(
                     },
                     false -> {}
                 };
-                drain_nested(source, tables, resolved, typed, prepared, parameters, stack, program, fuel - 1u64)
+                drain_nested(source, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
             }
         }
     }
