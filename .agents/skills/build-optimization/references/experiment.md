@@ -89,6 +89,7 @@ Use the user's acceptance rule if supplied. Otherwise use these defaults for a s
 | --- | --- |
 | A cold run takes 58 s and 5,150 MiB. Another takes 64 s and 5,080 MiB. Limits are under 60 s and under 5 GiB. | Missed. Neither trial passes both limits. Five GiB is 5,120 MiB. |
 | The command takes 330 s against a 300 s limit. Inspection accounts for 80 ms. | Even free inspection saves at most 0.08 s. Split planning and publication next. |
+| A reader asks twice for a catalog. The second lookup is cheap. No policy is selected, but a later ABI check uses the signatures. | Keep the ABI check. Measure the cost of preparing unused service records and check every other reader before splitting the catalog. |
 | A faster compiler used a different application tree after rebasing. | Unresolved comparison. Replay both compilers against a common tree and keep the merged-tree run separate. |
 | A cached handoff emits an identical report but accepts the invalid input. | Semantic regression. Reject the change and trace the first invalid reuse. |
 | A trained binary passes three trials while the ordinary release misses. | Report a qualified opt-in result and a missed default target. Include the build and training costs. |
