@@ -65,8 +65,7 @@ machine clamp_and_merge_sorted_loop(
                                         true -> {
                                             out[last_idx] = ByteRange { start: out[last_idx].start, end: e };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len)
                                 },
@@ -86,6 +85,33 @@ machine clamp_and_merge_sorted_loop(
     }
 }
 
+machine sorted_ranges_valid_loop(
+    sorted_ranges: @[ByteRange],
+    idx: u64
+) -> bool
+    requires idx <= sorted_ranges.length
+    terminates by sorted_ranges.length - idx
+{
+    match idx >= sorted_ranges.length {
+        true -> true,
+        false -> {
+            let cur: ByteRange = sorted_ranges[idx];
+            match cur.start <= cur.end {
+                false -> false,
+                true ->
+                    match idx == 0u64 {
+                        true -> sorted_ranges_valid_loop(sorted_ranges, idx + 1u64),
+                        false ->
+                            match sorted_ranges[idx - 1u64].start <= cur.start {
+                                false -> false,
+                                true -> sorted_ranges_valid_loop(sorted_ranges, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
 public machine merge_sorted_covered_ranges(
     sorted_ranges: @[ByteRange],
     byte_size: u64,
@@ -94,7 +120,7 @@ public machine merge_sorted_covered_ranges(
     requires sorted_ranges.length <= out.length
     ensures result <= out.length
 {
-    match byte_size == 0u64 {
+    match byte_size == 0u64 || !sorted_ranges_valid_loop(sorted_ranges, 0u64) {
         true -> 0u64,
         false -> clamp_and_merge_sorted_loop(sorted_ranges, 0u64, byte_size, out, 0u64)
     }
@@ -160,6 +186,35 @@ public machine natural_chunk_width(
     }
 }
 
+machine merged_ranges_disjoint_sorted_loop(
+    merged: @[ByteRange],
+    merged_len: u64,
+    idx: u64
+) -> bool
+    requires merged_len <= merged.length
+    requires idx <= merged_len
+    terminates by merged_len - idx
+{
+    match idx >= merged_len {
+        true -> true,
+        false -> {
+            let cur: ByteRange = merged[idx];
+            match cur.start < cur.end {
+                false -> false,
+                true ->
+                    match idx == 0u64 {
+                        true -> merged_ranges_disjoint_sorted_loop(merged, merged_len, idx + 1u64),
+                        false ->
+                            match merged[idx - 1u64].end <= cur.start {
+                                false -> false,
+                                true -> merged_ranges_disjoint_sorted_loop(merged, merged_len, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine count_uncovered_chunks_loop(
     byte_size: u64,
     offset: u64,
@@ -214,7 +269,11 @@ public machine count_uncovered_zero_chunks(
     requires byte_size <= 65536u64
     requires merged_len <= merged.length
 {
-    count_uncovered_chunks_loop(byte_size, 0u64, merged, merged_len, 0u64, 0u64)
+    let safe_len: u64 = match merged_ranges_disjoint_sorted_loop(merged, merged_len, 0u64) {
+        true -> merged_len,
+        false -> 0u64
+    };
+    count_uncovered_chunks_loop(byte_size, 0u64, merged, safe_len, 0u64, 0u64)
 }
 
 public machine can_establish_record_in_fragments(
@@ -369,6 +428,12 @@ public machine compute_merge_run(
     }
 }
 
+machine is_power_of_two(
+    v: u64
+) -> bool {
+    v >= 1u64 && (v & (v - 1u64)) == 0u64
+}
+
 public machine compute_init_byte_run_count(
     base: u64,
     length: u64,
@@ -382,10 +447,7 @@ public machine compute_init_byte_run_count(
         false -> length,
         true -> {
             let size_ok: bool = elem_size <= length;
-            let align_ok: bool = match elem_align > 1u64 {
-                true -> (base & (elem_align - 1u64)) == 0u64,
-                false -> true
-            };
+            let align_ok: bool = is_power_of_two(elem_align) && (base & (elem_align - 1u64)) == 0u64;
             match size_ok && align_ok {
                 true -> 1u64,
                 false -> 0u64
@@ -462,7 +524,7 @@ machine scan_outgoing_stack_loop(
             match entry.is_stack {
                 false -> scan_outgoing_stack_loop(locations, location_index + 1u64, found_any, min_base, max_end, max_alignment),
                 true ->
-                    match entry.stack_byte_offset > 4294967295u64 || entry.byte_size > 4294967295u64 - entry.stack_byte_offset {
+                    match !is_power_of_two(entry.alignment) || entry.stack_byte_offset > 4294967295u64 || entry.byte_size > 4294967295u64 - entry.stack_byte_offset {
                         true -> OutgoingStackSpan {
                                 valid: false,
                                 has_stack_locations: false,
@@ -501,37 +563,52 @@ public machine compute_outgoing_stack_span(
     shape_alignment: u64,
     is_microsoft_x64: bool
 ) -> OutgoingStackSpan {
+    let invalid: OutgoingStackSpan = OutgoingStackSpan {
+        valid: false,
+        has_stack_locations: false,
+        stack_base: 0u64,
+        byte_size: 0u64,
+        alignment: 0u64
+    };
     let scanned: OutgoingStackSpan = scan_outgoing_stack_loop(locations, 0u64, false, 0u64, 0u64, 0u64);
     match scanned.valid {
-        false -> scanned,
-        true -> {
-            let base_alignment: u64 = match scanned.has_stack_locations {
-                true -> scanned.alignment,
-                false -> shape_alignment
-            };
-            let final_alignment: u64 = match is_indirect && is_microsoft_x64 && base_alignment < 16u64 {
-                true -> 16u64,
-                false -> base_alignment
-            };
-            match is_indirect {
-                true ->
-                    OutgoingStackSpan {
-                        valid: true,
-                        has_stack_locations: true,
-                        stack_base: indirect_offset,
-                        byte_size: shape_byte_size,
-                        alignment: final_alignment
-                    },
-                false ->
-                    OutgoingStackSpan {
-                        valid: true,
-                        has_stack_locations: scanned.has_stack_locations,
-                        stack_base: scanned.stack_base,
-                        byte_size: scanned.byte_size,
-                        alignment: final_alignment
+        false -> invalid,
+        true ->
+            match !scanned.has_stack_locations && !is_power_of_two(shape_alignment) {
+                true -> invalid,
+                false -> {
+                    let base_alignment: u64 = match scanned.has_stack_locations {
+                        true -> scanned.alignment,
+                        false -> shape_alignment
+                    };
+                    let final_alignment: u64 = match is_indirect && is_microsoft_x64 && base_alignment < 16u64 {
+                        true -> 16u64,
+                        false -> base_alignment
+                    };
+                    match is_indirect {
+                        true ->
+                            match indirect_offset > 4294967295u64 || shape_byte_size > 4294967295u64 - indirect_offset {
+                                true -> invalid,
+                                false ->
+                                    OutgoingStackSpan {
+                                        valid: true,
+                                        has_stack_locations: true,
+                                        stack_base: indirect_offset,
+                                        byte_size: shape_byte_size,
+                                        alignment: final_alignment
+                                    }
+                            },
+                        false ->
+                            OutgoingStackSpan {
+                                valid: true,
+                                has_stack_locations: scanned.has_stack_locations,
+                                stack_base: scanned.stack_base,
+                                byte_size: scanned.byte_size,
+                                alignment: final_alignment
+                            }
                     }
+                }
             }
-        }
     }
 }
 
