@@ -1,3 +1,4 @@
+use {omega}/language/core/cryptography/siphash.omg;
 use {omega}/language/core/types/option.omg;
 use {omega}/language/core/collections/interner.omg;
 use {omega}/language/core/collections/dense.omg;
@@ -115,7 +116,7 @@ machine complete(
 
 machine scenario<const Capacity: u64>(
     pool: @mutable |interner|::Interner<Symbol, Capacity, 9>,
-    seed: u64,
+    policy: |interner|::Policy,
     first: u64,
     second: u64,
     third: u64
@@ -127,7 +128,7 @@ machine scenario<const Capacity: u64>(
     complete(@mutable batch, first);
     complete(@mutable batch, second);
     complete(@mutable batch, third);
-    |interner|::initialize::<Symbol, Capacity, 9>(pool, seed);
+    |interner|::initialize_with_policy::<Symbol, Capacity, 9>(pool, policy);
     let oak: |dense|::Id<Symbol> = inserted(|interner|::intern::<Symbol, Capacity, 9>(pool, @batch.names[0][..]));
     let ash: |dense|::Id<Symbol> = inserted(|interner|::intern::<Symbol, Capacity, 9>(pool, @batch.names[1][..]));
     let repeat: |dense|::Id<Symbol> = existing(|interner|::intern::<Symbol, Capacity, 9>(pool, @batch.names[2][..]));
@@ -175,16 +176,16 @@ machine verify_rows(
 
 machine schedules<const Capacity: u64>(
     pool: @mutable |interner|::Interner<Symbol, Capacity, 9>,
-    seed: u64
+    policy: |interner|::Policy
 )
     crashes? Trap
 {
-    scenario::<Capacity>(pool, seed, 0u64, 1u64, 2u64);
-    scenario::<Capacity>(pool, seed, 0u64, 2u64, 1u64);
-    scenario::<Capacity>(pool, seed, 1u64, 0u64, 2u64);
-    scenario::<Capacity>(pool, seed, 1u64, 2u64, 0u64);
-    scenario::<Capacity>(pool, seed, 2u64, 0u64, 1u64);
-    scenario::<Capacity>(pool, seed, 2u64, 1u64, 0u64);
+    scenario::<Capacity>(pool, policy, 0u64, 1u64, 2u64);
+    scenario::<Capacity>(pool, policy, 0u64, 2u64, 1u64);
+    scenario::<Capacity>(pool, policy, 1u64, 0u64, 2u64);
+    scenario::<Capacity>(pool, policy, 1u64, 2u64, 0u64);
+    scenario::<Capacity>(pool, policy, 2u64, 0u64, 1u64);
+    scenario::<Capacity>(pool, policy, 2u64, 1u64, 0u64);
 }
 
 machine replay()
@@ -198,12 +199,14 @@ machine matrix()
 {
     mutable small: |interner|::Interner<Symbol, 2, 9>;
     mutable large: |interner|::Interner<Symbol, 7, 9>;
-    schedules(@mutable small, 0u64);
+    schedules(@mutable small, |interner|::Policy::Seeded { seed: 0u64 });
     check(small.buckets[0] == 1u64);
-    schedules(@mutable small, 1u64);
+    schedules(@mutable small, |interner|::Policy::Seeded { seed: 1u64 });
     check(small.buckets[0] == 2u64);
-    schedules(@mutable large, 0u64);
-    schedules(@mutable large, 1u64);
+    schedules(@mutable small, |interner|::Policy::Keyed { k0: 1u64, k1: 2u64 });
+    schedules(@mutable large, |interner|::Policy::Keyed { k0: 3u64, k1: 4u64 });
+    schedules(@mutable large, |interner|::Policy::Seeded { seed: 0u64 });
+    schedules(@mutable large, |interner|::Policy::Seeded { seed: 1u64 });
 }
 
 machine absent(
@@ -362,4 +365,66 @@ machine verify_records(
             crash Trap;
         }
     }
+}
+
+// SipHash reference vectors, with the bytes 00..0f as both key and input.
+machine vectors()
+    satisfies Checks::run
+    crashes? Trap
+{
+    let bytes: [u8; 16] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8
+    ];
+    let a: u64 = 0x0706050403020100u64;
+    let b: u64 = 0x0f0e0d0c0b0a0908u64;
+    check(|siphash|::siphash24(@bytes[0..0], a, b) == 0x726fdb47dd0e0e31u64);
+    check(|siphash|::siphash24(@bytes[0..1], a, b) == 0x74f839c593dc67fdu64);
+    check(|siphash|::siphash24(@bytes[0..7], a, b) == 0xab0200f58b01d137u64);
+    check(|siphash|::siphash24(@bytes[0..8], a, b) == 0x93f5f5799a932462u64);
+    check(|siphash|::siphash24(@bytes[0..15], a, b) == 0xa129ca6149be45e5u64);
+    check(|siphash|::siphash24(@bytes[..], a, b) == 0x3f2acc7f57c29bdbu64);
+}
+
+machine resizing()
+    satisfies Checks::run
+    crashes? Trap
+{
+    resized();
+}
+machine resized()
+    crashes? Trap
+{
+    mutable original: |interner|::Interner<Symbol, 2, 9>;
+    mutable larger: |interner|::Interner<Symbol, 5, 12>;
+    mutable short: |interner|::Interner<Symbol, 4, 5>;
+    scenario::<2>(@mutable original, |interner|::Policy::Seeded { seed: 1u64 }, 2u64, 0u64, 1u64);
+    let policy: |interner|::Policy = |interner|::Policy::Keyed { k0: 7u64, k1: 13u64 };
+    check(!|interner|::rebuild_into(@original, @mutable short, policy));
+    check(short.count == 0u64 && original.count == 2u64);
+    check(|interner|::rebuild_into(@original, @mutable larger, policy));
+    check(!|interner|::rebuild_into(@original, @mutable larger, policy));
+    mutable batch: Batch;
+    complete(@mutable batch, 0u64);
+    complete(@mutable batch, 1u64);
+    let oak: |dense|::Id<Symbol> = existing(|interner|::intern(@mutable larger, @batch.names[0][..]));
+    check(oak.index == 0u64);
+    expect_oak(|interner|::resolve(@larger, oak));
+    expect_ash(|interner|::lookup(@larger, @batch.names[1][..]));
+    let next: |dense|::Id<Symbol> = inserted(|interner|::intern(@mutable larger, @batch.names[0][0..1]));
+    check(next.index == 2u64);
 }

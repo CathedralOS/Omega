@@ -1,0 +1,87 @@
+// SipHash-2-4 with a 128-bit key and a 64-bit output for hash tables.
+data State [copy] {
+    a: u64;
+    b: u64;
+    c: u64;
+    d: u64;
+}
+
+machine rotate(
+    x: u64,
+    n: u64
+) -> u64
+    requires n > 0u64, n < 64u64
+{
+    (x <<% n) | (x >>(64u64 - n))
+}
+
+machine round(
+    s: State
+) -> State {
+    let ab: u64 = s.a +% s.b;
+    let cd: u64 = s.c +% s.d;
+    let b: u64 = rotate(s.b, 13u64) ^ ab;
+    let d: u64 = rotate(s.d, 16u64) ^ cd;
+    let a: u64 = rotate(ab, 32u64) +% d;
+    let c: u64 = cd +% b;
+    State {
+        a: a,
+        b: rotate(b, 17u64) ^ c,
+        c: rotate(c, 32u64),
+        d: rotate(d, 21u64) ^ a
+    }
+}
+
+machine compress(
+    s: State,
+    word: u64
+) -> State {
+    let v: State = round(round(State { a: s.a, b: s.b, c: s.c, d: s.d ^ word }));
+    State { a: v.a ^ word, b: v.b, c: v.c, d: v.d }
+}
+
+machine absorb(
+    bytes: @[u8],
+    index: u64,
+    pending: u64,
+    s: State
+) -> u64
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index < bytes.length {
+        true -> {
+            let lane: u64 = index % 8u64;
+            let word: u64 = pending | ((bytes[index] as u64) <<% (lane *% 8u64));
+            match lane == 7u64 {
+                true -> absorb(bytes, index + 1u64, 0u64, compress(s, word)),
+                _ -> absorb(bytes, index + 1u64, word, s)
+            }
+        },
+        _ -> {
+            let v: State = compress(s, pending | (bytes.length <<% 56u64));
+            let result: State = round(round(round(round(State { a: v.a, b: v.b, c: v.c ^ 255u64, d: v.d }))));
+            result.a ^ result.b ^ result.c ^ result.d
+        }
+    }
+}
+
+public machine siphash24(
+    bytes: @[u8],
+    k0: u64,
+    k1: u64
+) -> u64
+    reaches none
+{
+    absorb(
+        bytes,
+        0u64,
+        0u64,
+        State {
+            a: k0 ^ 0x736f6d6570736575u64,
+            b: k1 ^ 0x646f72616e646f6du64,
+            c: k0 ^ 0x6c7967656e657261u64,
+            d: k1 ^ 0x7465646279746573u64
+        }
+    )
+}
