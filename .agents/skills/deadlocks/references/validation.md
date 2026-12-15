@@ -350,6 +350,26 @@ timeout 1800 python3 -B verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN"
 
 A later success cannot cancel an earlier refusal. Keep the first unsupported field, publication agreement, direct and saved results and theorem for each root. A Build selection count gives no product source or launch credit. Split batches when the SDK, target or provider authority changes.
 
+## Check waits without a source marker
+
+Start from a reachable wait in the execution model. List the instructions that can produce it and the owners of those instructions. Compare that list with the explicit source markers. In a serial program an output write can wait for the host even if only input calls have a blocking annotation. Follow each extra site through its provider, including copied loops and dormant methods. Keep an externally pending response separate from an internal wait cycle.
+
+A read and a write may have the same dispatch classification. Hold the classification constant and exchange the operations. Then change the provider and the runtime selector together. A check that only compares the two tables to each other can miss that second change. Derive each expected operation independently from the target and the service contract.
+
+For the reviewed Linux x86-64 console, use a proofs revision containing `PsiConstructionAdapterCheck.lean`, matching compiled imports on `LEAN_PATH`, and the actual staged `OMEGA_LIBRARY_ROOT`. Run this before the expensive application build.
+
+```bash
+(
+  set -eu
+  cd "$PROOFS/soundness/synchronization"
+  timeout 60 lean -DwarningAsError=true --run PsiConstructionAdapterCheck.lean \
+    "$OMEGA_LIBRARY_ROOT/system/build.omg" \
+    "$OMEGA/source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/descriptor_io.rs" </dev/null
+)
+```
+
+Require the original pair to pass and the independent and coordinated substitutions to fail. If this check fails, keep the original image and compare the provider and selector inputs first. If it passes, verify the installed slot and the exact method at the waiting instruction. The check establishes neither which adapter the host actually installed nor whether a host response will arrive.
+
 ## Check project identity before launch
 
 Two valid projects can publish `main.omg::entry_start` with the same services. Keep one image and its control fixed. Swap only the Build, then copy the original Build into a different directory. This tests the independent attachment to a project without rebuilding or running the guest.
