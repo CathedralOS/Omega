@@ -3073,14 +3073,9 @@ machine enqueue_transition_target(
             transition slot < (tables.statements.target_count as u64) && slot < tables.statements.targets.length {
                 true -> {
                     let target: |flow|::TransitionTargetNode = tables.statements.targets[slot];
-                    match target {
-                        |flow|::TransitionTargetNode::Terminal -> {},
-                        |flow|::TransitionTargetNode::Named { expression } -> {
-                            push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
-                        },
-                        |flow|::TransitionTargetNode::Value { expression } -> {
-                            push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
-                        }
+                    match target in |flow|::TransitionTargetNode::Terminal {
+                        true -> {},
+                        false -> push_work(stack, WORK_EXPR, |flow|::target_expression(target), scope_symbol, resolved)
                     };
                 },
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)

@@ -2431,6 +2431,42 @@ machine push_condition(
     };
 }
 
+// A terminal call has the same receiving type as a value exit. Queue the
+// destination check after the operand, with the guard first on the stack.
+machine push_exit(
+    statements: @|flow|::StatementTable,
+    guard: |flow|::TransitionGuardNode,
+    target: |rel|::PageHandle,
+    expected: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = target.arena_index as u64;
+    match {
+        index == 0 -> {},
+        index > statements.target_count as u64 || index > statements.targets.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let exit: |flow|::TransitionTargetNode = statements.targets[index - 1];
+            match exit in |flow|::TransitionTargetNode::Terminal {
+                true -> {},
+                false -> {
+                    let expression: |rel|::PageHandle = |flow|::target_expression(exit);
+                    match expected != |tside|::TYPE_NONE {
+                        true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, expected, 0, typed),
+                        false -> {}
+                    };
+                    push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0, 0, typed);
+                }
+            };
+        }
+    };
+    match guard {
+        |flow|::TransitionGuardNode::When { condition } -> push_condition(condition, stack, typed),
+        |flow|::TransitionGuardNode::Always -> {}
+    };
+}
+
 // Check each component after its operands and before the arm body.
 // Guards attached directly to a single destructure live on the pattern.
 machine push_patterns(
@@ -4716,45 +4752,7 @@ machine drain_expr_worklist(
                                                 |flow|::StatementNode::ProofOutputBindingStatement { value } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.call, 0u32, 0u32, typed),
                                                 |flow|::StatementNode::Transition { value } -> {
-                                                    match value.guard {
-                                                        |flow|::TransitionGuardNode::When { condition } -> {
-                                                            push_expr_work(stack, WORK_CHECK_BOOL, condition, |tside|::TYPE_BOOL, 0u32, typed);
-                                                            push_expr_work(stack, WORK_EXPR_EXPAND, condition, 0u32, 0u32, typed);
-                                                        },
-                                                        _ -> {}
-                                                    };
-                                                    match value.target.arena_index != 0u32 {
-                                                        true -> {
-                                                            let tslot: u64 = (value.target.arena_index - 1u32) as u64;
-                                                            match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
-                                                                true -> {
-                                                                    let target_node: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
-                                                                    match target_node {
-                                                                        |flow|::TransitionTargetNode::Value { expression } -> {
-                                                                            match work.expected_type != |tside|::TYPE_NONE {
-                                                                                true ->
-                                                                                    push_expr_work(
-                                                                                        stack,
-                                                                                        WORK_CHECK_RETURN,
-                                                                                        expression,
-                                                                                        work.expected_type,
-                                                                                        0u32,
-                                                                                        typed
-                                                                                    ),
-                                                                                false -> {}
-                                                                            };
-                                                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed);
-                                                                        },
-                                                                        |flow|::TransitionTargetNode::Named { expression } ->
-                                                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
-                                                                        _ -> {}
-                                                                    };
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
+                                                    push_exit(@tables.statements, value.guard, value.target, work.expected_type, stack, typed);
                                                 },
                                                 // Fail closed until register and operand preparation is ported.
                                                 |flow|::StatementNode::AuthoredAssembly { .. } ->
@@ -4997,34 +4995,7 @@ machine expand_dispatch_arm(
                         true -> push_expr_work(stack, WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1, typed),
                         false -> {}
                     };
-                    match arm.target.arena_index != 0u32 {
-                        true -> {
-                            let tslot: u64 = (arm.target.arena_index - 1u32) as u64;
-                            match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
-                                true -> {
-                                    let target_node: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
-                                    match target_node {
-                                        |flow|::TransitionTargetNode::Value { expression } -> {
-                                            match work.expected_type != |tside|::TYPE_NONE {
-                                                true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, work.expected_type, 0u32, typed),
-                                                false -> {}
-                                            };
-                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed);
-                                        },
-                                        |flow|::TransitionTargetNode::Named { expression } ->
-                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
-                                        _ -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    match arm.guard {
-                        |flow|::TransitionGuardNode::When { condition } -> push_condition(condition, stack, typed),
-                        _ -> {}
-                    };
+                    push_exit(@tables.statements, arm.guard, arm.target, work.expected_type, stack, typed);
                     push_patterns(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
                 }
             }

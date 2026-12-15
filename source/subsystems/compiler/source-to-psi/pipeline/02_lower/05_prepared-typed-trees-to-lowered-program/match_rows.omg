@@ -383,22 +383,12 @@ machine arm_at(
                 arm.target.generation != generation || id == 0 || id > tables.statements.target_count as u64 || id > tables.statements.targets.length -> invalid,
                 _ -> {
                     let target: |flow|::TransitionTargetNode = tables.statements.targets[id - 1];
-                    match target {
-                        |flow|::TransitionTargetNode::Terminal -> Arm {
-                                patterns: arm.patterns,
-                                guard: guard,
-                                unit: true,
-                                valid: true,
-                                ..
-                            },
-                        |flow|::TransitionTargetNode::Value { expression } -> Arm {
-                                patterns: arm.patterns,
-                                guard: guard,
-                                value: expression,
-                                valid: true,
-                                ..
-                            },
-                        |flow|::TransitionTargetNode::Named { .. } -> invalid
+                    Arm {
+                        patterns: arm.patterns,
+                        guard: guard,
+                        value: |flow|::target_expression(target),
+                        unit: target in |flow|::TransitionTargetNode::Terminal,
+                        valid: true
                     }
                 }
             }

@@ -755,7 +755,7 @@ machine supported_statements(
                 |flow|::StatementNode::Expression { .. } -> true,
                 |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0,
                 |flow|::StatementNode::Assignment { value } -> supported_local_store(roots, workspace, value.target.arena_index as u64),
-                // Stage 05 refuses dispatches outside its two-arm terminal form.
+                // Stage 05 has already checked coverage and lowered the selected targets.
                 |flow|::StatementNode::Dispatch { .. } -> true,
                 // A bare tail value is stored as an unconditional transition.
                 |flow|::StatementNode::Transition { value } -> {

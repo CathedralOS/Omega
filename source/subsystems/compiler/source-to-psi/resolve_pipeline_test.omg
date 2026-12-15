@@ -2052,6 +2052,70 @@ public machine test_ordered_transition_guards_and_fallback()
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
 
+public machine test_application_publishes_terminal_calls()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine finish(x: u64) {} machine step(x: u64) -> u64 { x +% 1u64 } machine main() { let x: u64 = 40u64; transition x == 40u64 { true -> finish(step(x)), false -> finish(0u64) } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+}
+
+public machine test_terminal_call_results_leave_the_selected_arm()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool, x: u64) -> u64 { transition ok { true -> step(x), false -> step(2u64) } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
+    require_ok(ir.block_count == 4 && ir.blocks[1].terminator_kind == |lpir|::TERM_BRANCH);
+    require_ok(ir.blocks[1].term_target_true == 3 && ir.blocks[1].term_target_false == 4);
+    require_ok(ir.blocks[2].terminator_kind == |lpir|::TERM_RETURN && ir.blocks[2].term_val_a == 7);
+    require_ok(ir.blocks[3].terminator_kind == |lpir|::TERM_RETURN && ir.blocks[3].term_val_a == 9);
+    require_ok(ir.insts[6].op == |lpir|::OP_CALL && ir.insts[8].op == |lpir|::OP_CALL);
+}
+
+public machine test_terminal_calls_check_arguments_and_result_destinations()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let result: @[u8] = "machine step(x: u64) -> bool { x == 1u64 } machine choose(ok: bool, x: u64) -> u64 { transition ok { true -> step(x), false -> 2u64 } }";
+    match |envelope|::parse_through_check_text(result, @mutable workspace) {
+        |envelope|::ParseThroughCheckResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let argument: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool) -> u64 { transition { ok -> step(ok), _ -> 2u64 } }";
+    require_ok(|envelope|::parse_through_check_text(argument, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    let nested: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool, x: u64) -> u64 { transition { ok -> step(step(x)), _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_CALL && workspace.lowered.insts[7].op == |lpir|::OP_CALL);
+    require_ok(workspace.lowered.blocks[2].term_val_a == 8);
+}
+
+public machine test_terminal_call_completion()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let unit: @[u8] = "machine finish() {} machine choose(x: bool) { transition x { true -> finish(), false -> finish() } }";
+    require_ok(|envelope|::parse_through_check_text(unit, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
+    let direct: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { _ -> step(x) } }";
+    require_ok(|envelope|::parse_through_check_text(direct, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.block_count == 2 && workspace.lowered.blocks[1].terminator_kind == |lpir|::TERM_RETURN);
+    let recursive: @[u8] = "machine down(x: u64) -> u64 terminates by x { transition x > 0u64 { true -> down(x - 1u64), false -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(recursive, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
+}
+
 public machine test_transition_prepares_and_branches_on_calls()
     satisfies ResolvePipelineTests::run
     crashes? Trap

@@ -56,6 +56,18 @@ public data TransitionTargetNode [copy] {
     case Value(expression: |rel|::PageHandle);
 }
 
+// A named successor keeps the call expression, including its arguments.
+// Its result completes the current machine just like any other value.
+public machine target_expression(
+    target: TransitionTargetNode
+) -> |rel|::PageHandle {
+    transition target {
+        TransitionTargetNode::Terminal -> |rel|::PageHandle { .. },
+        TransitionTargetNode::Named { expression } -> expression,
+        TransitionTargetNode::Value { expression } -> expression
+    }
+}
+
 public data TransitionExit [copy] {
     case Ordinary;
     case Crash(cause: u32);
