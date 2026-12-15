@@ -443,5 +443,31 @@ public machine test_sorted_cpu_footprint_two_pointer_merge(
     let bad_unit: [u64; 1] = [9u64];
     let empty: [u64; 0] = [];
     let err_out: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..4u64], @bad_unit[..], @empty[..], 0u32, 0u32);
-    require_true(err_out.status == |cp|::CPU_ERR_UNKNOWN_UNIT)
+    require_true(err_out.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
+
+    // Unknown preemption or register operation tag fails closed.
+    require_true(|cp|::check_mask_operation(99u8, |cp|::REG_OP_OTHER) == |cp|::CPU_ERR_MASKED_UNMASK);
+    require_true(|cp|::check_mask_operation(|cp|::PREEMPTION_MASKED, 99u8) == |cp|::CPU_ERR_MASKED_UNMASK);
+    require_true(|cp|::check_mask_operation(|cp|::PREEMPTION_UNMASKED, 99u8) == |cp|::CPU_ERR_MASKED_UNMASK);
+
+    // Unknown unit descriptor kind (> UNIT_KIND_ZERO) fails closed in both footprint paths.
+    bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: 99u8,
+        has_calling_plan_register: false,
+        register_bit: 0u64
+    };
+    bufs.cpu_written[0u64] = true;
+    bufs.cpu_read[0u64] = false;
+    let bad_kind_dense: |cp|::FinishFootprintOutcome = |cp|::finish_cpu_footprint(
+        @bufs.cpu_model[0u64..1u64],
+        @bufs.cpu_written[0u64..1u64],
+        @bufs.cpu_read[0u64..1u64],
+        0u32,
+        0u32
+    );
+    require_true(bad_kind_dense.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
+    let unit_zero: [u64; 1] = [0u64];
+    let bad_kind_sorted: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..1u64], @unit_zero[..], @empty[..], 0u32, 0u32);
+    require_true(bad_kind_sorted.status == |cp|::CPU_ERR_UNKNOWN_UNIT)
 }

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -130,4 +129,68 @@ public machine test_derive_order_rejects_invalid_shapes_and_checked_delta()
     assert_true(d_neg.ok && d_neg.value == -24i64);
     let d_ovf: |lv|::DeltaResult = |lv|::checked_delta(0xffffffffffffffffu64, 0u64);
     assert_true(!d_ovf.ok);
+
+    // Unknown policy tag fails closed.
+    let single_ok: [|lv|::BlockGraphNode; 1] = [|lv|::BlockGraphNode { block_id: 1u64, term_kind: |lv|::TERM_RETURN, taken_block_id: 0u64, fallthrough_block_id: 0u64 }];
+    let bad_policy: |lv|::OrderResult = |lv|::derive_block_order(
+        @single_ok[..],
+        1u64,
+        99u64,
+        @mutable following[0u64..1u64],
+        @mutable preceding[0u64..1u64],
+        @mutable in_degree[0u64..1u64],
+        @mutable jump_target[0u64..1u64],
+        @mutable chain_head[0u64..1u64],
+        @mutable chain_tail[0u64..1u64],
+        @mutable visited[0u64..1u64],
+        @mutable out_order[0u64..1u64]
+    );
+    assert_true(bad_policy.status == |lv|::ERR_UNSUPPORTED_SHAPE);
+
+    // Unknown terminator tag fails closed on both single-block and multi-block graphs.
+    let bad_single_term: [|lv|::BlockGraphNode; 1] = [|lv|::BlockGraphNode { block_id: 1u64, term_kind: 99u64, taken_block_id: 0u64, fallthrough_block_id: 0u64 }];
+    let bad_single_res: |lv|::OrderResult = |lv|::derive_block_order(
+        @bad_single_term[..],
+        1u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[0u64..1u64],
+        @mutable preceding[0u64..1u64],
+        @mutable in_degree[0u64..1u64],
+        @mutable jump_target[0u64..1u64],
+        @mutable chain_head[0u64..1u64],
+        @mutable chain_tail[0u64..1u64],
+        @mutable visited[0u64..1u64],
+        @mutable out_order[0u64..1u64]
+    );
+    assert_true(bad_single_res.status == |lv|::ERR_UNSUPPORTED_SHAPE);
+
+    // Dangling jump target fails closed instead of being silently dropped.
+    let dangling_jump: [|lv|::BlockGraphNode; 2] = [
+        |lv|::BlockGraphNode {
+            block_id: 1u64,
+            term_kind: |lv|::TERM_JUMP,
+            taken_block_id: 999u64,
+            fallthrough_block_id: 0u64
+        },
+        |lv|::BlockGraphNode {
+            block_id: 2u64,
+            term_kind: |lv|::TERM_RETURN,
+            taken_block_id: 0u64,
+            fallthrough_block_id: 0u64
+        }
+    ];
+    let dangling_res: |lv|::OrderResult = |lv|::derive_block_order(
+        @dangling_jump[..],
+        1u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable out_order[..]
+    );
+    assert_true(dangling_res.status == |lv|::ERR_UNSUPPORTED_SHAPE);
 }
