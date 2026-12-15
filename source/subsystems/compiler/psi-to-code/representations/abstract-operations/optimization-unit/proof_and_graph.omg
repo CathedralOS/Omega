@@ -350,9 +350,9 @@ machine validate_and_copy_facts(
     recv_arena: @[u8],
     i: u64,
     n: u64,
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64]
+    out_sorted: @mutable [AcceptedObligationFactRecord]
 ) -> u8
-    requires n <= MAX_FACTS && n == facts.length && i <= n
+    requires n <= out_sorted.length && n == facts.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -411,11 +411,11 @@ const FACTS_ORDER_DUPLICATE: u8 = 1u8;
 const FACTS_ORDER_UNSORTED: u8 = 2u8;
 
 machine classify_facts_order(
-    out_sorted: @[AcceptedObligationFactRecord; 64],
+    out_sorted: @[AcceptedObligationFactRecord],
     scan_index: u64,
     limit: u64
 ) -> u8
-    requires limit < MAX_FACTS && scan_index <= limit
+    requires limit < out_sorted.length && scan_index <= limit
     terminates by limit - scan_index
 {
     transition scan_index < limit {
@@ -436,28 +436,28 @@ machine classify_facts_order(
 }
 
 machine sift_down_facts(
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
+    out_sorted: @mutable [AcceptedObligationFactRecord],
     heap_len: u64,
     root_index: u64,
     steps_remaining: u64
 )
-    requires heap_len <= MAX_FACTS && root_index < heap_len
+    requires heap_len <= out_sorted.length && root_index < heap_len
     terminates by steps_remaining
 {
     transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < MAX_FACTS {
+            match left_child < heap_len && left_child < out_sorted.length {
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < MAX_FACTS && fact_key_lt(
+                    let largest_child: u64 = match right_child < heap_len && right_child < out_sorted.length && fact_key_lt(
                             out_sorted[left_child],
                             out_sorted[right_child]
                         ) {
                         true -> right_child,
                         false -> left_child
                     };
-                    match largest_child < heap_len && largest_child < MAX_FACTS && fact_key_lt(out_sorted[root_index], out_sorted[largest_child]) {
+                    match largest_child < heap_len && largest_child < out_sorted.length && fact_key_lt(out_sorted[root_index], out_sorted[largest_child]) {
                         true -> {
                             let tmp: AcceptedObligationFactRecord = out_sorted[root_index];
                             out_sorted[root_index] = out_sorted[largest_child];
@@ -475,11 +475,11 @@ machine sift_down_facts(
 }
 
 machine build_facts_heap(
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
+    out_sorted: @mutable [AcceptedObligationFactRecord],
     n: u64,
     remaining: u64
 )
-    requires n <= MAX_FACTS && remaining <= n
+    requires n <= out_sorted.length && remaining <= n
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -493,10 +493,10 @@ machine build_facts_heap(
 }
 
 machine extract_facts_heap(
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
+    out_sorted: @mutable [AcceptedObligationFactRecord],
     heap_len: u64
 )
-    requires heap_len <= MAX_FACTS
+    requires heap_len <= out_sorted.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
@@ -513,10 +513,10 @@ machine extract_facts_heap(
 }
 
 machine sort_facts_heapsort(
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
+    out_sorted: @mutable [AcceptedObligationFactRecord],
     n: u64
 )
-    requires n <= MAX_FACTS
+    requires n <= out_sorted.length
 {
     match n <= 1u64 {
         true -> {},
@@ -528,11 +528,11 @@ machine sort_facts_heapsort(
 }
 
 machine check_dup_facts(
-    out_sorted: @[AcceptedObligationFactRecord; 64],
+    out_sorted: @[AcceptedObligationFactRecord],
     d: u64,
     limit: u64
 ) -> bool
-    requires limit < MAX_FACTS && d <= limit
+    requires limit < out_sorted.length && d <= limit
     terminates by limit - d
 {
     transition d < limit {
@@ -554,13 +554,13 @@ public machine attach_accepted_obligation_facts(
     facts: @[AcceptedObligationFactRecord],
     prop_arena: @[u8],
     recv_arena: @[u8],
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64]
+    out_sorted: @mutable [AcceptedObligationFactRecord]
 ) -> u8 {
     match already_attached {
         true -> ATTACH_ALREADY_ATTACHED,
         _ -> {
             let n: u64 = facts.length;
-            match n > MAX_FACTS {
+            match n > out_sorted.length {
                 true -> ATTACH_CAPACITY_EXCEEDED,
                 _ -> {
                     let rc: u8 = validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, 0u64, n, out_sorted);
@@ -569,7 +569,7 @@ public machine attach_accepted_obligation_facts(
                         _ ->
                             match n > 1u64 {
                                 true -> {
-                                    let order_kind: u8 = classify_facts_order(out_sorted, 0u64, n - 1u64);
+                                    let order_kind: u8 = classify_facts_order(@out_sorted[..], 0u64, n - 1u64);
                                     match order_kind == FACTS_ORDER_STRICTLY_ASCENDING {
                                         true -> ATTACH_OK,
                                         _ ->
@@ -577,7 +577,7 @@ public machine attach_accepted_obligation_facts(
                                                 true -> ATTACH_DUPLICATE_OWNER,
                                                 _ -> {
                                                     sort_facts_heapsort(out_sorted, n);
-                                                    match check_dup_facts(out_sorted, 0u64, n - 1u64) {
+                                                    match check_dup_facts(@out_sorted[..], 0u64, n - 1u64) {
                                                         true -> ATTACH_DUPLICATE_OWNER,
                                                         _ -> ATTACH_OK
                                                     }

@@ -43,12 +43,12 @@ machine require_ok(
 }
 
 machine fill_chain65(
-    chain_blocks: @mutable [u64; 65],
-    chain_offsets: @mutable [u64; 66],
-    chain_sources: @mutable [u64; 64],
+    chain_blocks: @mutable [u64],
+    chain_offsets: @mutable [u64],
+    chain_sources: @mutable [u64],
     i: u64
 )
-    requires i <= 65u64
+    requires i <= 65u64 && 65u64 <= chain_blocks.length && 66u64 <= chain_offsets.length && 64u64 <= chain_sources.length
     terminates by 65u64 - i
 {
     transition i < 65u64 {
@@ -71,10 +71,10 @@ machine fill_chain65(
 
 machine check_chain65(
     sets: @|dom|::DominatorSets,
-    chain_blocks: @[u64; 65],
+    chain_blocks: @[u64],
     b: u64
 )
-    requires b <= 65u64
+    requires b <= 65u64 && 65u64 <= chain_blocks.length
     crashes? Trap
     terminates by 65u64 - b
 {
@@ -130,7 +130,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     mutable chain_blocks: [u64; 65];
     mutable chain_offsets: [u64; 66];
     mutable chain_sources: [u64; 64];
-    fill_chain65(@mutable chain_blocks, @mutable chain_offsets, @mutable chain_sources, 0u64);
+    fill_chain65(@mutable chain_blocks[..], @mutable chain_offsets[..], @mutable chain_sources[..], 0u64);
 
     let ok65: bool = |dom|::dom_solve(
         @chain_blocks[..],
@@ -143,7 +143,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     );
     require_ok(ok65);
     require_ok(bufs.sets.word_count == 2u64);
-    check_chain65(@bufs.sets, @chain_blocks, 0u64);
+    check_chain65(@bufs.sets, @chain_blocks[..], 0u64);
     require_ok(|dom|::dom_contains(@bufs.sets, chain_blocks[0u64], chain_blocks[63u64]));
     require_ok(|dom|::dom_contains(@bufs.sets, chain_blocks[0u64], chain_blocks[64u64]));
     require_ok(!|dom|::dom_contains(@bufs.sets, chain_blocks[63u64], chain_blocks[0u64]));
@@ -244,11 +244,21 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @valid_facts[..],
         @prop_arena[..],
         @recv_arena[..],
-        @mutable bufs.sorted_facts
+        @mutable bufs.sorted_facts[..]
     );
     require_ok(rc_ok == |pg|::ATTACH_OK);
     require_ok(bufs.sorted_facts[0u64].owner_kind == |pg|::OWNER_OPERATION);
     require_ok(bufs.sorted_facts[1u64].owner_kind == |pg|::OWNER_EDGE);
+
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        psi1,
+        @valid_facts[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts[0..1]
+    ) == |pg|::ATTACH_CAPACITY_EXCEEDED);
 
     require_ok(|pg|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
@@ -257,7 +267,7 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @valid_facts[..],
         @prop_arena[..],
         @recv_arena[..],
-        @mutable bufs.sorted_facts
+        @mutable bufs.sorted_facts[..]
     ) == |pg|::ATTACH_ALREADY_ATTACHED);
     require_ok(|pg|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
@@ -266,7 +276,7 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @valid_facts[..],
         @prop_arena[..],
         @recv_arena[..],
-        @mutable bufs.sorted_facts
+        @mutable bufs.sorted_facts[..]
     ) == |pg|::ATTACH_PSI_MISMATCH);
     mutable forged_fact: |pg|::AcceptedObligationFactRecord;
     forged_fact = f_op;
@@ -279,7 +289,7 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @forged_list[..],
         @prop_arena[..],
         @recv_arena[..],
-        @mutable bufs.sorted_facts
+        @mutable bufs.sorted_facts[..]
     ) == |pg|::ATTACH_INVALID_IDENTITY);
 
     let id_bad_owner: [u8; 32] = |pg|::accepted_obligation_fact_identity(
@@ -306,7 +316,7 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @bad_owner_list[..],
         @prop_arena[..],
         @recv_arena[..],
-        @mutable bufs.sorted_facts
+        @mutable bufs.sorted_facts[..]
     ) == |pg|::ATTACH_INVALID_IDENTITY);
     let dup_list: [|pg|::AcceptedObligationFactRecord; 2] = [f_op, f_op];
     require_ok(|pg|::attach_accepted_obligation_facts(
@@ -316,7 +326,7 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @dup_list[..],
         @prop_arena[..],
         @recv_arena[..],
-        @mutable bufs.sorted_facts
+        @mutable bufs.sorted_facts[..]
     ) == |pg|::ATTACH_DUPLICATE_OWNER);
 
     mutable inv_a: [u8; 32];
