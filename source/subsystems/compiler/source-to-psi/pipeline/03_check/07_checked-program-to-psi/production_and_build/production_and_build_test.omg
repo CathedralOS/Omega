@@ -540,6 +540,21 @@ public machine test_build_receiver_and_companion_validation()
     };
     assert_equal_u32(|build_custody|::verify_build_receiver_for_module(receiver_result.receiver, published_view), |build_custody|::BUILD_CUSTODY_OK);
 
+    mutable missing_owner: |build_custody|::AcceptedBuildEntrySummary = accepted_entry;
+    missing_owner.invocation_scope_id = 0;
+    let refused: |build_custody|::BuildReceiverAdmissionResult = |build_custody|::verify_build_receiver_from_source(
+        source_entry,
+        missing_owner,
+        @source_records[..]
+    );
+    assert_equal_u32(refused.status, |build_custody|::BUILD_ERR_INVOCATION_ROOT_MISMATCH);
+
+    mutable unowned: |build_custody|::CheckedBuildReceiver = receiver_result.receiver;
+    unowned.invocation_scope_id = 0;
+    mutable unowned_view: |build_custody|::PublishedBuildEntryView = published_view;
+    unowned_view.invocation_scope_id = 0;
+    assert_equal_u32(|build_custody|::verify_build_receiver_for_module(unowned, unowned_view), |build_custody|::BUILD_ERR_INVOCATION_ROOT_MISMATCH);
+
     // Cross-invocation check must refuse.
     mutable other_invocation_view: |build_custody|::PublishedBuildEntryView = published_view;
     other_invocation_view.invocation_scope_id = 910u64;

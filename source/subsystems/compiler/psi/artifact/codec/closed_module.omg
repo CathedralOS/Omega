@@ -149,6 +149,14 @@ public machine psi_identity_eq(
     a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
 }
 
+// Zero is the empty owner slot. A malformed private scope must not
+// compare equal even to itself or silently become portable.
+machine valid_scope(
+    scope: InvocationCodeScope
+) -> bool {
+    !scope.has_scope || scope.owner_token != 0
+}
+
 public machine invocation_scope_eq(
     a: InvocationCodeScope,
     b: InvocationCodeScope
@@ -156,7 +164,7 @@ public machine invocation_scope_eq(
     match a.has_scope == b.has_scope {
         true ->
             match a.has_scope {
-                true -> a.owner_token == b.owner_token,
+                true -> valid_scope(a) && a.owner_token == b.owner_token,
                 _ -> true
             },
         _ -> false
@@ -286,8 +294,9 @@ public machine closed_host_admit(
     m: ClosedTerminalModuleMeta,
     prep_units: u64
 ) -> ClosedTransitionResult {
-    match !closed_requires_host_trust(@m) {
-        true -> ClosedTransitionResult { status: CLOSED_OK, module: m },
+    transition {
+        !valid_scope(m.invocation) -> ClosedTransitionResult { status: CLOSED_ERR_REQUIRES_INVOCATION, module: m },
+        !closed_requires_host_trust(@m) -> ClosedTransitionResult { status: CLOSED_OK, module: m },
         _ -> admit_prepared(m, prep_units, false)
     }
 }
@@ -296,8 +305,9 @@ public machine closed_contained_admit(
     m: ClosedTerminalModuleMeta,
     prep_units: u64
 ) -> ClosedTransitionResult {
-    match m.contained {
-        true -> ClosedTransitionResult { status: CLOSED_OK, module: m },
+    transition {
+        !valid_scope(m.invocation) -> ClosedTransitionResult { status: CLOSED_ERR_REQUIRES_INVOCATION, module: m },
+        m.contained -> ClosedTransitionResult { status: CLOSED_OK, module: m },
         _ -> admit_prepared(m, prep_units, true)
     }
 }
@@ -358,7 +368,7 @@ public machine require_portable_scope(
 public machine require_invocation_scope(
     m: @ClosedTerminalModuleMeta
 ) -> u8 {
-    match m.invocation.has_scope {
+    match m.invocation.has_scope && valid_scope(m.invocation) {
         true -> CLOSED_OK,
         _ -> CLOSED_ERR_REQUIRES_INVOCATION
     }
