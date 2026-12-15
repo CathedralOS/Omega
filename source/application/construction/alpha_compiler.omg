@@ -36,6 +36,7 @@ machine compile_tail_expr(
         true -> {
             |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_RBRACE);
+            st.last_expr_kind = |acor|::EXPR_UNIT;
         },
         _ -> {
             st.tail_expr = true;
@@ -2138,11 +2139,23 @@ machine finish_transition_arm(
     };
 }
 
-machine emit_machine_return(
+// A Unit body can only forward another Unit result or diverge. Explicit
+// non-scalar results can also have a zero slot, so use the signature here.
+machine check_machine_result(
     st: @mutable |acor|::CompilerState
 ) {
     let slot: u64 = st.cur_result_slot;
-    |acor|::check_scalar_value(st, slot);
+    transition {
+        st.cur_has_ret == 0 -> check_match_result(st, 0),
+        st.last_expr_kind == |acor|::EXPR_EXIT_CALL -> {},
+        _ -> |acor|::check_scalar_value(st, slot)
+    }
+}
+
+machine emit_machine_return(
+    st: @mutable |acor|::CompilerState
+) {
+    check_machine_result(st);
     match st.cur_has_ret == 0 {
         true -> {
             |acor|::emit_imm(st, 0, 0);
@@ -2200,6 +2213,7 @@ machine compile_byteread_transition(
             let p_else: u64 = |acor|::emit_jmp(st, 0);
             |acor|::patch_here(st, p_match);
             compile_tail_expr(st);
+            check_machine_result(st);
             let p_end: u64 = |acor|::emit_jmp(st, 0);
             match st.tok_kind == |acor|::TK_COMMA {
                 true -> {
@@ -2238,6 +2252,7 @@ machine compile_byteread_transition(
             let saved_v: u64 = st.v_count;
             |acor|::bind_var_at(st, vs, vl, val_off);
             compile_tail_expr(st);
+            check_machine_result(st);
             st.v_count = saved_v;
             let p_end: u64 = |acor|::emit_jmp(st, 0);
             match st.tok_kind == |acor|::TK_COMMA {
@@ -3022,7 +3037,7 @@ machine parse_machine_decl(
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::EXPR_UNIT;
     st.pending_nested = 0;
     st.blk_sp = 0;
     blk_push(st, MACHINE_BODY, 0, 0);
@@ -3145,7 +3160,7 @@ machine parse_nested_machine_decl(
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::EXPR_UNIT;
     st.pending_nested = 0;
     compile_machine_body(st);
     emit_machine_return(st);
