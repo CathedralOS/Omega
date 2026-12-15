@@ -6,7 +6,6 @@ use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as publication;
 use {psi_verify}/refusals.omg;
 
 // A portable batch owns a single unpublished product. Compare the complete
@@ -48,7 +47,7 @@ public machine check_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo
 ) -> bool {
-    admits_slot(checked, slot) && |publication|::select_entry(@checked.resolved, @checked.lowered, "main") != 0
+    admits_slot(checked, slot) && |frontend|::has_checked_application_entry(checked, "main")
 }
 
 public machine emit_default_application(

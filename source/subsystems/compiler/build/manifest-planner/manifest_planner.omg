@@ -1756,9 +1756,10 @@ public machine plan_build_manifest(
             stage_outcome.status != |build_decls|::STAGE_STATUS_OK -> fail_plan(out_plan, PLAN_ERR_MISSING_BUILD_MACHINE),
             !stage_outcome.has_build_root -> {
                 // Core's default Build leaves the selected file as the Product root.
-                // The target contract and lowered checker still have to admit main.
+                // Source checks may leave the entry unbound. A present main
+                // must still satisfy the selected target contract.
                 transition {
-                    manifest.free_main_machine_count == 0u64 -> fail_plan(out_plan, PLAN_ERR_MISSING_MAIN),
+                    manifest.free_main_machine_count == 0u64 && !request.check_only -> fail_plan(out_plan, PLAN_ERR_MISSING_MAIN),
                     manifest.free_main_machine_count > 1u64 -> fail_plan(out_plan, PLAN_ERR_MULTIPLE_MAIN),
                     manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 ->
                         fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
@@ -1894,14 +1895,15 @@ public machine plan_build_manifest(
             true -> |target_prof|::profile_from_target_name(requested_target_name),
             false -> |target_prof|::PROFILE_LINUX_X64
         };
-        let default_slot: |target_prof|::EntrySlotInfo = match out_plan.stage_selection.has_build_root {
+        let bind_main: bool = !out_plan.stage_selection.has_build_root && manifest.free_main_machine_count == 1;
+        let default_slot: |target_prof|::EntrySlotInfo = match !bind_main {
             true -> |target_prof|::entry_slot_none(),
             false -> |target_prof|::profile_program_entry_slot(chosen_profile)
         };
         transition {
             chosen_profile == |target_prof|::PROFILE_NONE -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
             !|target_prof|::profile_has_native_realization(chosen_profile) -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
-            !out_plan.stage_selection.has_build_root && !default_slot.exists -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
+            bind_main && !default_slot.exists -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
             _ -> {
                 out_plan.selected_target_profile = chosen_profile;
                 out_plan.default_main_slot = default_slot;
