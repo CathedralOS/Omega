@@ -121,4 +121,29 @@ public machine test_provider_candidate_selection()
         }
     ];
     assert_true(|si|::select_candidate_for_boundary(1u64, @bad_cat[..], @sel_one[..]).status == |si|::MATCH_INVALID_CATALOG);
+
+    // Zero boundary or zero decl_id / provider_id / machine_id in any boundary candidate -> invalid catalog.
+    let zero_decl_cat: [|si|::CandidateRow; 2] = [
+        |si|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 101u64,
+            provider_id: 201u64,
+            machine_id: 301u64
+        },
+        |si|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 0u64,
+            provider_id: 202u64,
+            machine_id: 302u64
+        }
+    ];
+    let zero_prov_cat: [|si|::CandidateRow; 1] = [|si|::CandidateRow { boundary: 1u64, req_id: 10u64, decl_id: 101u64, provider_id: 0u64, machine_id: 301u64 }];
+    let zero_mach_cat: [|si|::CandidateRow; 1] = [|si|::CandidateRow { boundary: 1u64, req_id: 10u64, decl_id: 101u64, provider_id: 201u64, machine_id: 0u64 }];
+    let zero_bnd_cat: [|si|::CandidateRow; 1] = [|si|::CandidateRow { boundary: 0u64, req_id: 10u64, decl_id: 101u64, provider_id: 201u64, machine_id: 301u64 }];
+    assert_true(|si|::select_candidate_for_boundary(1u64, @zero_decl_cat[..], @sel_one[..]).status == |si|::MATCH_INVALID_CATALOG);
+    assert_true(|si|::select_candidate_for_boundary(1u64, @zero_prov_cat[..], @sel_one[..]).status == |si|::MATCH_INVALID_CATALOG);
+    assert_true(|si|::select_candidate_for_boundary(1u64, @zero_mach_cat[..], @sel_one[..]).status == |si|::MATCH_INVALID_CATALOG);
+    assert_true(|si|::select_candidate_for_boundary(0u64, @zero_bnd_cat[..], @sel_one[..]).status == |si|::MATCH_INVALID_CATALOG);
 }
