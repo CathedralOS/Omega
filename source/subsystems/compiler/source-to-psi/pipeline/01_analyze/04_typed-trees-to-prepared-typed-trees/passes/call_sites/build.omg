@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use call_sites_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_call_sites" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/checked-output" }));
+    _ = builder.tests.group::<|test|::Stage04CallSitesTests::run>();
+}

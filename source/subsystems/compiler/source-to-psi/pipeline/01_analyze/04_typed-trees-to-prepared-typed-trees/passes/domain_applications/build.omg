@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use domain_applications_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_domain_applications" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/checked-output" }));
+    _ = builder.tests.group::<|test|::Stage04DomainApplicationsTests::run>();
+}

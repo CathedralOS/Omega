@@ -8,46 +8,43 @@ machine build(
     builder.product = BuildProduct::Package { name: "syntax_trees_to_symbol_resolved_trees" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/tokens" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees/display_and_root_bindings" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees/display_and_root_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/lookup_and_source_queries" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "assembly" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authored_selection_ledger" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "blocks_and_spelled_integers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body_expression_symbols" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body_lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call_selection_and_inference" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "clause_resolution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "conformance_blocks" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_classification" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_normalization" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_uses_and_selections" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declaration_lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declaration_targets_and_domains" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declared_types" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/assembly" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections/authored_selection_ledger" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/blocks_and_spelled_integers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/body_expression_symbols" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/body_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections/call_selection_and_inference" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/clause_resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections/conformance_blocks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/constants_classification" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/constants_normalization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/constants_uses_and_selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/declaration_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/declaration_targets_and_domains" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/declared_types" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "deferred_bodies" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_and_token_selections" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "generic_data_substitution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_equations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections/domain_and_token_selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/generic_data_substitution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/machine_equations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/machine_lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "namespace_resolution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "namespace_validation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime_callables_and_predicates" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/namespace_resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/namespace_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/runtime_callables_and_predicates" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "service_reaches_and_requirements" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "tables" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "top_level_declarations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "trait_defaults" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_equations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_reference_resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections/service_reaches_and_requirements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/tables" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/top_level_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/trait_defaults" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/type_equations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "names/type_reference_resolution" }));
     _ = builder.tests.group::<|stage02_tests|::SyntaxTreesToSymbolResolvedTreesTests::run>();
     _ = builder.tests.group::<|resolve_tests|::ResolveSyntaxTests::run>();
 }
