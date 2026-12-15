@@ -5,14 +5,15 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     transition true { true -> subject(self.expression_type(source, owner, state, before, row.payload2)) }
     machine subject(kind: i32) {
         transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 1) &&
-            (self.type_copy(source, expected) == 1) {
+            ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
             true -> checked(kind)
             _ -> wildcard_only(kind)
         }
     }
     machine wildcard_only(kind: i32) {
         transition (row.payload0 < 0) && (row.payload1 >= 0) && (kind > 0) && (kind != 2) &&
-            (self.type_copy(source, kind) == 1) && (self.type_copy(source, expected) == 1) {
+            (self.type_copy(source, kind) == 1) &&
+            ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
             true -> checked_wildcard(kind)
             _ -> unsupported()
         }

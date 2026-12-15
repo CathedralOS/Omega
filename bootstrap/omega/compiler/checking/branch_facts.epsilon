@@ -1126,6 +1126,15 @@ machine OmegaScalarCompiler::match_bound_eval(
         transition offset < self.result_field_bound_count[callee] {
             true -> call_slice_check(callee, slot, strict, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> call_slice_param(callee, slot, strict, crow, self.result_param_upper[callee])
+        }
+    }
+    machine call_slice_param(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax, param_off: i32) {
+        let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
+        transition (param_off >= 0) && (param_off < crow.argument_count) &&
+            (self.prove_index_at_length(source, state, before,
+                self.parser.call_arguments[crow.first_argument + param_off], slot, guard, truth, need_strict) == 1) {
+            true -> return 1
             _ -> return 0
         }
     }

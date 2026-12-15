@@ -70,9 +70,10 @@ machine omega_word_sub_lit_high(word: i32, high: i32, lit: i32) -> i32 {
 machine OmegaScalarCompiler::literal_below_ceiling(
     @mutable self, expression: i32, maximum: i32, cap_high: i32, strict: i32
 ) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Literal -> compare(self.value_payloads[expression], 0)
-        OmegaCheckedValueKind::WideLiteral -> compare(self.value_payloads[expression], self.wide_literal_highs[expression])
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> compare(self.value_payloads[origin], 0)
+        OmegaCheckedValueKind::WideLiteral -> compare(self.value_payloads[origin], self.wide_literal_highs[origin])
         _ -> return 0
     }
     machine compare(low: i32, high: i32) {
@@ -91,9 +92,10 @@ machine OmegaScalarCompiler::literal_below_ceiling(
 machine OmegaScalarCompiler::literal_above_word_floor(
     @mutable self, expression: i32, minimum: i32, floor_high: i32, strict: i32
 ) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Literal -> compare(self.value_payloads[expression], 0)
-        OmegaCheckedValueKind::WideLiteral -> compare(self.value_payloads[expression], self.wide_literal_highs[expression])
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> compare(self.value_payloads[origin], 0)
+        OmegaCheckedValueKind::WideLiteral -> compare(self.value_payloads[origin], self.wide_literal_highs[origin])
         _ -> return 0
     }
     machine compare(low: i32, high: i32) {
@@ -316,13 +318,31 @@ machine OmegaScalarCompiler::prove_word_place(
         }
     }
     machine preserved() {
-        transition self.preserve_entry_place(state_index, before, root, offset) { 1 -> next(0) _ -> return 0 }
+        transition self.preserve_entry_place(state_index, before, root, offset) { 1 -> next(0) _ -> ne_tighten() }
     }
     machine next(index: i32) {
         transition index < self.bound_count[state_index] {
             true -> bound(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> ne_tighten()
+        }
+    }
+    // Non-recursive 1-step tightening: `x <= M + 1 && x != M + 1 => x <= M`.
+    machine ne_tighten() {
+        transition (maximum != -1) || (cap_high != -1) {
+            true -> ne_tighten_check(omega_next_limb(maximum), omega_next_high(maximum, cap_high))
             _ -> return 0
         }
+    }
+    machine ne_tighten_check(nlow: i32, nhigh: i32) {
+        return (((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(root, offset, nlow, nhigh), guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, root, offset, field, kind,
+                OmegaGuardGoal::PlaceNotEqualWord(root, offset, nlow, nhigh)) == 1)) &&
+            (((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, nlow, nhigh), guard, truth) == 1)) ||
+             (self.statement_arm_goal(state_index, before, root, offset, field, kind,
+                OmegaGuardGoal::WordCeiling(root, offset, nlow, nhigh)) == 1) ||
+             (self.entry_word_ceiling(state_index, before, root, offset, nlow, nhigh) == 1));
     }
     machine bound(index: i32, row: OmegaEntryBound) {
         transition row.kind {
@@ -355,6 +375,17 @@ machine OmegaScalarCompiler::prove_word_place(
             true -> return 1
             _ -> next(index + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::literal_equals_word(
+    @mutable self, expression: i32, low: i32, high: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> return (high == 0) && (self.value_payloads[origin] == low)
+        OmegaCheckedValueKind::WideLiteral -> return (self.value_payloads[origin] == low) && (self.wide_literal_highs[origin] == high)
+        _ -> return 0
     }
 }
 

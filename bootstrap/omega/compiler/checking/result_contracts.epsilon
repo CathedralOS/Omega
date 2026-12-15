@@ -2350,6 +2350,24 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         }
     }
     machine call_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == field) && (b.is_slice_len == 2) &&
+            (b.param_offset >= 0) && (b.param_offset <= 2147483647 - strict) {
+            true -> call_const_upper(callee, row, offset, b.param_offset)
+            _ -> call_param_bound(callee, row, offset, b)
+        }
+    }
+    machine call_const_upper(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, cap: i32) {
+        transition ((cap + strict == 0) &&
+                ((is_slice_len == 1) || (omega_unsigned_width(self.parameter_types[param]) > 0))) ||
+            ((is_slice_len == 1) &&
+                (self.prove_place_bound(source, state_index, before, param, 8, -1, 64, cap + strict, -1, guard, truth) == 1)) ||
+            ((is_slice_len == 0) && (omega_unsigned_width(self.parameter_types[param]) > 0) &&
+                (self.prove_place_bound(source, state_index, before, param, 0, -1, self.parameter_types[param], cap + strict, -1, guard, truth) == 1)) {
+            true -> return 1
+            _ -> call_scan(callee, row, offset + 1)
+        }
+    }
+    machine call_param_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field == field) &&
             ((b.is_slice_len == is_slice_len) || (b.is_slice_len == 0)) &&
             (b.param_offset >= 0) && (b.param_offset < row.argument_count) {
@@ -2387,7 +2405,7 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
-        transition (row.payload2 < 0) && (self.pure_value(choice.condition) == 1) {
+        transition (row.payload2 < 0) && (choice.condition >= 0) {
             true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, arm_count + 1)
             _ -> match_arm_check(row, choice, -1, 0, -1, arm_count + 1)
         }

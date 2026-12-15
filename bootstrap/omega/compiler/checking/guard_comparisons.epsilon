@@ -35,6 +35,7 @@ data OmegaGuardGoal {
     case SumBelowCell(state: i32, a: i32, b: i32, limit_slot: i32, limit_offset: i32, strength: i32);
     case SliceTermReverse(state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings, width: i32);
     case IndexNotLength(state: i32, index: i32, slice: i32);
+    case PlaceNotEqualWord(root: i32, offset: i32, low: i32, high: i32);
 }
 
 machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoal) -> i32 {
@@ -257,7 +258,16 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> cells_ne_stable(row, left, left_offset, right, right_offset)
             OmegaGuardGoal::ValuesNotEqual{state, left, right} -> values_ne_stable(row, state, left, right)
             OmegaGuardGoal::IndexNotLength{state, index, slice} -> index_ne_stable(row, state, index, slice)
+            OmegaGuardGoal::PlaceNotEqualWord{root, offset, low, high} -> place_ne_word_stable(row, root, offset, low, high)
             _ -> nonzero(row)
+        }
+    }
+    machine place_ne_word_stable(row: OmegaBinaryExpressionSyntax, root: i32, offset: i32, low: i32, high: i32) {
+        transition (stable_only == 0) ||
+            ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1)) {
+            true -> return ((self.guard_place(row.left, root, offset) == 1) && (self.literal_equals_word(row.right, low, high) == 1)) ||
+                ((self.guard_place(row.right, root, offset) == 1) && (self.literal_equals_word(row.left, low, high) == 1))
+            _ -> return 0
         }
     }
     machine index_ne_stable(row: OmegaBinaryExpressionSyntax, state: i32, index: i32, slice: i32) {
