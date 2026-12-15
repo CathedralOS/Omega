@@ -49,9 +49,17 @@ public data PathKey [copy] {
     ids: [u64; 8];
 }
 
+public data ArrayShape [copy] {
+    element: u64;
+    extent: u64;
+}
+
 // Offsets and lengths count target elements. A byte representation may
 // start between those elements in the original byte array.
 public data ScalarViewLayout [copy] {
+    // Keep the original array shape across further scalar conversions.
+    array_type: u64;
+    cells_per_element: u64;
     byte_origin: u64;
     writable: bool;
     backing_bytes: u8;
@@ -63,6 +71,8 @@ public data ScalarViewLayout [copy] {
 public machine plain_layout(
 ) -> ScalarViewLayout {
     ScalarViewLayout {
+        array_type: 0u64,
+        cells_per_element: 1u64,
         byte_origin: 0u64,
         writable: false,
         backing_bytes: 0u8,
@@ -142,7 +152,7 @@ public data InterpreterState {
     field_map_count: u64;
 
     array_type_ids: [u64; 512];
-    array_extents: [u64; 512];
+    array_shapes: [ArrayShape; 512];
     array_map_count: u64;
 
     frames: [CallFrame; 128];
@@ -996,6 +1006,35 @@ public machine stage_place_bytes_to_out(
     }
 }
 
+// Each descent consumes one array index. A valid cell path always
+// includes at least the outer collection index, so empty means failure.
+machine representation_path(
+    vm: @InterpreterState,
+    base: PathKey,
+    element: u64,
+    cells: u64,
+    position: u64,
+    remaining: u64
+) -> PathKey
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || base.len as u64 >= MAX_PATH_DEPTH || cells == 0u64 -> empty_path(),
+        _ -> {
+            let path: PathKey = path_append(base, SEG_KIND_INDEX, position / cells);
+            let shape: ArrayShape = match element == 0u64 {
+                true -> ArrayShape { element: 0u64, extent: 0u64 },
+                false -> lookup_array_shape(vm, element)
+            };
+            transition {
+                shape.element == 0u64 && cells == 1u64 -> path,
+                shape.extent == 0u64 || cells % shape.extent != 0u64 -> empty_path(),
+                _ -> representation_path(vm, path, shape.element, cells / shape.extent, position % cells, remaining - 1u64)
+            }
+        }
+    }
+}
+
 // A target scalar fits wholly in one backing cell. Select its little-endian
 // lane from that cell's raw bits, preserving zero-initialized storage.
 public machine read_scalar_representation(
@@ -1023,12 +1062,19 @@ public machine read_scalar_representation(
             transition index_shift > 3u8 {
                 true -> missing,
                 false -> {
-                    let path: PathKey = path_append(binding.path, SEG_KIND_INDEX, |vals|::wshr64(position, index_shift));
+                    let path: PathKey = representation_path(
+                        vm,
+                        binding.path,
+                        layout.array_type,
+                        layout.cells_per_element,
+                        |vals|::wshr64(position, index_shift),
+                        MAX_PATH_DEPTH
+                    );
                     let cell: ScalarLookupResult = cell_get(vm, binding.root_id, path);
                     let lane: u64 = position & |vals|::wsub64(lanes, 1u64);
                     let shift: u64 = |vals|::wmul64(lane, width * 8u64);
                     transition {
-                        shift >= 64u64 || (cell.found && cell.val.width_bits as u64 != backing * 8u64) -> missing,
+                        path.len == 0u8 || shift >= 64u64 || (cell.found && cell.val.width_bits as u64 != backing * 8u64) -> missing,
                         _ -> {
                             let raw: u64 = match cell.found {
                                 true -> |vals|::wshr64(cell.val.lo, (shift & 63u64) as u8),
@@ -1218,9 +1264,10 @@ public machine lookup_field_target_type(
     }
 }
 
-public machine register_array_extent(
+public machine register_array_shape(
     vm: @mutable InterpreterState,
     type_id: u64,
+    element: u64,
     extent: u64
 ) -> bool {
     let cnt: u64 = vm.array_map_count;
@@ -1228,29 +1275,40 @@ public machine register_array_extent(
         false -> false,
         true -> {
             vm.array_type_ids[cnt] = type_id;
-            vm.array_extents[cnt] = extent;
+            vm.array_shapes[cnt] = ArrayShape { element: element, extent: extent };
             vm.array_map_count = cnt + 1u64;
             true
         }
     }
 }
 
-machine lookup_array_extent_loop(
+machine lookup_array_shape_loop(
     vm: @InterpreterState,
     type_id: u64,
     idx: u64,
     count: u64
-) -> u64
+) -> ArrayShape
     requires idx <= count && count <= MAX_ARRAY_MAP
     terminates by count - idx
 {
     transition idx >= count {
-        true -> 0u64,
+        true -> ArrayShape { element: 0u64, extent: 0u64 },
         false ->
             match vm.array_type_ids[idx] == type_id {
-                true -> vm.array_extents[idx],
-                false -> lookup_array_extent_loop(vm, type_id, idx + 1u64, count)
+                true -> vm.array_shapes[idx],
+                false -> lookup_array_shape_loop(vm, type_id, idx + 1u64, count)
             }
+    }
+}
+
+public machine lookup_array_shape(
+    vm: @InterpreterState,
+    type_id: u64
+) -> ArrayShape {
+    let cnt: u64 = vm.array_map_count;
+    transition cnt <= MAX_ARRAY_MAP {
+        false -> ArrayShape { element: 0u64, extent: 0u64 },
+        true -> lookup_array_shape_loop(vm, type_id, 0u64, cnt)
     }
 }
 
@@ -1258,11 +1316,7 @@ public machine lookup_array_extent(
     vm: @InterpreterState,
     type_id: u64
 ) -> u64 {
-    let cnt: u64 = vm.array_map_count;
-    transition cnt <= MAX_ARRAY_MAP {
-        false -> 0u64,
-        true -> lookup_array_extent_loop(vm, type_id, 0u64, cnt)
-    }
+    lookup_array_shape(vm, type_id).extent
 }
 
 machine place_bytes_equal_loop(
@@ -1533,7 +1587,7 @@ public machine read_view_scalar(
     binding: PlaceBinding,
     position: u64
 ) -> ScalarLookupResult {
-    transition binding.layout.backing_bytes == 1u8 {
+    transition binding.layout.backing_bytes == 1u8 && binding.layout.array_type == 0u64 {
         false -> read_scalar_representation(vm, binding, position),
         true -> {
             let lane: PlaceLookupResult = representation_lane(binding, position);
