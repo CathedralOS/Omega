@@ -1943,6 +1943,39 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     }
 }
 
+public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let down: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> x - 1u64, false -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(down, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[6]);
+    require_ok(workspace.verdict.value_min[4] == 1 && workspace.verdict.value_max[6] == 18446744073709551614u64);
+    let up: @[u8] = "machine step(x: u8) -> u8 { transition x < 255u8 { true -> x + 1u8, false -> x } }";
+    require_ok(|envelope|::parse_through_check_text(up, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_ADD && workspace.verdict.exact_arithmetic_proved[6]);
+    require_ok(workspace.verdict.value_max[4] == 254 && workspace.verdict.value_max[6] == 255);
+    let compared: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition x > y { true -> x - 1u64, false -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(compared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[7].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[7]);
+}
+
+public machine test_unsigned_branch_bounds_follow_the_chosen_edge()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let reversed: @[u8] = "machine down(x: u64) -> u64 { transition 0u64 >= x { true -> 0u64, false -> x - 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(reversed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[7].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[7]);
+    let nonzero: @[u8] = "machine down(x: u64) -> u64 { transition x != 0u64 { true -> x - 1u64, false -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(nonzero, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[6]);
+    let wrong: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> 0u64, false -> x - 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
 public machine test_application_publishes_checked_terminal_branches()
     satisfies ResolvePipelineTests::run
     crashes? Trap
