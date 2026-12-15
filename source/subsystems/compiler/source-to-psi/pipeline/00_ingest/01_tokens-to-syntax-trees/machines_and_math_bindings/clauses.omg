@@ -23,6 +23,7 @@ use conformance.omg;
 
 public data Owner [copy] {
     case Machine;
+    case Assembly;
     case Signature;
     case Refinement;
 }
@@ -188,7 +189,10 @@ machine scan(
     let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let refinement: bool = context.owner in Owner::Refinement;
-    let end: bool = code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
+    // Root register and clobber clauses belong to the assembly graph.
+    let assembly: bool = context.owner in Owner::Assembly;
+    let graph: bool = assembly && |facts|::assembly_clause(source, stream, cursor);
+    let end: bool = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
     transition {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         // Callable aliases are bodyless on entry. Trait methods validate
@@ -197,7 +201,7 @@ machine scan(
             Result::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
         end && declaration.admitted_same_stack_bytes != 0 && (context.owner in Owner::Signature) && declaration.bodyless ->
             invalid(stream, cursor, Issue::StackOnRequirement),
-        (context.owner in Owner::Machine) && declaration.admitted_same_stack_bytes != 0 && code == |input|::PUNCT_LEFT_BRACE ->
+        ((context.owner in Owner::Machine) || assembly) && declaration.admitted_same_stack_bytes != 0 && (graph || code == |input|::PUNCT_LEFT_BRACE) ->
             invalid(stream, context.stack_site, Issue::StackOnBody),
         end -> {
             mutable item: |syntax|::Machine = declaration;
@@ -251,7 +255,7 @@ machine scan(
                                 true -> |input|::take_optional_label(stream, rest, generation),
                                 false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
                             };
-                            transition |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, page, table) {
+                            transition |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table) {
                                 |facts|::Result::Incomplete -> Result::Incomplete,
                                 |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
                                 |facts|::Result::ExpectedSeparator { site } ->

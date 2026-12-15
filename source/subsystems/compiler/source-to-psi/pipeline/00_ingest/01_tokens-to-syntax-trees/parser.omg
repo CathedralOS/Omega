@@ -316,20 +316,22 @@ machine parse_input_items(
             let kind: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), next_word);
             let boundary_trait: bool = boundary && kind == |items|::BOUNDARY_ITEM_TRAIT && |keywords|::lexeme_equals(next_word, "trait");
             let boundary_machine: bool = boundary && kind == |items|::BOUNDARY_ITEM_MACHINE;
+            let assembly_machine: bool = word == |items|::ITEM_WORD_ASM && kind == |items|::BOUNDARY_ITEM_MACHINE;
             let boundary_let: bool = boundary && kind == |items|::BOUNDARY_ITEM_LET;
             let boundary_data: bool = boundary && kind == |items|::BOUNDARY_ITEM_DATA;
-            let head: |input|::ParserCursor = match boundary {
+            let head: |input|::ParserCursor = match boundary || assembly_machine {
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
             };
             transition {
-                word == |items|::ITEM_WORD_MACHINE || boundary_machine -> {
+                word == |items|::ITEM_WORD_MACHINE || boundary_machine || assembly_machine -> {
                     transition |machine_items|::parse(
                             source,
                             stream,
                             head,
                             visible,
                             boundary_machine,
+                            assembly_machine,
                             |ids|::ident_missing(),
                             generation,
                             @mutable roots.members[..],
@@ -468,8 +470,7 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_operator(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_HOST -> ParseResult::Refused { error: |expected|::retired_host(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_PLATFORM -> ParseResult::Refused { error: |expected|::retired_platform(start, end) },
-                // Recognized declarations still waiting for their own syntax pages.
-                word == |items|::ITEM_WORD_MEASURE || (word == |items|::ITEM_WORD_ASM && kind == |items|::BOUNDARY_ITEM_MACHINE) -> ParseResult::Incomplete,
+                word == |items|::ITEM_WORD_MEASURE -> ParseResult::Incomplete,
                 is_name && has_target_machine_prefix_after(stream, after, next_word) ->
                     ParseResult::Refused { error: |expected|::retired_target_prefix(start, end) },
                 is_name && |conformances|::starts_after_name(source, stream, after) -> {

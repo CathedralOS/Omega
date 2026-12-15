@@ -41,6 +41,7 @@ public machine parse_machine_prefix(
     cursor: |input|::ParserCursor,
     is_public: bool,
     boundary: bool,
+    assembly_body: bool,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],
@@ -54,11 +55,11 @@ public machine parse_machine_prefix(
     let initial: |declarations|::Machine = |declarations|::Machine { is_public: is_public, boundary: boundary, .. };
     transition {
         !|tokens|::compact_is_punctuation(head) || head == |input|::PUNCT_SEMICOLON ->
-            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, trait_name),
+            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, trait_name, assembly_body),
         pos >= end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS -> MachineResult::Incomplete,
         // The two bars in a file-qualified path are not an operator binding.
         trait_name.kind == |ids|::IDENT_KIND_MISSING && head == |input|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[pos..end], 2) == head ->
-            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, trait_name),
+            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, trait_name, assembly_body),
         _ -> {
             let scanned: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling(source, @stream.kinds[pos..end], @stream.starts[pos..end + 1]);
             let count: u64 = scanned.tokens_consumed;
@@ -75,7 +76,7 @@ public machine parse_machine_prefix(
                     name.pos = |input|::skip_trivia_within(stream, pos + count, end);
                     mutable bound: |declarations|::Machine = initial;
                     bound.spelling = |semantics|::OperatorSpellingResult { found: true, op: scanned.spelling };
-                    parse_machine_path(source, page, parameters, table, stream, cursor, name, bound, generation, members, used, trait_name)
+                    parse_machine_path(source, page, parameters, table, stream, cursor, name, bound, generation, members, used, trait_name, assembly_body)
                 }
             }
         }
@@ -94,7 +95,8 @@ machine parse_machine_path(
     generation: u32,
     members: @mutable [|ids|::Identifier],
     first: u32,
-    trait_name: |ids|::Identifier
+    trait_name: |ids|::Identifier,
+    assembly_body: bool
 ) -> MachineResult
     crashes? Trap
 {
@@ -108,7 +110,7 @@ machine parse_machine_path(
             mutable item: |declarations|::Machine = header;
             item.file_qualifier = qualifier;
             item.qualifier_offset = offset;
-            path_members(source, page, parameters, table, stream, start, rest, item, generation, members, first, first, trait_name)
+            path_members(source, page, parameters, table, stream, start, rest, item, generation, members, first, first, trait_name, assembly_body)
         }
     }
 }
@@ -126,7 +128,8 @@ machine path_members(
     members: @mutable [|ids|::Identifier],
     first: u32,
     index: u32,
-    trait_name: |ids|::Identifier
+    trait_name: |ids|::Identifier,
+    assembly_body: bool
 ) -> MachineResult
     requires first <= index
     terminates by 4294967295u32 - index
@@ -160,7 +163,8 @@ machine path_members(
                                         members,
                                         first,
                                         index + 1u32,
-                                        trait_name
+                                        trait_name,
+                                        assembly_body
                                     )
                             }
                         },
@@ -200,6 +204,7 @@ machine path_members(
                                                 after_signature,
                                                 declaration,
                                                 trait_name,
+                                                assembly_body,
                                                 member.source_span.span
                                             ),
                                         |callable|::Result::Refused { error, site } -> MachineResult::Signature { error: error, site: site },
@@ -223,16 +228,21 @@ machine parse_body(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
-    declaration: |declarations|::Machine
+    declaration: |declarations|::Machine,
+    assembly_body: bool
 ) -> MachineResult
     crashes? Trap
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
-        code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, |spans|::SyntaxSpan { .. }),
-        code == |input|::PUNCT_LEFT_BRACE -> {
-            transition |body|::parse_statements(source, stream, next, declaration.path.start.generation, declaration.return_type.arena_index != 0, table) {
+        !assembly_body && code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, |spans|::SyntaxSpan { .. }),
+        assembly_body || code == |input|::PUNCT_LEFT_BRACE -> {
+            let parsed: |body|::Result = match assembly_body {
+                true -> |body|::parse_assembly_body(source, stream, cursor, declaration.path.start.generation, table),
+                false -> |body|::parse_statements(source, stream, next, declaration.path.start.generation, declaration.return_type.arena_index != 0, table)
+            };
+            transition parsed {
                 |body|::Result::Parsed { handles, rest } -> {
                     mutable item: |declarations|::Machine = declaration;
                     item.statements = handles;
@@ -275,13 +285,15 @@ machine parse_contracts(
     cursor: |input|::ParserCursor,
     initial: |declarations|::Machine,
     trait_name: |ids|::Identifier,
+    assembly_body: bool,
     method: |spans|::SyntaxSpan
 ) -> MachineResult
     crashes? Trap
 {
-    let owner: |clauses|::Owner = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
-        true -> |clauses|::Owner::Machine,
-        false -> |clauses|::Owner::Signature
+    let owner: |clauses|::Owner = match {
+        assembly_body -> |clauses|::Owner::Assembly,
+        trait_name.kind != |ids|::IDENT_KIND_MISSING -> |clauses|::Owner::Signature,
+        _ -> |clauses|::Owner::Machine
     };
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, owner, page, table) {
         |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
@@ -316,7 +328,7 @@ machine parse_contracts(
                         issue: |clauses|::Issue::BoundOnMethod,
                         site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
                     },
-                status == |traits|::TRAIT_METHOD_OK -> parse_body(source, table, stream, start, rest, declaration),
+                status == |traits|::TRAIT_METHOD_OK -> parse_body(source, table, stream, start, rest, declaration, assembly_body),
                 _ -> MachineResult::Incomplete
             }
         },

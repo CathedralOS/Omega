@@ -57,6 +57,63 @@ public data Result [copy] {
     case Incomplete;
 }
 
+// A machine body stores the complete graph as its sole entry statement.
+// Its closing brace belongs to the graph reader, including an empty body.
+public machine parse_assembly_body(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let first: u32 = table.statements.handle_count;
+    let row: u32 = table.statements.count;
+    transition (first as u64) < table.statements.handles.length && first < 4294967295u32 {
+        false -> Result::Incomplete,
+        true -> {
+            transition read_assembly(true, source, stream, cursor, generation, table) {
+                ExpressionStep::Stop { result } -> result,
+                ExpressionStep::Parsed { rest } -> {
+                    transition append_handle(@mutable table.statements, row, generation) {
+                        false -> Result::Incomplete,
+                        true ->
+                            Result::Parsed {
+                                handles: |spans|::PageHandleSpan {
+                                    start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                                    count: 1u32
+                                },
+                                rest: rest
+                            }
+                    }
+                },
+                _ -> Result::Incomplete
+            }
+        }
+    }
+}
+
+machine read_assembly(
+    is_machine_body: bool,
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> ExpressionStep
+    crashes? Trap
+{
+    transition |assembly|::parse_statement(is_machine_body, source, stream, cursor, generation, table) {
+        |assembly|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
+        |assembly|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+        |assembly|::Result::Invalid { issue, site } -> refused(Issue::Assembly { issue: issue }, site),
+        |assembly|::Result::Identifier { refusal } -> refused(Issue::Identifier { refusal: refusal }, cursor),
+        |assembly|::Result::Expected { code, site } -> refused(Issue::Expected { code: code }, site),
+        |assembly|::Result::Expression { error, site } -> refused(Issue::Expression { error: error }, site)
+    }
+}
+
 public machine parse_statements(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -382,6 +439,22 @@ machine continue_operand(
     }
 }
 
+machine append_handle(
+    table: @mutable |flow|::StatementTable,
+    row: u32,
+    generation: u32
+) -> bool {
+    let index: u32 = table.handle_count;
+    transition row < table.count && row < 4294967295u32 && (row as u64) < table.statements.length && (index as u64) < table.handles.length && index < 4294967295u32 {
+        false -> false,
+        true -> {
+            table.handles[index as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            table.handle_count = index + 1u32;
+            true
+        }
+    }
+}
+
 // One source statement can emit several rows. The row frontier advances
 // even when a block drains its handles out of the enclosing body's page.
 machine publish(
@@ -392,15 +465,12 @@ machine publish(
     rest: |input|::ParserCursor
 ) -> ExpressionStep {
     let row: u32 = stack.published;
-    let index: u32 = table.handle_count;
     let depth: u64 = stack.depth;
     transition {
-        row >= table.count || row == 4294967295u32 || (row as u64) >= table.statements.length || (index as u64) >= table.handles.length || index == 4294967295u32 ->
+        row == 4294967295u32 || (row as u64) >= table.statements.length || !append_handle(table, row, generation) ->
             ExpressionStep::Stop { result: Result::Incomplete },
         _ -> {
             stack.published = row + 1u32;
-            table.handles[index as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
-            table.handle_count = index + 1u32;
             let next: ExpressionStep = match row + 1u32 < table.count {
                 true -> ExpressionStep::Parsed { rest: rest },
                 false -> ExpressionStep::Read { cursor: rest }
@@ -618,16 +688,7 @@ machine statement(
                 |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> refused(Issue::RetiredRelax, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> refused(Issue::RetiredSpawn, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_IF -> refused(Issue::RetiredIf, cursor),
-                |dispatch|::STATEMENT_WORD_ASM -> {
-                    transition |assembly|::parse_statement(source, stream, cursor, generation, table) {
-                        |assembly|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
-                        |assembly|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
-                        |assembly|::Result::Invalid { issue, site } -> refused(Issue::Assembly { issue: issue }, site),
-                        |assembly|::Result::Identifier { refusal } -> refused(Issue::Identifier { refusal: refusal }, cursor),
-                        |assembly|::Result::Expected { code as expected, site } -> refused(Issue::Expected { code: expected }, site),
-                        |assembly|::Result::Expression { error, site } -> refused(Issue::Expression { error: error }, site)
-                    }
-                },
+                |dispatch|::STATEMENT_WORD_ASM -> read_assembly(false, source, stream, cursor, generation, table),
                 |dispatch|::STATEMENT_WORD_CRASH -> {
                     transition parse_crash(source, stream, cursor, generation) {
                         CrashStep::Invalid { issue, site } -> refused(issue, site),

@@ -310,6 +310,7 @@ machine trait_body(
                         next,
                         false,
                         initial.is_boundary,
+                        false,
                         initial.name,
                         generation,
                         members,

@@ -614,7 +614,11 @@ machine expected_name(
         Reason::Declaration ->
             "one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`",
         Reason::StableIdentity -> "stable identity",
-        Reason::Assembly { .. } -> "one of `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`",
+        Reason::Assembly { issue } ->
+            match issue {
+                |assembly|::Issue::MachineClause -> "one of `registers <reg> = <expr>`, `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`",
+                _ -> "one of `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`"
+            },
         Reason::Identifier -> "identifier",
         Reason::ExpectedCallback -> "`callback`",
         Reason::ExpectedFrom -> "`from`",
@@ -1311,6 +1315,7 @@ public machine error_message(
                 |assembly|::Issue::EmptyClobbers -> |src|::append_bytes(out, 0, "an empty asm clobber contract must be explicit: spell `clobbers none`"),
                 |assembly|::Issue::Registers ->
                     |src|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),
+                |assembly|::Issue::MachineClause -> expected_token(source, error, out),
                 |assembly|::Issue::Clause -> expected_token(source, error, out)
             }
         },

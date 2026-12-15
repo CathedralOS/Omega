@@ -219,6 +219,7 @@ machine members(
                         |input|::cursor_advance(stream, head),
                         visible,
                         boundary,
+                        false,
                         |ids|::ident_missing(),
                         generation,
                         names,
