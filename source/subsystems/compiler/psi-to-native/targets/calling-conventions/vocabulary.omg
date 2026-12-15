@@ -548,7 +548,12 @@ public machine shape_for_closed_scalar(
     transition scalar_kind {
         0u8 -> OptValueShape { some: true, shape: shape_integer(8u32, 8u16) },
         1u8 -> OptValueShape { some: true, shape: shape_integer(1u32, 1u16) },
-        2u8 -> OptValueShape { some: true, shape: shape_float(bits_or_bytes) },
+        2u8 -> {
+            transition bits_or_bytes == 4u16 || bits_or_bytes == 8u16 {
+                true -> OptValueShape { some: true, shape: shape_float(bits_or_bytes) },
+                _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+            }
+        },
         3u8 -> shape_for_closed_integer(false, bits_or_bytes),
         4u8 -> shape_for_closed_integer(true, bits_or_bytes),
         _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
@@ -1190,7 +1195,8 @@ public machine encode_state_plan_identity(
                 }
             },
             2u8 -> |cb|::write_byte(out, pos, 3u8),
-            _ -> |cb|::write_byte(out, pos, 4u8)
+            3u8 -> |cb|::write_byte(out, pos, 4u8),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -1208,7 +1214,8 @@ public machine encode_state_plan_identity(
                     _ -> |cb|::write_u16(out, a.next_pos, s.dedicated_class)
                 }
             },
-            _ -> |cb|::write_byte(out, pos, 3u8)
+            2u8 -> |cb|::write_byte(out, pos, 3u8),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -1227,7 +1234,8 @@ public machine encode_state_plan_identity(
                     _ -> |cb|::write_u16(out, a.next_pos, p.maximum_depth)
                 }
             },
-            _ -> |cb|::write_byte(out, pos, 4u8)
+            3u8 -> |cb|::write_byte(out, pos, 4u8),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 }

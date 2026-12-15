@@ -280,7 +280,7 @@ public machine validate_generated_entry_evidence(
         transition instruction_index < instructions.length {
             true -> {
                 let row: GeneratedEntryInstruction = instructions[instruction_index];
-                transition !has_body_call && row.control_kind == GEN_CTRL_LOCAL_CALL {
+                transition row.control_kind > GEN_CTRL_STOP || (!has_body_call && row.control_kind == GEN_CTRL_LOCAL_CALL) {
                     true ->
                         GenWalkState {
                             error: GEN_ERR_UNACCOUNTED_LOCAL_CALL,
@@ -306,8 +306,7 @@ public machine validate_generated_entry_evidence(
                                     clob_state: st.clob_state
                                 },
                             _ -> {
-                                let step: u64 = row.byte_count as u64;
-                                let next_cursor: u64 = st.cursor + step;
+                                let next_cursor: u64 = st.cursor + (row.byte_count as u64);
                                 transition next_cursor > byte_count {
                                     true ->
                                         GenWalkState {
@@ -599,7 +598,8 @@ public machine validate_boundary_state_plan(
     ordinary_clobbers: @[|na|::MachineRegister],
     state: |voc|::StatePlan
 ) -> u8 {
-    transition |voc|::policy_architecture(policy) != |voc|::regime_architecture(state.initial_regime) {
+    let p_arch: u8 = |voc|::policy_architecture(policy);
+    transition p_arch == |voc|::ARCH_INVALID || p_arch != |voc|::regime_architecture(state.initial_regime) {
         true -> BSTATE_ERR_ARCH_MISMATCH,
         _ -> {
             transition !|voc|::mstate_set_contains_all(state.interrupted_state, state.saved_state) {
@@ -639,7 +639,8 @@ public machine ordinary_boundary_state_plan(
         0u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_AARCH64_A64, exception_level: 0u8 },
         1u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 },
         2u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM32_LINEAR, exception_level: 0u8 },
-        _ -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 }
+        3u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 },
+        _ -> |voc|::MachineRegime { kind: 255u8, exception_level: 0u8 }
     };
     |voc|::StatePlan {
         initial_regime: regime,
