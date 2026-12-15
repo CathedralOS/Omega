@@ -38,9 +38,14 @@ public machine test_entry_wrapper_materialized_frame_and_indirect_table()
     let struct_params: [|emit_mod|::StructuralParamLayoutSpec; 1] = [|emit_mod|::StructuralParamLayoutSpec { size_bytes: 16u64, align_bytes: 8u64, field_count: 2u64, first_field_offset: 0u64, first_field_is_address: true, second_field_offset: 8u64, second_field_size: 8u64 }];
     mutable frame: |emit_mod|::MaterializedEntryFrame;
     |emit_mod|::plan_materialized_entry_slots(struct_params[0u64..1u64], 1u64, 24u64, @mutable frame);
-    require_true(frame.slot_count == 2u64 && frame.frame_bytes == 48u64);
+    require_true(frame.ok && frame.slot_count == 2u64 && frame.frame_bytes == 48u64);
     require_true(frame.slots[0u64].offset_bytes == 0u64 && frame.slots[0u64].init_extent_base);
     require_true(frame.slots[1u64].offset_bytes == 16u64 && !frame.slots[1u64].init_extent_base);
+
+    // Negative twin: oversized alignment fails closed instead of silently clamping to 4096.
+    let bad_align_params: [|emit_mod|::StructuralParamLayoutSpec; 1] = [|emit_mod|::StructuralParamLayoutSpec { size_bytes: 16u64, align_bytes: 8192u64, field_count: 1u64, first_field_offset: 0u64, first_field_is_address: false, second_field_offset: 0u64, second_field_size: 0u64 }];
+    |emit_mod|::plan_materialized_entry_slots(bad_align_params[0u64..1u64], 0u64, 0u64, @mutable frame);
+    require_true(!frame.ok && frame.slot_count == 0u64 && frame.frame_bytes == 0u64);
 }
 
 public machine test_component_shim_partition_and_wit_record_toposort()
@@ -54,12 +59,17 @@ public machine test_component_shim_partition_and_wit_record_toposort()
         |emit_mod|::LOWERING_CABI_MEM_BRIDGE
     ];
     let partition: |emit_mod|::ComponentImportPartition = |emit_mod|::partition_component_core_imports(kinds[0u64..4u64]);
-    require_true(partition.external_direct_count == 2u64 && partition.external_memory_shim_count == 1u64);
+    require_true(partition.ok && partition.external_direct_count == 2u64 && partition.external_memory_shim_count == 1u64);
     require_true(partition.cabi_mem_bridge_count == 1u64 && partition.total_shim_slots == 2u64 && partition.needs_shim_and_fixup_modules);
 
     let direct_only: [u64; 1] = [|emit_mod|::LOWERING_SCALAR_FUNC];
     let no_shim: |emit_mod|::ComponentImportPartition = |emit_mod|::partition_component_core_imports(direct_only[0u64..1u64]);
-    require_true(!no_shim.needs_shim_and_fixup_modules && no_shim.total_shim_slots == 0u64);
+    require_true(no_shim.ok && !no_shim.needs_shim_and_fixup_modules && no_shim.total_shim_slots == 0u64);
+
+    // Negative twin: unknown import lowering kind fails closed.
+    let bad_kinds: [u64; 2] = [|emit_mod|::LOWERING_SCALAR_FUNC, 99u64];
+    let bad_part: |emit_mod|::ComponentImportPartition = |emit_mod|::partition_component_core_imports(bad_kinds[0u64..2u64]);
+    require_true(!bad_part.ok);
 
     // Record 1 depends on 2; Record 2 depends on 3; Record 3 has no deps
     let acyclic: [|emit_mod|::WitRecordNode; 3] = [
@@ -99,4 +109,36 @@ public machine test_component_shim_partition_and_wit_record_toposort()
     ];
     |emit_mod|::toposort_wit_records(cyclic[0u64..2u64], @mutable topo);
     require_true(topo.status == |emit_mod|::TOPO_ERR_CYCLE);
+
+    // Negative twins: > 4 dependencies and > MAX_WIT_RECORDS fail closed instead of silently truncating.
+    let bad_deps: [|emit_mod|::WitRecordNode; 1] = [|emit_mod|::WitRecordNode { record_id: 1u64, dependency_count: 5u64, dependency_ids: [0u64, 0u64, 0u64, 0u64] }];
+    |emit_mod|::toposort_wit_records(bad_deps[0u64..1u64], @mutable topo);
+    require_true(topo.status == |emit_mod|::TOPO_ERR_INVALID_DEPS && topo.emitted_count == 0u64);
+
+    let empty_node: |emit_mod|::WitRecordNode = |emit_mod|::WitRecordNode {
+        record_id: 1u64,
+        dependency_count: 0u64,
+        dependency_ids: [0u64, 0u64, 0u64, 0u64]
+    };
+    let too_many: [|emit_mod|::WitRecordNode; 17] = [
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node
+    ];
+    |emit_mod|::toposort_wit_records(too_many[0u64..17u64], @mutable topo);
+    require_true(topo.status == |emit_mod|::TOPO_ERR_CAPACITY && topo.emitted_count == 0u64);
 }

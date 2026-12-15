@@ -29,6 +29,8 @@ public const LOWERING_CABI_MEM_BRIDGE: u64 = 3u64;
 
 public const TOPO_OK: u64 = 0u64;
 public const TOPO_ERR_CYCLE: u64 = 1u64;
+public const TOPO_ERR_CAPACITY: u64 = 2u64;
+public const TOPO_ERR_INVALID_DEPS: u64 = 3u64;
 
 public data StructuralParamLayoutSpec [copy] {
     size_bytes: u64;
@@ -47,6 +49,7 @@ public data MaterializedSlotRow [copy] {
 }
 
 public data MaterializedEntryFrame [copy] {
+    ok: bool;
     slots: [MaterializedSlotRow; 16];
     slot_count: u64;
     frame_bytes: u64;
@@ -59,6 +62,7 @@ public data IndirectCallTablePlan [copy] {
 }
 
 public data ComponentImportPartition [copy] {
+    ok: bool;
     external_direct_count: u64;
     external_memory_shim_count: u64;
     cabi_mem_bridge_count: u64;
@@ -178,14 +182,28 @@ public machine plan_materialized_entry_slots(
     requires sret_size_bytes <= 1000000u64
 {
     output.slot_count = 0u64;
-    mutable cursor: u64 = 0u64;
-    walk_struct_params(struct_params, 0u64, @mutable cursor, output);
-    walk_trailing_sret(trailing_addr_param_count, sret_size_bytes, 0u64, @mutable cursor, output);
-    let bounded_cursor: u64 = match cursor <= 1000000000u64 {
-        true -> cursor,
-        false -> 1000000000u64
+    output.frame_bytes = 0u64;
+    match struct_params.length > MAX_MATERIALIZED_SLOTS || trailing_addr_param_count > MAX_MATERIALIZED_SLOTS - struct_params.length {
+        true -> {
+            output.ok = false;
+        },
+        false -> {
+            output.ok = true;
+            mutable cursor: u64 = 0u64;
+            walk_struct_params(struct_params, 0u64, @mutable cursor, output);
+            walk_trailing_sret(trailing_addr_param_count, sret_size_bytes, 0u64, @mutable cursor, output);
+            match output.ok && cursor <= 1000000000u64 {
+                true -> {
+                    output.frame_bytes = align_up_16(cursor);
+                },
+                false -> {
+                    output.ok = false;
+                    output.slot_count = 0u64;
+                    output.frame_bytes = 0u64;
+                }
+            }
+        }
     };
-    output.frame_bytes = align_up_16(bounded_cursor);
 
     machine walk_struct_params(
         params: @[StructuralParamLayoutSpec],
@@ -197,56 +215,45 @@ public machine plan_materialized_entry_slots(
         requires param_index <= params.length
         terminates by params.length - param_index
     {
-        match param_index < params.length {
+        match param_index < params.length && frame.ok {
             false -> {},
             true -> {
                 let spec: StructuralParamLayoutSpec = params[param_index];
-                let clamped_align: u64 = match spec.align_bytes < 8u64 {
-                    true -> 8u64,
-                    false ->
-                        match spec.align_bytes <= 4096u64 {
-                            true -> spec.align_bytes,
-                            false -> 4096u64
-                        }
-                };
-                let clamped_size: u64 = match spec.size_bytes < 8u64 {
-                    true -> 8u64,
-                    false ->
-                        match spec.size_bytes <= 1000000u64 {
-                            true -> spec.size_bytes,
-                            false -> 1000000u64
-                        }
-                };
-                let aligned_size: u64 = align_up_8(clamped_size);
-                let cur_bounded: u64 = match $cursor_ref <= 500000000u64 {
-                    true -> $cursor_ref,
-                    false -> 500000000u64
-                };
-                let slot_offset: u64 = align_up_bounded(cur_bounded, clamped_align);
-                let safe_offset: u64 = match slot_offset <= 600000000u64 {
-                    true -> slot_offset,
-                    false -> 600000000u64
-                };
-                let safe_size: u64 = match aligned_size <= 2000000u64 {
-                    true -> aligned_size,
-                    false -> 2000000u64
-                };
-                let is_extent: bool = spec.field_count == 2u64 && spec.first_field_offset == 0u64 && spec.first_field_is_address && spec.second_field_offset == 8u64
-                    && spec.second_field_size == 8u64;
-                let write_index: u64 = frame.slot_count;
-                match write_index < MAX_MATERIALIZED_SLOTS {
+                match spec.align_bytes > 4096u64 || spec.size_bytes > 1000000u64 || $cursor_ref > 500000000u64 {
                     true -> {
-                        frame.slots[write_index] = MaterializedSlotRow {
-                            offset_bytes: safe_offset,
-                            size_bytes: safe_size,
-                            init_extent_base: is_extent
-                        };
-                        frame.slot_count = write_index + 1u64;
+                        frame.ok = false;
                     },
-                    false -> {}
-                };
-                $cursor_ref = safe_offset + safe_size;
-                walk_struct_params(params, param_index + 1u64, cursor_ref, frame)
+                    false -> {
+                        let eff_align: u64 = match spec.align_bytes < 8u64 {
+                            true -> 8u64,
+                            false -> spec.align_bytes
+                        };
+                        let eff_size: u64 = match spec.size_bytes < 8u64 {
+                            true -> 8u64,
+                            false -> spec.size_bytes
+                        };
+                        let aligned_size: u64 = align_up_8(eff_size);
+                        let slot_offset: u64 = align_up_bounded($cursor_ref, eff_align);
+                        match slot_offset > 600000000u64 || aligned_size > 2000000u64 || frame.slot_count >= MAX_MATERIALIZED_SLOTS {
+                            true -> {
+                                frame.ok = false;
+                            },
+                            false -> {
+                                let is_extent: bool = spec.field_count == 2u64 && spec.first_field_offset == 0u64 && spec.first_field_is_address
+                                    && spec.second_field_offset == 8u64 && spec.second_field_size == 8u64;
+                                let write_index: u64 = frame.slot_count;
+                                frame.slots[write_index] = MaterializedSlotRow {
+                                    offset_bytes: slot_offset,
+                                    size_bytes: aligned_size,
+                                    init_extent_base: is_extent
+                                };
+                                frame.slot_count = write_index + 1u64;
+                                $cursor_ref = slot_offset + aligned_size;
+                                walk_struct_params(params, param_index + 1u64, cursor_ref, frame)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -264,42 +271,38 @@ public machine plan_materialized_entry_slots(
         requires trailing_index <= trailing_count
         terminates by trailing_count - trailing_index
     {
-        match trailing_index < trailing_count {
+        match trailing_index < trailing_count && frame.ok {
             false -> {},
-            true -> {
-                let cur_bounded: u64 = match $cursor_ref <= 500000000u64 {
-                    true -> $cursor_ref,
-                    false -> 500000000u64
-                };
-                let slot_offset: u64 = align_up_8(cur_bounded);
-                let base_size: u64 = match raw_sret_size < 8u64 {
-                    true -> 8u64,
-                    false -> raw_sret_size
-                };
-                let aligned_size: u64 = align_up_8(base_size);
-                let safe_offset: u64 = match slot_offset <= 600000000u64 {
-                    true -> slot_offset,
-                    false -> 600000000u64
-                };
-                let safe_size: u64 = match aligned_size <= 2000000u64 {
-                    true -> aligned_size,
-                    false -> 2000000u64
-                };
-                let write_index: u64 = frame.slot_count;
-                match write_index < MAX_MATERIALIZED_SLOTS {
+            true ->
+                match $cursor_ref > 500000000u64 || frame.slot_count >= MAX_MATERIALIZED_SLOTS {
                     true -> {
-                        frame.slots[write_index] = MaterializedSlotRow {
-                            offset_bytes: safe_offset,
-                            size_bytes: safe_size,
-                            init_extent_base: false
-                        };
-                        frame.slot_count = write_index + 1u64;
+                        frame.ok = false;
                     },
-                    false -> {}
-                };
-                $cursor_ref = safe_offset + safe_size;
-                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, frame)
-            }
+                    false -> {
+                        let slot_offset: u64 = align_up_8($cursor_ref);
+                        let base_size: u64 = match raw_sret_size < 8u64 {
+                            true -> 8u64,
+                            false -> raw_sret_size
+                        };
+                        let aligned_size: u64 = align_up_8(base_size);
+                        match slot_offset > 600000000u64 || aligned_size > 2000000u64 {
+                            true -> {
+                                frame.ok = false;
+                            },
+                            false -> {
+                                let write_index: u64 = frame.slot_count;
+                                frame.slots[write_index] = MaterializedSlotRow {
+                                    offset_bytes: slot_offset,
+                                    size_bytes: aligned_size,
+                                    init_extent_base: false
+                                };
+                                frame.slot_count = write_index + 1u64;
+                                $cursor_ref = slot_offset + aligned_size;
+                                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, frame)
+                            }
+                        }
+                    }
+                }
         }
     }
 }
@@ -331,6 +334,7 @@ public machine partition_component_core_imports(
             false -> {
                 let total_shims: u64 = memory_shim_count + cabi_bridge_count;
                 ComponentImportPartition {
+                    ok: true,
                     external_direct_count: direct_count,
                     external_memory_shim_count: memory_shim_count,
                     cabi_mem_bridge_count: cabi_bridge_count,
@@ -345,7 +349,19 @@ public machine partition_component_core_imports(
                     false ->
                         match kind == LOWERING_MEMORY_FUNC {
                             true -> walk_kinds(kinds, kind_index + 1u64, direct_count, memory_shim_count + 1u64, cabi_bridge_count),
-                            false -> walk_kinds(kinds, kind_index + 1u64, direct_count + 1u64, memory_shim_count, cabi_bridge_count)
+                            false ->
+                                match kind == LOWERING_SCALAR_FUNC || kind == LOWERING_RESOURCE_DROP {
+                                    true -> walk_kinds(kinds, kind_index + 1u64, direct_count + 1u64, memory_shim_count, cabi_bridge_count),
+                                    false ->
+                                        ComponentImportPartition {
+                                            ok: false,
+                                            external_direct_count: 0u64,
+                                            external_memory_shim_count: 0u64,
+                                            cabi_mem_bridge_count: 0u64,
+                                            total_shim_slots: 0u64,
+                                            needs_shim_and_fixup_modules: false
+                                        }
+                                }
                         }
                 }
             }
@@ -359,13 +375,41 @@ public machine toposort_wit_records(
 )
     reaches none
 {
-    let total: u64 = match records.length <= MAX_WIT_RECORDS {
-        true -> records.length,
-        false -> MAX_WIT_RECORDS
-    };
-    output.status = TOPO_OK;
     output.emitted_count = 0u64;
-    run_rounds(records, total, output, total);
+    match records.length > MAX_WIT_RECORDS {
+        true -> {
+            output.status = TOPO_ERR_CAPACITY;
+        },
+        false ->
+            match validate_dep_counts(records, 0u64) {
+                false -> {
+                    output.status = TOPO_ERR_INVALID_DEPS;
+                },
+                true -> {
+                    let total: u64 = records.length;
+                    output.status = TOPO_OK;
+                    run_rounds(records, total, output, total);
+                }
+            }
+    };
+
+    machine validate_dep_counts(
+        rows: @[WitRecordNode],
+        cursor: u64
+    ) -> bool
+        reaches none
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+    {
+        match cursor < rows.length {
+            false -> true,
+            true ->
+                match rows[cursor].dependency_count <= 4u64 {
+                    false -> false,
+                    true -> validate_dep_counts(rows, cursor + 1u64)
+                }
+        }
+    }
 
     machine is_emitted(
         result: @WitRecordTopoResult,
@@ -433,25 +477,25 @@ public machine toposort_wit_records(
                     false -> MAX_WIT_RECORDS
                 };
                 match !is_emitted(result, bounded_emitted, row.record_id, 0u64) {
-                    true -> {
-                        let dep_count: u64 = match row.dependency_count <= 4u64 {
-                            true -> row.dependency_count,
-                            false -> 4u64
-                        };
-                        match all_deps_emitted(@row.dependency_ids, dep_count, 0u64, result, bounded_emitted) {
-                            true -> {
-                                match bounded_emitted < MAX_WIT_RECORDS {
-                                    true -> {
-                                        result.emitted_order[bounded_emitted] = row.record_id;
-                                        result.emitted_count = bounded_emitted + 1u64;
-                                        $progressed_ref = true;
-                                    },
-                                    false -> {}
-                                };
+                    true ->
+                        match row.dependency_count <= 4u64 {
+                            false -> {
+                                result.status = TOPO_ERR_INVALID_DEPS;
                             },
-                            false -> {}
-                        };
-                    },
+                            true ->
+                                match all_deps_emitted(@row.dependency_ids, row.dependency_count, 0u64, result, bounded_emitted) {
+                                    true ->
+                                        match bounded_emitted < MAX_WIT_RECORDS {
+                                            true -> {
+                                                result.emitted_order[bounded_emitted] = row.record_id;
+                                                result.emitted_count = bounded_emitted + 1u64;
+                                                $progressed_ref = true;
+                                            },
+                                            false -> {}
+                                        },
+                                    false -> {}
+                                }
+                        },
                     false -> {}
                 };
                 scan_one_round(rows, total_count, row_index + 1u64, result, progressed_ref)
