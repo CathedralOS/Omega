@@ -1074,24 +1074,28 @@ machine insert_sorted_entry_shift(
     }
 }
 
-machine union_one_entry(
+data UnionEntryResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine union_one_entry_strict(
     output_buffer: @mutable [CeilingEntry],
     current_count: u64,
     candidate_entry: CeilingEntry
-) -> u64
+) -> UnionEntryResult
     requires current_count <= output_buffer.length
-    ensures result <= output_buffer.length
-    ensures result >= current_count
+    ensures result.count <= output_buffer.length
 {
     let already_present: bool = binary_search_entry_range(output_buffer, 0u64, current_count, candidate_entry);
     match already_present {
-        true -> current_count,
+        true -> UnionEntryResult { ok: true, count: current_count },
         false ->
             match current_count < output_buffer.length {
-                false -> current_count,
+                false -> UnionEntryResult { ok: false, count: current_count },
                 true -> {
                     _ = insert_sorted_entry_shift(output_buffer, current_count, candidate_entry);
-                    current_count + 1u64
+                    UnionEntryResult { ok: true, count: current_count + 1u64 }
                 }
             }
     }
@@ -2235,31 +2239,45 @@ machine check_machine_operation_requirements_step(
                                         excess_count: excess_count
                                     },
                                 false -> {
-                                    let copied_count: u64 = union_u64_range(service_pool, required_begin, required_finish, scratch_services, 0u64);
-                                    let next_excess: u64 = contain_reach_axis(
-                                        machine_record.envelope,
-                                        service_pool,
-                                        scratch_services,
-                                        copied_count,
-                                        machine_record.machine_id,
-                                        CONSTRUCT_OPERATION,
-                                        requirement_row.operation_id,
-                                        CONTRIBUTOR_OPERATION,
-                                        requirement_row.operation_id,
-                                        AXES_REACH,
-                                        excess_buffer,
-                                        excess_count
-                                    );
-                                    check_machine_operation_requirements_step(
-                                        machine_record,
-                                        operation_requirements,
-                                        operation_index + 1u64,
-                                        operation_end,
-                                        service_pool,
-                                        scratch_services,
-                                        excess_buffer,
-                                        next_excess
-                                    )
+                                    let copied: UnionU64Result = union_u64_range_strict(service_pool, required_begin, required_finish, scratch_services, 0u64);
+                                    match copied.ok {
+                                        false ->
+                                            CeilingAuditResult {
+                                                refusal: make_foreign_fault(
+                                                    DETAIL_ANALYSIS_INCOMPLETE,
+                                                    machine_record.machine_id,
+                                                    CONSTRUCT_OPERATION,
+                                                    requirement_row.operation_id
+                                                ),
+                                                excess_count: excess_count
+                                            },
+                                        true -> {
+                                            let next_excess: u64 = contain_reach_axis(
+                                                machine_record.envelope,
+                                                service_pool,
+                                                scratch_services,
+                                                copied.count,
+                                                machine_record.machine_id,
+                                                CONSTRUCT_OPERATION,
+                                                requirement_row.operation_id,
+                                                CONTRIBUTOR_OPERATION,
+                                                requirement_row.operation_id,
+                                                AXES_REACH,
+                                                excess_buffer,
+                                                excess_count
+                                            );
+                                            check_machine_operation_requirements_step(
+                                                machine_record,
+                                                operation_requirements,
+                                                operation_index + 1u64,
+                                                operation_end,
+                                                service_pool,
+                                                scratch_services,
+                                                excess_buffer,
+                                                next_excess
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2788,41 +2806,69 @@ public machine validate_machine_and_boundary_ceilings(
                                                     match has_entry_machine && entry_envelope.kind == ENVELOPE_RUNTIME {
                                                         false -> machine_audit,
                                                         true -> {
-                                                            let count_after_concrete: u64 = union_u64_subrange_checked(
+                                                            let after_concrete: UnionU64Result = union_u64_subrange_strict(
                                                                 service_pool,
                                                                 root_concrete_start,
                                                                 root_concrete_end,
                                                                 scratch_services,
                                                                 0u64
                                                             );
-                                                            let root_count: u64 = union_u64_subrange_checked(
-                                                                service_pool,
-                                                                install_upper_bound_start,
-                                                                install_upper_bound_end,
-                                                                scratch_services,
-                                                                count_after_concrete
-                                                            );
-                                                            let root_count_u32: u32 = clamp_u64_to_u32(root_count);
-                                                            let root_matches: bool = u64_subranges_equal(
-                                                                service_pool,
-                                                                entry_envelope.reach_start,
-                                                                entry_envelope.reach_end,
-                                                                scratch_services,
-                                                                0u32,
-                                                                root_count_u32
-                                                            );
-                                                            match root_matches {
-                                                                true -> machine_audit,
+                                                            match after_concrete.ok {
                                                                 false ->
                                                                     CeilingAuditResult {
                                                                         refusal: make_foreign_fault(
-                                                                            DETAIL_ROOT_REACH_MISMATCH,
+                                                                            DETAIL_ANALYSIS_INCOMPLETE,
                                                                             entry_machine_id,
                                                                             CONSTRUCT_MACHINE,
                                                                             entry_machine_id
                                                                         ),
                                                                         excess_count: machine_audit.excess_count
+                                                                    },
+                                                                true -> {
+                                                                    let root_union: UnionU64Result = union_u64_subrange_strict(
+                                                                        service_pool,
+                                                                        install_upper_bound_start,
+                                                                        install_upper_bound_end,
+                                                                        scratch_services,
+                                                                        after_concrete.count
+                                                                    );
+                                                                    match root_union.ok && root_union.count <= 4294967295u64 {
+                                                                        false ->
+                                                                            CeilingAuditResult {
+                                                                                refusal: make_foreign_fault(
+                                                                                    DETAIL_ANALYSIS_INCOMPLETE,
+                                                                                    entry_machine_id,
+                                                                                    CONSTRUCT_MACHINE,
+                                                                                    entry_machine_id
+                                                                                ),
+                                                                                excess_count: machine_audit.excess_count
+                                                                            },
+                                                                        true -> {
+                                                                            let root_count_u32: u32 = root_union.count as u32;
+                                                                            let root_matches: bool = u64_subranges_equal(
+                                                                                service_pool,
+                                                                                entry_envelope.reach_start,
+                                                                                entry_envelope.reach_end,
+                                                                                scratch_services,
+                                                                                0u32,
+                                                                                root_count_u32
+                                                                            );
+                                                                            match root_matches {
+                                                                                true -> machine_audit,
+                                                                                false ->
+                                                                                    CeilingAuditResult {
+                                                                                        refusal: make_foreign_fault(
+                                                                                            DETAIL_ROOT_REACH_MISMATCH,
+                                                                                            entry_machine_id,
+                                                                                            CONSTRUCT_MACHINE,
+                                                                                            entry_machine_id
+                                                                                        ),
+                                                                                        excess_count: machine_audit.excess_count
+                                                                                    }
+                                                                            }
+                                                                        }
                                                                     }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -2869,18 +2915,26 @@ machine collect_envelope_entries_step(
             let current_entry: CeilingEntry = entry_pool[entry_index];
             match current_entry.kind == ENTRY_SERVICE {
                 true -> {
-                    let next_count: u64 = union_one_entry(entry_buffer, entry_count, current_entry);
-                    collect_envelope_entries_step(
-                        entry_pool,
-                        entry_index + 1u64,
-                        entry_end,
-                        allow_nested_param,
-                        caller_machine_id,
-                        construct_kind,
-                        construct_id,
-                        entry_buffer,
-                        next_count
-                    )
+                    let pushed: UnionEntryResult = union_one_entry_strict(entry_buffer, entry_count, current_entry);
+                    match pushed.ok {
+                        false ->
+                            EntryCollectState {
+                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                entry_count: entry_count
+                            },
+                        true ->
+                            collect_envelope_entries_step(
+                                entry_pool,
+                                entry_index + 1u64,
+                                entry_end,
+                                allow_nested_param,
+                                caller_machine_id,
+                                construct_kind,
+                                construct_id,
+                                entry_buffer,
+                                pushed.count
+                            )
+                    }
                 },
                 false ->
                     match allow_nested_param {
@@ -2958,92 +3012,111 @@ machine accumulate_resolved_descriptors_step(
                         flags: state.flags
                     },
                 false -> {
-                    let next_reach_count: u64 = match target_envelope.reach_closed {
-                        true ->
-                            union_u64_subrange_checked(service_pool, target_envelope.reach_start, target_envelope.reach_end, reach_buffer, state.reach_count),
-                        false -> state.reach_count
+                    let reach_union: UnionU64Result = match target_envelope.reach_closed {
+                        true -> union_u64_subrange_strict(service_pool, target_envelope.reach_start, target_envelope.reach_end, reach_buffer, state.reach_count),
+                        false -> UnionU64Result { ok: true, count: state.reach_count }
                     };
-                    match !target_envelope.entries_closed && caller_ceiling.entries_closed {
-                        true ->
+                    match reach_union.ok {
+                        false ->
                             ResolvedAccumState {
-                                refusal: make_refusal(
-                                    REFUSAL_EXCEEDED_CEILING,
-                                    AXIS_ENTRIES,
-                                    DETAIL_OPEN_ABSTRACT_ENTRIES,
-                                    caller_machine_id,
-                                    construct_kind,
-                                    construct_id
-                                ),
-                                reach_count: next_reach_count,
+                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                reach_count: state.reach_count,
                                 entry_count: state.entry_count,
                                 flags: state.flags
                             },
-                        false -> {
-                            let entry_begin: u64 = target_envelope.entries_start as u64;
-                            let entry_finish: u64 = target_envelope.entries_end as u64;
-                            let allow_nested: bool = !descriptor.is_requirement;
-                            let collected_entries: EntryCollectState = match target_envelope.entries_closed && entry_begin <= entry_finish && entry_finish <= entry_pool.length {
-                                true ->
-                                    collect_envelope_entries_step(
-                                        entry_pool,
-                                        entry_begin,
-                                        entry_finish,
-                                        allow_nested,
-                                        caller_machine_id,
-                                        construct_kind,
-                                        construct_id,
-                                        entry_buffer,
-                                        state.entry_count
-                                    ),
-                                false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: state.entry_count }
-                            };
-                            match collected_entries.refusal.reason != REFUSAL_OK {
+                        true -> {
+                            let next_reach_count: u64 = reach_union.count;
+                            match !target_envelope.entries_closed && caller_ceiling.entries_closed {
                                 true ->
                                     ResolvedAccumState {
-                                        refusal: collected_entries.refusal,
+                                        refusal: make_refusal(
+                                            REFUSAL_EXCEEDED_CEILING,
+                                            AXIS_ENTRIES,
+                                            DETAIL_OPEN_ABSTRACT_ENTRIES,
+                                            caller_machine_id,
+                                            construct_kind,
+                                            construct_id
+                                        ),
                                         reach_count: next_reach_count,
-                                        entry_count: collected_entries.entry_count,
+                                        entry_count: state.entry_count,
                                         flags: state.flags
                                     },
                                 false -> {
-                                    let operational_step: OperationalStepResult = check_operational_from(
-                                        target_envelope,
-                                        caller_ceiling,
-                                        state.flags,
-                                        axes_mask,
-                                        caller_machine_id,
-                                        construct_kind,
-                                        construct_id
-                                    );
-                                    match operational_step.refusal.reason != REFUSAL_OK {
+                                    let entry_begin: u64 = target_envelope.entries_start as u64;
+                                    let entry_finish: u64 = target_envelope.entries_end as u64;
+                                    let allow_nested: bool = !descriptor.is_requirement;
+                                    let collected_entries: EntryCollectState = match target_envelope.entries_closed {
+                                        false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: state.entry_count },
+                                        true ->
+                                            match entry_begin <= entry_finish && entry_finish <= entry_pool.length {
+                                                true ->
+                                                    collect_envelope_entries_step(
+                                                        entry_pool,
+                                                        entry_begin,
+                                                        entry_finish,
+                                                        allow_nested,
+                                                        caller_machine_id,
+                                                        construct_kind,
+                                                        construct_id,
+                                                        entry_buffer,
+                                                        state.entry_count
+                                                    ),
+                                                false ->
+                                                    EntryCollectState {
+                                                        refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                                        entry_count: state.entry_count
+                                                    }
+                                            }
+                                    };
+                                    match collected_entries.refusal.reason != REFUSAL_OK {
                                         true ->
                                             ResolvedAccumState {
-                                                refusal: operational_step.refusal,
+                                                refusal: collected_entries.refusal,
                                                 reach_count: next_reach_count,
                                                 entry_count: collected_entries.entry_count,
-                                                flags: operational_step.flags
+                                                flags: state.flags
                                             },
-                                        false ->
-                                            accumulate_resolved_descriptors_step(
-                                                descriptors,
-                                                descriptor_index + 1u64,
-                                                descriptor_end,
+                                        false -> {
+                                            let operational_step: OperationalStepResult = check_operational_from(
+                                                target_envelope,
                                                 caller_ceiling,
-                                                service_pool,
-                                                entry_pool,
+                                                state.flags,
                                                 axes_mask,
                                                 caller_machine_id,
                                                 construct_kind,
-                                                construct_id,
-                                                reach_buffer,
-                                                entry_buffer,
-                                                ResolvedAccumState {
-                                                    refusal: make_ok_refusal(),
-                                                    reach_count: next_reach_count,
-                                                    entry_count: collected_entries.entry_count,
-                                                    flags: operational_step.flags
-                                                }
-                                            )
+                                                construct_id
+                                            );
+                                            match operational_step.refusal.reason != REFUSAL_OK {
+                                                true ->
+                                                    ResolvedAccumState {
+                                                        refusal: operational_step.refusal,
+                                                        reach_count: next_reach_count,
+                                                        entry_count: collected_entries.entry_count,
+                                                        flags: operational_step.flags
+                                                    },
+                                                false ->
+                                                    accumulate_resolved_descriptors_step(
+                                                        descriptors,
+                                                        descriptor_index + 1u64,
+                                                        descriptor_end,
+                                                        caller_ceiling,
+                                                        service_pool,
+                                                        entry_pool,
+                                                        axes_mask,
+                                                        caller_machine_id,
+                                                        construct_kind,
+                                                        construct_id,
+                                                        reach_buffer,
+                                                        entry_buffer,
+                                                        ResolvedAccumState {
+                                                            refusal: make_ok_refusal(),
+                                                            reach_count: next_reach_count,
+                                                            entry_count: collected_entries.entry_count,
+                                                            flags: operational_step.flags
+                                                        }
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3091,79 +3164,107 @@ machine accumulate_resolved_formals_step(
                         flags: state.flags
                     },
                 false -> {
-                    let count_with_formal: u64 = union_one_entry(entry_buffer, state.entry_count, origin.entry);
-                    let contract_envelope: CeilingEnvelope = origin.contract_envelope;
-                    let operational_step: OperationalStepResult = check_operational_from(
-                        contract_envelope,
-                        caller_ceiling,
-                        state.flags,
-                        axes_mask,
-                        caller_machine_id,
-                        construct_kind,
-                        construct_id
-                    );
-                    match operational_step.refusal.reason != REFUSAL_OK {
-                        true ->
+                    let formal_push: UnionEntryResult = union_one_entry_strict(entry_buffer, state.entry_count, origin.entry);
+                    match formal_push.ok {
+                        false ->
                             ResolvedAccumState {
-                                refusal: operational_step.refusal,
+                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
                                 reach_count: state.reach_count,
-                                entry_count: count_with_formal,
-                                flags: operational_step.flags
+                                entry_count: state.entry_count,
+                                flags: state.flags
                             },
-                        false -> {
-                            let next_reach_count: u64 = union_u64_subrange_checked(
-                                service_pool,
-                                contract_envelope.reach_start,
-                                contract_envelope.reach_end,
-                                reach_buffer,
-                                state.reach_count
+                        true -> {
+                            let count_with_formal: u64 = formal_push.count;
+                            let contract_envelope: CeilingEnvelope = origin.contract_envelope;
+                            let operational_step: OperationalStepResult = check_operational_from(
+                                contract_envelope,
+                                caller_ceiling,
+                                state.flags,
+                                axes_mask,
+                                caller_machine_id,
+                                construct_kind,
+                                construct_id
                             );
-                            let entry_begin: u64 = contract_envelope.entries_start as u64;
-                            let entry_finish: u64 = contract_envelope.entries_end as u64;
-                            let collected_entries: EntryCollectState = match entry_begin <= entry_finish && entry_finish <= entry_pool.length {
-                                true ->
-                                    collect_envelope_entries_step(
-                                        entry_pool,
-                                        entry_begin,
-                                        entry_finish,
-                                        false,
-                                        caller_machine_id,
-                                        construct_kind,
-                                        construct_id,
-                                        entry_buffer,
-                                        count_with_formal
-                                    ),
-                                false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: count_with_formal }
-                            };
-                            match collected_entries.refusal.reason != REFUSAL_OK {
+                            match operational_step.refusal.reason != REFUSAL_OK {
                                 true ->
                                     ResolvedAccumState {
-                                        refusal: collected_entries.refusal,
-                                        reach_count: next_reach_count,
-                                        entry_count: collected_entries.entry_count,
+                                        refusal: operational_step.refusal,
+                                        reach_count: state.reach_count,
+                                        entry_count: count_with_formal,
                                         flags: operational_step.flags
                                     },
-                                false ->
-                                    accumulate_resolved_formals_step(
-                                        formals,
-                                        formal_index + 1u64,
-                                        formal_end,
-                                        caller_ceiling,
+                                false -> {
+                                    let reach_union: UnionU64Result = union_u64_subrange_strict(
                                         service_pool,
-                                        entry_pool,
-                                        axes_mask,
-                                        caller_machine_id,
-                                        construct_kind,
-                                        construct_id,
+                                        contract_envelope.reach_start,
+                                        contract_envelope.reach_end,
                                         reach_buffer,
-                                        entry_buffer,
-                                        ResolvedAccumState {
-                                            refusal: make_ok_refusal(),
-                                            reach_count: next_reach_count,
-                                            entry_count: collected_entries.entry_count,
-                                            flags: operational_step.flags
+                                        state.reach_count
+                                    );
+                                    match reach_union.ok {
+                                        false ->
+                                            ResolvedAccumState {
+                                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                                reach_count: state.reach_count,
+                                                entry_count: count_with_formal,
+                                                flags: operational_step.flags
+                                            },
+                                        true -> {
+                                            let next_reach_count: u64 = reach_union.count;
+                                            let entry_begin: u64 = contract_envelope.entries_start as u64;
+                                            let entry_finish: u64 = contract_envelope.entries_end as u64;
+                                            let collected_entries: EntryCollectState = match entry_begin <= entry_finish && entry_finish <= entry_pool.length {
+                                                true ->
+                                                    collect_envelope_entries_step(
+                                                        entry_pool,
+                                                        entry_begin,
+                                                        entry_finish,
+                                                        false,
+                                                        caller_machine_id,
+                                                        construct_kind,
+                                                        construct_id,
+                                                        entry_buffer,
+                                                        count_with_formal
+                                                    ),
+                                                false ->
+                                                    EntryCollectState {
+                                                        refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                                        entry_count: count_with_formal
+                                                    }
+                                            };
+                                            match collected_entries.refusal.reason != REFUSAL_OK {
+                                                true ->
+                                                    ResolvedAccumState {
+                                                        refusal: collected_entries.refusal,
+                                                        reach_count: next_reach_count,
+                                                        entry_count: collected_entries.entry_count,
+                                                        flags: operational_step.flags
+                                                    },
+                                                false ->
+                                                    accumulate_resolved_formals_step(
+                                                        formals,
+                                                        formal_index + 1u64,
+                                                        formal_end,
+                                                        caller_ceiling,
+                                                        service_pool,
+                                                        entry_pool,
+                                                        axes_mask,
+                                                        caller_machine_id,
+                                                        construct_kind,
+                                                        construct_id,
+                                                        reach_buffer,
+                                                        entry_buffer,
+                                                        ResolvedAccumState {
+                                                            refusal: make_ok_refusal(),
+                                                            reach_count: next_reach_count,
+                                                            entry_count: collected_entries.entry_count,
+                                                            flags: operational_step.flags
+                                                        }
+                                                    )
+                                            }
                                         }
-                                    )
+                                    }
+                                }
                             }
                         }
                     }
@@ -3218,59 +3319,75 @@ machine accumulate_unresolved_ceilings_step(
                         flags: operational_step.flags
                     },
                 false -> {
-                    let next_reach_count: u64 = union_u64_subrange_checked(
+                    let reach_union: UnionU64Result = union_u64_subrange_strict(
                         service_pool,
                         contract_envelope.reach_start,
                         contract_envelope.reach_end,
                         reach_buffer,
                         state.reach_count
                     );
-                    let entry_begin: u64 = contract_envelope.entries_start as u64;
-                    let entry_finish: u64 = contract_envelope.entries_end as u64;
-                    let collected_entries: EntryCollectState = match entry_begin <= entry_finish && entry_finish <= entry_pool.length {
-                        true ->
-                            collect_envelope_entries_step(
-                                entry_pool,
-                                entry_begin,
-                                entry_finish,
-                                false,
-                                caller_machine_id,
-                                construct_kind,
-                                construct_id,
-                                entry_buffer,
-                                state.entry_count
-                            ),
-                        false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: state.entry_count }
-                    };
-                    match collected_entries.refusal.reason != REFUSAL_OK {
-                        true ->
+                    match reach_union.ok {
+                        false ->
                             ResolvedAccumState {
-                                refusal: collected_entries.refusal,
-                                reach_count: next_reach_count,
-                                entry_count: collected_entries.entry_count,
+                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                reach_count: state.reach_count,
+                                entry_count: state.entry_count,
                                 flags: operational_step.flags
                             },
-                        false ->
-                            accumulate_unresolved_ceilings_step(
-                                unresolved_envelopes,
-                                ceiling_index + 1u64,
-                                ceiling_end,
-                                caller_ceiling,
-                                service_pool,
-                                entry_pool,
-                                axes_mask,
-                                caller_machine_id,
-                                construct_kind,
-                                construct_id,
-                                reach_buffer,
-                                entry_buffer,
-                                ResolvedAccumState {
-                                    refusal: make_ok_refusal(),
-                                    reach_count: next_reach_count,
-                                    entry_count: collected_entries.entry_count,
-                                    flags: operational_step.flags
-                                }
-                            )
+                        true -> {
+                            let next_reach_count: u64 = reach_union.count;
+                            let entry_begin: u64 = contract_envelope.entries_start as u64;
+                            let entry_finish: u64 = contract_envelope.entries_end as u64;
+                            let collected_entries: EntryCollectState = match entry_begin <= entry_finish && entry_finish <= entry_pool.length {
+                                true ->
+                                    collect_envelope_entries_step(
+                                        entry_pool,
+                                        entry_begin,
+                                        entry_finish,
+                                        false,
+                                        caller_machine_id,
+                                        construct_kind,
+                                        construct_id,
+                                        entry_buffer,
+                                        state.entry_count
+                                    ),
+                                false ->
+                                    EntryCollectState {
+                                        refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, construct_kind, construct_id),
+                                        entry_count: state.entry_count
+                                    }
+                            };
+                            match collected_entries.refusal.reason != REFUSAL_OK {
+                                true ->
+                                    ResolvedAccumState {
+                                        refusal: collected_entries.refusal,
+                                        reach_count: next_reach_count,
+                                        entry_count: collected_entries.entry_count,
+                                        flags: operational_step.flags
+                                    },
+                                false ->
+                                    accumulate_unresolved_ceilings_step(
+                                        unresolved_envelopes,
+                                        ceiling_index + 1u64,
+                                        ceiling_end,
+                                        caller_ceiling,
+                                        service_pool,
+                                        entry_pool,
+                                        axes_mask,
+                                        caller_machine_id,
+                                        construct_kind,
+                                        construct_id,
+                                        reach_buffer,
+                                        entry_buffer,
+                                        ResolvedAccumState {
+                                            refusal: make_ok_refusal(),
+                                            reach_count: next_reach_count,
+                                            entry_count: collected_entries.entry_count,
+                                            flags: operational_step.flags
+                                        }
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -3392,19 +3509,19 @@ machine collect_initial_call_reach(
     narrowed_reach_count: u64,
     service_pool: @[u64],
     reach_buffer: @mutable [u64]
-) -> u64
+) -> UnionU64Result
     requires narrowed_reach_count <= narrowed_or_refinement_reach.length
-    ensures result <= reach_buffer.length
+    ensures result.count <= reach_buffer.length
 {
     match call_site.has_static_applied_reach {
-        true -> union_u64_subrange_checked(service_pool, call_site.static_applied_start, call_site.static_applied_end, reach_buffer, 0u64),
+        true -> union_u64_subrange_strict(service_pool, call_site.static_applied_start, call_site.static_applied_end, reach_buffer, 0u64),
         false ->
             match call_site.use_inferred_helper_narrowing {
-                true -> union_u64_range(narrowed_or_refinement_reach, 0u64, narrowed_reach_count, reach_buffer, 0u64),
+                true -> union_u64_range_strict(narrowed_or_refinement_reach, 0u64, narrowed_reach_count, reach_buffer, 0u64),
                 false ->
                     match callee_envelope.reach_closed {
-                        true -> union_u64_subrange_checked(service_pool, callee_envelope.reach_start, callee_envelope.reach_end, reach_buffer, 0u64),
-                        false -> 0u64
+                        true -> union_u64_subrange_strict(service_pool, callee_envelope.reach_start, callee_envelope.reach_end, reach_buffer, 0u64),
+                        false -> UnionU64Result { ok: true, count: 0u64 }
                     }
             }
     }
@@ -3514,7 +3631,7 @@ public machine judge_call_contribution(
                         excess_count: initial_excess_count
                     },
                 false -> {
-                    let initial_reach_count: u64 = collect_initial_call_reach(
+                    let initial_reach: UnionU64Result = collect_initial_call_reach(
                         call_site,
                         callee_envelope,
                         narrowed_or_refinement_reach,
@@ -3522,153 +3639,221 @@ public machine judge_call_contribution(
                         service_pool,
                         reach_buffer
                     );
-                    match !callee_envelope.entries_closed && caller_ceiling.entries_closed {
-                        true ->
+                    match initial_reach.ok {
+                        false ->
                             CallJudgeResult {
-                                refusal: make_refusal(
-                                    REFUSAL_EXCEEDED_CEILING,
-                                    AXIS_ENTRIES,
-                                    DETAIL_OPEN_ABSTRACT_ENTRIES,
+                                refusal: make_foreign_fault(
+                                    DETAIL_ANALYSIS_INCOMPLETE,
                                     call_site.caller_machine_id,
                                     call_site.construct_kind,
                                     call_site.construct_id
                                 ),
-                                reach_count: initial_reach_count,
+                                reach_count: initial_reach.count,
                                 entry_count: 0u64,
                                 flags: zero_flags,
                                 excess_count: initial_excess_count
                             },
-                        false -> {
-                            let entry_begin: u64 = callee_envelope.entries_start as u64;
-                            let entry_finish: u64 = callee_envelope.entries_end as u64;
-                            let collected_entries: EntryCollectState = match callee_envelope.entries_closed && entry_begin <= entry_finish && entry_finish <= entry_pool.length {
-                                true ->
-                                    collect_envelope_entries_step(
-                                        entry_pool,
-                                        entry_begin,
-                                        entry_finish,
-                                        true,
-                                        call_site.caller_machine_id,
-                                        call_site.construct_kind,
-                                        call_site.construct_id,
-                                        entry_buffer,
-                                        0u64
-                                    ),
-                                false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: 0u64 }
-                            };
-                            let has_substituted_params: bool = selected_possibilities.descriptor_start != selected_possibilities.descriptor_end
-                                || selected_possibilities.formal_start != selected_possibilities.formal_end || selected_possibilities.unresolved_start != selected_possibilities.unresolved_end;
-                            let after_params: ResolvedAccumState = match has_substituted_params {
-                                true ->
-                                    accumulate_resolved_callable(
-                                        selected_possibilities,
-                                        descriptors,
-                                        formals,
-                                        unresolved_envelopes,
-                                        caller_ceiling,
-                                        service_pool,
-                                        entry_pool,
-                                        axes_mask,
-                                        call_site.caller_machine_id,
-                                        call_site.construct_kind,
-                                        call_site.construct_id,
-                                        reach_buffer,
-                                        entry_buffer,
-                                        ResolvedAccumState {
-                                            refusal: make_ok_refusal(),
-                                            reach_count: initial_reach_count,
-                                            entry_count: collected_entries.entry_count,
-                                            flags: zero_flags
-                                        }
-                                    ),
-                                false ->
-                                    ResolvedAccumState {
-                                        refusal: make_ok_refusal(),
-                                        reach_count: initial_reach_count,
-                                        entry_count: collected_entries.entry_count,
-                                        flags: zero_flags
-                                    }
-                            };
-                            match after_params.refusal.reason != REFUSAL_OK {
+                        true -> {
+                            let initial_reach_count: u64 = initial_reach.count;
+                            match !callee_envelope.entries_closed && caller_ceiling.entries_closed {
                                 true ->
                                     CallJudgeResult {
-                                        refusal: after_params.refusal,
-                                        reach_count: after_params.reach_count,
-                                        entry_count: after_params.entry_count,
-                                        flags: after_params.flags,
+                                        refusal: make_refusal(
+                                            REFUSAL_EXCEEDED_CEILING,
+                                            AXIS_ENTRIES,
+                                            DETAIL_OPEN_ABSTRACT_ENTRIES,
+                                            call_site.caller_machine_id,
+                                            call_site.construct_kind,
+                                            call_site.construct_id
+                                        ),
+                                        reach_count: initial_reach_count,
+                                        entry_count: 0u64,
+                                        flags: zero_flags,
                                         excess_count: initial_excess_count
                                     },
                                 false -> {
-                                    let operational_step: OperationalStepResult = check_operational_from(
-                                        callee_envelope,
-                                        caller_ceiling,
-                                        after_params.flags,
-                                        axes_mask,
-                                        call_site.caller_machine_id,
-                                        call_site.construct_kind,
-                                        call_site.construct_id
-                                    );
-                                    match operational_step.refusal.reason != REFUSAL_OK {
+                                    let entry_begin: u64 = callee_envelope.entries_start as u64;
+                                    let entry_finish: u64 = callee_envelope.entries_end as u64;
+                                    let collected_entries: EntryCollectState = match callee_envelope.entries_closed {
+                                        false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: 0u64 },
+                                        true ->
+                                            match entry_begin <= entry_finish && entry_finish <= entry_pool.length {
+                                                true ->
+                                                    collect_envelope_entries_step(
+                                                        entry_pool,
+                                                        entry_begin,
+                                                        entry_finish,
+                                                        true,
+                                                        call_site.caller_machine_id,
+                                                        call_site.construct_kind,
+                                                        call_site.construct_id,
+                                                        entry_buffer,
+                                                        0u64
+                                                    ),
+                                                false ->
+                                                    EntryCollectState {
+                                                        refusal: make_foreign_fault(
+                                                            DETAIL_ANALYSIS_INCOMPLETE,
+                                                            call_site.caller_machine_id,
+                                                            call_site.construct_kind,
+                                                            call_site.construct_id
+                                                        ),
+                                                        entry_count: 0u64
+                                                    }
+                                            }
+                                    };
+                                    match collected_entries.refusal.reason != REFUSAL_OK {
                                         true ->
                                             CallJudgeResult {
-                                                refusal: operational_step.refusal,
-                                                reach_count: after_params.reach_count,
-                                                entry_count: after_params.entry_count,
-                                                flags: operational_step.flags,
+                                                refusal: collected_entries.refusal,
+                                                reach_count: initial_reach_count,
+                                                entry_count: collected_entries.entry_count,
+                                                flags: zero_flags,
                                                 excess_count: initial_excess_count
                                             },
                                         false -> {
-                                            let premise_discharges_diverge: bool = operational_step.flags.may_diverge && !call_site.has_required_contract
-                                                && call_site.callee_kind == CALLEE_MACHINE && call_site.has_static_reach_parameters && (call_site.callee_is_static_binder
-                                                || (call_site.callee_is_premised_generic && call_site.caller_is_premised_generic));
-                                            let adjusted_flags: OperationalFlags = OperationalFlags {
-                                                may_suspend: operational_step.flags.may_suspend,
-                                                may_block: operational_step.flags.may_block,
-                                                may_diverge: operational_step.flags.may_diverge && !premise_discharges_diverge
-                                            };
-                                            let ceiling_begin: u64 = caller_ceiling.reach_start as u64;
-                                            let ceiling_finish: u64 = caller_ceiling.reach_end as u64;
-                                            let exceeded_before_refinement: bool = match call_site.is_installation_refinement_caller && caller_ceiling.reach_closed
-                                                    && ceiling_begin <= ceiling_finish && ceiling_finish <= service_pool.length {
+                                            let has_substituted_params: bool = selected_possibilities.descriptor_start != selected_possibilities.descriptor_end
+                                                || selected_possibilities.formal_start != selected_possibilities.formal_end || selected_possibilities.unresolved_start != selected_possibilities.unresolved_end;
+                                            let after_params: ResolvedAccumState = match has_substituted_params {
                                                 true ->
-                                                    !all_services_in_ceiling(
-                                                        reach_buffer,
-                                                        0u64,
-                                                        after_params.reach_count,
+                                                    accumulate_resolved_callable(
+                                                        selected_possibilities,
+                                                        descriptors,
+                                                        formals,
+                                                        unresolved_envelopes,
+                                                        caller_ceiling,
                                                         service_pool,
-                                                        ceiling_begin,
-                                                        ceiling_finish
+                                                        entry_pool,
+                                                        axes_mask,
+                                                        call_site.caller_machine_id,
+                                                        call_site.construct_kind,
+                                                        call_site.construct_id,
+                                                        reach_buffer,
+                                                        entry_buffer,
+                                                        ResolvedAccumState {
+                                                            refusal: make_ok_refusal(),
+                                                            reach_count: initial_reach_count,
+                                                            entry_count: collected_entries.entry_count,
+                                                            flags: zero_flags
+                                                        }
                                                     ),
-                                                false -> false
+                                                false ->
+                                                    ResolvedAccumState {
+                                                        refusal: make_ok_refusal(),
+                                                        reach_count: initial_reach_count,
+                                                        entry_count: collected_entries.entry_count,
+                                                        flags: zero_flags
+                                                    }
                                             };
-                                            let final_reach_count: u64 = match exceeded_before_refinement {
-                                                true -> union_u64_range(narrowed_or_refinement_reach, 0u64, narrowed_reach_count, reach_buffer, 0u64),
-                                                false -> after_params.reach_count
-                                            };
-                                            let final_excess: u64 = contain_contributions(
-                                                caller_ceiling,
-                                                service_pool,
-                                                entry_pool,
-                                                reach_buffer,
-                                                final_reach_count,
-                                                entry_buffer,
-                                                after_params.entry_count,
-                                                adjusted_flags,
-                                                call_site.caller_machine_id,
-                                                call_site.construct_kind,
-                                                call_site.construct_id,
-                                                CONTRIBUTOR_CALL,
-                                                call_site.callee_id,
-                                                axes_mask,
-                                                excess_buffer,
-                                                initial_excess_count
-                                            );
-                                            CallJudgeResult {
-                                                refusal: make_ok_refusal(),
-                                                reach_count: final_reach_count,
-                                                entry_count: after_params.entry_count,
-                                                flags: adjusted_flags,
-                                                excess_count: final_excess
+                                            match after_params.refusal.reason != REFUSAL_OK {
+                                                true ->
+                                                    CallJudgeResult {
+                                                        refusal: after_params.refusal,
+                                                        reach_count: after_params.reach_count,
+                                                        entry_count: after_params.entry_count,
+                                                        flags: after_params.flags,
+                                                        excess_count: initial_excess_count
+                                                    },
+                                                false -> {
+                                                    let operational_step: OperationalStepResult = check_operational_from(
+                                                        callee_envelope,
+                                                        caller_ceiling,
+                                                        after_params.flags,
+                                                        axes_mask,
+                                                        call_site.caller_machine_id,
+                                                        call_site.construct_kind,
+                                                        call_site.construct_id
+                                                    );
+                                                    match operational_step.refusal.reason != REFUSAL_OK {
+                                                        true ->
+                                                            CallJudgeResult {
+                                                                refusal: operational_step.refusal,
+                                                                reach_count: after_params.reach_count,
+                                                                entry_count: after_params.entry_count,
+                                                                flags: operational_step.flags,
+                                                                excess_count: initial_excess_count
+                                                            },
+                                                        false -> {
+                                                            let premise_discharges_diverge: bool = operational_step.flags.may_diverge && !call_site.has_required_contract
+                                                                && call_site.callee_kind == CALLEE_MACHINE && call_site.has_static_reach_parameters
+                                                                && (call_site.callee_is_static_binder || (call_site.callee_is_premised_generic
+                                                                && call_site.caller_is_premised_generic));
+                                                            let adjusted_flags: OperationalFlags = OperationalFlags {
+                                                                may_suspend: operational_step.flags.may_suspend,
+                                                                may_block: operational_step.flags.may_block,
+                                                                may_diverge: operational_step.flags.may_diverge && !premise_discharges_diverge
+                                                            };
+                                                            let ceiling_begin: u64 = caller_ceiling.reach_start as u64;
+                                                            let ceiling_finish: u64 = caller_ceiling.reach_end as u64;
+                                                            let exceeded_before_refinement: bool = match call_site.is_installation_refinement_caller
+                                                                    && caller_ceiling.reach_closed && ceiling_begin <= ceiling_finish && ceiling_finish <= service_pool.length {
+                                                                true ->
+                                                                    !all_services_in_ceiling(
+                                                                        reach_buffer,
+                                                                        0u64,
+                                                                        after_params.reach_count,
+                                                                        service_pool,
+                                                                        ceiling_begin,
+                                                                        ceiling_finish
+                                                                    ),
+                                                                false -> false
+                                                            };
+                                                            let final_reach: UnionU64Result = match exceeded_before_refinement {
+                                                                true ->
+                                                                    union_u64_range_strict(
+                                                                        narrowed_or_refinement_reach,
+                                                                        0u64,
+                                                                        narrowed_reach_count,
+                                                                        reach_buffer,
+                                                                        0u64
+                                                                    ),
+                                                                false -> UnionU64Result { ok: true, count: after_params.reach_count }
+                                                            };
+                                                            match final_reach.ok {
+                                                                false ->
+                                                                    CallJudgeResult {
+                                                                        refusal: make_foreign_fault(
+                                                                            DETAIL_ANALYSIS_INCOMPLETE,
+                                                                            call_site.caller_machine_id,
+                                                                            call_site.construct_kind,
+                                                                            call_site.construct_id
+                                                                        ),
+                                                                        reach_count: final_reach.count,
+                                                                        entry_count: after_params.entry_count,
+                                                                        flags: adjusted_flags,
+                                                                        excess_count: initial_excess_count
+                                                                    },
+                                                                true -> {
+                                                                    let final_excess: u64 = contain_contributions(
+                                                                        caller_ceiling,
+                                                                        service_pool,
+                                                                        entry_pool,
+                                                                        reach_buffer,
+                                                                        final_reach.count,
+                                                                        entry_buffer,
+                                                                        after_params.entry_count,
+                                                                        adjusted_flags,
+                                                                        call_site.caller_machine_id,
+                                                                        call_site.construct_kind,
+                                                                        call_site.construct_id,
+                                                                        CONTRIBUTOR_CALL,
+                                                                        call_site.callee_id,
+                                                                        axes_mask,
+                                                                        excess_buffer,
+                                                                        initial_excess_count
+                                                                    );
+                                                                    CallJudgeResult {
+                                                                        refusal: make_ok_refusal(),
+                                                                        reach_count: final_reach.count,
+                                                                        entry_count: after_params.entry_count,
+                                                                        flags: adjusted_flags,
+                                                                        excess_count: final_excess
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -7225,24 +7410,24 @@ machine resolve_selected_param_services(
     service_pool: @[u64],
     output_services: @mutable [u64],
     current_service_count: u64
-) -> u64
+) -> UnionU64Result
     requires requirement_ceiling_count <= requirement_ceilings.length
     requires current_service_count <= output_services.length
-    ensures result <= output_services.length
+    ensures result.count <= output_services.length
 {
     match has_summary {
-        true -> current_service_count,
+        true -> UnionU64Result { ok: true, count: current_service_count },
         false ->
             match callee_requirement_index < requirement_ceiling_count && requirement_ceilings[callee_requirement_index].reaches_authored {
                 true ->
-                    union_u64_subrange_checked(
+                    union_u64_subrange_strict(
                         service_pool,
                         requirement_ceilings[callee_requirement_index].reaches_start,
                         requirement_ceilings[callee_requirement_index].reaches_end,
                         output_services,
                         current_service_count
                     ),
-                false -> current_service_count
+                false -> UnionU64Result { ok: true, count: current_service_count }
             }
     }
 }
@@ -7283,54 +7468,78 @@ machine expand_call_reach_params_step(
                     let selected_id: u64 = arguments[matched_argument].selected_machine_id;
                     let callee_summary_index: u64 = find_summary_index(summaries, 0u64, summary_count, selected_id);
                     let has_summary: bool = callee_summary_index < summary_count;
-                    let after_summary_services: u64 = match has_summary {
+                    let after_summary: UnionU64Result = match has_summary {
                         true ->
-                            union_u64_subrange_checked(
+                            union_u64_subrange_strict(
                                 service_pool,
                                 summaries[callee_summary_index].concrete_start,
                                 summaries[callee_summary_index].concrete_end,
                                 output_services,
                                 state.service_count
                             ),
-                        false -> state.service_count
+                        false -> UnionU64Result { ok: true, count: state.service_count }
                     };
-                    let callee_requirement_index: u64 = find_requirement_ceiling_row_index(requirement_ceilings, 0u64, requirement_ceiling_count, selected_id);
-                    let next_open: bool = resolve_selected_param_open(
-                        has_summary,
-                        callee_requirement_index,
-                        requirement_ceilings,
-                        requirement_ceiling_count,
-                        state.is_open
-                    );
-                    let final_services: u64 = resolve_selected_param_services(
-                        has_summary,
-                        callee_requirement_index,
-                        requirement_ceilings,
-                        requirement_ceiling_count,
-                        service_pool,
-                        output_services,
-                        after_summary_services
-                    );
-                    expand_call_reach_params_step(
-                        param_pool,
-                        param_index + 1u64,
-                        param_end,
-                        arguments,
-                        argument_begin,
-                        argument_finish,
-                        summaries,
-                        summary_count,
-                        requirement_ceilings,
-                        requirement_ceiling_count,
-                        service_pool,
-                        caller_machine_id,
-                        output_services,
-                        AppliedParamAccum {
-                            refusal: make_ok_refusal(),
-                            service_count: final_services,
-                            is_open: next_open
+                    match after_summary.ok {
+                        false ->
+                            AppliedParamAccum {
+                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                                service_count: state.service_count,
+                                is_open: state.is_open
+                            },
+                        true -> {
+                            let callee_requirement_index: u64 = find_requirement_ceiling_row_index(
+                                requirement_ceilings,
+                                0u64,
+                                requirement_ceiling_count,
+                                selected_id
+                            );
+                            let next_open: bool = resolve_selected_param_open(
+                                has_summary,
+                                callee_requirement_index,
+                                requirement_ceilings,
+                                requirement_ceiling_count,
+                                state.is_open
+                            );
+                            let final_services: UnionU64Result = resolve_selected_param_services(
+                                has_summary,
+                                callee_requirement_index,
+                                requirement_ceilings,
+                                requirement_ceiling_count,
+                                service_pool,
+                                output_services,
+                                after_summary.count
+                            );
+                            match final_services.ok {
+                                false ->
+                                    AppliedParamAccum {
+                                        refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                                        service_count: after_summary.count,
+                                        is_open: next_open
+                                    },
+                                true ->
+                                    expand_call_reach_params_step(
+                                        param_pool,
+                                        param_index + 1u64,
+                                        param_end,
+                                        arguments,
+                                        argument_begin,
+                                        argument_finish,
+                                        summaries,
+                                        summary_count,
+                                        requirement_ceilings,
+                                        requirement_ceiling_count,
+                                        service_pool,
+                                        caller_machine_id,
+                                        output_services,
+                                        AppliedParamAccum {
+                                            refusal: make_ok_refusal(),
+                                            service_count: final_services.count,
+                                            is_open: next_open
+                                        }
+                                    )
+                            }
                         }
-                    )
+                    }
                 },
                 false -> {
                     let requirement_row_index: u64 = find_requirement_ceiling_row_index(requirement_ceilings, 0u64, requirement_ceiling_count, requirement_id);
@@ -7344,30 +7553,39 @@ machine expand_call_reach_params_step(
                         true -> {
                             let bounds: RequirementCeilingRow = requirement_ceilings[requirement_row_index];
                             let next_open: bool = state.is_open || !bounds.reaches_authored;
-                            let next_services: u64 = match bounds.reaches_authored {
-                                true -> union_u64_subrange_checked(service_pool, bounds.reaches_start, bounds.reaches_end, output_services, state.service_count),
-                                false -> state.service_count
+                            let next_services: UnionU64Result = match bounds.reaches_authored {
+                                true -> union_u64_subrange_strict(service_pool, bounds.reaches_start, bounds.reaches_end, output_services, state.service_count),
+                                false -> UnionU64Result { ok: true, count: state.service_count }
                             };
-                            expand_call_reach_params_step(
-                                param_pool,
-                                param_index + 1u64,
-                                param_end,
-                                arguments,
-                                argument_begin,
-                                argument_finish,
-                                summaries,
-                                summary_count,
-                                requirement_ceilings,
-                                requirement_ceiling_count,
-                                service_pool,
-                                caller_machine_id,
-                                output_services,
-                                AppliedParamAccum {
-                                    refusal: make_ok_refusal(),
-                                    service_count: next_services,
-                                    is_open: next_open
-                                }
-                            )
+                            match next_services.ok {
+                                false ->
+                                    AppliedParamAccum {
+                                        refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                                        service_count: state.service_count,
+                                        is_open: next_open
+                                    },
+                                true ->
+                                    expand_call_reach_params_step(
+                                        param_pool,
+                                        param_index + 1u64,
+                                        param_end,
+                                        arguments,
+                                        argument_begin,
+                                        argument_finish,
+                                        summaries,
+                                        summary_count,
+                                        requirement_ceilings,
+                                        requirement_ceiling_count,
+                                        service_pool,
+                                        caller_machine_id,
+                                        output_services,
+                                        AppliedParamAccum {
+                                            refusal: make_ok_refusal(),
+                                            service_count: next_services.count,
+                                            is_open: next_open
+                                        }
+                                    )
+                            }
                         }
                     }
                 }
@@ -7443,58 +7661,74 @@ public machine apply_static_call_reach(
                                     },
                                 true -> {
                                     let summary: StaticReachSummaryRow = summaries[summary_index];
-                                    let base_services: u64 = union_u64_subrange_checked(
+                                    let base_union: UnionU64Result = union_u64_subrange_strict(
                                         service_pool,
                                         summary.concrete_start,
                                         summary.concrete_end,
                                         output_services,
                                         0u64
                                     );
-                                    let argument_begin: u64 = match application_index < application_count {
-                                        true -> applications[application_index].argument_start as u64,
-                                        false -> 0u64
-                                    };
-                                    let argument_finish: u64 = match application_index < application_count {
-                                        true -> applications[application_index].argument_end as u64,
-                                        false -> 0u64
-                                    };
-                                    let param_begin: u64 = summary.param_start as u64;
-                                    let param_finish: u64 = summary.param_end as u64;
-                                    match param_begin <= param_finish && param_finish <= param_pool.length && argument_begin <= argument_finish
-                                            && argument_finish <= arguments.length {
+                                    match base_union.ok {
                                         false ->
                                             StaticCallReachResult {
-                                                refusal: make_ok_refusal(),
-                                                has_contribution: true,
-                                                service_count: base_services,
+                                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                                                has_contribution: false,
+                                                service_count: 0u64,
                                                 is_open: false
                                             },
                                         true -> {
-                                            let expanded: AppliedParamAccum = expand_call_reach_params_step(
-                                                param_pool,
-                                                param_begin,
-                                                param_finish,
-                                                arguments,
-                                                argument_begin,
-                                                argument_finish,
-                                                summaries,
-                                                summary_count,
-                                                requirement_ceilings,
-                                                requirement_ceiling_count,
-                                                service_pool,
-                                                caller_machine_id,
-                                                output_services,
-                                                AppliedParamAccum {
-                                                    refusal: make_ok_refusal(),
-                                                    service_count: base_services,
-                                                    is_open: false
+                                            let argument_begin: u64 = match application_index < application_count {
+                                                true -> applications[application_index].argument_start as u64,
+                                                false -> 0u64
+                                            };
+                                            let argument_finish: u64 = match application_index < application_count {
+                                                true -> applications[application_index].argument_end as u64,
+                                                false -> 0u64
+                                            };
+                                            let param_begin: u64 = summary.param_start as u64;
+                                            let param_finish: u64 = summary.param_end as u64;
+                                            match param_begin <= param_finish && param_finish <= param_pool.length && argument_begin <= argument_finish
+                                                    && argument_finish <= arguments.length {
+                                                false ->
+                                                    StaticCallReachResult {
+                                                        refusal: make_foreign_fault(
+                                                            DETAIL_ANALYSIS_INCOMPLETE,
+                                                            caller_machine_id,
+                                                            CONSTRUCT_MACHINE,
+                                                            caller_machine_id
+                                                        ),
+                                                        has_contribution: false,
+                                                        service_count: base_union.count,
+                                                        is_open: false
+                                                    },
+                                                true -> {
+                                                    let expanded: AppliedParamAccum = expand_call_reach_params_step(
+                                                        param_pool,
+                                                        param_begin,
+                                                        param_finish,
+                                                        arguments,
+                                                        argument_begin,
+                                                        argument_finish,
+                                                        summaries,
+                                                        summary_count,
+                                                        requirement_ceilings,
+                                                        requirement_ceiling_count,
+                                                        service_pool,
+                                                        caller_machine_id,
+                                                        output_services,
+                                                        AppliedParamAccum {
+                                                            refusal: make_ok_refusal(),
+                                                            service_count: base_union.count,
+                                                            is_open: false
+                                                        }
+                                                    );
+                                                    StaticCallReachResult {
+                                                        refusal: expanded.refusal,
+                                                        has_contribution: expanded.refusal.reason == REFUSAL_OK,
+                                                        service_count: expanded.service_count,
+                                                        is_open: expanded.is_open
+                                                    }
                                                 }
-                                            );
-                                            StaticCallReachResult {
-                                                refusal: expanded.refusal,
-                                                has_contribution: expanded.refusal.reason == REFUSAL_OK,
-                                                service_count: expanded.service_count,
-                                                is_open: expanded.is_open
                                             }
                                         }
                                     }
