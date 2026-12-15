@@ -1,7 +1,9 @@
 # Exact optimization rules
 
-This table copies the rule names from the selection vocabulary and the stage
-catalogs that own each rule; nothing checks it automatically.
+Run `mbx xtask check-boundary` to compare this table with the Rust selection
+vocabulary and the Omega catalog. Qualification saves the same comparison in
+`optimization-inventory.json`. It checks selection metadata only. It gives no
+credit for execution, semantic preservation, or optimality.
 The [optimization contract](../../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion)
 defines selection and promotion. All names are experimental. An empty
 selection retains baseline graph extraction and placement. See the
@@ -21,11 +23,18 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `ProofCheckElision` | Psi | Target-independent | Experimental | `--disable-optimization ProofCheckElision` | Required |
 | `SelectedIncomingU12ExactAddImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactAddImmediate` | Required |
 | `X86RelaxConditionalBranchesToRel8` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86RelaxConditionalBranchesToRel8` | Required |
-| `X86ThreadDirectBranches` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ThreadDirectBranches` | Required |
-| `X86ElideFallthroughJumps` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ElideFallthroughJumps` | Required |
 | `SelectedIncomingU12ExactSubtractImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactSubtractImmediate` | Required |
+| `Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz` | Required |
 | `SharedEntryFixedViewCopyAfterCompareBeforeBranch` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SharedEntryFixedViewCopyAfterCompareBeforeBranch` | Required |
 | `ActiveResidentImmediateU64MultiUseRematerialization` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ActiveResidentImmediateU64MultiUseRematerialization` | Required |
+| `Aarch64SelectShortestMovnSeededI64Materialization` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64SelectShortestMovnSeededI64Materialization` | Required |
+| `X86SelectXorZeroI64Materialization` | PostAllocationMachine | x86-64 | Experimental | `--disable-optimization X86SelectXorZeroI64Materialization` | Required |
+| `X86SelectMovR32Imm32ZeroExtendedI64Materialization` | PostAllocationMachine | x86-64 | No executor | `--disable-optimization X86SelectMovR32Imm32ZeroExtendedI64Materialization` | Required |
+| `X86SelectMovR64Imm32SignExtendedI64Materialization` | PostAllocationMachine | x86-64 | No executor | `--disable-optimization X86SelectMovR64Imm32SignExtendedI64Materialization` | Required |
+| `Aarch64ElideSameViewCopyI64BeforeReturn` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeReturn` | Required |
+| `Aarch64ElideSameViewCopyI64BeforeCompareZero` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeCompareZero` | Required |
+| `Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand` | Required |
+| `Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand` | Required |
 | `SelectedIncomingU12CompareImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12CompareImmediate` | Required |
 | `SelectedIncomingLiteralExtensionElimination` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingLiteralExtensionElimination` | Required |
 | `SelectedIncomingU12Load8IndexedOffset` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12Load8IndexedOffset` | Required |
@@ -49,7 +58,6 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization` | Required |
 | `StateSpecialization` | Psi | Target-independent | Experimental | `--disable-optimization StateSpecialization` | Required |
 | `RepresentationSpecialization` | Psi | Target-independent | Experimental | `--disable-optimization RepresentationSpecialization` | Required |
-| `LoopInvariantScalarMotion` | Psi | Target-independent | Experimental | `--disable-optimization LoopInvariantScalarMotion` | Required |
 | `SelectedSameBlockCopyI64Removal` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedSameBlockCopyI64Removal` | Required |
 | `SelectedRedundantExtensionRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantExtensionRemoval` | Required |
 | `SelectedAddressOffsetFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedAddressOffsetFold` | Required |
@@ -58,12 +66,15 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedDeadCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedDeadCompareRemoval` | Required |
 | `SelectedRedundantCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantCompareRemoval` | Required |
 | `SelectedEquivalentCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedEquivalentCompareRemoval` | Required |
+| `LoopInvariantScalarMotion` | Psi | Target-independent | Experimental | `--disable-optimization LoopInvariantScalarMotion` | Required |
 | `SelectedCopiedCallOperandFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedCopiedCallOperandFold` | Required |
 | `SelectedStoredLoadForwarding` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedStoredLoadForwarding` | Required |
 | `UnsignedPowerOfTwoRemainderMask` | TargetOperations | Target-independent | Experimental | `--disable-optimization UnsignedPowerOfTwoRemainderMask` | Required |
 | `X86ScaledIndexedLoad` | TargetOperations | x86-64 | Experimental | `--disable-optimization X86ScaledIndexedLoad` | Required |
 | `SelectedAcyclicCallInlining` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedAcyclicCallInlining` | Required |
 | `SelectedPackedVectorPromotion` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPackedVectorPromotion` | Required |
+| `X86ThreadDirectBranches` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ThreadDirectBranches` | Required |
+| `X86ElideFallthroughJumps` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ElideFallthroughJumps` | Required |
 | `SelectedReductionReassociation` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedReductionReassociation` | Required |
 | `SelectedPressureAwareScheduling` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPressureAwareScheduling` | Required |
 | `AdvancedSpillRecovery` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization AdvancedSpillRecovery` | Required |
@@ -73,13 +84,11 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedPlacementRevisiting` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedPlacementRevisiting` | Required |
 | `SelectedExtendedSearchBudget` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedExtendedSearchBudget` | Required |
 | `SelectedRegionLookback` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedRegionLookback` | Required |
-| `X86SelectXorZeroI64Materialization` | PostAllocationMachine | x86-64 | Experimental | `--disable-optimization X86SelectXorZeroI64Materialization` | Required |
 <!-- exact-rule-inventory:end -->
 
-Names and phases come from the source vocabulary; applicability comes from the
-stage catalog that owns each rule. Names of retired post-allocation rewrites
-are not listed. The architecture inventory gate that once checked this table
-is gone, so review any change against those sources by hand.
+Rows follow numeric tag order. The eight historical names marked `No executor`
+remain in the selection vocabulary. Their architecture identifies the original
+target. They cannot be counted as executed transformations.
 
 ## Supported composition policy
 
