@@ -277,7 +277,7 @@ machine upsert_local_qword_entry(
     offset: u32,
     next_lattice: QwordLattice,
     join_with_existing: bool
-) {
+) -> bool {
     let existing: u64 = find_local_qword_entry(entries, function_index, slot_id, offset, 0u64);
     match existing < entries.length {
         true -> {
@@ -293,6 +293,7 @@ machine upsert_local_qword_entry(
                 offset: offset,
                 lattice: updated
             };
+            true
         },
         false -> {
             let free_slot: u64 = find_free_local_qword_slot(entries, 0u64);
@@ -305,19 +306,20 @@ machine upsert_local_qword_entry(
                         offset: offset,
                         lattice: next_lattice
                     };
+                    true
                 },
-                false -> {}
-            };
+                false -> false
+            }
         }
-    };
+    }
 }
 
 machine mark_overlapping_local_qwords_top(
     entries: @mutable [LocalQwordEntry],
     function_index: u32,
     slot_id: u32,
-    offset: u32,
-    end_offset: u32,
+    write_start: u64,
+    write_end: u64,
     entry_index: u64,
     touched_any: bool
 ) -> bool
@@ -328,9 +330,10 @@ machine mark_overlapping_local_qwords_top(
         false -> touched_any,
         true -> {
             let entry: LocalQwordEntry = entries[entry_index];
-            let entry_end: u32 = saturating_add_u32(entry.offset, 8u32);
-            let overlaps: bool = entry.active && entry.function_index == function_index && entry.slot_id == slot_id && entry.offset < end_offset
-                && offset < entry_end;
+            let entry_start: u64 = entry.offset as u64;
+            let entry_end: u64 = entry_start + 8u64;
+            let overlaps: bool = entry.active && entry.function_index == function_index && entry.slot_id == slot_id && entry_start < write_end
+                && write_start < entry_end;
             let next_touched: bool = match overlaps {
                 true -> {
                     entries[entry_index] = LocalQwordEntry {
@@ -344,7 +347,7 @@ machine mark_overlapping_local_qwords_top(
                 },
                 false -> touched_any
             };
-            mark_overlapping_local_qwords_top(entries, function_index, slot_id, offset, end_offset, entry_index + 1u64, next_touched)
+            mark_overlapping_local_qwords_top(entries, function_index, slot_id, write_start, write_end, entry_index + 1u64, next_touched)
         }
     }
 }
@@ -353,20 +356,24 @@ machine mark_aligned_qwords_top_range(
     entries: @mutable [LocalQwordEntry],
     function_index: u32,
     slot_id: u32,
-    current_offset: u32,
-    end_offset: u32,
+    current_offset: u64,
+    end_offset: u64,
     remaining_steps: u32
-)
+) -> bool
     terminates by remaining_steps
 {
     transition (remaining_steps > 0u32 && current_offset < end_offset) {
-        false -> {},
+        false -> current_offset >= end_offset,
         true -> {
-            upsert_local_qword_entry(entries, function_index, slot_id, current_offset, qword_top(), false);
-            let next_offset: u32 = saturating_add_u32(current_offset, 8u32);
-            match next_offset <= current_offset {
-                true -> {},
-                false -> mark_aligned_qwords_top_range(entries, function_index, slot_id, next_offset, end_offset, remaining_steps - 1u32)
+            match current_offset <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let stored: bool = upsert_local_qword_entry(entries, function_index, slot_id, current_offset as u32, qword_top(), false);
+                    match stored {
+                        false -> false,
+                        true -> mark_aligned_qwords_top_range(entries, function_index, slot_id, current_offset + 8u64, end_offset, remaining_steps - 1u32)
+                    }
+                }
             }
         }
     }
@@ -383,31 +390,41 @@ public machine record_local_qword_store(
     has_known_source: bool,
     source: QwordSource
 ) -> bool {
-    match byte_size == 8u32 && has_known_source {
+    let write_start: u64 = offset as u64;
+    let write_end: u64 = write_start + (byte_size as u64);
+    let is_aligned: bool = (offset % 8u32) == 0u32;
+    let size_invalid: bool = byte_size == 0u32 || write_end > 4294967296u64;
+    match size_invalid {
         true -> {
-            upsert_local_qword_entry(entries, function_index, slot_id, offset, qword_known(source), true);
-            false
+            let _ignored: bool = mark_overlapping_local_qwords_top(entries, function_index, slot_id, 0u64, 4294967296u64, 0u64, false);
+            true
         },
-        false -> {
-            let end_offset: u32 = saturating_add_u32(offset, byte_size);
-            let touched: bool = mark_overlapping_local_qwords_top(entries, function_index, slot_id, offset, end_offset, 0u64, false);
-            match !touched && byte_size == 8u32 {
+        false ->
+            match byte_size == 8u32 && is_aligned && has_known_source {
                 true -> {
-                    upsert_local_qword_entry(entries, function_index, slot_id, offset, qword_top(), false);
-                    false
+                    let stored: bool = upsert_local_qword_entry(entries, function_index, slot_id, offset, qword_known(source), true);
+                    !stored
                 },
                 false -> {
-                    match byte_size != 8u32 {
+                    let touched: bool = mark_overlapping_local_qwords_top(entries, function_index, slot_id, write_start, write_end, 0u64, false);
+                    match !touched && byte_size == 8u32 && is_aligned {
                         true -> {
-                            let aligned_start: u32 = offset & 4294967288u32;
-                            mark_aligned_qwords_top_range(entries, function_index, slot_id, aligned_start, end_offset, 32u32);
-                            (offset % 8u32) != 0u32
+                            let stored: bool = upsert_local_qword_entry(entries, function_index, slot_id, offset, qword_top(), false);
+                            !stored
                         },
-                        false -> false
+                        false -> {
+                            match byte_size != 8u32 || !is_aligned {
+                                true -> {
+                                    let aligned_start: u64 = (offset & 4294967288u32) as u64;
+                                    let marked_all: bool = mark_aligned_qwords_top_range(entries, function_index, slot_id, aligned_start, write_end, 32u32);
+                                    !is_aligned || !marked_all
+                                },
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -420,38 +437,59 @@ machine bit_u64_view(
     }
 }
 
+machine poison_mutated_view_masks(
+    masks: @mutable [u64],
+    mask_index: u64
+)
+    requires mask_index <= masks.length
+    terminates by masks.length - mask_index
+{
+    transition mask_index < masks.length {
+        false -> {},
+        true -> {
+            masks[mask_index] = 18446744073709551615u64;
+            poison_mutated_view_masks(masks, mask_index + 1u64)
+        }
+    }
+}
+
+data ViewPropagateStep [copy] {
+    changed: bool;
+    corrupt: bool;
+}
+
 machine propagate_view_mutated_round(
     edges: @[ForwardedViewEdge],
     mutated_view_masks: @mutable [u64],
     edge_index: u64,
     changed: bool
-) -> bool
+) -> ViewPropagateStep
     requires edge_index <= edges.length
     terminates by edges.length - edge_index
 {
     transition (edge_index < edges.length) {
-        false -> changed,
+        false -> ViewPropagateStep { changed: changed, corrupt: false },
         true -> {
             let edge: ForwardedViewEdge = edges[edge_index];
             let caller_u64: u64 = edge.caller_function as u64;
             let callee_u64: u64 = edge.callee_function as u64;
             let caller_bit: u64 = bit_u64_view(edge.caller_view);
             let callee_bit: u64 = bit_u64_view(edge.callee_view);
-            let next_changed: bool = match caller_u64 < mutated_view_masks.length && callee_u64 < mutated_view_masks.length {
+            match caller_u64 < mutated_view_masks.length && callee_u64 < mutated_view_masks.length && caller_bit != 0u64 && callee_bit != 0u64 {
+                false -> ViewPropagateStep { changed: changed, corrupt: true },
                 true -> {
                     let caller_mask: u64 = mutated_view_masks[caller_u64];
                     let callee_mask: u64 = mutated_view_masks[callee_u64];
-                    match (caller_mask & caller_bit) == 0u64 && (callee_mask & callee_bit) != 0u64 {
+                    let next_changed: bool = match (caller_mask & caller_bit) == 0u64 && (callee_mask & callee_bit) != 0u64 {
                         true -> {
                             mutated_view_masks[caller_u64] = caller_mask | caller_bit;
                             true
                         },
                         false -> changed
-                    }
-                },
-                false -> changed
-            };
-            propagate_view_mutated_round(edges, mutated_view_masks, edge_index + 1u64, next_changed)
+                    };
+                    propagate_view_mutated_round(edges, mutated_view_masks, edge_index + 1u64, next_changed)
+                }
+            }
         }
     }
 }
@@ -460,16 +498,20 @@ machine propagate_view_mutated_loop(
     edges: @[ForwardedViewEdge],
     mutated_view_masks: @mutable [u64],
     remaining_rounds: u64
-)
+) -> bool
     terminates by remaining_rounds
 {
     transition (remaining_rounds > 0u64) {
-        false -> {},
+        false -> false,
         true -> {
-            let changed: bool = propagate_view_mutated_round(edges, mutated_view_masks, 0u64, false);
-            match changed {
-                false -> {},
-                true -> propagate_view_mutated_loop(edges, mutated_view_masks, remaining_rounds - 1u64)
+            let step: ViewPropagateStep = propagate_view_mutated_round(edges, mutated_view_masks, 0u64, false);
+            match step.corrupt {
+                true -> false,
+                false ->
+                    match step.changed {
+                        false -> true,
+                        true -> propagate_view_mutated_loop(edges, mutated_view_masks, remaining_rounds - 1u64)
+                    }
             }
         }
     }
@@ -505,7 +547,11 @@ public machine propagate_view_mutated_at_8(
                 true -> edges.length + 1u64,
                 false -> edges.length
             };
-            propagate_view_mutated_loop(edges, mutated_view_masks, max_rounds);
+            let ok: bool = propagate_view_mutated_loop(edges, mutated_view_masks, max_rounds);
+            match ok {
+                true -> {},
+                false -> poison_mutated_view_masks(mutated_view_masks, 0u64)
+            };
         }
     }
 }
@@ -567,8 +613,9 @@ machine slot_mutated_by_any_callee(
         true -> {
             let edge: LocalCallPassEdge = pass_edges[edge_index];
             let callee_u64: u64 = edge.callee_function as u64;
-            let callee_mutates: bool = edge.function_index == function_index && edge.slot_id == slot_id && callee_u64 < mutated_view_masks.length
-                && (mutated_view_masks[callee_u64] & bit_u64_view(edge.callee_view)) != 0u64;
+            let callee_bit: u64 = bit_u64_view(edge.callee_view);
+            let callee_mutates: bool = edge.function_index == function_index && edge.slot_id == slot_id && (callee_u64 >= mutated_view_masks.length
+                || callee_bit == 0u64 || (mutated_view_masks[callee_u64] & callee_bit) != 0u64);
             match callee_mutates {
                 true -> true,
                 false -> slot_mutated_by_any_callee(pass_edges, mutated_view_masks, function_index, slot_id, edge_index + 1u64)
@@ -586,7 +633,7 @@ public machine is_local_slot_safe(
     mutated_view_masks: @[u64]
 ) -> bool {
     let slot_bit: u64 = bit_u64_view(slot_id);
-    (escaped_slot_mask & slot_bit) == 0u64 && !slot_mutated_by_any_callee(pass_edges, mutated_view_masks, function_index, slot_id, 0u64)
+    slot_bit != 0u64 && (escaped_slot_mask & slot_bit) == 0u64 && !slot_mutated_by_any_callee(pass_edges, mutated_view_masks, function_index, slot_id, 0u64)
 }
 
 machine lookup_param_lattice(
@@ -723,43 +770,47 @@ public machine resolve_qword_source(
                                                 true -> const_top(),
                                                 false -> lookup_param_lattice(incoming_deref_8, function_index, source.primary_id, 0u64)
                                             },
-                                        false -> {
-                                            let slot_safe: bool = fn_u64 < local_safe_masks.length && (local_safe_masks[fn_u64] & bit_u64_view(source.primary_id)) != 0u64;
-                                            transition (remaining_depth > 0u32 && slot_safe) {
+                                        false ->
+                                            match source.kind == QWORD_SOURCE_LOCAL_SLOT {
                                                 false -> const_top(),
                                                 true -> {
-                                                    let found_index: u64 = find_local_qword_entry(
-                                                        local_qwords,
-                                                        function_index,
-                                                        source.primary_id,
-                                                        source.offset,
-                                                        0u64
-                                                    );
-                                                    match found_index < local_qwords.length {
+                                                    let slot_safe: bool = fn_u64 < local_safe_masks.length && (local_safe_masks[fn_u64] & bit_u64_view(source.primary_id)) != 0u64;
+                                                    transition (remaining_depth > 0u32 && slot_safe) {
                                                         false -> const_top(),
                                                         true -> {
-                                                            let entry: LocalQwordEntry = local_qwords[found_index];
-                                                            match entry.lattice.state == LATTICE_KNOWN {
-                                                                true ->
-                                                                    resolve_qword_source(
-                                                                        function_index,
-                                                                        entry.lattice.source,
-                                                                        externally_callable,
-                                                                        local_safe_masks,
-                                                                        local_qwords,
-                                                                        param_direct,
-                                                                        param_deref_8,
-                                                                        incoming_direct_8,
-                                                                        incoming_deref_8,
-                                                                        remaining_depth - 1u32
-                                                                    ),
-                                                                false -> const_top()
+                                                            let found_index: u64 = find_local_qword_entry(
+                                                                local_qwords,
+                                                                function_index,
+                                                                source.primary_id,
+                                                                source.offset,
+                                                                0u64
+                                                            );
+                                                            match found_index < local_qwords.length {
+                                                                false -> const_top(),
+                                                                true -> {
+                                                                    let entry: LocalQwordEntry = local_qwords[found_index];
+                                                                    match entry.lattice.state == LATTICE_KNOWN {
+                                                                        true ->
+                                                                            resolve_qword_source(
+                                                                                function_index,
+                                                                                entry.lattice.source,
+                                                                                externally_callable,
+                                                                                local_safe_masks,
+                                                                                local_qwords,
+                                                                                param_direct,
+                                                                                param_deref_8,
+                                                                                incoming_direct_8,
+                                                                                incoming_deref_8,
+                                                                                remaining_depth - 1u32
+                                                                            ),
+                                                                        false -> const_top()
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
                                 }
                             }
@@ -1132,9 +1183,13 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
     requires mutated_view_masks.length <= 256u64
     requires worklist.length >= mutated_view_masks.length
 {
+    let is_sorted: bool = match sorted_forward_edges.length > 1u64 {
+        true -> edges_sorted_by_callee_view(sorted_forward_edges, 1u64),
+        false -> true
+    };
     let seeded: ViewWorkStep = seed_mutated_views(mutated_view_masks, worklist, 0u64, 0u64);
     let step_budget: u64 = mutated_view_masks.length * 64u64 + 1u64;
-    match seeded.overflow || seeded.len > worklist.length {
+    match !is_sorted || seeded.overflow || seeded.len > worklist.length {
         true -> poison_all_masks(mutated_view_masks, 0u64),
         false -> {
             let drained_ok: bool = drain_view_worklist(sorted_forward_edges, mutated_view_masks, worklist, seeded.len, step_budget);
@@ -1144,6 +1199,27 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
             }
         }
     };
+
+    machine edges_sorted_by_callee_view(
+        edges: @[ForwardedViewEdge],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> true,
+            true -> {
+                let prev: ForwardedViewEdge = edges[idx - 1u64];
+                let cur: ForwardedViewEdge = edges[idx];
+                let ordered: bool = prev.callee_function < cur.callee_function || (prev.callee_function == cur.callee_function && prev.callee_view <= cur.callee_view);
+                match ordered {
+                    false -> false,
+                    true -> edges_sorted_by_callee_view(edges, idx + 1u64)
+                }
+            }
+        }
+    }
 
     machine poison_all_masks(
         masks: @mutable [u64],
@@ -1375,7 +1451,7 @@ public machine propagate_direct_call_const_worklist(
     zero_bool_slice(in_worklist, function_count, 0u64);
     zero_u32_slice(pop_counts, function_count, 0u64);
     zero_bool_slice(has_internal_call, function_count, 0u64);
-    count_caller_edges(edges, function_count, externally_callable, caller_offsets, has_internal_call, 0u64);
+    count_caller_edges(edges, function_count, externally_callable, callee_lattices, caller_offsets, has_internal_call, 0u64);
     prefix_sum_offsets(caller_offsets, function_count, 0u64, 0u64);
     fill_caller_csr(edges, function_count, externally_callable, caller_offsets, caller_edge_indices, 0u64);
     restore_caller_offsets(caller_offsets, function_count);
@@ -1453,11 +1529,12 @@ public machine propagate_direct_call_const_worklist(
         call_edges: @[DirectCallParamEdge],
         fn_count: u64,
         ext_flags: @[bool],
+        lattices: @mutable [ConstLattice],
         offsets: @mutable [u64],
         internal_flags: @mutable [bool],
         edge_index: u64
     )
-        requires fn_count <= 256u64 && ext_flags.length >= fn_count
+        requires fn_count <= 256u64 && ext_flags.length >= fn_count && lattices.length >= fn_count
         requires offsets.length >= fn_count + 1u64 && internal_flags.length >= fn_count
         requires edge_index <= call_edges.length
         terminates by call_edges.length - edge_index
@@ -1484,9 +1561,16 @@ public machine propagate_direct_call_const_worklist(
                             false -> {}
                         };
                     },
-                    false -> {}
+                    false -> {
+                        match callee_idx < fn_count && !ext_flags[callee_idx] {
+                            true -> {
+                                lattices[callee_idx] = const_top();
+                            },
+                            false -> {}
+                        };
+                    }
                 };
-                count_caller_edges(call_edges, fn_count, ext_flags, offsets, internal_flags, edge_index + 1u64)
+                count_caller_edges(call_edges, fn_count, ext_flags, lattices, offsets, internal_flags, edge_index + 1u64)
             }
         }
     }
@@ -1669,7 +1753,11 @@ public machine propagate_direct_call_const_worklist(
                                     true -> ring_tail,
                                     false -> {
                                         let transferred: ConstLattice = match edge.uses_caller_param {
-                                            true -> lattices[caller_idx],
+                                            true ->
+                                                match ext_flags[caller_idx] {
+                                                    true -> const_top(),
+                                                    false -> lattices[caller_idx]
+                                                },
                                             false -> edge.literal_lattice
                                         };
                                         let previous: ConstLattice = lattices[callee_idx];

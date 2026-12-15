@@ -466,3 +466,160 @@ public machine test_forward_call_graph_const_worklist()
     require_true(pop_counts[3u64] == 0u32 && pop_counts[4u64] == 0u32 && pop_counts[5u64] == 0u32 && pop_counts[7u64] == 0u32);
     require_true(total_pops >= 4u32 && total_pops <= 8u32);
 }
+
+public machine test_encoded_scalar_fail_closed_guards()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    let all_ones: u64 = 18446744073709551615u64;
+    let blank_local: |ess|::LocalQwordEntry = |ess|::LocalQwordEntry {
+        active: false,
+        function_index: 0u32,
+        slot_id: 0u32,
+        offset: 0u32,
+        lattice: |ess|::qword_bottom()
+    };
+    let src_const_4: |ess|::QwordSource = |ess|::QwordSource {
+        kind: |ess|::QWORD_SOURCE_CONST,
+        primary_id: 0u32,
+        offset: 0u32,
+        const_value: 4u64
+    };
+
+    // 1. Unaligned 8-byte store with known source overlapping offset 8 must invalidate offset 8 to Top AND escape slot.
+    mutable entries: [|ess|::LocalQwordEntry; 4] = [blank_local, blank_local, blank_local, blank_local];
+    require_true(!|ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 8u32, 8u32, true, src_const_4));
+    require_true(entries[0u64].lattice.state == |ess|::LATTICE_KNOWN);
+    require_true(|ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 4u32, 8u32, true, src_const_4));
+    require_true(entries[0u64].lattice.state == |ess|::LATTICE_TOP);
+
+    // 2. Zero byte_size and overflowing offset + byte_size escape the slot and invalidate entries.
+    mutable entries2: [|ess|::LocalQwordEntry; 2] = [blank_local, blank_local];
+    require_true(!|ess|::record_local_qword_store(@mutable entries2[..], 0u32, 2u32, 8u32, 8u32, true, src_const_4));
+    require_true(|ess|::record_local_qword_store(@mutable entries2[..], 0u32, 2u32, 8u32, 0u32, false, |ess|::empty_qword_source()));
+    require_true(entries2[0u64].lattice.state == |ess|::LATTICE_TOP);
+
+    mutable entries3: [|ess|::LocalQwordEntry; 1] = [blank_local];
+    require_true(!|ess|::record_local_qword_store(@mutable entries3[..], 0u32, 3u32, 0u32, 8u32, true, src_const_4));
+    // Table full on distinct offset -> must return escaped=true!
+    require_true(|ess|::record_local_qword_store(@mutable entries3[..], 0u32, 3u32, 8u32, 8u32, true, src_const_4));
+    // Overflowing offset + byte_size -> must return escaped=true!
+    require_true(|ess|::record_local_qword_store(@mutable entries3[..], 0u32, 3u32, 4294967292u32, 8u32, false, |ess|::empty_qword_source()));
+
+    // 3. is_local_slot_safe fails closed for slot_id >= 64 and OOB callee_function / callee_view >= 64.
+    let masks2: [u64; 2] = [0u64, 0u64];
+    let empty_pass: [|ess|::LocalCallPassEdge; 0] = [];
+    require_true(!|ess|::is_local_slot_safe(0u32, 64u32, 0u64, @empty_pass[..], @masks2[..]));
+    let bad_pass: [|ess|::LocalCallPassEdge; 2] = [
+        |ess|::LocalCallPassEdge {
+            function_index: 0u32,
+            slot_id: 0u32,
+            callee_function: 9u32,
+            callee_view: 1u32
+        },
+        |ess|::LocalCallPassEdge {
+            function_index: 0u32,
+            slot_id: 1u32,
+            callee_function: 1u32,
+            callee_view: 64u32
+        }
+    ];
+    require_true(!|ess|::is_local_slot_safe(0u32, 0u32, 0u64, @bad_pass[..], @masks2[..]));
+    require_true(!|ess|::is_local_slot_safe(0u32, 1u32, 0u64, @bad_pass[..], @masks2[..]));
+
+    // 4. propagate_view_mutated_at_8 fails closed on corrupt edge view/function indices.
+    let bad_fwd: [|ess|::ForwardedViewEdge; 1] = [|ess|::ForwardedViewEdge { caller_function: 0u32, caller_view: 64u32, callee_function: 1u32, callee_view: 0u32 }];
+    mutable bad_masks: [u64; 2] = [0u64, 1u64];
+    |ess|::propagate_view_mutated_at_8(@bad_fwd[..], @mutable bad_masks[..]);
+    require_true(bad_masks[0u64] == all_ones && bad_masks[1u64] == all_ones);
+
+    // 5. propagate_view_mutated_at_8_sorted_worklist poisons all masks if edges are unsorted.
+    let unsorted_fwd: [|ess|::ForwardedViewEdge; 2] = [
+        |ess|::ForwardedViewEdge {
+            caller_function: 0u32,
+            caller_view: 1u32,
+            callee_function: 2u32,
+            callee_view: 3u32
+        },
+        |ess|::ForwardedViewEdge {
+            caller_function: 1u32,
+            caller_view: 2u32,
+            callee_function: 1u32,
+            callee_view: 2u32
+        }
+    ];
+    mutable unsorted_masks: [u64; 3] = [0u64, 0u64, 8u64];
+    mutable wl_buf: [|ess|::ViewWorkItem; 8];
+    |ess|::propagate_view_mutated_at_8_sorted_worklist(@unsorted_fwd[..], @mutable unsorted_masks[..], @mutable wl_buf[..]);
+    require_true(unsorted_masks[0u64] == all_ones && unsorted_masks[1u64] == all_ones && unsorted_masks[2u64] == all_ones);
+
+    // 6. Unknown QwordSource kind fails closed to Top.
+    let ext2: [bool; 2] = [false, false];
+    let safe2: [u64; 2] = [1u64, 1u64];
+    let empty_params: [|ess|::ParamLatticeEntry; 0] = [];
+    let unk_res: |ess|::ConstLattice = |ess|::resolve_qword_source(
+        0u32,
+        |ess|::QwordSource {
+            kind: 99u8,
+            primary_id: 0u32,
+            offset: 0u32,
+            const_value: 4u64
+        },
+        @ext2[..],
+        @safe2[..],
+        @entries[..],
+        @empty_params[..],
+        @empty_params[..],
+        @empty_params[..],
+        @empty_params[..],
+        |ess|::DEFAULT_RESOLVE_DEPTH
+    );
+    require_true(unk_res.state == |ess|::LATTICE_TOP);
+
+    // 7. Forward call-graph worklist poisons internal callee on OOB caller or external caller forwarding its param.
+    let ext3: [bool; 3] = [true, false, false];
+    let bad_call_edges: [|ess|::DirectCallParamEdge; 3] = [
+        // External fn 0 forwards its own unknown param to internal fn 1 -> must become Top (not Bottom!).
+        |ess|::DirectCallParamEdge {
+            caller_function: 0u32,
+            callee_function: 1u32,
+            uses_caller_param: true,
+            literal_lattice: |ess|::const_bottom()
+        },
+        // Out-of-range caller 9 calls internal fn 2 -> must poison fn 2 to Top!
+        |ess|::DirectCallParamEdge {
+            caller_function: 9u32,
+            callee_function: 2u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(4u64)
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 0u32,
+            callee_function: 2u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(4u64)
+        }
+    ];
+    let bottom: |ess|::ConstLattice = |ess|::const_bottom();
+    mutable lat3: [|ess|::ConstLattice; 3] = [bottom, bottom, bottom];
+    mutable off4: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable csr3: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable cwl4: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable in3: [bool; 3] = [false, false, false];
+    mutable pop3: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable int3: [bool; 3] = [false, false, false];
+    let _pops: u32 = |ess|::propagate_direct_call_const_worklist(
+        3u64,
+        @bad_call_edges[..],
+        @ext3[..],
+        @mutable lat3[..],
+        @mutable off4[..],
+        @mutable csr3[..],
+        @mutable cwl4[..],
+        @mutable in3[..],
+        @mutable pop3[..],
+        @mutable int3[..]
+    );
+    require_true(lat3[1u64].state == |ess|::LATTICE_TOP);
+    require_true(lat3[2u64].state == |ess|::LATTICE_TOP);
+}
