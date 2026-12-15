@@ -812,6 +812,32 @@ machine check_plan(
     require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
     let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
     require_true(named(table, nested as u64, integer_shape, "integer"));
+    // This shape helper takes two registers and returns a placement.
+    // All three types come from the original calling module.
+    let extent_name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_register_extent_value");
+    let extent: u64 = |symbols|::lookup_lexical(table, shape_scope, extent_name, |symbols|::NS_VALUE) as u64;
+    match extent > 0 && extent <= typed.sym_types.length {
+        true -> {
+            let signature: u32 = typed.sym_types[extent - 1];
+            require_true(|typed|::type_kind(@typed.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, signature) == 2);
+            let placement: u32 = |typed|::type_data_c(@typed.pool, signature);
+            require_true(named(table, |typed|::type_data_a(@typed.pool, placement) as u64, scope, "ValuePlacement"));
+            let start: u64 = |typed|::type_data_a(@typed.pool, signature) as u64;
+            match start < typed.pool.args.length && start + 1 < typed.pool.args.length && start + 1 < typed.pool.args_count as u64 {
+                true -> {
+                    let register: u32 = typed.pool.args[start];
+                    require_true(register == typed.pool.args[start + 1]);
+                    require_true(named(table, |typed|::type_data_a(@typed.pool, register) as u64, scope, "MachineRegister"));
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
     require_true(named(table, target as u64, |symbols|::ROOT_SYMBOL, helper));
     // The helper and its nested single machine own different signature
