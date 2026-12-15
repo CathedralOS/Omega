@@ -30,18 +30,18 @@ public data ApplicationSiteFacts [copy] {
     selected_otherwise: bool;
     application_valid: bool;
     is_static_machine_contract: bool;
-    contract_param_count: u32;
+    contract_parameter_count: u32;
     is_closed_requirement: bool;
     entered_valid: bool;
     is_bodyless_preparable: bool;
     specializes_sealed_header: bool;
     is_trait_requirement: bool;
-    arg_count: u32;
-    has_owned_proof_param: bool;
+    argument_count: u32;
+    has_owned_proof_parameter: bool;
     is_generated_copy: bool;
-    has_machine_decl: bool;
+    has_machine_declaration: bool;
     is_evidence_requirement: bool;
-    callable_param_count: u32;
+    callable_parameter_count: u32;
     is_declaration_query: bool;
 }
 
@@ -57,79 +57,28 @@ public data BoundCheckResult [copy] {
     matched_count: u64;
 }
 
-// 1:1 port of `serve` dispatch classification in `application.rs`.
+// Keep the decision order of serve. An entered symbol can name a
+// requirement even when it has no machine declaration.
 public machine classify_application_site(
     facts: ApplicationSiteFacts
 ) -> u8 {
-    transition facts.selected_otherwise {
-        true -> ROUTE_SKIP,
-        false -> {
-            transition facts.application_valid {
-                false ->
-                    match facts.is_static_machine_contract && facts.contract_param_count > 0u32 {
-                        true -> ROUTE_REFUSE_MISSING_CONTRACT_ARGS,
-                        false -> ROUTE_SKIP
-                    },
-                true -> {
-                    transition facts.is_closed_requirement {
-                        true -> ROUTE_CHECK_CLOSED_REQUIREMENT,
-                        false -> {
-                            transition facts.entered_valid && facts.is_bodyless_preparable && !facts.specializes_sealed_header {
-                                true -> ROUTE_PREPARE_BODYLESS,
-                                false -> {
-                                    transition facts.is_trait_requirement {
-                                        true -> ROUTE_APPLY_REQUIREMENT,
-                                        false -> {
-                                            transition facts.is_static_machine_contract && (facts.contract_param_count > 0u32 || facts.arg_count > 0u32) {
-                                                true -> ROUTE_BIND_CALLABLE_PARAM,
-                                                false -> {
-                                                    transition facts.arg_count == 0u32 {
-                                                        true ->
-                                                            match facts.entered_valid && facts.has_owned_proof_param {
-                                                                true -> ROUTE_REFUSE_MISSING_PROOF_ARG,
-                                                                false -> ROUTE_SKIP
-                                                            },
-                                                        false -> {
-                                                            transition facts.entered_valid {
-                                                                false -> ROUTE_SKIP,
-                                                                true -> {
-                                                                    transition facts.is_generated_copy && facts.callable_param_count == 0u32 {
-                                                                        true -> ROUTE_ENTER_GENERATED,
-                                                                        false -> {
-                                                                            transition facts.has_machine_decl {
-                                                                                false ->
-                                                                                    match facts.is_evidence_requirement {
-                                                                                        true -> ROUTE_BIND_EVIDENCE_REQUIREMENT,
-                                                                                        false -> ROUTE_APPLY_REQUIREMENT
-                                                                                    },
-                                                                                true -> {
-                                                                                    transition facts.callable_param_count == 0u32 || facts.is_declaration_query {
-                                                                                        true -> ROUTE_SKIP,
-                                                                                        false ->
-                                                                                            match facts.callable_param_count == facts.arg_count {
-                                                                                                true -> ROUTE_SPECIALIZE,
-                                                                                                false -> ROUTE_SPECIALIZE_TRIMMED
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        facts.selected_otherwise -> ROUTE_SKIP,
+        !facts.application_valid && facts.is_static_machine_contract && facts.contract_parameter_count > 0 -> ROUTE_REFUSE_MISSING_CONTRACT_ARGS,
+        !facts.application_valid -> ROUTE_SKIP,
+        facts.is_closed_requirement -> ROUTE_CHECK_CLOSED_REQUIREMENT,
+        facts.entered_valid && facts.is_bodyless_preparable && !facts.specializes_sealed_header -> ROUTE_PREPARE_BODYLESS,
+        facts.is_trait_requirement -> ROUTE_APPLY_REQUIREMENT,
+        facts.is_static_machine_contract && (facts.contract_parameter_count > 0 || facts.argument_count > 0) -> ROUTE_BIND_CALLABLE_PARAM,
+        !facts.entered_valid -> ROUTE_SKIP,
+        facts.argument_count == 0 && facts.has_machine_declaration && facts.has_owned_proof_parameter -> ROUTE_REFUSE_MISSING_PROOF_ARG,
+        facts.argument_count == 0 -> ROUTE_SKIP,
+        !facts.has_machine_declaration && facts.is_evidence_requirement -> ROUTE_BIND_EVIDENCE_REQUIREMENT,
+        !facts.has_machine_declaration -> ROUTE_APPLY_REQUIREMENT,
+        facts.callable_parameter_count == 0 && facts.is_generated_copy -> ROUTE_ENTER_GENERATED,
+        facts.callable_parameter_count == 0 || facts.is_declaration_query -> ROUTE_SKIP,
+        facts.callable_parameter_count == facts.argument_count -> ROUTE_SPECIALIZE,
+        _ -> ROUTE_SPECIALIZE_TRIMMED
     }
 }
 

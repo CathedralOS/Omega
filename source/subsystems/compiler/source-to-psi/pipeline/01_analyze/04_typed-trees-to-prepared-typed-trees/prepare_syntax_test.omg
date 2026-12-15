@@ -833,6 +833,59 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     let unresolved_caller: |machines|::Machine = |machines|::Machine { statements: make_span(3u64, 1u64), .. };
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, unresolved_caller, caller_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    let type_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let type_symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, type_name, true, 3, 26, 30);
+    resolved.type_syms[0] = type_symbol;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(0) };
+    tables.expressions.static_count = 1;
+    // Resolving a machine symbol does not establish that its declaration exists.
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(7),
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, unresolved_caller, caller_sym, @mutable prepared);
+    require_ok(|pside|::get_call_route_kind(@prepared, 8) == |spec_app|::ROUTE_APPLY_REQUIREMENT);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // A direct state entry and its owning machine share one generic application.
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2),
+            arguments: make_span(0, 2),
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(4),
+            arguments: make_span(0, 2),
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    let generic_target: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0, 2),
+        generics: |decl|::GenericParameters { type_parameters: make_span(0, 1), .. },
+        ..
+    };
+    let parameter_name: u32 = |rside|::intern_name(@mutable resolved.names, "Element");
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, target_sym, parameter_name, true, 0, 31, 38);
+    tables.generics.type_count = 1;
+    tables.generics.types[0] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Type, .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, generic_target, target_sym, 0, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, good_caller, caller_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_call_route_kind(@prepared, 3) == |spec_app|::ROUTE_SPECIALIZE);
+    require_ok(|pside|::get_call_route_kind(@prepared, 5) == |spec_app|::ROUTE_SPECIALIZE);
+    let generated: u32 = |pside|::machine_spec(prepared.calls[3]);
+    require_ok(generated != |pside|::SPEC_NONE && generated == |pside|::machine_spec(prepared.calls[5]));
 }
 
 public machine test_generic_specialization_copy_bounds_and_template_validation()
