@@ -455,7 +455,7 @@ public machine measure_installed_handler(
     scratch_physical: @mutable [u64]
 ) -> MeasuredHandlerResult {
     let domain_ok: bool = req.has_execution_domain && req.has_placement_index && req.identity_matches_thunk && req.execution_matches_body && req.facts_match_body
-        && req.cpu_matches_body && req.has_arrival_bridge && req.has_finite_body_bytes;
+        && req.cpu_matches_body && req.has_arrival_bridge && req.has_finite_body_bytes && |ib|::is_power_of_two(req.body_alignment) && |ib|::is_power_of_two(req.internal_alignment);
     match !domain_ok {
         true -> reject_handler(ERR_MISMATCH),
         false -> {

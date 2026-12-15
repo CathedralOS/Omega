@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -94,6 +93,12 @@ public machine test_surviving_home_and_unit_write_crossing_spans()
     require_ok(n_closes == 2u64);
     require_ok(closes[0u64] == 2u64);
     require_ok(closes[1u64] == 4u64);
+
+    // Unsorted crossed list conservatively treats no writes as crossed (inst 1 also closes).
+    let unsorted_crossed: [u64; 2] = [2u64, 1u64];
+    let n_closes_unsorted: u64 = |sp|::build_block_span_closes(@insts[..], 7u64, @unsorted_crossed[..], 2u64, @mutable closes[..]);
+    require_ok(n_closes_unsorted == 3u64);
+    require_ok(closes[0u64] == 1u64 && closes[1u64] == 2u64 && closes[2u64] == 4u64);
 }
 
 public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
@@ -162,6 +167,10 @@ public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
     require_ok(ok_ded.valid);
     require_ok(ok_ded.dedicated_reload);
 
+    // Unsorted span_closes fail closed instead of missing a late close.
+    let unsorted_closes: [u64; 2] = [6u64, 3u64];
+    require_ok(!|sp|::verify_structural_use_chunks(@records[..], 3u32, 4u32, 16u32, 13u32, true, @unsorted_closes[..], 2u64).valid);
+
     // Zero-sized structural use always demands a dedicated reload.
     let zst: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@records[..], 3u32, 4u32, 0u32, 0u32, true, @early_closes[..], 0u64);
     require_ok(zst.valid);
@@ -184,6 +193,31 @@ public machine test_structural_copy_bytes_and_mismatch_rejection()
     let bad_chunk: [|sp|::ChunkLoadRecord; 1] = [|sp|::ChunkLoadRecord { edge_id: 2u32, place_id: 7u32, inst_pos: 10u64, byte_offset: 8u32, byte_count: 4u32, load_kind: |sp|::LOAD_KIND_LOAD32, pinned: false, uses_victim_addr: true }];
     let bad: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@bad_chunk[..], 2u32, 7u32, 8u32, 8u32, true, @no_closes[..], 0u64);
     require_ok(!bad.valid);
+
+    // Unknown load_kind in window must fail closed even when uses_victim_addr == false.
+    let bad_kind: [|sp|::ChunkLoadRecord; 2] = [
+        |sp|::ChunkLoadRecord {
+            edge_id: 2u32,
+            place_id: 7u32,
+            inst_pos: 9u64,
+            byte_offset: 8u32,
+            byte_count: 8u32,
+            load_kind: 99u8,
+            pinned: false,
+            uses_victim_addr: false
+        },
+        |sp|::ChunkLoadRecord {
+            edge_id: 2u32,
+            place_id: 7u32,
+            inst_pos: 10u64,
+            byte_offset: 8u32,
+            byte_count: 8u32,
+            load_kind: |sp|::LOAD_KIND_LOAD64,
+            pinned: false,
+            uses_victim_addr: true
+        }
+    ];
+    require_ok(!|sp|::verify_structural_use_chunks(@bad_kind[..], 2u32, 7u32, 8u32, 8u32, true, @no_closes[..], 0u64).valid);
 }
 
 public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
@@ -209,6 +243,21 @@ public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
     let loop_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 5u64];
     let loop_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 0u64];
     require_ok(|sp|::has_any_natural_loop_backedge(4u64, @loop_offsets[..], @loop_targets[..], @dom_acyclic[..]));
+
+    // Corrupted CSR (inverted offsets or OOB target) fails closed in both reachability and acyclic gate.
+    let bad_offsets: [u64; 5] = [0u64, 3u64, 2u64, 4u64, 4u64];
+    let bad_reach: |sp|::CallBoundaryReachability = |sp|::compute_call_boundary_reachability(
+        4u64,
+        0u64,
+        false,
+        @bad_offsets[..],
+        @succ_targets[..],
+        clobber_mask
+    );
+    require_ok(bad_reach.strictly_call_free_mask == 0u64 && bad_reach.via_clobber_entry_mask == 15u64);
+    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @bad_offsets[..], @succ_targets[..], @dom_acyclic[..]));
+    let bad_targets: [u64; 4] = [1u64, 99u64, 3u64, 3u64];
+    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @succ_offsets[..], @bad_targets[..], @dom_acyclic[..]));
 }
 
 public machine test_reload_span_fast_exit_and_sparse_block_lookup()
@@ -221,6 +270,8 @@ public machine test_reload_span_fast_exit_and_sparse_block_lookup()
     require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_UNIT_WRITE_CROSSING, true, false, false));
     require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, true, false));
     require_ok(!|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, false, true));
+    // Unknown policy must never skip reload-span analysis.
+    require_ok(!|sp|::can_skip_reload_span_analysis(9u8, false, false, false));
 
     // Sparse block-slice lookup: empty, single-entry fast path, and multi-entry binary search.
     let empty_ranges: [|sp|::SparseBlockRange; 0] = [];
@@ -244,4 +295,13 @@ public machine test_reload_span_fast_exit_and_sparse_block_lookup()
     require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 0u64).found);
     require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 9u64).found);
     require_ok(!|sp|::lookup_sparse_block_range(@multi_ranges[..], 20u64).found);
+
+    // Unsorted or inverted ranges fail closed.
+    let unsorted_ranges: [|sp|::SparseBlockRange; 2] = [
+        |sp|::SparseBlockRange { block_index: 7u64, start_offset: 0u64, end_offset: 2u64 },
+        |sp|::SparseBlockRange { block_index: 1u64, start_offset: 2u64, end_offset: 4u64 }
+    ];
+    require_ok(!|sp|::lookup_sparse_block_range(@unsorted_ranges[..], 7u64).found);
+    let inverted_range: [|sp|::SparseBlockRange; 1] = [|sp|::SparseBlockRange { block_index: 5u64, start_offset: 4u64, end_offset: 2u64 }];
+    require_ok(!|sp|::lookup_sparse_block_range(@inverted_range[..], 5u64).found);
 }
