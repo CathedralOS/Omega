@@ -1518,6 +1518,112 @@ public machine test_atomics_element_views_and_f16_simd(
     require_ok(is_malformed(run_element_access(bufs, false, 2u64, scalar_u64_type(), scalar_u64_type())));
 }
 
+// Establish p1 = [v1, v1] and p2 = a whole view of p1.
+machine write_pair_and_view(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    writing: bool
+) {
+    write_op_header_struct(writer, buffer, 562u64, 1u64, 31u64);
+    _ = |wire|::write_u8(writer, buffer, 64u8);
+    _ = |wire|::write_u32(writer, buffer, 2u32);
+    _ = |wire|::write_id(writer, buffer, 1u64);
+    _ = |wire|::write_id(writer, buffer, 1u64);
+    write_op_trailer(writer, buffer);
+    write_op_header_struct(writer, buffer, 563u64, 2u64, 33u64);
+    let tag: u8 = match writing {
+        true -> 98u8,
+        false -> 79u8
+    };
+    let access: u8 = match writing {
+        true -> 3u8,
+        false -> 2u8
+    };
+    _ = |wire|::write_u8(writer, buffer, tag);
+    _ = |wire|::write_id(writer, buffer, 2u64);
+    write_whole_struct_arg(writer, buffer, 1u64, access);
+    _ = |wire|::write_id(writer, buffer, 34u64);
+    _ = |wire|::write_u8(writer, buffer, 0u8);
+    write_op_trailer(writer, buffer);
+}
+
+machine run_collection_length(
+    bufs: @mutable EngineTestBufs,
+    tag: u8,
+    result_type: |places|::ScalarTypeWire
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 5u32);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560u64, 1u64, scalar_u64_type(), 10u64, 0u64);
+    write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], false);
+    let bytes: [u8; 3] = "abc";
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 570u64, 3u64, 20u64, @bytes[..]);
+    let source: u64 = match tag {
+        147u8 -> 1u64,
+        112u8 -> 2u64,
+        _ -> 3u64
+    };
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 571u64, 2u64, result_type);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], tag);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], source, 2u8);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 933u64);
+    require_ok(writer.offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
+    run_module(bufs, writer.offset, 0u64, 0u64)
+}
+
+machine check_collection_length(
+    bufs: @mutable EngineTestBufs,
+    tag: u8,
+    expected: u64
+)
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_collection_length(bufs, tag, scalar_u64_type())));
+    require_ok(bufs.vm.scalar_vals[1u64].lo == expected && bufs.vm.scalar_vals[1u64].width_bits == 64u16);
+    require_ok(is_malformed(run_collection_length(bufs, tag, scalar_i64_type())));
+    require_ok(is_malformed(run_collection_length(bufs, tag, scalar_u32_type())));
+    require_ok(is_malformed(run_collection_length(bufs, tag, scalar_f64_type())));
+}
+
+public machine test_byte_sequence_length_requires_u64(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_collection_length(bufs, 115u8, 3u64);
+}
+
+public machine test_element_view_length_requires_u64(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_collection_length(bufs, 112u8, 2u64);
+}
+
+public machine test_fixed_array_length_requires_u64(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_collection_length(bufs, 147u8, 2u64);
+}
+
 // Access a two-element array [10, 10]. Keep the index and length operands
 // independent so their types can vary without changing the backing or bounds.
 machine run_element_access(
@@ -1539,27 +1645,7 @@ machine run_element_access(
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 561u64, 2u64, index_type, index, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 565u64, 3u64, length_type, 2u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 566u64, 4u64, scalar_u64_type(), 42u64, 0u64);
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 562u64, 1u64, 31u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 64u8);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
-    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 563u64, 2u64, 33u64);
-    let tag: u8 = match writing {
-        true -> 98u8,
-        false -> 79u8
-    };
-    let access: u8 = match writing {
-        true -> 3u8,
-        false -> 2u8
-    };
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], tag);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
-    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, access);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 34u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
-    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], writing);
     match writing {
         true -> {
             write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 564u64);

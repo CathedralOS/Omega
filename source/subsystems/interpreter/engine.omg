@@ -2199,17 +2199,7 @@ machine exec_op_payload(
             }
         },
         // 115: ByteSequenceLength
-        115u8 -> {
-            let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
-            transition sa.status == |codec|::CODEC_OK && has_sres {
-                false -> yield_op(RunEvent::Malformed { code: 66u8 }),
-                true ->
-                    match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(sa.binding.len)) {
-                        true -> cont_op(),
-                        false -> yield_op(RunEvent::Malformed { code: 67u8 })
-                    }
-            }
-        },
+        115u8 -> exec_collection_length(r, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         // 151: ByteSequenceRead (u8 / u32 / u64 little-endian)
         151u8 -> {
             let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
@@ -2283,24 +2273,14 @@ machine exec_op_payload(
         // 144: ElementViewFixedArray
         144u8 -> exec_elem_view_fixed_array(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 147: FixedArrayLength
-        147u8 -> exec_fixed_array_length(r, semantic, stypes, vm, has_sres, sres_id),
+        147u8 -> exec_collection_length(r, semantic, stypes, vm, true, has_sres, sres_id, sres_ty),
         // 153: PackedFloatUnary (F16<->F32 & Hmin/Hmax via ieee_binary16)
         153u8 -> exec_packed_float_unary(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 84, 85: StructuralLeafCopy / StructuralCaseLeafCopy
         84u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         85u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 112: ElementViewLength
-        112u8 -> {
-            let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
-            transition sa.status == |codec|::CODEC_OK && has_sres {
-                false -> yield_op(RunEvent::Malformed { code: 66u8 }),
-                true ->
-                    match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(sa.binding.len)) {
-                        true -> cont_op(),
-                        false -> yield_op(RunEvent::Malformed { code: 67u8 })
-                    }
-            }
-        },
+        112u8 -> exec_collection_length(r, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         // 159: CpuSupports
         159u8 ->
             match has_sres && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(false)) {
@@ -3509,27 +3489,43 @@ machine exec_elem_view_fixed_array(
     }
 }
 
-machine exec_fixed_array_length(
+machine exec_collection_length(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
+    fixed_array: bool,
     has_sres: bool,
-    sres_id: u64
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
     let source_arg: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
-    transition source_arg.status == |codec|::CODEC_OK && has_sres {
-        false -> yield_op(RunEvent::Malformed { code: 205u8 }),
+    transition source_arg.status == |codec|::CODEC_OK && has_sres && unsigned_result_type(sres_ty, 64u16) {
+        false ->
+            match fixed_array {
+                true -> yield_op(RunEvent::Malformed { code: 205u8 }),
+                false -> yield_op(RunEvent::Malformed { code: 66u8 })
+            },
         true -> {
-            let base_type: u64 = unwrap_ref_type_loop(stypes, source_arg.binding.type_id, 8u64);
-            let mapped_extent: u64 = |st|::lookup_array_extent(vm, base_type);
-            let resolved_len: u64 = match mapped_extent > 0u64 {
-                true -> mapped_extent,
-                false -> source_arg.binding.len
+            // A view measures its live window even when the backing array is larger.
+            let length: u64 = match fixed_array {
+                false -> source_arg.binding.len,
+                true -> {
+                    let base_type: u64 = unwrap_ref_type_loop(stypes, source_arg.binding.type_id, 8u64);
+                    let mapped_extent: u64 = |st|::lookup_array_extent(vm, base_type);
+                    match mapped_extent > 0u64 {
+                        true -> mapped_extent,
+                        false -> source_arg.binding.len
+                    }
+                }
             };
-            match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(resolved_len)) {
+            match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(length)) {
                 true -> cont_op(),
-                false -> yield_op(RunEvent::Malformed { code: 206u8 })
+                false ->
+                    match fixed_array {
+                        true -> yield_op(RunEvent::Malformed { code: 206u8 }),
+                        false -> yield_op(RunEvent::Malformed { code: 67u8 })
+                    }
             }
         }
     }
