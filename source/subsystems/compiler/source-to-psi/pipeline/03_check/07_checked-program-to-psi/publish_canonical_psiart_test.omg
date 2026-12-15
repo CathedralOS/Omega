@@ -1588,6 +1588,49 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     require_ok(bufs.workspace.input.structural_types[0].case_count == 2 && bufs.workspace.input.structural_types[0].field_count == 0);
     require_ok(bufs.workspace.input.structural_cases[0].field_count == 0 && bufs.workspace.input.structural_cases[1].field_count == 1);
     require_ok(bufs.workspace.input.structural_field_count == 1 && bufs.workspace.input.structural_fields[0].name_len == 5);
+
+    // Construct without any parameter declaring the sum in advance.
+    program.machines[0].param_count = 0;
+    program.machines[0].local_count = 0;
+    program.local_count = 0;
+    require_ok(|lowered_ir|::append_arg(@mutable program, 3));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CASE_INIT, ty, 0, 0, empty as u64);
+    let selected: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CASE_INIT, ty, 0, 1, full as u64);
+    let wrapper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Envelope");
+    let child: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, wrapper, "choice");
+    require_ok(wrapper > 0 && (wrapper as u64) <= program.records.length && child > 0 && (child as u64) <= typed.sym_types.length);
+    let record: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, wrapper, 0, 0);
+    typed.sym_types[(child - 1) as u64] = ty;
+    program.records[(wrapper - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 1, count: 1 };
+    program.fields[1] = |lowered_ir|::SourceField { symbol: child, type_id: ty, .. };
+    program.field_count = 2;
+    require_ok(|lowered_ir|::append_arg(@mutable program, selected));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STRUCT_INIT, record, 1, 1, 0);
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let n: u64 = published.result.written;
+    require_ok(published.result.ok && n > 0 && n <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..n], @published.closed_module.identity, 1, 1));
+    require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.record_field_init_count == 2);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_SCALAR_CASE && bufs.workspace.input.struct_ops[0].id_a == 1);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_ESTABLISH_STRUCTURAL_CASE && bufs.workspace.input.struct_ops[1].id_a == 2);
+    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_ESTABLISH_RECORD);
+    require_ok(bufs.workspace.input.record_field_inits[0].field_id == 1 && bufs.workspace.input.record_field_inits[0].scalar_value == bufs.workspace.val_remap[2]);
+    require_ok(bufs.workspace.input.record_field_inits[1].field_id == 2 && bufs.workspace.input.struct_args[0].place_id == bufs.workspace.value_places[4]);
+    program.insts[4].imm_u64 = empty as u64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[4].imm_u64 = full as u64;
+    program.args[1] = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.args[1] = selected;
     program.cases[1].first = 1;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
