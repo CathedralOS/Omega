@@ -302,6 +302,25 @@ machine append_x86_gpr_slot_transfer(
     }
 }
 
+machine slot_view_seen_before(
+    slots: @[FrameSlotSpec],
+    limit: u64,
+    target_view: u16,
+    index: u64
+) -> bool
+    requires limit <= slots.length && index <= limit
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> false,
+        true ->
+            match slots[index].view_id == target_view {
+                true -> true,
+                false -> slot_view_seen_before(slots, limit, target_view, index + 1u64)
+            }
+    }
+}
+
 machine validate_slots_canonical(
     frame_size_bytes: u64,
     slots: @[FrameSlotSpec],
@@ -315,7 +334,8 @@ machine validate_slots_canonical(
         false -> FRAME_CODE_OK,
         true -> {
             let slot: FrameSlotSpec = slots[slot_index];
-            match slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || slot.offset_bytes > 18446744073709551615u64 - slot.size_bytes {
+            match slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || slot.offset_bytes > 18446744073709551615u64 - slot.size_bytes
+                    || slot_view_seen_before(slots, slot_index, slot.view_id, 0u64) {
                 true -> FRAME_CODE_ERR_NON_CANONICAL_SLOTS,
                 false -> {
                     let slot_end: u64 = slot.offset_bytes + slot.size_bytes;
@@ -324,6 +344,25 @@ machine validate_slots_canonical(
                         false -> validate_slots_canonical(frame_size_bytes, slots, slot_index + 1u64, slot_end)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine validate_x86_slot_views(
+    slots: @[FrameSlotSpec],
+    slot_index: u64
+) -> bool
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> true,
+        true -> {
+            let decoded: RegisterDecode = decode_x86_gpr_view(slots[slot_index].view_id);
+            match decoded.valid && decoded.hardware_code < 16u8 {
+                false -> false,
+                true -> validate_x86_slot_views(slots, slot_index + 1u64)
             }
         }
     }
@@ -354,45 +393,56 @@ public machine encode_x86_frame_protocol(
                             let slot_err: u8 = validate_slots_canonical(frame_size_bytes, slots, 0u64, 0u64);
                             match slot_err != FRAME_CODE_OK {
                                 true -> fail_frame_pair(slot_err),
-                                false -> {
-                                    let prologue_adj: CursorStep = match probe_touches == 0u32 {
-                                        true -> append_x86_stack_adjust(prologue_out, 0u64, 0u64, frame_size_bytes, true),
-                                        false -> emit_x86_probes(prologue_out, 0u64, 0u64, frame_size_bytes)
-                                    };
-                                    match !prologue_adj.ok {
-                                        true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
+                                false ->
+                                    match !validate_x86_slot_views(slots, 0u64) {
+                                        true -> fail_frame_pair(FRAME_CODE_ERR_UNKNOWN_VIEW),
                                         false -> {
-                                            let prologue_saved: CursorStep = emit_x86_slots_forward(
-                                                slots,
-                                                0u64,
-                                                prologue_out,
-                                                prologue_adj.next_offset,
-                                                prologue_adj.next_steps
-                                            );
-                                            match !prologue_saved.ok {
-                                                true -> fail_frame_pair(FRAME_CODE_ERR_UNKNOWN_VIEW),
+                                            let prologue_adj: CursorStep = match probe_touches == 0u32 {
+                                                true -> append_x86_stack_adjust(prologue_out, 0u64, 0u64, frame_size_bytes, true),
+                                                false -> emit_x86_probes(prologue_out, 0u64, 0u64, frame_size_bytes)
+                                            };
+                                            match !prologue_adj.ok {
+                                                true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
                                                 false -> {
-                                                    let epilogue_restored: CursorStep = emit_x86_slots_reverse(slots, slots.length, epilogue_out, 0u64, 0u64);
-                                                    match !epilogue_restored.ok {
-                                                        true -> fail_frame_pair(FRAME_CODE_ERR_UNKNOWN_VIEW),
+                                                    let prologue_saved: CursorStep = emit_x86_slots_forward(
+                                                        slots,
+                                                        0u64,
+                                                        prologue_out,
+                                                        prologue_adj.next_offset,
+                                                        prologue_adj.next_steps
+                                                    );
+                                                    match !prologue_saved.ok {
+                                                        true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
                                                         false -> {
-                                                            let epilogue_adj: CursorStep = append_x86_stack_adjust(
+                                                            let epilogue_restored: CursorStep = emit_x86_slots_reverse(
+                                                                slots,
+                                                                slots.length,
                                                                 epilogue_out,
-                                                                epilogue_restored.next_offset,
-                                                                epilogue_restored.next_steps,
-                                                                frame_size_bytes,
-                                                                false
+                                                                0u64,
+                                                                0u64
                                                             );
-                                                            match !epilogue_adj.ok {
+                                                            match !epilogue_restored.ok {
                                                                 true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
-                                                                false ->
-                                                                    EncodedFramePair {
-                                                                        error: FRAME_CODE_OK,
-                                                                        prologue_len: prologue_saved.next_offset,
-                                                                        epilogue_len: epilogue_adj.next_offset,
-                                                                        prologue_step_count: prologue_saved.next_steps,
-                                                                        epilogue_step_count: epilogue_adj.next_steps
+                                                                false -> {
+                                                                    let epilogue_adj: CursorStep = append_x86_stack_adjust(
+                                                                        epilogue_out,
+                                                                        epilogue_restored.next_offset,
+                                                                        epilogue_restored.next_steps,
+                                                                        frame_size_bytes,
+                                                                        false
+                                                                    );
+                                                                    match !epilogue_adj.ok {
+                                                                        true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
+                                                                        false ->
+                                                                            EncodedFramePair {
+                                                                                error: FRAME_CODE_OK,
+                                                                                prologue_len: prologue_saved.next_offset,
+                                                                                epilogue_len: epilogue_adj.next_offset,
+                                                                                prologue_step_count: prologue_saved.next_steps,
+                                                                                epilogue_step_count: epilogue_adj.next_steps
+                                                                            }
                                                                     }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -400,7 +450,6 @@ public machine encode_x86_frame_protocol(
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -538,20 +587,48 @@ machine append_arm_stack_adjust(
     requires offset <= output.length
     ensures result.next_offset <= output.length
 {
-    match amount_bytes == 0u64 {
-        true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
-        false ->
-            match amount_bytes <= 4095u64 {
-                false -> CursorStep { ok: false, next_offset: offset, next_steps: step_count },
-                true -> {
-                    // `sub sp, sp, #imm12` (`0xD10003FF`) or `add sp, sp, #imm12` (`0x910003FF`).
-                    let opcode: u32 = match subtract {
-                        true -> 0xd10003ffu32,
-                        false -> 0x910003ffu32
-                    };
-                    append_arm_word(output, offset, step_count, opcode | ((amount_bytes as u32) << 10u32))
+    let base_opcode: u32 = match subtract {
+        true -> 0xd10003ffu32,
+        false -> 0x910003ffu32
+    };
+    let shifted_opcode: u32 = base_opcode | 0x00400000u32;
+    let pages_step: CursorStep = emit_arm_pages(output, offset, step_count, shifted_opcode, amount_bytes >> 12u64);
+    match !pages_step.ok {
+        true -> pages_step,
+        false -> {
+            let low_bytes: u64 = amount_bytes & 4095u64;
+            match low_bytes == 0u64 {
+                true -> pages_step,
+                false -> append_arm_word(output, pages_step.next_offset, pages_step.next_steps, base_opcode | ((low_bytes as u32) << 10u32))
+            }
+        }
+    }
+
+    machine emit_arm_pages(
+        output: @mutable [u8],
+        offset: u64,
+        step_count: u64,
+        shifted_opcode: u32,
+        remaining_pages: u64
+    ) -> CursorStep
+        requires offset <= output.length
+        ensures result.next_offset <= output.length
+        terminates by remaining_pages
+    {
+        transition remaining_pages == 0u64 {
+            true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
+            false -> {
+                let chunk_pages: u64 = match remaining_pages < 4095u64 {
+                    true -> remaining_pages,
+                    false -> 4095u64
+                };
+                let written: CursorStep = append_arm_word(output, offset, step_count, shifted_opcode | ((chunk_pages as u32) << 10u32));
+                match !written.ok {
+                    true -> written,
+                    false -> emit_arm_pages(output, written.next_offset, written.next_steps, shifted_opcode, remaining_pages - chunk_pages)
                 }
             }
+        }
     }
 }
 
@@ -560,6 +637,25 @@ machine arm_registers_pairable(
     second_reg: u8
 ) -> bool {
     (first_reg >= 19u8 && first_reg <= 27u8 && second_reg == first_reg + 1u8) || (first_reg == 29u8 && second_reg == 30u8)
+}
+
+machine validate_arm_slot_views(
+    slots: @[FrameSlotSpec],
+    slot_index: u64
+) -> bool
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> true,
+        true -> {
+            let decoded: RegisterDecode = decode_arm_gpr_view(slots[slot_index].view_id);
+            match decoded.valid && decoded.hardware_code < 31u8 {
+                false -> false,
+                true -> validate_arm_slot_views(slots, slot_index + 1u64)
+            }
+        }
+    }
 }
 
 public machine encode_arm_frame_protocol(
@@ -585,42 +681,56 @@ public machine encode_arm_frame_protocol(
                             let slot_err: u8 = validate_slots_canonical(frame_size_bytes, slots, 0u64, 0u64);
                             match slot_err != FRAME_CODE_OK {
                                 true -> fail_frame_pair(slot_err),
-                                false -> {
-                                    let prologue_adj: CursorStep = append_arm_stack_adjust(prologue_out, 0u64, 0u64, frame_size_bytes, true);
-                                    match !prologue_adj.ok {
-                                        true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
+                                false ->
+                                    match !validate_arm_slot_views(slots, 0u64) {
+                                        true -> fail_frame_pair(FRAME_CODE_ERR_UNKNOWN_VIEW),
                                         false -> {
-                                            let prologue_saved: CursorStep = emit_arm_slots_forward(
-                                                slots,
-                                                0u64,
-                                                prologue_out,
-                                                prologue_adj.next_offset,
-                                                prologue_adj.next_steps
-                                            );
-                                            match !prologue_saved.ok {
-                                                true -> fail_frame_pair(FRAME_CODE_ERR_UNKNOWN_VIEW),
+                                            let prologue_adj: CursorStep = match probe_touches == 0u32 {
+                                                true -> append_arm_stack_adjust(prologue_out, 0u64, 0u64, frame_size_bytes, true),
+                                                false -> emit_arm_probes(prologue_out, 0u64, 0u64, frame_size_bytes, probe_interval_bytes)
+                                            };
+                                            match !prologue_adj.ok {
+                                                true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
                                                 false -> {
-                                                    let epilogue_restored: CursorStep = emit_arm_slots_forward_loads(slots, 0u64, epilogue_out, 0u64, 0u64);
-                                                    match !epilogue_restored.ok {
-                                                        true -> fail_frame_pair(FRAME_CODE_ERR_UNKNOWN_VIEW),
+                                                    let prologue_saved: CursorStep = emit_arm_slots_forward(
+                                                        slots,
+                                                        0u64,
+                                                        prologue_out,
+                                                        prologue_adj.next_offset,
+                                                        prologue_adj.next_steps
+                                                    );
+                                                    match !prologue_saved.ok {
+                                                        true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
                                                         false -> {
-                                                            let epilogue_adj: CursorStep = append_arm_stack_adjust(
+                                                            let epilogue_restored: CursorStep = emit_arm_slots_forward_loads(
+                                                                slots,
+                                                                0u64,
                                                                 epilogue_out,
-                                                                epilogue_restored.next_offset,
-                                                                epilogue_restored.next_steps,
-                                                                frame_size_bytes,
-                                                                false
+                                                                0u64,
+                                                                0u64
                                                             );
-                                                            match !epilogue_adj.ok {
+                                                            match !epilogue_restored.ok {
                                                                 true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
-                                                                false ->
-                                                                    EncodedFramePair {
-                                                                        error: FRAME_CODE_OK,
-                                                                        prologue_len: prologue_saved.next_offset,
-                                                                        epilogue_len: epilogue_adj.next_offset,
-                                                                        prologue_step_count: prologue_saved.next_steps,
-                                                                        epilogue_step_count: epilogue_adj.next_steps
+                                                                false -> {
+                                                                    let epilogue_adj: CursorStep = append_arm_stack_adjust(
+                                                                        epilogue_out,
+                                                                        epilogue_restored.next_offset,
+                                                                        epilogue_restored.next_steps,
+                                                                        frame_size_bytes,
+                                                                        false
+                                                                    );
+                                                                    match !epilogue_adj.ok {
+                                                                        true -> fail_frame_pair(FRAME_CODE_ERR_BUFFER_TOO_SMALL),
+                                                                        false ->
+                                                                            EncodedFramePair {
+                                                                                error: FRAME_CODE_OK,
+                                                                                prologue_len: prologue_saved.next_offset,
+                                                                                epilogue_len: epilogue_adj.next_offset,
+                                                                                prologue_step_count: prologue_saved.next_steps,
+                                                                                epilogue_step_count: epilogue_adj.next_steps
+                                                                            }
                                                                     }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -628,11 +738,44 @@ public machine encode_arm_frame_protocol(
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
             }
+    }
+
+    machine emit_arm_probes(
+        output: @mutable [u8],
+        offset: u64,
+        step_count: u64,
+        remaining_bytes: u64,
+        interval_bytes: u64
+    ) -> CursorStep
+        requires offset <= output.length && interval_bytes > 0u64
+        ensures result.next_offset <= output.length
+        terminates by remaining_bytes
+    {
+        transition remaining_bytes == 0u64 {
+            true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
+            false -> {
+                let chunk_bytes: u64 = match remaining_bytes < interval_bytes {
+                    true -> remaining_bytes,
+                    false -> interval_bytes
+                };
+                let adjusted: CursorStep = append_arm_stack_adjust(output, offset, step_count, chunk_bytes, true);
+                match !adjusted.ok {
+                    true -> adjusted,
+                    false -> {
+                        // Canonical AArch64 stack probe touch: `ldr xzr, [sp]` (`0xF94003FF`).
+                        let probed: CursorStep = append_arm_word(output, adjusted.next_offset, adjusted.next_steps, 0xf94003ffu32);
+                        match !probed.ok {
+                            true -> probed,
+                            false -> emit_arm_probes(output, probed.next_offset, probed.next_steps, remaining_bytes - chunk_bytes, interval_bytes)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine emit_arm_slots_forward(
