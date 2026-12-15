@@ -1466,21 +1466,23 @@ machine prepare_call_expression(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     expr_slot: u64,
     call_value: |exprs|::TableCallExpression,
+    selected: u32,
     span_start: u64,
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires expr_slot < |pside|::MAX_PREPARED_EXPRS
 {
-    let callee_sym: u32 = match call_value.callee.arena_index != 0u32 {
-        true -> {
+    let callee_sym: u32 = match {
+        selected != |rside|::SYMBOL_NONE -> selected,
+        call_value.callee.arena_index != 0u32 -> {
             let callee_slot: u64 = (call_value.callee.arena_index - 1u32) as u64;
             match callee_slot < |rside|::MAX_EXPR_SYMS {
                 true -> resolved.expr_syms[callee_slot],
                 false -> |rside|::SYMBOL_NONE
             }
         },
-        false -> resolved.expr_syms[expr_slot]
+        _ -> resolved.expr_syms[expr_slot]
     };
 
     transition callee_sym == |rside|::SYMBOL_NONE {
@@ -1768,7 +1770,8 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Call { value } -> {
                             match require_const {
                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                false -> prepare_call_expression(tables, resolved, expr_slot, value, span_start, span_end, prepared)
+                                false ->
+                                    prepare_call_expression(tables, resolved, expr_slot, value, typed.call_targets[expr_slot], span_start, span_end, prepared)
                             };
                             |pside|::const_none()
                         },
