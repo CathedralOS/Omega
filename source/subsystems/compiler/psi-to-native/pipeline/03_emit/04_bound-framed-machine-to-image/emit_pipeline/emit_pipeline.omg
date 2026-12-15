@@ -2006,9 +2006,59 @@ machine encode_x86_64_instruction(
                                     }
                                 }
                             },
-                        false ->
-                            match op == |selected_ir|::SEL_OP_ADD_RR && (dst == lhs || dst == rhs) {
-                                true -> {
+                        false -> {
+                            let is_self_zero: bool = lhs == rhs && !inst.writes_flags && (op == |selected_ir|::SEL_OP_XOR_RR || op == |selected_ir|::SEL_OP_SUB_RR);
+                            let is_self_copy: bool = lhs == rhs && !inst.writes_flags && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR);
+                            match {
+                                is_self_zero -> {
+                                    // Zero-latency idiom `XOR dst32, dst32` (2B for RAX..RDI, 3B for R8..R15).
+                                    let low_dst: u8 = dst & 7u8;
+                                    let modrm: u8 = 192u8 | (low_dst << 3u8) | low_dst;
+                                    let next_len: u64 = match dst >= 8u8 {
+                                        true -> {
+                                            let seq: [u8; 3] = [69u8, 49u8, modrm];
+                                            append_text_slice(@seq[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
+                                        },
+                                        false -> {
+                                            let seq: [u8; 2] = [49u8, modrm];
+                                            append_text_slice(@seq[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                        }
+                                    };
+                                    match next_len > MAX_TEXT_BYTES {
+                                        true ->
+                                            EncodeCursor {
+                                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                                site: site,
+                                                text_len: 0u64,
+                                                encoded_count: cursor.encoded_count
+                                            },
+                                        false -> EncodeCursor {
+                                                status: EMIT_OK,
+                                                site: 0u64,
+                                                text_len: next_len,
+                                                encoded_count: cursor.encoded_count +% 1u64
+                                            }
+                                    }
+                                },
+                                is_self_copy -> {
+                                    let next_len: u64 = append_x86_copy_i64(dst, lhs, cursor.text_len, workspace);
+                                    match next_len > MAX_TEXT_BYTES {
+                                        true ->
+                                            EncodeCursor {
+                                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                                site: site,
+                                                text_len: 0u64,
+                                                encoded_count: cursor.encoded_count
+                                            },
+                                        false -> EncodeCursor {
+                                                status: EMIT_OK,
+                                                site: 0u64,
+                                                text_len: next_len,
+                                                encoded_count: cursor.encoded_count +% 1u64
+                                            }
+                                    }
+                                },
+                                op == |selected_ir|::SEL_OP_ADD_RR && (dst == lhs || dst == rhs) -> {
                                     // Compact 3-byte `ADD dst, other` (`REX.W 0x01 /r`) instead of 4-5 byte `LEA`.
                                     let other_reg: u8 = match dst == lhs {
                                         true -> rhs,
@@ -2044,7 +2094,7 @@ machine encode_x86_64_instruction(
                                             }
                                     }
                                 },
-                                false -> {
+                                _ -> {
                                     let enc: |x86_selected|::AppendResult = match op {
                                         |selected_ir|::SEL_OP_ADD_RR -> |x86_scalar|::encode_lea_reg(lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
                                         |selected_ir|::SEL_OP_SUB_RR ->
@@ -2104,6 +2154,7 @@ machine encode_x86_64_instruction(
                                     }
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -4032,17 +4083,33 @@ machine encode_aarch64_instruction(
                                 }
                             },
                         false -> {
-                            let base_opc: u32 = match op {
-                                |selected_ir|::SEL_OP_ADD_RR -> ARM64_OPC_ADD_X,
-                                |selected_ir|::SEL_OP_SUB_RR -> ARM64_OPC_SUB_X,
-                                |selected_ir|::SEL_OP_MUL_RR -> ARM64_OPC_MUL_X,
-                                |selected_ir|::SEL_OP_MNEG -> ARM64_OPC_MNEG_X,
-                                |selected_ir|::SEL_OP_AND_RR -> ARM64_OPC_AND_X,
-                                |selected_ir|::SEL_OP_OR_RR -> ARM64_OPC_ORR_X,
-                                _ -> ARM64_OPC_EOR_X
+                            let is_self_zero: bool = lhs == rhs && !inst.writes_flags && (op == |selected_ir|::SEL_OP_XOR_RR || op == |selected_ir|::SEL_OP_SUB_RR);
+                            let is_self_copy: bool = lhs == rhs && !inst.writes_flags && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR);
+                            let next_len: u64 = match {
+                                is_self_copy && dst == lhs -> cursor.text_len,
+                                is_self_copy -> {
+                                    let mov_word: u32 = ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32);
+                                    append_u32_le_text(mov_word, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                is_self_zero -> {
+                                    // `MOVZ Xd, #0` breaks any data dependency on `lhs`.
+                                    let zero_word: u32 = ARM64_OPC_MOVZ_X | (dst as u32);
+                                    append_u32_le_text(zero_word, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                _ -> {
+                                    let base_opc: u32 = match op {
+                                        |selected_ir|::SEL_OP_ADD_RR -> ARM64_OPC_ADD_X,
+                                        |selected_ir|::SEL_OP_SUB_RR -> ARM64_OPC_SUB_X,
+                                        |selected_ir|::SEL_OP_MUL_RR -> ARM64_OPC_MUL_X,
+                                        |selected_ir|::SEL_OP_MNEG -> ARM64_OPC_MNEG_X,
+                                        |selected_ir|::SEL_OP_AND_RR -> ARM64_OPC_AND_X,
+                                        |selected_ir|::SEL_OP_OR_RR -> ARM64_OPC_ORR_X,
+                                        _ -> ARM64_OPC_EOR_X
+                                    };
+                                    let word: u32 = base_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                                    append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
+                                }
                             };
-                            let word: u32 = base_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
-                            let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                             match next_len > MAX_TEXT_BYTES {
                                 true -> EncodeCursor {
                                         status: EMIT_REFUSAL_CODE_ENCODING,
