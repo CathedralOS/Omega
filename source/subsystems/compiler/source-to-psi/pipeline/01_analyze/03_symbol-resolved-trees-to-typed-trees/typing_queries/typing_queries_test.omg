@@ -325,6 +325,16 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
         @mutable visited[..]
     );
     assert_equal_bool(ambig.found_unique, false);
+
+    // Undersized visited scratch (1 slot cannot enqueue parent trait 20) must fail closed even when root 10 has a match.
+    let overflow_req: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
+        @reqs[..],
+        @edges[..],
+        10u32,
+        88u64,
+        @mutable visited[0u64..1u64]
+    );
+    assert_equal_bool(overflow_req.found_unique, false);
 }
 
 // 6. Iterative declared type-argument inference peels constraints/references/generics with first-write-wins binding.
@@ -398,9 +408,31 @@ public machine test_iterative_declared_type_argument_inference()
     let params: [u32; 1] = [10u32];
     mutable substs: [u32; 1] = [|result_types|::RESULT_ABSENT];
     mutable stack: [|result_types|::TypePairWork; 8];
-    |result_types|::infer_declared_type_arguments_iterative(@nodes[..], @child_args[..], @params[..], 0u32, 3u32, @mutable substs[..], @mutable stack[..]);
+    let ok: bool = |result_types|::infer_declared_type_arguments_iterative(
+        @nodes[..],
+        @child_args[..],
+        @params[..],
+        0u32,
+        3u32,
+        @mutable substs[..],
+        @mutable stack[..]
+    );
+    assert_equal_bool(ok, true);
     // Stack pops LIFO (index 1 first -> node 7), and first-write-wins preserves node 7.
     assert_equal_u32(substs[0u64], 7u32);
+
+    // Undersized work stack (1 slot cannot hold 2 generic arguments) must fail closed (`false`).
+    mutable substs2: [u32; 1] = [|result_types|::RESULT_ABSENT];
+    let stack_oob: bool = |result_types|::infer_declared_type_arguments_iterative(
+        @nodes[..],
+        @child_args[..],
+        @params[..],
+        0u32,
+        3u32,
+        @mutable substs2[..],
+        @mutable stack[0u64..1u64]
+    );
+    assert_equal_bool(stack_oob, false);
 }
 
 // 7. Boundary-slot SymbolKind dispatch and static conformance requirement leaf-trait planning.

@@ -254,17 +254,39 @@ public machine validate_witness_bindings_and_escapes(
     };
 
     mutable merged: [|pkg_esc|::WitnessBinding; WITNESS_TABLE_CAPACITY];
-    let merged_count: u64 = |pkg_esc|::merge_witness_bindings(left_bindings, left_bindings.length, right_bindings, right_bindings.length, @mutable merged[..]);
-    match invalidate_after_merge {
-        true -> |pkg_esc|::invalidate_all_witness_bindings(@mutable merged[..], merged_count),
-        false -> {}
-    };
-    let lookup: |pkg_esc|::WitnessLookupResult = |pkg_esc|::lookup_witness_binding(@merged[..], merged_count, queried_witness);
-    transition lookup.found && lookup.stale {
+    let merged_res: |pkg_esc|::WitnessMergeResult = |pkg_esc|::merge_witness_bindings(
+        left_bindings,
+        left_bindings.length,
+        right_bindings,
+        right_bindings.length,
+        @mutable merged[..]
+    );
+    transition merged_res.overflow {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, queried_witness.arena_index, queried_witness.generation);
             false
         },
-        false -> true
+        false -> {
+            let merged_count: u64 = merged_res.count;
+            match invalidate_after_merge {
+                true -> |pkg_esc|::invalidate_all_witness_bindings(@mutable merged[..], merged_count),
+                false -> {}
+            };
+            let lookup: |pkg_esc|::WitnessLookupResult = |pkg_esc|::lookup_witness_binding(@merged[..], merged_count, queried_witness);
+            transition lookup.found && lookup.stale {
+                true -> {
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE,
+                        span_start,
+                        span_end,
+                        queried_witness.arena_index,
+                        queried_witness.generation
+                    );
+                    false
+                },
+                false -> true
+            }
+        }
     }
 }

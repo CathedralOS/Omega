@@ -197,6 +197,11 @@ public machine invalidate_all_witness_bindings(
     invalidate_bindings_loop(bindings, 0u64, binding_count);
 }
 
+public data WitnessMergeResult [copy] {
+    count: u64;
+    overflow: bool;
+}
+
 machine merge_sorted_bindings_loop(
     left: @[WitnessBinding],
     left_index: u64,
@@ -206,16 +211,16 @@ machine merge_sorted_bindings_loop(
     right_count: u64,
     output: @mutable [WitnessBinding],
     written_count: u64
-) -> u64
+) -> WitnessMergeResult
     requires left_index <= left_count, left_count <= left.length, right_index <= right_count, right_count <= right.length, written_count <= output.length
-    ensures result <= output.length
+    ensures result.count <= output.length
     terminates by (output.length - written_count)
 {
     transition left_index < left_count || right_index < right_count {
-        false -> written_count,
+        false -> WitnessMergeResult { count: written_count, overflow: false },
         true ->
             match written_count < output.length {
-                false -> written_count,
+                false -> WitnessMergeResult { count: written_count, overflow: true },
                 true ->
                     match {
                         left_index < left_count && right_index < right_count -> {
@@ -280,15 +285,16 @@ machine merge_sorted_bindings_loop(
 }
 
 // Mirrors `WitnessBindings::merge`: sorted two-pointer merge combining `stale` via OR.
+// Fails closed with `overflow = true` if `output` cannot hold every merged binding.
 public machine merge_witness_bindings(
     left: @[WitnessBinding],
     left_count: u64,
     right: @[WitnessBinding],
     right_count: u64,
     output: @mutable [WitnessBinding]
-) -> u64
+) -> WitnessMergeResult
     requires left_count <= left.length, right_count <= right.length
-    ensures result <= output.length
+    ensures result.count <= output.length
 {
     merge_sorted_bindings_loop(left, 0u64, left_count, right, 0u64, right_count, output, 0u64)
 }
