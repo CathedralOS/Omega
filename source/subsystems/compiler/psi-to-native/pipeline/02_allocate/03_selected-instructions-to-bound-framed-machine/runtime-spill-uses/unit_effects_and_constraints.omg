@@ -506,10 +506,18 @@ public machine derive_spill_access_plan(
                         _ -> store_uses_mask == 0u64
                     }
             };
+            let load_operands_ok: bool = match direct_frame_load {
+                true -> load_operand_count == 1u64,
+                _ -> load_operand_count == 2u64
+            };
+            let store_operands_ok: bool = match !packed && !direct_float_frame {
+                true -> store_operand_count == 1u64 || store_operand_count == 2u64,
+                _ -> true
+            };
             let all_uses: u64 = addr_uses_mask | load_uses_mask | store_uses_mask;
             let all_raw_clobbers: u64 = addr_clobbers_mask | load_clobbers_mask | store_clobbers_mask;
             let clobber_conflict: bool = (all_raw_clobbers & all_uses) != 0u64;
-            match !load_uses_ok || !store_uses_ok || clobber_conflict {
+            match !load_uses_ok || !store_uses_ok || !load_operands_ok || !store_operands_ok || clobber_conflict {
                 true -> mismatch,
                 _ -> {
                     let needs_bits: bool = !packed && !direct_float_frame && victim_class != carrier_class;

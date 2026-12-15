@@ -353,4 +353,30 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
     require_ok(bucketed[0u64].slot_index == 0u32 && bucketed[0u64].block_index == 2u32);
     require_ok(bucketed[1u64].slot_index == 2u32 && bucketed[1u64].inst_index == 3u32);
     require_ok(bucketed[2u64].slot_index == 2u32 && bucketed[2u64].inst_index == 7u32);
+
+    // Fail-closed: unsorted load slot table falls back to private fallback_slot.
+    let unsorted_loads: [|sl|::InstSlotEntry; 2] = [
+        |sl|::InstSlotEntry { inst_idx: 9u64, slot_id: 10u32 },
+        |sl|::InstSlotEntry { inst_idx: 2u64, slot_id: 11u32 }
+    ];
+    require_ok(|sl|::lookup_sorted_load_slot(@unsorted_loads[..], 9u64, 99u32) == 99u32);
+
+    // Fail-closed: out-of-order timeline events reject with STATE_CONFLICT.
+    let ooo_events: [|sl|::SlotTimelineEvent; 2] = [
+        |sl|::SlotTimelineEvent { inst_idx: 5u64, kind: |sl|::EVENT_EXISTING_STORE },
+        |sl|::SlotTimelineEvent { inst_idx: 3u64, kind: |sl|::EVENT_EXISTING_LOAD }
+    ];
+    let ooo_res: |sl|::BlockSlotStepResult = |sl|::check_block_slot_interference(|sl|::STATE_NONE, @ooo_events[..]);
+    require_ok(!ooo_res.ok && ooo_res.exit_state == |sl|::STATE_CONFLICT);
+
+    // Fail-closed: unsorted or inverted sparse block ranges return empty range.
+    let unsorted_ranges: [|sl|::SparseBlockRange; 2] = [
+        |sl|::SparseBlockRange { block_index: 4u32, start_offset: 2u32, end_offset: 5u32 },
+        |sl|::SparseBlockRange { block_index: 1u32, start_offset: 0u32, end_offset: 2u32 }
+    ];
+    let bad_u: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@unsorted_ranges[..], 4u32);
+    require_ok(bad_u.start_offset == 0u32 && bad_u.end_offset == 0u32);
+    let inverted_range: [|sl|::SparseBlockRange; 1] = [|sl|::SparseBlockRange { block_index: 1u32, start_offset: 5u32, end_offset: 2u32 }];
+    let bad_inv: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@inverted_range[..], 1u32);
+    require_ok(bad_inv.start_offset == 0u32 && bad_inv.end_offset == 0u32);
 }
