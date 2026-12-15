@@ -229,10 +229,21 @@ public machine test_derived_const_arg_origin_collection()
     worklist[15u64] = 0u32;
 
     let counts: |dl|::DerivedOriginCounts = |dl|::collect_derived_const_arg_origins(@nodes[..], 0u32, @mutable visited[..], @mutable worklist[..]);
+    assert_equal_bool(counts.overflow, false);
     assert_equal_u32(counts.visited_nodes, 4u32);
     assert_equal_u32(counts.authored_expr_count, 2u32);
     assert_equal_u32(counts.selection_origin_count, 6u32);
     assert_equal_u32(counts.builtin_operator_count, 3u32);
+
+    // Fail-closed: worklist too small for binary children and out-of-range root index.
+    mutable visited2: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable tiny_wl: [u32; 1] = [0u32];
+    let ovf_wl: |dl|::DerivedOriginCounts = |dl|::collect_derived_const_arg_origins(@nodes[..], 0u32, @mutable visited2[..], @mutable tiny_wl[..]);
+    assert_equal_bool(ovf_wl.overflow, true);
+
+    mutable visited3: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let ovf_root: |dl|::DerivedOriginCounts = |dl|::collect_derived_const_arg_origins(@nodes[..], 99u32, @mutable visited3[..], @mutable worklist[..]);
+    assert_equal_bool(ovf_root.overflow, true);
 }
 
 // 4. Data zero-gating and missing field type unit default.

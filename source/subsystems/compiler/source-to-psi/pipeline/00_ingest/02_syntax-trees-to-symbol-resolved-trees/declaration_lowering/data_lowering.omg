@@ -68,6 +68,7 @@ public data DerivedOriginCounts [copy] {
     authored_expr_count: u32;
     selection_origin_count: u32;
     builtin_operator_count: u32;
+    overflow: bool;
 }
 
 machine saturating_inc_u32(
@@ -240,18 +241,44 @@ public machine classify_type_parameters(
     }
 }
 
+data WorklistPushResult [copy] {
+    len: u32;
+    overflow: bool;
+}
+
+machine mark_origin_overflow(
+    counts: DerivedOriginCounts
+) -> DerivedOriginCounts {
+    DerivedOriginCounts {
+        visited_nodes: counts.visited_nodes,
+        authored_expr_count: counts.authored_expr_count,
+        selection_origin_count: counts.selection_origin_count,
+        builtin_operator_count: counts.builtin_operator_count,
+        overflow: true
+    }
+}
+
+machine origin_dfs_budget(
+    node_count: u64
+) -> u64 {
+    match node_count <= 268435456u64 {
+        true -> node_count * 4u64 + 1u64,
+        false -> 1073741825u64
+    }
+}
+
 machine push_worklist(
     worklist: @mutable [u32],
     len: u32,
     node: u32
-) -> u32 {
+) -> WorklistPushResult {
     let slot: u64 = len as u64;
     match slot < worklist.length && len < 4294967295u32 {
         true -> {
             worklist[slot] = node;
-            len + 1u32
+            WorklistPushResult { len: len + 1u32, overflow: false }
         },
-        false -> len
+        false -> WorklistPushResult { len: len, overflow: true }
     }
 }
 
@@ -265,61 +292,79 @@ machine collect_origins_loop(
 ) -> DerivedOriginCounts
     terminates by budget
 {
-    match budget == 0u64 || work_len == 0u32 {
+    match work_len == 0u32 {
         true -> counts,
-        false -> {
-            let top_slot: u32 = work_len - 1u32;
-            let top_idx: u64 = top_slot as u64;
-            match top_idx < worklist.length {
-                false -> counts,
-                true -> {
-                    let handle: u32 = worklist[top_idx];
-                    let h_idx: u64 = handle as u64;
-                    match h_idx < nodes.length && h_idx < visited.length {
-                        false -> collect_origins_loop(nodes, visited, worklist, top_slot, counts, budget - 1u64),
-                        true ->
-                            match visited[h_idx] != 0u8 {
-                                true -> collect_origins_loop(nodes, visited, worklist, top_slot, counts, budget - 1u64),
-                                false -> {
-                                    visited[h_idx] = 1u8;
-                                    let node: TypeRefOriginNode = nodes[h_idx];
-                                    let next_exprs: u32 = match node.has_const_norm && node.authored_expr_valid {
-                                        true -> saturating_inc_u32(counts.authored_expr_count),
-                                        false -> counts.authored_expr_count
-                                    };
-                                    let next_sels: u32 = match node.has_const_norm {
-                                        true -> saturating_add_u32(counts.selection_origin_count, node.selection_count),
-                                        false -> counts.selection_origin_count
-                                    };
-                                    let next_ops: u32 = match node.has_const_norm {
-                                        true -> saturating_add_u32(counts.builtin_operator_count, node.operator_count),
-                                        false -> counts.builtin_operator_count
-                                    };
-                                    let next_counts: DerivedOriginCounts = DerivedOriginCounts {
-                                        visited_nodes: saturating_inc_u32(counts.visited_nodes),
-                                        authored_expr_count: next_exprs,
-                                        selection_origin_count: next_sels,
-                                        builtin_operator_count: next_ops
-                                    };
-                                    let w1: u32 = match node.has_authored_origin {
-                                        true -> push_worklist(worklist, top_slot, node.authored_origin),
-                                        false -> top_slot
-                                    };
-                                    let w2: u32 = match node.kind == TYPE_GRAPH_UNARY || node.kind == TYPE_GRAPH_BINARY {
-                                        true -> push_worklist(worklist, w1, node.child_a),
-                                        false -> w1
-                                    };
-                                    let w3: u32 = match node.kind == TYPE_GRAPH_BINARY {
-                                        true -> push_worklist(worklist, w2, node.child_b),
-                                        false -> w2
-                                    };
-                                    collect_origins_loop(nodes, visited, worklist, w3, next_counts, budget - 1u64)
-                                }
+        false ->
+            match budget == 0u64 {
+                true -> mark_origin_overflow(counts),
+                false -> {
+                    let top_slot: u32 = work_len - 1u32;
+                    let top_idx: u64 = top_slot as u64;
+                    match top_idx < worklist.length {
+                        false -> mark_origin_overflow(counts),
+                        true -> {
+                            let handle: u32 = worklist[top_idx];
+                            let h_idx: u64 = handle as u64;
+                            match h_idx < nodes.length && h_idx < visited.length {
+                                false -> mark_origin_overflow(counts),
+                                true ->
+                                    match visited[h_idx] != 0u8 {
+                                        true -> collect_origins_loop(nodes, visited, worklist, top_slot, counts, budget - 1u64),
+                                        false -> {
+                                            visited[h_idx] = 1u8;
+                                            let node: TypeRefOriginNode = nodes[h_idx];
+                                            let next_exprs: u32 = match node.has_const_norm && node.authored_expr_valid {
+                                                true -> saturating_inc_u32(counts.authored_expr_count),
+                                                false -> counts.authored_expr_count
+                                            };
+                                            let next_sels: u32 = match node.has_const_norm {
+                                                true -> saturating_add_u32(counts.selection_origin_count, node.selection_count),
+                                                false -> counts.selection_origin_count
+                                            };
+                                            let next_ops: u32 = match node.has_const_norm {
+                                                true -> saturating_add_u32(counts.builtin_operator_count, node.operator_count),
+                                                false -> counts.builtin_operator_count
+                                            };
+                                            let next_counts: DerivedOriginCounts = DerivedOriginCounts {
+                                                visited_nodes: saturating_inc_u32(counts.visited_nodes),
+                                                authored_expr_count: next_exprs,
+                                                selection_origin_count: next_sels,
+                                                builtin_operator_count: next_ops,
+                                                overflow: counts.overflow
+                                            };
+                                            let p1: WorklistPushResult = match node.has_authored_origin {
+                                                true -> push_worklist(worklist, top_slot, node.authored_origin),
+                                                false -> WorklistPushResult { len: top_slot, overflow: false }
+                                            };
+                                            match p1.overflow {
+                                                true -> mark_origin_overflow(next_counts),
+                                                false -> {
+                                                    let p2: WorklistPushResult = match node.kind == TYPE_GRAPH_UNARY || node.kind == TYPE_GRAPH_BINARY {
+                                                        true -> push_worklist(worklist, p1.len, node.child_a),
+                                                        false -> WorklistPushResult { len: p1.len, overflow: false }
+                                                    };
+                                                    match p2.overflow {
+                                                        true -> mark_origin_overflow(next_counts),
+                                                        false -> {
+                                                            let p3: WorklistPushResult = match node.kind == TYPE_GRAPH_BINARY {
+                                                                true -> push_worklist(worklist, p2.len, node.child_b),
+                                                                false -> WorklistPushResult { len: p2.len, overflow: false }
+                                                            };
+                                                            match p3.overflow {
+                                                                true -> mark_origin_overflow(next_counts),
+                                                                false -> collect_origins_loop(nodes, visited, worklist, p3.len, next_counts, budget - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -329,15 +374,18 @@ public machine collect_derived_const_arg_origins(
     visited: @mutable [u8],
     worklist: @mutable [u32]
 ) -> DerivedOriginCounts {
-    let w0: u32 = push_worklist(worklist, 0u32, root);
     let init: DerivedOriginCounts = DerivedOriginCounts {
         visited_nodes: 0u32,
         authored_expr_count: 0u32,
         selection_origin_count: 0u32,
-        builtin_operator_count: 0u32
+        builtin_operator_count: 0u32,
+        overflow: false
     };
-    let budget: u64 = worklist.length;
-    collect_origins_loop(nodes, visited, worklist, w0, init, budget)
+    let p0: WorklistPushResult = push_worklist(worklist, 0u32, root);
+    match p0.overflow {
+        true -> mark_origin_overflow(init),
+        false -> collect_origins_loop(nodes, visited, worklist, p0.len, init, origin_dfs_budget(nodes.length))
+    }
 }
 
 public machine classify_data_zero_gated(

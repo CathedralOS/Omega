@@ -21,6 +21,19 @@ machine assert_equal_u32(
     }
 }
 
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 // 1. Scoped path head preserves ambiguity on segment 0, extends nested Data heads, and resolves fallback children.
 public machine test_scoped_path_head_nested_data_and_ambiguity_preservation()
     satisfies Stage02NamespaceResolutionTests::run
@@ -225,7 +238,7 @@ public machine test_trait_lexical_requirement_closure_and_shadowing()
     mutable work_stack: [u32; 8];
     mutable collected: [u32; 8];
 
-    let collected_count: u32 = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+    let collected_res: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
         0u32,
         @traits[..],
         @trait_requirements[..],
@@ -235,11 +248,65 @@ public machine test_trait_lexical_requirement_closure_and_shadowing()
         @mutable work_stack[..],
         @mutable collected[..]
     );
-    assert_equal_u32(collected_count, 4u32);
+    assert_true(!collected_res.overflow);
+    assert_equal_u32(collected_res.count, 4u32);
     assert_equal_u32(collected[0u64], 10u32);
     assert_equal_u32(collected[1u64], 11u32);
     assert_equal_u32(collected[2u64], 13u32);
     assert_equal_u32(collected[3u64], 12u32);
+
+    // Fail-closed: output buffer too small, work stack too small, bitmap too small, and OOB parent edge.
+    mutable tiny_out: [u32; 2];
+    let ovf_out: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+        0u32,
+        @traits[..],
+        @trait_requirements[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_requirements[..],
+        @mutable work_stack[..],
+        @mutable tiny_out[..]
+    );
+    assert_true(ovf_out.overflow);
+
+    mutable tiny_stack: [u32; 1];
+    let ovf_stack: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+        0u32,
+        @traits[..],
+        @trait_requirements[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_requirements[..],
+        @mutable tiny_stack[..],
+        @mutable collected[..]
+    );
+    assert_true(ovf_stack.overflow);
+
+    mutable empty_bitmap: [u64; 0] = [];
+    let ovf_bitmap: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+        0u32,
+        @traits[..],
+        @trait_requirements[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable empty_bitmap[..],
+        @mutable work_stack[..],
+        @mutable collected[..]
+    );
+    assert_true(ovf_bitmap.overflow);
+
+    let oob_edges: [u32; 4] = [99u32, 2u32, 3u32, 3u32];
+    let ovf_edge: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+        0u32,
+        @traits[..],
+        @trait_requirements[..],
+        @oob_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_requirements[..],
+        @mutable work_stack[..],
+        @mutable collected[..]
+    );
+    assert_true(ovf_edge.overflow);
 
     // Trait 100's own requirement (symbol 10, hash 555) shadows inherited (symbol 11, hash 555).
     mutable entries: [|declaration_and_trait_scopes|::TraitRequirementEntry; 3];

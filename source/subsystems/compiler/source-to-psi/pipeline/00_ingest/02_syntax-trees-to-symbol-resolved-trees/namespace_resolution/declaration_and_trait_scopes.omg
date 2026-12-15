@@ -129,23 +129,42 @@ public machine merge_declaration_type_scope(
     }
 }
 
+public data TraitRequirementCollectionResult [copy] {
+    count: u32;
+    overflow: bool;
+}
+
+const BITMAP_ABSENT: u8 = 0u8;
+const BITMAP_PRESENT: u8 = 1u8;
+const BITMAP_OOB: u8 = 2u8;
+
+data AppendReqResult [copy] {
+    write_count: u64;
+    overflow: bool;
+}
+
+data StackPushResult [copy] {
+    stack_depth: u64;
+    overflow: bool;
+}
+
 machine bitmap_test_and_set(
     bitmap: @mutable [u64],
     bit_index: u32
-) -> bool {
+) -> u8 {
     let word_index: u64 = (bit_index as u64) >> 6u64;
     let bit_offset: u64 = (bit_index as u64) & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;
     match word_index < bitmap.length {
-        false -> true,
+        false -> BITMAP_OOB,
         true -> {
             let word: u64 = bitmap[word_index];
             let already_present: bool = (word & bit_mask) != 0u64;
             match already_present {
-                true -> true,
+                true -> BITMAP_PRESENT,
                 false -> {
                     bitmap[word_index] = word | bit_mask;
-                    false
+                    BITMAP_ABSENT
                 }
             }
         }
@@ -170,6 +189,7 @@ machine clear_bitmap(
 
 // Collect unique callable requirements across a trait's inheritance DAG using dense
 // bitmaps for both visited traits and seen requirement symbols (O(T + R)).
+// Sets `overflow = true` on bitmap OOB, stack/output overflow, OOB indices, or budget exhaustion.
 public machine collect_trait_lexical_requirements(
     root_trait_index: u32,
     traits: @[LexicalTraitNode],
@@ -179,18 +199,18 @@ public machine collect_trait_lexical_requirements(
     seen_requirements_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     output_requirements: @mutable [u32]
-) -> u32 {
+) -> TraitRequirementCollectionResult {
     clear_bitmap(visited_traits_bitmap, 0u64);
     clear_bitmap(seen_requirements_bitmap, 0u64);
     transition (root_trait_index as u64) >= traits.length || work_stack.length == 0u64 {
-        true -> 0u32,
+        true -> TraitRequirementCollectionResult { count: 0u32, overflow: true },
         false -> {
             work_stack[0u64] = root_trait_index;
             let step_budget: u64 = match traits.length <= 65536u64 && work_stack.length <= 65536u64 {
                 true -> (traits.length + 1u64) * (work_stack.length + 1u64),
                 false -> 4294967296u64
             };
-            let count: u64 = drain_trait_stack(
+            let res: AppendReqResult = drain_trait_stack(
                 traits,
                 trait_requirements,
                 parent_trait_edges,
@@ -202,7 +222,10 @@ public machine collect_trait_lexical_requirements(
                 0u64,
                 step_budget
             );
-            clamp_u64_to_u32(count)
+            TraitRequirementCollectionResult {
+                count: clamp_u64_to_u32(res.write_count),
+                overflow: res.overflow || res.write_count > 4294967295u64
+            }
         }
     }
 
@@ -213,30 +236,62 @@ public machine collect_trait_lexical_requirements(
         seen_requirements_bitmap: @mutable [u64],
         output_requirements: @mutable [u32],
         write_count: u64
-    ) -> u64
+    ) -> AppendReqResult
         terminates by requirement_remaining
     {
-        transition requirement_remaining == 0u64 || requirement_start >= trait_requirements.length || write_count >= output_requirements.length {
-            true -> write_count,
-            false -> {
-                let requirement_symbol: u32 = trait_requirements[requirement_start];
-                let already_seen: bool = bitmap_test_and_set(seen_requirements_bitmap, requirement_symbol);
-                let next_write_count: u64 = match already_seen || requirement_symbol == SCOPE_ABSENT {
-                    true -> write_count,
+        transition requirement_remaining == 0u64 {
+            true -> AppendReqResult { write_count: write_count, overflow: false },
+            false ->
+                match requirement_start >= trait_requirements.length {
+                    true -> AppendReqResult { write_count: write_count, overflow: true },
                     false -> {
-                        output_requirements[write_count] = requirement_symbol;
-                        write_count + 1u64
+                        let requirement_symbol: u32 = trait_requirements[requirement_start];
+                        match requirement_symbol == SCOPE_ABSENT {
+                            true ->
+                                append_unique_requirements(
+                                    trait_requirements,
+                                    requirement_start + 1u64,
+                                    requirement_remaining - 1u64,
+                                    seen_requirements_bitmap,
+                                    output_requirements,
+                                    write_count
+                                ),
+                            false -> {
+                                let seen_status: u8 = bitmap_test_and_set(seen_requirements_bitmap, requirement_symbol);
+                                match seen_status == BITMAP_OOB {
+                                    true -> AppendReqResult { write_count: write_count, overflow: true },
+                                    false ->
+                                        match seen_status == BITMAP_PRESENT {
+                                            true ->
+                                                append_unique_requirements(
+                                                    trait_requirements,
+                                                    requirement_start + 1u64,
+                                                    requirement_remaining - 1u64,
+                                                    seen_requirements_bitmap,
+                                                    output_requirements,
+                                                    write_count
+                                                ),
+                                            false ->
+                                                match write_count < output_requirements.length {
+                                                    false -> AppendReqResult { write_count: write_count, overflow: true },
+                                                    true -> {
+                                                        output_requirements[write_count] = requirement_symbol;
+                                                        append_unique_requirements(
+                                                            trait_requirements,
+                                                            requirement_start + 1u64,
+                                                            requirement_remaining - 1u64,
+                                                            seen_requirements_bitmap,
+                                                            output_requirements,
+                                                            write_count + 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
                     }
-                };
-                append_unique_requirements(
-                    trait_requirements,
-                    requirement_start + 1u64,
-                    requirement_remaining - 1u64,
-                    seen_requirements_bitmap,
-                    output_requirements,
-                    next_write_count
-                )
-            }
+                }
         }
     }
 
@@ -246,23 +301,22 @@ public machine collect_trait_lexical_requirements(
         edge_remaining: u64,
         work_stack: @mutable [u32],
         stack_depth: u64
-    ) -> u64
+    ) -> StackPushResult
         requires edge_start <= 4294967295u64 && edge_remaining <= 4294967295u64
         terminates by edge_remaining
     {
-        transition edge_remaining == 0u64 || stack_depth >= work_stack.length {
-            true -> stack_depth,
+        transition edge_remaining == 0u64 {
+            true -> StackPushResult { stack_depth: stack_depth, overflow: false },
             false -> {
                 let offset: u64 = edge_remaining - 1u64;
                 let edge_index: u64 = edge_start + offset;
-                let next_depth: u64 = match edge_index < parent_trait_edges.length {
+                match edge_index < parent_trait_edges.length && stack_depth < work_stack.length {
+                    false -> StackPushResult { stack_depth: stack_depth, overflow: true },
                     true -> {
                         work_stack[stack_depth] = parent_trait_edges[edge_index];
-                        stack_depth + 1u64
-                    },
-                    false -> stack_depth
-                };
-                push_parent_traits_reverse(parent_trait_edges, edge_start, offset, work_stack, next_depth)
+                        push_parent_traits_reverse(parent_trait_edges, edge_start, offset, work_stack, stack_depth + 1u64)
+                    }
+                }
             }
         }
     }
@@ -278,83 +332,88 @@ public machine collect_trait_lexical_requirements(
         output_requirements: @mutable [u32],
         write_count: u64,
         remaining_steps: u64
-    ) -> u64
+    ) -> AppendReqResult
         terminates by remaining_steps
     {
-        transition remaining_steps == 0u64 || stack_depth == 0u64 {
-            true -> write_count,
-            false -> {
-                let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= work_stack.length {
-                    true -> write_count,
+        transition stack_depth == 0u64 {
+            true -> AppendReqResult { write_count: write_count, overflow: false },
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> AppendReqResult { write_count: write_count, overflow: true },
                     false -> {
-                        let trait_index: u32 = work_stack[popped_depth];
-                        transition (trait_index as u64) >= traits.length {
-                            true ->
-                                drain_trait_stack(
-                                    traits,
-                                    trait_requirements,
-                                    parent_trait_edges,
-                                    visited_traits_bitmap,
-                                    seen_requirements_bitmap,
-                                    work_stack,
-                                    popped_depth,
-                                    output_requirements,
-                                    write_count,
-                                    remaining_steps - 1u64
-                                ),
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        match popped_depth >= work_stack.length {
+                            true -> AppendReqResult { write_count: write_count, overflow: true },
                             false -> {
-                                let already_visited: bool = bitmap_test_and_set(visited_traits_bitmap, trait_index);
-                                match already_visited {
-                                    true ->
-                                        drain_trait_stack(
-                                            traits,
-                                            trait_requirements,
-                                            parent_trait_edges,
-                                            visited_traits_bitmap,
-                                            seen_requirements_bitmap,
-                                            work_stack,
-                                            popped_depth,
-                                            output_requirements,
-                                            write_count,
-                                            remaining_steps - 1u64
-                                        ),
+                                let trait_index: u32 = work_stack[popped_depth];
+                                match (trait_index as u64) >= traits.length {
+                                    true -> AppendReqResult { write_count: write_count, overflow: true },
                                     false -> {
-                                        let node: LexicalTraitNode = traits[trait_index as u64];
-                                        let next_write_count: u64 = append_unique_requirements(
-                                            trait_requirements,
-                                            node.requirement_start as u64,
-                                            node.requirement_count as u64,
-                                            seen_requirements_bitmap,
-                                            output_requirements,
-                                            write_count
-                                        );
-                                        let next_depth: u64 = push_parent_traits_reverse(
-                                            parent_trait_edges,
-                                            node.parent_edge_start as u64,
-                                            node.parent_edge_count as u64,
-                                            work_stack,
-                                            popped_depth
-                                        );
-                                        drain_trait_stack(
-                                            traits,
-                                            trait_requirements,
-                                            parent_trait_edges,
-                                            visited_traits_bitmap,
-                                            seen_requirements_bitmap,
-                                            work_stack,
-                                            next_depth,
-                                            output_requirements,
-                                            next_write_count,
-                                            remaining_steps - 1u64
-                                        )
+                                        let visit_status: u8 = bitmap_test_and_set(visited_traits_bitmap, trait_index);
+                                        match visit_status == BITMAP_OOB {
+                                            true -> AppendReqResult { write_count: write_count, overflow: true },
+                                            false ->
+                                                match visit_status == BITMAP_PRESENT {
+                                                    true ->
+                                                        drain_trait_stack(
+                                                            traits,
+                                                            trait_requirements,
+                                                            parent_trait_edges,
+                                                            visited_traits_bitmap,
+                                                            seen_requirements_bitmap,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            output_requirements,
+                                                            write_count,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    false -> {
+                                                        let node: LexicalTraitNode = traits[trait_index as u64];
+                                                        let appended: AppendReqResult = append_unique_requirements(
+                                                            trait_requirements,
+                                                            node.requirement_start as u64,
+                                                            node.requirement_count as u64,
+                                                            seen_requirements_bitmap,
+                                                            output_requirements,
+                                                            write_count
+                                                        );
+                                                        match appended.overflow {
+                                                            true -> appended,
+                                                            false -> {
+                                                                let pushed: StackPushResult = push_parent_traits_reverse(
+                                                                    parent_trait_edges,
+                                                                    node.parent_edge_start as u64,
+                                                                    node.parent_edge_count as u64,
+                                                                    work_stack,
+                                                                    popped_depth
+                                                                );
+                                                                match pushed.overflow {
+                                                                    true -> AppendReqResult { write_count: appended.write_count, overflow: true },
+                                                                    false ->
+                                                                        drain_trait_stack(
+                                                                            traits,
+                                                                            trait_requirements,
+                                                                            parent_trait_edges,
+                                                                            visited_traits_bitmap,
+                                                                            seen_requirements_bitmap,
+                                                                            work_stack,
+                                                                            pushed.stack_depth,
+                                                                            output_requirements,
+                                                                            appended.write_count,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
         }
     }
 }
