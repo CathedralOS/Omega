@@ -532,7 +532,8 @@ impl Audit {
                     .unwrap()
                     .check_totals(slots, forwarded);
                 eprintln!(
-                    "DAG retained stage={} calls={} boundary_resolved={opaque} foreign={foreign} foreign_pointers={foreign_pointers} slots={slots} forwarded={forwarded} substitutions={substitutions}",
+                    "DAG retained calls {} stage={} calls={} boundary_resolved={opaque} foreign={foreign} foreign_pointers={foreign_pointers} slots={slots} forwarded={forwarded} substitutions={substitutions}",
+                    super::TARGETS[plan.target],
                     plan.serial,
                     main.invocations.len()
                 );

@@ -216,11 +216,10 @@ impl Audit {
     pub(super) fn finish(mut self, plans: &[Plan]) -> FinalGaps {
         assert!(self.pending.is_empty(), "unclosed output function");
         self.incoming.finish();
-        let mut totals = Totals::default();
+        let mut by_target: [Totals; TARGETS.len()] = Default::default();
         self.outputs
             .sort_unstable_by_key(|row| (row.serial, row.machine));
         let mut outputs = self.outputs.as_slice();
-        let mut functions = 0;
         // Different targets may finish in reverse order. The main
         // inventory groups plans by owner, outputs by completion serial.
         let mut stages = plans
@@ -229,6 +228,7 @@ impl Audit {
             .collect::<Vec<_>>();
         stages.sort_unstable_by_key(|stage| stage.serial);
         for output in stages {
+            let totals = &mut by_target[output.target];
             let count = output.functions;
             let (group, rest) = outputs.split_at(count);
             outputs = rest;
@@ -274,35 +274,42 @@ impl Audit {
                     }
                     totals.compare(original, retained);
                 }
-                functions += 1;
+                totals.functions += 1;
             }
         }
         assert!(outputs.is_empty(), "extra final observations");
-        eprintln!(
-            "DAG final operands functions={functions} scalar_registers={} literal_pairs={} crossing_at_visit={} local_to_crossing={} missing_literals={} changed_origins={} different_ids={} transports={} scratch={} changed_equal_literals={} changed_unresolved={}",
-            totals.checked,
-            totals.literals,
-            totals.crossing_at_visit,
-            totals.local_to_crossing,
-            totals.missing,
-            totals.changed,
-            totals.changed - totals.transports - totals.scratch,
-            totals.transports,
-            totals.scratch,
-            totals.shared,
-            totals.changed - totals.shared
-        );
-        // Equal words never authorize a change of origin. Defer the
-        // separate strict identity assertion until after the cost reports.
-        FinalGaps {
-            changed_origins: totals.changed,
-            missing_literals: totals.missing,
+        let mut gaps = FinalGaps::default();
+        for (architecture, totals) in TARGETS.into_iter().zip(by_target) {
+            if totals.functions == 0 {
+                continue;
+            }
+            let functions = totals.functions;
+            eprintln!(
+                "DAG final operands {architecture} functions={functions} scalar_registers={} literal_pairs={} crossing_at_visit={} local_to_crossing={} missing_literals={} changed_origins={} different_ids={} transports={} scratch={} changed_equal_literals={} changed_unresolved={}",
+                totals.checked,
+                totals.literals,
+                totals.crossing_at_visit,
+                totals.local_to_crossing,
+                totals.missing,
+                totals.changed,
+                totals.changed - totals.transports - totals.scratch,
+                totals.transports,
+                totals.scratch,
+                totals.shared,
+                totals.changed - totals.shared
+            );
+            // Equal words never authorize a change of origin. Defer the
+            // separate strict identity assertion until after the cost reports.
+            gaps.changed_origins += totals.changed;
+            gaps.missing_literals += totals.missing;
         }
+        gaps
     }
 }
 
 #[derive(Default)]
 struct Totals {
+    functions: usize,
     checked: usize,
     literals: usize,
     crossing_at_visit: usize,
