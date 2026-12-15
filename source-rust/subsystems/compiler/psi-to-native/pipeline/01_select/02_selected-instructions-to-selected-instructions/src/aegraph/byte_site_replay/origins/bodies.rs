@@ -21,7 +21,7 @@ pub(super) fn check(
     before: &[Contract],
     after: &[Contract],
     (entry, record, protected): (u64, &str, &[u64]),
-) {
+) -> Vec<u64> {
     let mut fields = record.split(' ');
     assert_eq!(
         positive(fields.next().unwrap()),
@@ -31,6 +31,7 @@ pub(super) fn check(
     assert!(index(output, entry).is_some(), "missing entry body");
     let mut pending = vec![0usize; input.len()];
     let mut incoming = vec![false; input.len()];
+    let mut paths = vec![0u64; input.len()];
     let mut omitted = vec![false; input.len()];
     let mut removed = 0;
     for (position, function) in input.iter().enumerate() {
@@ -86,6 +87,11 @@ pub(super) fn check(
             let target_index = index(input, target).expect("missing original target");
             if omitted[target_index] {
                 sites += 1;
+                if !omitted[position] {
+                    paths[target_index] = paths[target_index]
+                        .checked_add(1)
+                        .expect("too many root calls");
+                }
                 incoming[target_index] = true;
                 pending[target_index] += usize::from(omitted[position]);
             }
@@ -101,8 +107,12 @@ pub(super) fn check(
         }
     }
     let mut checked = 0;
+    let mut occurrences_total = 0u64;
     while let Some(position) = ready.pop() {
         checked += 1;
+        occurrences_total = occurrences_total
+            .checked_add(paths[position])
+            .expect("too many omitted occurrences");
         let function = &input[position];
         for target in occurrences(before, function.serial, function.machine)
             .iter()
@@ -110,6 +120,9 @@ pub(super) fn check(
         {
             let target_index = index(input, target).unwrap();
             if omitted[target_index] {
+                paths[target_index] = paths[target_index]
+                    .checked_add(paths[position])
+                    .expect("too many expansion paths");
                 pending[target_index] -= 1;
                 if pending[target_index] == 0 {
                     ready.push(target_index);
@@ -119,10 +132,206 @@ pub(super) fn check(
     }
     assert_eq!(checked, removed, "cyclic omitted bodies");
     eprintln!(
-        "DAG body liveness input={} published={} omitted={checked} original_direct_sites={sites}",
+        "DAG body liveness input={} published={} omitted={checked} original_direct_sites={sites} paths={occurrences_total}",
         input.len(),
         output.len()
     );
+    paths
+}
+
+fn add_occurrences(total: &mut u64, paths: u64, count: usize) {
+    *total = paths
+        .checked_mul(u64::try_from(count).unwrap())
+        .and_then(|added| total.checked_add(added))
+        .expect("too many operation occurrences");
+}
+
+// These structural operations can lack an instruction reference. Keep
+// every such absence outstanding. All other missing forms need review
+// before their inventories can be used for expansion accounting.
+#[derive(Default)]
+struct Unselected {
+    lengths: usize,
+    copies: usize,
+    releases: usize,
+}
+
+impl Unselected {
+    fn record(&mut self, machine: u64, operation: u64, kind: &terminal_psi::OperationKind) {
+        use terminal_psi::OperationKind;
+        if let OperationKind::ByteSequenceLength { .. } = kind {
+            self.lengths += 1;
+        } else if let OperationKind::StructuralLeafCopy { .. } = kind {
+            self.copies += 1;
+        } else if let OperationKind::ReleaseReference { .. } = kind {
+            self.releases += 1;
+        } else {
+            panic!(
+                "unaccounted Psi operation in omitted machine {machine} operation {operation}: {kind:?}"
+            );
+        }
+    }
+}
+
+// The path count describes static call sites before simplification. A path
+// may become unreachable. Neither omission nor replication proves its result.
+pub(super) fn inventory(
+    input: &[Function],
+    output: &[Function],
+    before: &[Contract],
+    after: &[Contract],
+    paths: &[u64],
+    source: &super::super::retained::Source,
+    sealed: &super::super::sealed::Audit,
+) {
+    use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId};
+    use terminal_psi::execution::callable_reach::CallableInvocationTarget;
+    let (module, fingerprint) = source.decode();
+    let serial = input[0].serial;
+    let main = sealed.main(serial, *fingerprint);
+    let mut expected = Vec::new();
+    for reached in &main.invocations {
+        let invocation = &reached.invocation;
+        let (
+            CallableInvocationSite::Invocation(site @ InvocationSite::Operation(_)),
+            CallableInvocationTarget::Machine(target),
+        ) = (&invocation.site, &invocation.target)
+        else {
+            continue;
+        };
+        assert_eq!(reached.selected_machines, [*target]);
+        let caller = module.machine(reached.caller).expect("missing Psi caller");
+        super::super::retained::check_site(caller, invocation, *site);
+        expected.push((reached.caller.get(), format!("{site:?}"), target.get()));
+    }
+    expected.sort_unstable();
+    let mut original = Vec::new();
+    let mut selected = 0;
+    let mut expanded = 0;
+    let mut psi_operations = 0;
+    let mut gaps = Unselected::default();
+    let mut remaining_calls = 0;
+    let mut expanded_psi = 0;
+    let mut unmatched = Vec::new();
+    assert_eq!(input.len(), paths.len());
+    let mut other_calls = 0;
+    for (function, &copies) in input.iter().zip(paths) {
+        let caller = function.machine;
+        assert_eq!(copies == 0, index(output, caller).is_some());
+        let calls = occurrences(before, serial, caller);
+        for call in calls {
+            if let Some(target) = direct(call)
+                && call.origin.site.starts_with("Operation(")
+            {
+                original.push((caller, call.origin.site.clone(), target));
+            } else {
+                other_calls += 1;
+            }
+            if direct(call).is_none_or(|target| index(output, target).is_some()) {
+                add_occurrences(&mut remaining_calls, copies.max(1), 1);
+                unmatched.push((caller, call.origin.site.as_str(), copies.max(1)));
+            }
+        }
+        if copies == 0 {
+            continue;
+        }
+        let machine = module
+            .machine(MachineId::new(caller).unwrap())
+            .expect("missing omitted Psi machine");
+        let mut ids = machine
+            .operations()
+            .map(|operation| operation.id.get())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        check_operations(&ids, &function.operations);
+        for operation in machine.operations() {
+            if function
+                .operations
+                .binary_search(&operation.id.get())
+                .is_err()
+            {
+                gaps.record(caller, operation.id.get(), &operation.kind);
+            }
+        }
+        psi_operations += ids.len();
+        add_occurrences(&mut expanded_psi, copies, ids.len());
+        selected += function.operations.len();
+        add_occurrences(&mut expanded, copies, function.operations.len());
+    }
+    assert_eq!(
+        original, expected,
+        "selected direct calls disagree with sealed Psi"
+    );
+    assert_eq!(
+        psi_operations - selected,
+        gaps.lengths + gaps.copies + gaps.releases
+    );
+    eprintln!(
+        "DAG unselected structural lengths={} leaf_copies={} releases={}",
+        gaps.lengths, gaps.copies, gaps.releases
+    );
+    let mut matched = 0u64;
+    let mut beyond = 0;
+    for body in output {
+        for call in occurrences(after, body.serial, body.machine) {
+            // check_source established the complete origin chain and
+            // sort_unique ruled out duplicate paths. Stop at a retained
+            // target even if a particular caller inlined it further.
+            if call
+                .origin
+                .path
+                .iter()
+                .all(|(machine, _)| index(output, *machine).is_none())
+            {
+                let (caller, site) = match call.origin.path.last() {
+                    Some((machine, operation)) => {
+                        (*machine, format!("Operation(OperationId({operation}))"))
+                    }
+                    None => (body.machine, call.origin.site.clone()),
+                };
+                let position = unmatched
+                    .binary_search_by_key(&(caller, site.as_str()), |&(machine, site, _)| {
+                        (machine, site)
+                    })
+                    .expect("unaccounted published call");
+                let remaining = &mut unmatched[position].2;
+                *remaining = remaining
+                    .checked_sub(1)
+                    .expect("extra published source occurrence");
+                matched += 1;
+            } else {
+                beyond += 1;
+            }
+        }
+    }
+    for (caller, site, count) in unmatched {
+        if count > 0 {
+            eprintln!(
+                "DAG unmatched call serial={serial} caller={caller} site={site} occurrences={count}"
+            );
+        }
+    }
+    let missing = remaining_calls
+        .checked_sub(matched)
+        .expect("extra published call paths");
+    eprintln!(
+        "DAG omitted inventory direct_calls={} other_calls={other_calls} psi_operations={psi_operations} selected_operations={selected} unselected={} psi_occurrences={expanded_psi} operation_occurrences={expanded} expected_calls={remaining_calls} matched={matched} unmatched={missing} beyond_retained={beyond}",
+        original.len(),
+        psi_operations - selected
+    );
+}
+
+fn check_operations(ids: &[u64], selected: &[u64]) {
+    assert!(
+        ids.windows(2).all(|pair| pair[0] < pair[1]),
+        "duplicate Psi operation"
+    );
+    for operation in selected {
+        assert!(
+            ids.binary_search(operation).is_ok(),
+            "unknown omitted operation {operation}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -145,6 +354,46 @@ mod tests {
             payload: [0; 32],
             arguments: None,
         }
+    }
+
+    #[test]
+    fn shared_callees_multiply_nested_occurrences_and_stop_at_published_targets() {
+        let input = [1, 2, 3, 4].map(|machine| Function::new(0, machine));
+        let output = [Function::new(2, 1)];
+        let mut calls = [
+            call(0, 1, 2),
+            call(0, 1, 2),
+            call(0, 1, 3),
+            call(0, 2, 4),
+            call(0, 3, 4),
+            call(0, 4, 1),
+        ];
+        calls[1].origin.site = "Operation(OperationId(2))".into();
+        calls[2].origin.site = "Operation(OperationId(3))".into();
+        let record = "1 1:1:1:0:0:0 2:0:1:0:0:0 3:0:1:0:0:0 4:0:1:0:0:0";
+        let paths = check(&input, &output, &calls, &[], (1, record, &[1]));
+        assert_eq!(paths, [0, 2, 1, 3]);
+        let mut count = 0;
+        add_occurrences(&mut count, paths[3], 11);
+        assert_eq!(count, 33);
+    }
+
+    #[test]
+    fn omitted_operations_must_belong_to_their_machine() {
+        check_operations(&[1, 3, 4], &[1, 4]);
+        assert!(std::panic::catch_unwind(|| check_operations(&[1, 3, 4], &[1, 2])).is_err());
+        assert!(std::panic::catch_unwind(|| check_operations(&[1, 3, 3], &[1, 3])).is_err());
+        assert!(std::panic::catch_unwind(|| add_occurrences(&mut 0, u64::MAX, 2)).is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "unaccounted Psi operation")]
+    fn losing_a_scalar_reference_is_not_a_structural_gap() {
+        Unselected::default().record(
+            1,
+            2,
+            &terminal_psi::OperationKind::BooleanConstant { value: true },
+        );
     }
 
     #[test]
