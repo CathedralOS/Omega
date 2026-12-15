@@ -2377,6 +2377,23 @@ machine push_match_children(
     }
 }
 
+// expression/table/lowerer.rs gives a quoted literal a shared byte
+// slice. Landing an owned fixed array is a separate destination check.
+machine quoted_byte_view(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let bytes: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    let view: u32 = match bytes == |tside|::TYPE_NONE {
+        true -> |tside|::TYPE_NONE,
+        false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, bytes, |semantics|::REF_SHARED as u32, 0)
+    };
+    match view == |tside|::TYPE_NONE {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        false -> {}
+    };
+    view
+}
+
 machine integer_literal_type(
     literal: |numbers|::IntegerLiteral,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -3628,7 +3645,7 @@ machine finish_expression_type(
                     let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                     let computed: u32 = match node {
                         |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
-                        |exprs|::ExpressionNode::String { .. } -> |tside|::TYPE_STR,
+                        |exprs|::ExpressionNode::String { .. } -> quoted_byte_view(typed),
                         |exprs|::ExpressionNode::Integer { value,.. } -> integer_literal_type(value, typed),
                         |exprs|::ExpressionNode::Float { spelling } ->
                             match spelling.format == |floats|::FLOAT_FMT_F32 {
