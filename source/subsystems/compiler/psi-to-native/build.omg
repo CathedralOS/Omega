@@ -36,7 +36,7 @@ machine build(
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra" })
+        |dependency|::from_source(Source::Path { location: "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image" }));
     _ = Build::dependency(

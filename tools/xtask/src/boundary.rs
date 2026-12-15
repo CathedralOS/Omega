@@ -1980,7 +1980,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "backend_target_layout",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra",
+        "source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra",
         "allocate_ipra",
     ),
     (
