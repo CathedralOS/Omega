@@ -24,6 +24,7 @@
 //     direct index telescope verification, and applied-domain instantiation.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -31,6 +32,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as app_impl;
@@ -967,10 +969,66 @@ machine checked_shl_u64(
     }
 }
 
-// Evaluates constant binary expressions using `{stage04_const_value_substitution}::evaluate_exact_const_binary_u64`
-// for checked unsigned addition, subtraction, and multiplication.
+// Nonnegative operands occupy one fewer value bit in a signed carrier.
+// An unlanded integer retains the evaluator's full u64 range.
+machine positive_limit(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> u64 {
+    transition |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT {
+        false -> MAX_U64,
+        true -> {
+            let width: u32 = |tside|::type_data_b(@typed.pool, type_id);
+            let unsigned_limit: u64 = match width > 0 && width < 64 {
+                true -> (1u64 << (width as u64)) - 1u64,
+                false -> MAX_U64
+            };
+            match |tside|::type_data_a(@typed.pool, type_id) == 1 {
+                true -> unsigned_limit >> 1u64,
+                false -> unsigned_limit
+            }
+        }
+    }
+}
+
+// Rust substituted_const_int folds only exact add, subtract and multiply.
+// Keep executable suffixes for Stage 05. A statically overflowing trap
+// still needs a crash route before it can be admitted.
+machine prepare_arithmetic(
+    op: u8,
+    policy: u8,
+    left: u64,
+    right: u64,
+    limit: u64,
+    span_start: u64,
+    span_end: u64,
+    require_const: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    match {
+        require_const && policy != |numeric|::ARITH_EXACT -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32);
+            |pside|::const_none()
+        },
+        policy != |numeric|::ARITH_EXACT && policy != |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
+        _ -> {
+            let outcome: |const_sub|::ConstIntEvalOutcome = |const_sub|::evaluate_exact_const_binary_u64(op, left, right, limit);
+            match {
+                outcome.status != |const_sub|::EVAL_VALUE -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                    |pside|::const_none()
+                },
+                policy == |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
+                _ -> |pside|::const_uint(outcome.value)
+            }
+        }
+    }
+}
+
 machine eval_binary_const(
     operator: |exprs|::BinaryOperator,
+    policy: u8,
+    limit: u64,
     left: |pside|::ConstValue,
     right: |pside|::ConstValue,
     span_start: u64,
@@ -1002,51 +1060,42 @@ machine eval_binary_const(
                             let left_value: u64 = left.u64_val;
                             let right_value: u64 = right.u64_val;
                             match operator {
-                                |exprs|::BinaryOperator::Add -> {
-                                    let outcome: |const_sub|::ConstIntEvalOutcome = |const_sub|::evaluate_exact_const_binary_u64(
+                                |exprs|::BinaryOperator::Add ->
+                                    prepare_arithmetic(
                                         |const_sub|::BINOP_ADD,
+                                        policy,
                                         left_value,
                                         right_value,
-                                        MAX_U64
-                                    );
-                                    match outcome.status == |const_sub|::EVAL_VALUE {
-                                        true -> |pside|::const_uint(outcome.value),
-                                        false -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        }
-                                    }
-                                },
-                                |exprs|::BinaryOperator::Subtract -> {
-                                    let outcome: |const_sub|::ConstIntEvalOutcome = |const_sub|::evaluate_exact_const_binary_u64(
+                                        limit,
+                                        span_start,
+                                        span_end,
+                                        require_const,
+                                        prepared
+                                    ),
+                                |exprs|::BinaryOperator::Subtract ->
+                                    prepare_arithmetic(
                                         |const_sub|::BINOP_SUB,
+                                        policy,
                                         left_value,
                                         right_value,
-                                        MAX_U64
-                                    );
-                                    match outcome.status == |const_sub|::EVAL_VALUE {
-                                        true -> |pside|::const_uint(outcome.value),
-                                        false -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        }
-                                    }
-                                },
-                                |exprs|::BinaryOperator::Multiply -> {
-                                    let outcome: |const_sub|::ConstIntEvalOutcome = |const_sub|::evaluate_exact_const_binary_u64(
+                                        limit,
+                                        span_start,
+                                        span_end,
+                                        require_const,
+                                        prepared
+                                    ),
+                                |exprs|::BinaryOperator::Multiply ->
+                                    prepare_arithmetic(
                                         |const_sub|::BINOP_MUL,
+                                        policy,
                                         left_value,
                                         right_value,
-                                        MAX_U64
-                                    );
-                                    match outcome.status == |const_sub|::EVAL_VALUE {
-                                        true -> |pside|::const_uint(outcome.value),
-                                        false -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        }
-                                    }
-                                },
+                                        limit,
+                                        span_start,
+                                        span_end,
+                                        require_const,
+                                        prepared
+                                    ),
                                 |exprs|::BinaryOperator::Divide ->
                                     match right_value == 0u64 {
                                         true -> {
@@ -1359,6 +1408,7 @@ machine prepare_call_expression(
 machine finish_prep_expr(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     handle: |rel|::PageHandle,
     require_const: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -1367,7 +1417,8 @@ machine finish_prep_expr(
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
             let expr_slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < |pside|::MAX_PREPARED_EXPRS {
+            transition expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < |pside|::MAX_PREPARED_EXPRS
+                    && expr_slot < |tside|::MAX_EXPR_TYPES {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     let span_start: u64 = tables.expressions.spans[expr_slot].span.start;
@@ -1438,7 +1489,8 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let left: |pside|::ConstValue = get_expr_const(prepared, expression.left);
                             let right: |pside|::ConstValue = get_expr_const(prepared, expression.right);
-                            eval_binary_const(expression.operator, left, right, span_start, span_end, require_const, prepared)
+                            let limit: u64 = positive_limit(typed, typed.expr_types[expr_slot]);
+                            eval_binary_const(expression.operator, expression.policy, limit, left, right, span_start, span_end, require_const, prepared)
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> get_expr_const(prepared, expression.value),
                         |exprs|::ExpressionNode::Membership { expression } -> {
@@ -1582,6 +1634,7 @@ machine push_match_children(
 machine drain_prep_worklist(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
@@ -1651,7 +1704,7 @@ machine drain_prep_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, work.handle, work.require_const, prepared),
+                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work.handle, work.require_const, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
@@ -1710,7 +1763,7 @@ machine drain_prep_worklist(
                     };
                 }
             };
-            drain_prep_worklist(tables, resolved, stack, prepared, fuel - 1u64)
+            drain_prep_worklist(tables, resolved, typed, stack, prepared, fuel - 1u64)
         }
     }
 }
@@ -1720,6 +1773,7 @@ machine drain_prep_worklist(
 public machine prepare_const_declaration(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     declaration: |decl|::ConstSyntax,
     const_sym: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -1736,7 +1790,7 @@ public machine prepare_const_declaration(
                     mutable stack: PrepWorkStack;
                     stack.length = 0u64;
                     push_work(@mutable stack, WORK_EXPR_EXPAND, declaration.initializer, true, prepared);
-                    drain_prep_worklist(tables, resolved, @mutable stack, prepared, WORKLIST_FUEL);
+                    drain_prep_worklist(tables, resolved, typed, @mutable stack, prepared, WORKLIST_FUEL);
                     match |pside|::is_ok(prepared) {
                         true -> {
                             let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
@@ -1758,6 +1812,7 @@ public machine prepare_const_declaration(
 public machine prepare_const_dependency_group(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     declarations: @[ConstDeclEntry],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
@@ -1767,7 +1822,7 @@ public machine prepare_const_dependency_group(
         true -> {},
         false -> {
             let entry_count: u64 = declarations.length;
-            resolve_group_pass(tables, resolved, declarations, entry_count, entry_count, prepared);
+            resolve_group_pass(tables, resolved, typed, declarations, entry_count, entry_count, prepared);
         }
     }
 
@@ -1880,6 +1935,7 @@ public machine prepare_const_dependency_group(
     machine eval_ready_entries(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         declarations: @[ConstDeclEntry],
         entry_index: u64,
         entry_count: u64,
@@ -1902,24 +1958,44 @@ public machine prepare_const_dependency_group(
                 let entry: ConstDeclEntry = declarations[entry_index];
                 let state: u8 = |pside|::get_const_eval_state(prepared, entry.const_symbol);
                 match state == |pside|::CONST_STATE_EVALUATED {
-                    true -> eval_ready_entries(tables, resolved, declarations, entry_index + 1u64, entry_count, progress_count, pending_symbol, prepared),
+                    true -> eval_ready_entries(tables, resolved, typed, declarations, entry_index + 1u64, entry_count, progress_count, pending_symbol, prepared),
                     false -> {
                         let ready: bool = initializer_ready(tables, resolved, entry.declaration.initializer, prepared);
                         match ready {
                             true -> {
-                                prepare_const_declaration(tables, resolved, entry.declaration, entry.const_symbol, prepared);
+                                prepare_const_declaration(tables, resolved, typed, entry.declaration, entry.const_symbol, prepared);
                                 let next_progress: u64 = match progress_count < MAX_CONST_GROUP_SIZE {
                                     true -> progress_count + 1u64,
                                     false -> progress_count
                                 };
-                                eval_ready_entries(tables, resolved, declarations, entry_index + 1u64, entry_count, next_progress, pending_symbol, prepared)
+                                eval_ready_entries(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    declarations,
+                                    entry_index + 1u64,
+                                    entry_count,
+                                    next_progress,
+                                    pending_symbol,
+                                    prepared
+                                )
                             },
                             false -> {
                                 let next_pending: u32 = match pending_symbol == |rside|::SYMBOL_NONE {
                                     true -> entry.const_symbol,
                                     false -> pending_symbol
                                 };
-                                eval_ready_entries(tables, resolved, declarations, entry_index + 1u64, entry_count, progress_count, next_pending, prepared)
+                                eval_ready_entries(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    declarations,
+                                    entry_index + 1u64,
+                                    entry_count,
+                                    progress_count,
+                                    next_pending,
+                                    prepared
+                                )
                             }
                         }
                     }
@@ -1931,6 +2007,7 @@ public machine prepare_const_dependency_group(
     machine resolve_group_pass(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         declarations: @[ConstDeclEntry],
         entry_count: u64,
         passes_remaining: u64,
@@ -1942,10 +2019,20 @@ public machine prepare_const_dependency_group(
         transition passes_remaining == 0u64 || !|pside|::is_ok(prepared) {
             true -> {},
             false -> {
-                let evaluated_this_pass: u64 = eval_ready_entries(tables, resolved, declarations, 0u64, entry_count, 0u64, |rside|::SYMBOL_NONE, prepared);
+                let evaluated_this_pass: u64 = eval_ready_entries(
+                    tables,
+                    resolved,
+                    typed,
+                    declarations,
+                    0u64,
+                    entry_count,
+                    0u64,
+                    |rside|::SYMBOL_NONE,
+                    prepared
+                );
                 match evaluated_this_pass == 0u64 {
                     true -> {},
-                    false -> resolve_group_pass(tables, resolved, declarations, entry_count, passes_remaining - 1u64, prepared)
+                    false -> resolve_group_pass(tables, resolved, typed, declarations, entry_count, passes_remaining - 1u64, prepared)
                 }
             }
         }
@@ -2633,6 +2720,7 @@ public machine prepare_domain_application(
 public machine prepare_machine_body(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     declaration: |machines|::Machine,
     machine_sym: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -2640,7 +2728,7 @@ public machine prepare_machine_body(
     transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
-            prep_stmts(tables, resolved, declaration.statements, prepared);
+            prep_stmts(tables, resolved, typed, declaration.statements, prepared);
             mutable body_stack: MachinePrepStack;
             body_stack.length = 0u64;
             enqueue_nested_specs(
@@ -2652,25 +2740,27 @@ public machine prepare_machine_body(
                 @mutable body_stack,
                 prepared
             );
-            drain_nested_bodies(tables, resolved, @mutable body_stack, prepared, 512u64);
+            drain_nested_bodies(tables, resolved, typed, @mutable body_stack, prepared, 512u64);
         }
     }
 
     machine prep_stmts(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         statements: |rel|::PageHandleSpan,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) {
         mutable stack: PrepWorkStack;
         stack.length = 0u64;
         push_stmt_handles_rev(@tables.statements.handles[..], statements, @mutable stack, prepared);
-        drain_prep_worklist(tables, resolved, @mutable stack, prepared, WORKLIST_FUEL);
+        drain_prep_worklist(tables, resolved, typed, @mutable stack, prepared, WORKLIST_FUEL);
     }
 
     machine drain_nested_bodies(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         body_stack: @mutable MachinePrepStack,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         fuel: u64
@@ -2689,7 +2779,7 @@ public machine prepare_machine_body(
                         match machine_slot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[machine_slot];
-                                prep_stmts(tables, resolved, nested_decl.statements, prepared);
+                                prep_stmts(tables, resolved, typed, nested_decl.statements, prepared);
                                 enqueue_nested_specs(
                                     tables,
                                     resolved,
@@ -2705,7 +2795,7 @@ public machine prepare_machine_body(
                     },
                     false -> {}
                 };
-                drain_nested_bodies(tables, resolved, body_stack, prepared, fuel - 1u64)
+                drain_nested_bodies(tables, resolved, typed, body_stack, prepared, fuel - 1u64)
             }
         }
     }

@@ -661,7 +661,9 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     check("machine main() { let answer: u64 = 6u64 * 7u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine calc(x: u64) -> u64 { x +% 2 } machine main() {}", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine calc(x: u64) -> u64 { x + 2 } machine main() {}", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: u64 = 18446744073709551615u64 +% 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let overflow: @[u8] = "machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }";
+    require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 
     machine check(
         source: @[u8],
@@ -682,4 +684,22 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
             _ -> require_ok(false)
         };
     }
+}
+
+public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let narrow: @[u8] = "machine f() -> i8 { 127i8 + 1i8 }";
+    require_ok(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    let exact: @[u8] = "machine f() -> u8 { 253u8 + 2u8 }";
+    require_ok(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 255);
+    let wrap: @[u8] = "machine f() -> u64 { 0u64 -% 1u64 }";
+    require_ok(|envelope|::parse_through_check_text(wrap, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_SUB && workspace.lowered.insts[2].imm_u64 == 1);
+    let sat: @[u8] = "machine f() -> u8 { 255u8 *| 2u8 }";
+    require_ok(|envelope|::parse_through_check_text(sat, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_MUL && workspace.lowered.insts[2].imm_u64 == 2);
 }
