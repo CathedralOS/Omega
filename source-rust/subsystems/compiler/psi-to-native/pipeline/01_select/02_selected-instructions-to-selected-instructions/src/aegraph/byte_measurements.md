@@ -335,7 +335,16 @@ a local materialization of the required constant. Equal unsigned values
 can share that instruction across widths when its source is one of the
 sealed actuals and the destination retains its own declared type.
 
-Structural argument setup remains outside this comparison.
+`structural_arguments` counts whole-place inputs checked at both
+snapshots. Follow the leaf's structural parameters through the removed
+helper to the outer call in sealed Psi. For a shared leaf copy, also
+check the interval before use. Match each selected x86-64 register input
+to its parameter slot. Require either a forwarded pointer with unique
+writers dominating each read or the two 64-bit loads of a borrowed byte
+view at offsets 0 and 8. Check the caller's producing operation and
+place, the frame or image address and the mapped consumer registers.
+Frame dimensions come from the selected call contract. This comparison
+does not prove the bytes stored in those locations or their final layout.
 Unused address calculations contribute only their offsets.
 Rows with omitted opcodes supply operand relationships alone. The check
 does not establish full semantic equivalence or later uses of the result.

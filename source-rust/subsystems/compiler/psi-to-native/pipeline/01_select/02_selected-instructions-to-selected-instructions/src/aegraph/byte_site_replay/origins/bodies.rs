@@ -2,6 +2,7 @@
 //! A body that is not needed as a call target can still have unproved
 //! inlined copies. This check gives no credit for those copies.
 mod branches;
+mod places;
 mod structural;
 use super::{Contract, Function, occurrences, positive};
 
@@ -422,12 +423,23 @@ pub(super) fn expansions(
                     block.id
                 )
                 .replace(' ', "");
-                let initial = branches::initial(
+                let scalars = branches::initial(
                     machine(caller),
                     operation_id(site).expect("missing nested operation"),
                     machine(leaf),
                 )
                 .expect("unsupported initial loop arguments");
+                let places = places::inputs(
+                    module,
+                    machine(root),
+                    operation,
+                    machine(caller),
+                    operation_id(site).unwrap(),
+                    machine(leaf),
+                    call.arguments.as_deref().unwrap(),
+                )
+                .expect("unsupported structural inputs");
+                let initial = super::super::bindings::expansions::Setup { scalars, places };
                 audit.check(stage, root, operation, leaf, &expected, &initial);
                 compared += 1;
             }

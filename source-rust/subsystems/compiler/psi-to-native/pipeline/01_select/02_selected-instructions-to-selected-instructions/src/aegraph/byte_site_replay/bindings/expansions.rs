@@ -2,6 +2,12 @@
 //! disappears. The caller's tags identify the outer site only. Require
 //! the same ordered branch graph and a bijection on computation operands.
 mod entry;
+mod places;
+pub(in crate::aegraph::byte_site_replay) use places::Place;
+pub(in crate::aegraph::byte_site_replay) struct Setup {
+    pub(in crate::aegraph::byte_site_replay) scalars: Vec<Initial>,
+    pub(in crate::aegraph::byte_site_replay) places: Vec<Place>,
+}
 pub(in crate::aegraph::byte_site_replay) use entry::Initial;
 mod transfers;
 use super::{Input, Site};
@@ -16,6 +22,7 @@ struct Snapshot {
     graph: Graph,
 }
 struct Graph {
+    pointers: Vec<Option<places::Pointer>>,
     formals: Vec<bool>,
     private: Vec<bool>,
     entry: usize,
@@ -160,6 +167,7 @@ impl Audit {
                 }
             })
             .collect();
+        let mut pointers = Vec::new();
         let mut formals = Vec::new();
         let registers = stream
             .split_once('!')
@@ -173,6 +181,7 @@ impl Audit {
                 let origin = fields.next().unwrap();
                 let definition = fields.next().unwrap();
                 let register = &input.registers[formals.len()];
+                pointers.push(places::pointer(input, formals.len(), declaration));
                 let value = origin
                     .split_once("source_value:ValueId(")
                     .map(|(_, tail)| tail.split_once(')').unwrap().0)
@@ -202,6 +211,7 @@ impl Audit {
             serial: input.serial,
             machine,
             graph: Graph {
+                pointers,
                 formals,
                 private: input
                     .registers
@@ -248,9 +258,12 @@ impl Audit {
         operation: u64,
         leaf: u64,
         expected: &str,
-        initial: &[Initial],
+        initial: &Setup,
     ) {
-        assert!(!initial.is_empty(), "missing initial loop arguments");
+        assert!(
+            !initial.scalars.is_empty(),
+            "missing initial loop arguments"
+        );
         let mut counts = Vec::new();
         for published in [false, true] {
             let graph = |machine| {
@@ -277,7 +290,7 @@ impl Audit {
             counts.push(found[0]);
         }
         eprintln!(
-            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={} visit_assignments={} published_assignments={} initial_scalars={}",
+            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={} visit_assignments={} published_assignments={} initial_scalars={} structural_arguments={}",
             counts[0].0,
             counts[0].1,
             counts[1].0,
@@ -285,7 +298,8 @@ impl Audit {
             counts[1].2,
             counts[0].3,
             counts[1].3,
-            initial.len()
+            initial.scalars.len(),
+            initial.places.len()
         );
     }
 }
@@ -348,7 +362,7 @@ impl Graph {
         candidate: &Self,
         operation: u64,
         expected: &str,
-        initial: &[Initial],
+        initial: &Setup,
     ) -> Vec<(usize, usize, usize, usize)> {
         let Some(header) = self.header() else {
             return Vec::new();
@@ -383,7 +397,7 @@ impl Graph {
         start: usize,
         operation: u64,
         expected: &str,
-        initial: &[Initial],
+        initial: &Setup,
     ) -> Option<(usize, usize, usize, usize)> {
         let mut blocks = Mapping::new(self.blocks.len(), candidate.blocks.len());
         let mut registers = Mapping::new(self.registers.len(), candidate.registers.len());
@@ -503,13 +517,14 @@ impl Graph {
                 return None;
             }
         }
-        if initial.is_empty()
+        if initial.scalars.is_empty()
             || blocks.reverse[candidate.entry].is_some()
             || candidate.entry == exit
         {
             return None;
         }
-        self.initial_values(candidate, &registers, header, setup?, initial)?;
+        self.initial_values(candidate, &registers, header, setup?, &initial.scalars)?;
+        self.check_places(candidate, &registers, setup?, initial)?;
         let assignments = self.compare_moves(candidate, &blocks, &registers)?;
         Some((rows, exact, returns, assignments))
     }
@@ -724,6 +739,7 @@ mod tests {
 
     fn body() -> Graph {
         Graph {
+            pointers: vec![],
             formals: vec![false; 2],
             private: vec![false; 2],
             entry: 0,
@@ -736,13 +752,16 @@ mod tests {
             }],
         }
     }
-    fn arguments() -> [Initial; 1] {
-        [Initial {
-            formal: "input".into(),
-            parameter: "first".into(),
-            literal: "constant".into(),
-            value: 7,
-        }]
+    fn arguments() -> Setup {
+        Setup {
+            places: vec![],
+            scalars: vec![Initial {
+                formal: "input".into(),
+                parameter: "first".into(),
+                literal: "constant".into(),
+                value: 7,
+            }],
+        }
     }
     fn reference() -> Graph {
         let mut graph = body();
