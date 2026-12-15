@@ -1,4 +1,5 @@
 use match_rows.omg as rows;
+use parameter_bounds.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
@@ -2325,7 +2326,7 @@ machine lower_single_machine(
                             let used: u64 = clauses.used as u64;
                             let owner: u32 = program.machine_count;
                             match start > 0 && used <= clauses.items.length {
-                                true -> lower_crashes(clauses, start - 1, count, owner, machine_sym, program),
+                                true -> lower_contracts(tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, program),
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                             };
                         },
@@ -2336,7 +2337,11 @@ machine lower_single_machine(
         }
     }
 
-    machine lower_crashes(
+    machine lower_contracts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         page: @|machines|::ClausePage,
         slot: u64,
         remaining: u64,
@@ -2352,6 +2357,12 @@ machine lower_single_machine(
             _ -> {
                 let clause: |machines|::OperationalClause = page.items[slot];
                 match clause.kind {
+                    |machines|::ClauseKind::Requires -> {
+                        match machine_id > 0 {
+                            true -> |parameter_bounds|::lower(tables, resolved, typed, prepared, page, clause.facts, (machine_id - 1) as u64, program),
+                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                        };
+                    },
                     |machines|::ClauseKind::Crashes { cause, modality } -> {
                         let output: u64 = program.crash_route_count;
                         match output < |lpir|::MAX_CRASH_ROUTES {
@@ -2369,7 +2380,7 @@ machine lower_single_machine(
                     },
                     _ -> {}
                 };
-                lower_crashes(page, slot + 1, remaining - 1, machine_id, machine_sym, program)
+                lower_contracts(tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, program)
             }
         }
     }

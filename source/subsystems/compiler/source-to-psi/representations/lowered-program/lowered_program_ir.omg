@@ -93,7 +93,15 @@ public data LoweredMachine [copy] {
     local_count: u32;
 }
 
+// Conjunctive parameter comparisons, normalized to the closed range that
+// must hold on entry. Writes replace these facts just like ordinary stores.
+public data EntryRange [copy] {
+    case Unrestricted;
+    case Unsigned(minimum: u64, maximum: u64);
+}
+
 public data LoweredLocal [copy] {
+    entry_range: EntryRange;
     sym_id: u32;
     type_id: u32;
     is_param: bool;
@@ -141,6 +149,8 @@ public data LoweredCrashRoute [copy] {
 public data LoweredProgram {
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_route_count: u64;
+    // A direct call still owes any predicate outside the normalized ranges.
+    residual_requires: [bool; MAX_LOWERED_MACHINES];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
@@ -184,6 +194,7 @@ public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
     program.machine_count = 0u32;
+    program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;
     program.block_count = 0u32;
@@ -212,6 +223,7 @@ public machine append_local(
         },
         true -> {
             program.locals[slot] = LoweredLocal {
+                entry_range: EntryRange::Unrestricted,
                 sym_id: sym_id,
                 type_id: type_id,
                 is_param: is_param,
