@@ -215,3 +215,30 @@ combined change can lose a byte. Use `screen` to measure all subsets of
 the same shortlist. Compare mask zero and the mask with every bit set
 against the joint trace. Screen chooses by text and file size alone,
 so its publication can differ on a tie.
+
+## Reusing graph results outside the nominated machines
+
+`OMEGA_GRAPH_FRONTIER=local` makes the same comparison as `joint`.
+During discovery it keeps at most 4,096 function graph calls, including
+inputs and results. This is a record limit. Memory also depends on
+function size, shared blocks and proof ranges.
+
+The candidate excludes every nominated machine from reuse, even if only
+one of its blocks contains the site. Machine identity indexes the sorted
+discovery rows. A hit also requires equality of the selected function
+including contracts and provenance, register environment, constraint keys,
+register class, complete cost model, checked and selected ranges and
+entry normalization. A miss runs graph optimization normally. The result
+includes the optimizer's change flag because it controls later cleanup.
+
+The `frontier local` line reports eligible discovery rows and reused and
+recomputed candidate calls. These are graph invocations. One machine
+may have multiple calls. A reused invocation produces no new decision
+trace. All named vetoes still require exactly one observed outcome each.
+
+The cache is consumed by one probe. Allocation, encoding and image
+layout run normally, and publication recomputes all graph results
+without the cache. Compare local with joint in fresh output directories.
+Require equal site lists, both measured rows, the verified row and
+byte-identical published files. Counting avoided calls does not measure
+the cost of capturing, comparing and copying functions.

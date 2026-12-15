@@ -129,10 +129,25 @@ pub(crate) fn optimize_function_aegraph_with_model(
     model: &TargetCostModel,
 ) -> bool {
     let run = |function: &mut SelectedFunction| {
-        optimize_graph_body(function, environment, keys, gpr64_class, proved_value_ranges, model)
+        optimize_graph_body(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges,
+            model,
+        )
     };
     #[cfg(feature = "dag-trial")]
-    return trial::reuse::optimize(function, environment, keys, gpr64_class, proved_value_ranges, model, run);
+    return trial::reuse::optimize(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        proved_value_ranges,
+        model,
+        run,
+    );
     #[cfg(not(feature = "dag-trial"))]
     run(function)
 }
