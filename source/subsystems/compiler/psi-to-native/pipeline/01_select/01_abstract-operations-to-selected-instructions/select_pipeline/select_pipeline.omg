@@ -44,6 +44,30 @@ data BlockFusionScratch {
     slp_nodes: [|slp_vec|::TreeNode; 16];
 }
 
+data TerminatorSelectOutcome [copy] {
+    status: u32;
+    final_len: u64;
+}
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match right <= 18446744073709551615u64 - left {
+        true -> left + right,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine saturating_inc_u64(
+    value: u64
+) -> u64 {
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
+        false -> 18446744073709551615u64
+    }
+}
+
 machine record_select_refusal(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     refusal_code: u32,
@@ -312,19 +336,19 @@ machine select_single_operation(
                         false ->
                             match op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB {
                                 true -> {
+                                    let constant_spec: |imm_fold|::ConstantInteger = |imm_fold|::ConstantInteger {
+                                        is_negative: operation.immediate_negative,
+                                        magnitude: operation.immediate_magnitude
+                                    };
+                                    let use_imm: bool = operation.has_immediate && immediate_fits_add_sub(target_arch, constant_spec);
                                     let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                    let right_ok: bool = match operation.has_immediate {
+                                    let right_ok: bool = match use_imm {
                                         true -> true,
                                         false -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos)
                                     };
                                     match left_ok && right_ok {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                         true -> {
-                                            let constant_spec: |imm_fold|::ConstantInteger = |imm_fold|::ConstantInteger {
-                                                is_negative: operation.immediate_negative,
-                                                magnitude: operation.immediate_magnitude
-                                            };
-                                            let use_imm: bool = operation.has_immediate && immediate_fits_add_sub(target_arch, constant_spec);
                                             let opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_ADD {
                                                 true ->
                                                     match use_imm {
@@ -339,7 +363,7 @@ machine select_single_operation(
                                             };
                                             match use_imm {
                                                 true -> {
-                                                    out_selected.immediate_folds = out_selected.immediate_folds +% 1u64;
+                                                    out_selected.immediate_folds = saturating_inc_u64(out_selected.immediate_folds);
                                                 },
                                                 false -> {}
                                             };
@@ -399,8 +423,77 @@ machine select_single_operation(
                                         false ->
                                             match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR {
                                                 true -> {
+                                                    mutable opcode: u8 = |selected_ir|::SEL_OP_AND_RR;
+                                                    mutable logical_encoded: bool = false;
+                                                    mutable logical_bits: u32 = 0u32;
+                                                    mutable mask_width: u8 = 0u8;
+                                                    mutable uses_immediate: bool = false;
+                                                    match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND {
+                                                        true -> {
+                                                            match operation.has_immediate {
+                                                                true -> {
+                                                                    let mask_res: |imm_fold|::DecodedImmediate = |imm_fold|::bitwise_and_mask_width(
+                                                                        operation.immediate_magnitude,
+                                                                        imm_arch
+                                                                    );
+                                                                    let a64_enc: |a64_imm|::OptionalU32 = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                                                                        true -> |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
+                                                                        false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
+                                                                    };
+                                                                    match mask_res.ok {
+                                                                        true -> {
+                                                                            opcode = |selected_ir|::SEL_OP_AND_MASK;
+                                                                            mask_width = (mask_res.immediate & 255u64) as u8;
+                                                                            logical_encoded = a64_enc.present;
+                                                                            logical_bits = a64_enc.value;
+                                                                            uses_immediate = true;
+                                                                        },
+                                                                        false ->
+                                                                            match a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                                                    && operation.immediate_magnitude <= X86_IMM32_MAX) {
+                                                                                true -> {
+                                                                                    opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                                                    logical_encoded = a64_enc.present;
+                                                                                    logical_bits = a64_enc.value;
+                                                                                    uses_immediate = true;
+                                                                                },
+                                                                                false -> {
+                                                                                    opcode = |selected_ir|::SEL_OP_AND_RR;
+                                                                                }
+                                                                            }
+                                                                    };
+                                                                },
+                                                                false -> {
+                                                                    opcode = |selected_ir|::SEL_OP_AND_RR;
+                                                                }
+                                                            };
+                                                        },
+                                                        false -> {
+                                                            let a64_enc: |a64_imm|::OptionalU32 = match operation.has_immediate && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                                                                true -> |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
+                                                                false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
+                                                            };
+                                                            let use_imm: bool = operation.has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                                && operation.immediate_magnitude <= X86_IMM32_MAX));
+                                                            logical_encoded = a64_enc.present;
+                                                            logical_bits = a64_enc.value;
+                                                            uses_immediate = use_imm;
+                                                            opcode = match op_kind == |abstract_ir|::ADMIT_OP_BIT_OR {
+                                                                true ->
+                                                                    match use_imm {
+                                                                        true -> |selected_ir|::SEL_OP_OR_RI,
+                                                                        false -> |selected_ir|::SEL_OP_OR_RR
+                                                                    },
+                                                                false ->
+                                                                    match use_imm {
+                                                                        true -> |selected_ir|::SEL_OP_XOR_RI,
+                                                                        false -> |selected_ir|::SEL_OP_XOR_RR
+                                                                    }
+                                                            };
+                                                        }
+                                                    };
                                                     let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                                    let right_ok: bool = match operation.has_immediate {
+                                                    let right_ok: bool = match uses_immediate {
                                                         true -> true,
                                                         false -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos)
                                                     };
@@ -408,79 +501,11 @@ machine select_single_operation(
                                                         false ->
                                                             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                                         true -> {
-                                                            mutable opcode: u8 = |selected_ir|::SEL_OP_AND_RR;
-                                                            mutable logical_encoded: bool = false;
-                                                            mutable logical_bits: u32 = 0u32;
-                                                            mutable mask_width: u8 = 0u8;
-                                                            match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND {
+                                                            match uses_immediate {
                                                                 true -> {
-                                                                    match operation.has_immediate {
-                                                                        true -> {
-                                                                            let mask_res: |imm_fold|::DecodedImmediate = |imm_fold|::bitwise_and_mask_width(
-                                                                                operation.immediate_magnitude,
-                                                                                imm_arch
-                                                                            );
-                                                                            let a64_enc: |a64_imm|::OptionalU32 = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
-                                                                                true ->
-                                                                                    |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
-                                                                                false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
-                                                                            };
-                                                                            match mask_res.ok {
-                                                                                true -> {
-                                                                                    opcode = |selected_ir|::SEL_OP_AND_MASK;
-                                                                                    mask_width = (mask_res.immediate & 255u64) as u8;
-                                                                                    logical_encoded = a64_enc.present;
-                                                                                    logical_bits = a64_enc.value;
-                                                                                    out_selected.immediate_folds = out_selected.immediate_folds +% 1u64;
-                                                                                },
-                                                                                false ->
-                                                                                    match a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
-                                                                                            && operation.immediate_magnitude <= X86_IMM32_MAX) {
-                                                                                        true -> {
-                                                                                            opcode = |selected_ir|::SEL_OP_AND_RI;
-                                                                                            logical_encoded = a64_enc.present;
-                                                                                            logical_bits = a64_enc.value;
-                                                                                            out_selected.immediate_folds = out_selected.immediate_folds +% 1u64;
-                                                                                        },
-                                                                                        false -> {
-                                                                                            opcode = |selected_ir|::SEL_OP_AND_RR;
-                                                                                        }
-                                                                                    }
-                                                                            };
-                                                                        },
-                                                                        false -> {
-                                                                            opcode = |selected_ir|::SEL_OP_AND_RR;
-                                                                        }
-                                                                    };
+                                                                    out_selected.immediate_folds = saturating_inc_u64(out_selected.immediate_folds);
                                                                 },
-                                                                false -> {
-                                                                    let a64_enc: |a64_imm|::OptionalU32 = match operation.has_immediate && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
-                                                                        true -> |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
-                                                                        false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
-                                                                    };
-                                                                    let use_imm: bool = operation.has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
-                                                                        && operation.immediate_magnitude <= X86_IMM32_MAX));
-                                                                    logical_encoded = a64_enc.present;
-                                                                    logical_bits = a64_enc.value;
-                                                                    match use_imm {
-                                                                        true -> {
-                                                                            out_selected.immediate_folds = out_selected.immediate_folds +% 1u64;
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                    opcode = match op_kind == |abstract_ir|::ADMIT_OP_BIT_OR {
-                                                                        true ->
-                                                                            match operation.has_immediate {
-                                                                                true -> |selected_ir|::SEL_OP_OR_RI,
-                                                                                false -> |selected_ir|::SEL_OP_OR_RR
-                                                                            },
-                                                                        false ->
-                                                                            match operation.has_immediate {
-                                                                                true -> |selected_ir|::SEL_OP_XOR_RI,
-                                                                                false -> |selected_ir|::SEL_OP_XOR_RR
-                                                                            }
-                                                                    };
-                                                                }
+                                                                false -> {}
                                                             };
                                                             let emitted: bool = emit_instruction(
                                                                 out_selected,
@@ -1005,7 +1030,7 @@ machine apply_shifted_alu_fusion_to_block(
                 true -> {
                     compact_selected_by_deleted(out_selected, block_start, 0u64, 0u64, block_len, scratch);
                     write_back_fused_rows(out_selected, block_start, 0u64, summary.new_len, scratch);
-                    out_selected.shifted_alu_fusions = out_selected.shifted_alu_fusions +% summary.fused_count;
+                    out_selected.shifted_alu_fusions = saturating_add_u64(out_selected.shifted_alu_fusions, summary.fused_count);
                     out_selected.instruction_count = block_start + summary.new_len;
                     summary.new_len
                 }
@@ -1145,27 +1170,35 @@ machine select_block_terminator(
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
-) -> u64
+) -> TerminatorSelectOutcome
     requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS
         && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
 {
     let term_kind: u8 = term.terminator_kind;
     match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-        true -> {
-            |branch_plan|::record_terminator_use(@mutable state.use_summaries[..], term.value_id, block_index);
-            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                condition_vreg: term.value_id,
-                ..
-            };
-            block_len
-        },
+        true ->
+            match term.value_id < MAX_TRACKED_VREGS && state.defined[term.value_id] {
+                false ->
+                    TerminatorSelectOutcome {
+                        status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
+                        final_len: 0u64
+                    },
+                true -> {
+                    |branch_plan|::record_terminator_use(@mutable state.use_summaries[..], term.value_id, block_index);
+                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                        condition_vreg: term.value_id,
+                        ..
+                    };
+                    TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
+                }
+            },
         false ->
             match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
                 true -> {
                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
-                    block_len
+                    TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
                 },
                 false ->
                     match term_kind == |abstract_ir|::ADMIT_TERM_JUMP {
@@ -1175,91 +1208,107 @@ machine select_block_terminator(
                                 taken_target_block: term.true_target_block,
                                 ..
                             };
-                            block_len
+                            TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
                         },
-                        false -> {
-                            |branch_plan|::record_terminator_use(@mutable state.use_summaries[..], term.value_id, block_index);
-                            let bool_src: u8 = |tl_term|::select_conditional_boolean_source(false, false, true, false);
-                            let clone_plan: u8 = |tl_term|::conditional_branch_clone_plan(
-                                term.edge_structural_arg_count > 0u64,
-                                false,
-                                term.edge_structural_arg_count > 0u64,
-                                false
-                            );
-                            out_selected.blocks[block_index].conditional_bool_source = bool_src;
-                            out_selected.blocks[block_index].branch_clone_plan = clone_plan;
-                            // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
-                            transition block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
-                                false -> {
-                                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                                        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-                                        condition_vreg: term.value_id,
-                                        branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
-                                        taken_target_block: term.true_target_block,
-                                        fallthrough_target_block: term.false_target_block,
-                                        inverted_condition_code: 0u8
-                                    };
-                                    block_len
-                                },
-                                true -> {
-                                    fill_branch_nodes(out_selected, block_start, 0u64, block_len, scratch);
-                                    scratch.branch_nodes[block_len] = |branch_fuse|::InstNode {
-                                        kind: |branch_fuse|::OP_COMPARE_I64_ZERO,
-                                        src0: term.value_id,
-                                        src1: 0u64,
-                                        dst: 0u64,
-                                        imm_value: 0u64,
-                                        has_fixed_or_tied: false,
-                                        has_obligations: false,
-                                        has_mem_access: false,
-                                        dst_is_inst_origin: false
-                                    };
-                                    let prev_term_uses: u64 = state.use_counts[term.value_id];
-                                    match prev_term_uses < 1000000u64 {
+                        false ->
+                            match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                                false ->
+                                    TerminatorSelectOutcome {
+                                        status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, block_index),
+                                        final_len: 0u64
+                                    },
+                                true ->
+                                    match term.value_id < MAX_TRACKED_VREGS && state.defined[term.value_id] {
+                                        false ->
+                                            TerminatorSelectOutcome {
+                                                status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
+                                                final_len: 0u64
+                                            },
                                         true -> {
-                                            state.use_counts[term.value_id] = prev_term_uses + 1u64;
-                                        },
-                                        false -> {}
-                                    };
-                                    let fused: |branch_fuse|::FuseResult = |branch_fuse|::fuse_materialized_boolean_branch(
-                                        @mutable scratch.branch_nodes[..],
-                                        block_len + 1u64,
-                                        @state.use_counts[..],
-                                        |branch_fuse|::TERM_COND_NONZERO,
-                                        true,
-                                        term.true_target_block,
-                                        term.false_target_block,
-                                        |branch_fuse|::NO_INDEX
-                                    );
-                                    transition fused.fused && |branch_fuse|::is_conditional_branch(fused.new_term_kind) && fused.new_len <= block_len {
-                                        true -> {
-                                            out_selected.branch_fusions = out_selected.branch_fusions +% 1u64;
-                                            out_selected.instruction_count = block_start + fused.new_len;
-                                            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                                                terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-                                                condition_vreg: 0u64,
-                                                branch_condition_kind: fused.new_term_kind,
-                                                taken_target_block: fused.taken_target,
-                                                fallthrough_target_block: fused.fallthrough_target,
-                                                inverted_condition_code: 0u8
-                                            };
-                                            fused.new_len
-                                        },
-                                        false -> {
-                                            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                                                terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-                                                condition_vreg: term.value_id,
-                                                branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
-                                                taken_target_block: term.true_target_block,
-                                                fallthrough_target_block: term.false_target_block,
-                                                inverted_condition_code: 0u8
-                                            };
-                                            block_len
+                                            |branch_plan|::record_terminator_use(@mutable state.use_summaries[..], term.value_id, block_index);
+                                            let bool_src: u8 = |tl_term|::select_conditional_boolean_source(false, false, true, false);
+                                            let clone_plan: u8 = |tl_term|::conditional_branch_clone_plan(
+                                                term.edge_structural_arg_count > 0u64,
+                                                false,
+                                                term.edge_structural_arg_count > 0u64,
+                                                false
+                                            );
+                                            out_selected.blocks[block_index].conditional_bool_source = bool_src;
+                                            out_selected.blocks[block_index].branch_clone_plan = clone_plan;
+                                            // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
+                                            transition block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
+                                                false -> {
+                                                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+                                                        condition_vreg: term.value_id,
+                                                        branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
+                                                        taken_target_block: term.true_target_block,
+                                                        fallthrough_target_block: term.false_target_block,
+                                                        inverted_condition_code: 0u8
+                                                    };
+                                                    TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
+                                                },
+                                                true -> {
+                                                    fill_branch_nodes(out_selected, block_start, 0u64, block_len, scratch);
+                                                    scratch.branch_nodes[block_len] = |branch_fuse|::InstNode {
+                                                        kind: |branch_fuse|::OP_COMPARE_I64_ZERO,
+                                                        src0: term.value_id,
+                                                        src1: 0u64,
+                                                        dst: 0u64,
+                                                        imm_value: 0u64,
+                                                        has_fixed_or_tied: false,
+                                                        has_obligations: false,
+                                                        has_mem_access: false,
+                                                        dst_is_inst_origin: false
+                                                    };
+                                                    let prev_term_uses: u64 = state.use_counts[term.value_id];
+                                                    match prev_term_uses < 1000000u64 {
+                                                        true -> {
+                                                            state.use_counts[term.value_id] = prev_term_uses + 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    let fused: |branch_fuse|::FuseResult = |branch_fuse|::fuse_materialized_boolean_branch(
+                                                        @mutable scratch.branch_nodes[..],
+                                                        block_len + 1u64,
+                                                        @state.use_counts[..],
+                                                        |branch_fuse|::TERM_COND_NONZERO,
+                                                        true,
+                                                        term.true_target_block,
+                                                        term.false_target_block,
+                                                        |branch_fuse|::NO_INDEX
+                                                    );
+                                                    transition fused.fused && |branch_fuse|::is_conditional_branch(fused.new_term_kind) && fused.new_len <= block_len {
+                                                        true -> {
+                                                            out_selected.branch_fusions = saturating_inc_u64(out_selected.branch_fusions);
+                                                            out_selected.instruction_count = block_start + fused.new_len;
+                                                            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+                                                                condition_vreg: 0u64,
+                                                                branch_condition_kind: fused.new_term_kind,
+                                                                taken_target_block: fused.taken_target,
+                                                                fallthrough_target_block: fused.fallthrough_target,
+                                                                inverted_condition_code: 0u8
+                                                            };
+                                                            TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: fused.new_len }
+                                                        },
+                                                        false -> {
+                                                            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+                                                                condition_vreg: term.value_id,
+                                                                branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
+                                                                taken_target_block: term.true_target_block,
+                                                                fallthrough_target_block: term.false_target_block,
+                                                                inverted_condition_code: 0u8
+                                                            };
+                                                            TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
-                        }
                     }
             }
     }
@@ -1434,7 +1483,7 @@ machine select_function_blocks_loop(
                                                 branch_clone_plan: 0u8,
                                                 conditional_bool_source: 0u8
                                             };
-                                            let final_len: u64 = select_block_terminator(
+                                            let term_outcome: TerminatorSelectOutcome = select_block_terminator(
                                                 term_entry,
                                                 block_cursor,
                                                 inst_start,
@@ -1443,27 +1492,33 @@ machine select_function_blocks_loop(
                                                 scratch,
                                                 out_selected
                                             );
-                                            transition final_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
-                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
-                                                true -> {
-                                                    out_selected.blocks[block_cursor].instructions_len = final_len;
-                                                    let slp_hits: u64 = probe_slp_adjacent_loads(out_selected, inst_start, final_len, scratch);
-                                                    out_selected.slp_lane_matches = out_selected.slp_lane_matches +% slp_hits;
-                                                    match state.highest_vreg > out_selected.vreg_count {
+                                            transition term_outcome.status != |selected_ir|::SELECT_OK {
+                                                true -> term_outcome.status,
+                                                false -> {
+                                                    let final_len: u64 = term_outcome.final_len;
+                                                    transition final_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
+                                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                                         true -> {
-                                                            out_selected.vreg_count = state.highest_vreg;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    select_function_blocks_loop(
-                                                        abstract_program,
-                                                        parameter_count,
-                                                        block_cursor + 1u64,
-                                                        block_end,
-                                                        state,
-                                                        scratch,
-                                                        out_selected
-                                                    )
+                                                            out_selected.blocks[block_cursor].instructions_len = final_len;
+                                                            let slp_hits: u64 = probe_slp_adjacent_loads(out_selected, inst_start, final_len, scratch);
+                                                            out_selected.slp_lane_matches = saturating_add_u64(out_selected.slp_lane_matches, slp_hits);
+                                                            match state.highest_vreg > out_selected.vreg_count {
+                                                                true -> {
+                                                                    out_selected.vreg_count = state.highest_vreg;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            select_function_blocks_loop(
+                                                                abstract_program,
+                                                                parameter_count,
+                                                                block_cursor + 1u64,
+                                                                block_end,
+                                                                state,
+                                                                scratch,
+                                                                out_selected
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

@@ -147,4 +147,24 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     bufs.abstract_program.operations[0u64].register_class = 9u8;
     let bad_rc: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(bad_rc == |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS);
+
+    // Unencodable immediate falling back to ADD_RR must reject an undefined right_value_id.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    bufs.abstract_program.operations[1u64].has_immediate = true;
+    bufs.abstract_program.operations[1u64].immediate_magnitude = 100000u64;
+    bufs.abstract_program.operations[1u64].right_value_id = 42u64;
+    let bad_imm_fallback: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(bad_imm_fallback == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+
+    // Return-value terminator referencing an undefined vreg must fail closed.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.terminators[0u64].value_id = 55u64;
+    let bad_ret_val: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(bad_ret_val == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+
+    // Unknown terminator_kind must fail closed instead of falling through to conditional branch.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.terminators[0u64].terminator_kind = 99u8;
+    let bad_term_kind: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(bad_term_kind == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
