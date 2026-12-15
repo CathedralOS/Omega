@@ -24,22 +24,13 @@ public machine test_decision_arms_and_short_circuit_chain()
     satisfies Stage05LowerConditionsContentJoinsTests::run
     crashes? Trap
 {
-    // [true -> 10] + default 20: required=true selects (10, 20), required=false selects (20, 10).
-    mutable arms_one: [|cond|::MatchArmSpec; 4];
-    arms_one[0u64] = |cond|::MatchArmSpec { selector_kind: 1u64, selector_bool: true, expr_id: 10u64 };
-    let r_true: |cond|::DecisionArmsResult = |cond|::decision_arms(@arms_one, 1u64, true, 20u64, true);
-    let r_false: |cond|::DecisionArmsResult = |cond|::decision_arms(@arms_one, 1u64, true, 20u64, false);
-    assert_true(r_true.valid && (r_true.selected_expr == 10u64) && (r_true.remaining_expr == 20u64));
-    assert_true(r_false.valid && (r_false.selected_expr == 20u64) && (r_false.remaining_expr == 10u64));
-
-    // [false -> 30, true -> 40] no default -> valid; duplicate [false, false] -> invalid.
-    mutable arms_two: [|cond|::MatchArmSpec; 4];
-    arms_two[0u64] = |cond|::MatchArmSpec { selector_kind: 1u64, selector_bool: false, expr_id: 30u64 };
-    arms_two[1u64] = |cond|::MatchArmSpec { selector_kind: 1u64, selector_bool: true, expr_id: 40u64 };
-    let r_two: |cond|::DecisionArmsResult = |cond|::decision_arms(@arms_two, 2u64, false, 0u64, true);
-    assert_true(r_two.valid && (r_two.selected_expr == 40u64) && (r_two.remaining_expr == 30u64));
-    arms_two[1u64].selector_bool = false;
-    assert_true(!|cond|::decision_arms(@arms_two, 2u64, false, 0u64, true).valid);
+    let positive: |cond|::DecisionArms = |cond|::decision_arms(true, 10, 20);
+    let negative: |cond|::DecisionArms = |cond|::decision_arms(false, 10, 20);
+    assert_true(positive.on_true == 10 && positive.on_false == 20);
+    assert_true(negative.on_true == 20 && negative.on_false == 10);
+    assert_true(|cond|::complements(1, 2) && |cond|::complements(2, 1));
+    assert_true(!|cond|::complements(1, 1) && !|cond|::complements(2, 2));
+    assert_true(!|cond|::complements(0, 2) && !|cond|::complements(1, 0));
 
     // Single-operand chain allocates no rest block parameter and reuses value_id.
     mutable ops1: [|cond|::ChainOperand; 8];

@@ -1849,3 +1849,61 @@ public machine test_application_publishes_checked_terminal_branches()
         require_ok(result.ok && result.written > 0);
     }
 }
+
+// Rust tests/patterns/pattern_payloads.rs::one_subject_is_tested_against_each_value_in_written_order.
+public machine test_ordered_match_shares_one_subject_and_one_join()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage05Workspace;
+    let source: @[u8] = "machine sample(x: u16) -> u16 { x } machine choose(x: u16) -> u8 { 1u8 +% match sample(x) { 300u16 -> 4u8, 2u16 -> 5u8, _ -> 6u8, } }";
+    require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(ir.machine_count == 2 && ir.block_count == 7);
+    require_ok(ir.blocks[1].terminator_kind == |lpir|::TERM_BRANCH && ir.blocks[1].term_target_false == 4);
+    require_ok(ir.blocks[3].terminator_kind == |lpir|::TERM_BRANCH);
+    let join: u32 = ir.blocks[2].term_target_true;
+    require_ok(ir.blocks[2].terminator_kind == |lpir|::TERM_JUMP && join == 5);
+    require_ok(ir.blocks[5].terminator_kind == |lpir|::TERM_JUMP && ir.blocks[5].term_target_true == join);
+    require_ok(ir.blocks[6].terminator_kind == |lpir|::TERM_JUMP && ir.blocks[6].term_target_true == join);
+    require_ok(ir.blocks[4].terminator_kind == |lpir|::TERM_RETURN);
+    // A comparison names the saved result of sample, even on the miss edge.
+    require_ok(ir.inst_count == 15);
+    require_ok(ir.insts[5].op == |lpir|::OP_CALL);
+    require_ok(ir.insts[6].op == |lpir|::OP_CONST_UINT && ir.insts[6].imm_u64 == 300);
+    require_ok(ir.insts[7].op == |lpir|::OP_EQ && ir.insts[7].arg_a == 6 && ir.insts[7].arg_b == 7);
+    require_ok(ir.insts[9].op == |lpir|::OP_CONST_UINT && ir.insts[9].imm_u64 == 2);
+    require_ok(ir.insts[10].op == |lpir|::OP_EQ && ir.insts[10].arg_a == 6 && ir.insts[10].arg_b == 10);
+    require_ok(ir.insts[13].op == |lpir|::OP_BLOCK_PARAM);
+    require_ok(ir.insts[14].op == |lpir|::OP_ADD && ir.insts[14].arg_b == 14);
+
+    let bound: @[u8] = "machine choose(a: u64) -> u64 { match a { v -> v } }";
+    require_ok(|envelope|::parse_through_lower_text(bound, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.lowered.inst_count == 3 && workspace.lowered.insts[1].op == |lpir|::OP_LOAD_LOCAL);
+    require_ok(workspace.lowered.blocks[0].term_val_a == 2 && workspace.lowered.insts[2].op == |lpir|::OP_BLOCK_PARAM);
+}
+
+public machine test_ordered_match_enters_guards_only_on_a_hit()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage05Workspace;
+    let guarded: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match a { true if b -> 1u64, true -> 2u64, false -> 3u64 } }";
+    require_ok(|envelope|::parse_through_lower_text(guarded, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    // A failed first pattern skips b. A failed guard reaches that same next row.
+    require_ok(workspace.lowered.block_count == 7);
+    require_ok(workspace.lowered.blocks[0].term_target_true == 5 && workspace.lowered.blocks[0].term_target_false == 3);
+    require_ok(workspace.lowered.blocks[4].terminator_kind == |lpir|::TERM_BRANCH);
+    require_ok(workspace.lowered.blocks[4].term_target_true == 2 && workspace.lowered.blocks[4].term_target_false == 3);
+    require_ok(workspace.lowered.blocks[2].term_target_true == 6 && workspace.lowered.blocks[2].term_target_false == 7);
+    let guards: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match { a -> 1u64, b -> 2u64, _ -> 3u64 } }";
+    require_ok(|envelope|::parse_through_lower_text(guards, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.lowered.block_count == 6 && workspace.lowered.blocks[0].term_target_false == 3);
+    require_ok(workspace.lowered.blocks[2].terminator_kind == |lpir|::TERM_BRANCH && workspace.lowered.blocks[2].term_target_false == 6);
+    let incomplete: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match a { true if b -> 1u64, false -> 2u64 } }";
+    require_ok(|envelope|::parse_through_lower_text(incomplete, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    let scalar: @[u8] = "machine choose(a: u8) -> u64 { match a { 1u8 -> 1u64, 2u8 -> 2u64 } }";
+    require_ok(|envelope|::parse_through_lower_text(scalar, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}

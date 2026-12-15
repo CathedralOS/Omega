@@ -1,77 +1,29 @@
 // Stage 05 short-circuit Boolean condition chains and match-arm resolution.
 // Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/control/conditions.rs
-// Selector kind: 0 = Other, 1 = BooleanValue(value = selector_bool)
-public data MatchArmSpec [copy] {
-    selector_kind: u64;
-    selector_bool: bool;
-    expr_id: u64;
+// Boolean selectors use 1 for false and 2 for true. A guard can
+// exclude a selection, so only unguarded rows establish coverage.
+public machine complements(
+    first: u8,
+    second: u8
+) -> bool {
+    (first == 1 && second == 2) || (first == 2 && second == 1)
 }
 
-public data DecisionArmsResult [copy] {
-    valid: bool;
-    selected_expr: u64;
-    remaining_expr: u64;
+public data DecisionArms [copy] {
+    on_true: u32;
+    on_false: u32;
 }
 
-// Resolve two Boolean destinations in authored order:
-//   [Bool(b) -> e1] + default e2, OR [Bool(b) -> e1, Bool(!b) -> e2] with no default.
+// The caller has already found the selected and remaining destinations.
+// The required literal determines which edge reaches each block.
 public machine decision_arms(
-    arms: @[MatchArmSpec; 4],
-    arm_count: u64,
-    has_default: bool,
-    default_expr: u64,
-    required: bool
-) -> DecisionArmsResult {
-    match (arm_count >= 1u64) && (arm_count <= 2u64) {
-        false -> DecisionArmsResult { valid: false, selected_expr: 0u64, remaining_expr: 0u64 },
-        true -> {
-            let first: MatchArmSpec = arms[0u64];
-            match first.selector_kind == 1u64 {
-                false -> DecisionArmsResult { valid: false, selected_expr: 0u64, remaining_expr: 0u64 },
-                true -> {
-                    let expected: bool = first.selector_bool;
-                    mutable ok: bool = false;
-                    mutable remaining: u64 = 0u64;
-                    match (arm_count == 1u64) && has_default {
-                        true -> {
-                            ok = true;
-                            remaining = default_expr;
-                        },
-                        false -> {
-                            match (arm_count == 2u64) && (!has_default) {
-                                true -> {
-                                    let second: MatchArmSpec = arms[1u64];
-                                    match (second.selector_kind == 1u64) && (second.selector_bool != expected) {
-                                        true -> {
-                                            ok = true;
-                                            remaining = second.expr_id;
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
-                    match ok {
-                        false -> DecisionArmsResult { valid: false, selected_expr: 0u64, remaining_expr: 0u64 },
-                        true ->
-                            match required == expected {
-                                true -> DecisionArmsResult {
-                                        valid: true,
-                                        selected_expr: first.expr_id,
-                                        remaining_expr: remaining
-                                    },
-                                false -> DecisionArmsResult {
-                                        valid: true,
-                                        selected_expr: remaining,
-                                        remaining_expr: first.expr_id
-                                    }
-                            }
-                    }
-                }
-            }
-        }
+    required: bool,
+    selected: u32,
+    remaining: u32
+) -> DecisionArms {
+    match required {
+        true -> DecisionArms { on_true: selected, on_false: remaining },
+        false -> DecisionArms { on_true: remaining, on_false: selected }
     }
 }
 
