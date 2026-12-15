@@ -234,6 +234,9 @@ public data ResolvedSyntaxSideTable {
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
     // Lifetime binders are separate from type and constant parameters.
     data_lifetime_count: [u32; MAX_SYMBOLS];
+    // Direct shared slice fields whose references all name the sole
+    // lifetime of this data symbol. Zero gives no storage evidence.
+    stored_view_owner: [u32; MAX_SYMBOLS];
     // The caller can be on another page. Retain each named type's
     // property and each type binder's requirement under its own symbol.
     multiplicity: [u8; MAX_SYMBOLS];
@@ -767,6 +770,7 @@ public machine insert_symbol_raw(
                 false -> {}
             };
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+            resolved.stored_view_owner[slot] = SYMBOL_NONE;
             resolved.installed_machine_header[slot] = false;
             resolved.external_binding_locator[slot] = false;
             resolved.machine_attached_data[slot] = SYMBOL_NONE;

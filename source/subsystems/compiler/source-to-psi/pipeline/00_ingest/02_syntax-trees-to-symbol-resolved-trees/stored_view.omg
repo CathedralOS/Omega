@@ -1,0 +1,117 @@
+// Lifetime occurrences are distinct source spans. Compare them on the
+// declaring page before the type pool erases the spelling. This fact alone
+// establishes neither the element type nor permission to borrow storage.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+
+machine follows(
+    earlier: |ids|::Identifier,
+    later: |ids|::Identifier,
+    length: u64
+) -> bool {
+    let left: |rel|::SyntaxSpan = earlier.source_span.span;
+    let right: |rel|::SyntaxSpan = later.source_span.span;
+    earlier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && later.kind == |ids|::IDENT_KIND_SOURCE_BACKED && earlier.source_gen == later.source_gen
+        && earlier.source_span.source_id == later.source_span.source_id && left.start < left.end && left.end <= right.start && right.start < right.end
+        && right.end <= length
+}
+
+public machine sole_binder(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::DataDefinition
+) -> |ids|::Identifier {
+    let parameters: |rel|::PageHandleSpan = definition.generics.lifetime_parameters;
+    let first: u64 = parameters.start.arena_index as u64;
+    let members: |rel|::PageHandleSpan = definition.members;
+    let start: u64 = members.start.arena_index as u64;
+    let generation: u32 = definition.name.source_gen;
+    let lifetime_count: u64 = tables.generics.lifetime_count as u64;
+    transition {
+        parameters.count != 1 || definition.generics.type_parameters.count != 0 -> |ids|::ident_missing(),
+        generation == 0 || tables.text.count != 1 || tables.text.sources[0].generation != generation || tables.text.sources[0].text_len as u64 != source.length ->
+            |ids|::ident_missing(),
+        generation != parameters.start.generation || generation != members.start.generation -> |ids|::ident_missing(),
+        first == 0 || first > lifetime_count || lifetime_count > tables.generics.lifetimes.length || first > tables.generics.lifetimes.length ->
+            |ids|::ident_missing(),
+        start == 0 || start > tables.data_member_count || (members.count as u64) > tables.data_member_count - (start - 1) -> |ids|::ident_missing(),
+        _ -> {
+            let binder: |ids|::Identifier = tables.generics.lifetimes[first - 1];
+            let span: |rel|::SyntaxSpan = binder.source_span.span;
+            transition follows(definition.name, binder, source.length) && span.start < span.end && span.end <= source.length {
+                false -> |ids|::ident_missing(),
+                true -> {
+                    let spelling: @[u8] = @source[span.start..span.end];
+                    match |keywords|::lexeme_equals(spelling, "static") || |keywords|::lexeme_equals(spelling, "_") {
+                        true -> |ids|::ident_missing(),
+                        false -> binder
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine uses_binder(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    field: |decl|::DataField,
+    binder: |ids|::Identifier
+) -> bool {
+    let span: |rel|::SyntaxSpan = binder.source_span.span;
+    transition !field.is_erased && follows(binder, field.name, source.length) && span.start < span.end && span.end <= source.length {
+        true -> shared_slice(source, table, field.type_reference, @source[span.start..span.end], field.name, 2),
+        false -> false
+    }
+}
+
+// A sequence of borrowed slices must carry the same binder at both
+// references. Stop only at a named leaf, whose meaning is checked by typing.
+machine shared_slice(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    handle: |rel|::PageHandle,
+    spelling: @[u8],
+    previous: |ids|::Identifier,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = handle.arena_index as u64;
+    transition remaining > 0 && handle.generation == previous.source_gen && index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> false,
+        true -> {
+            transition table.nodes[index - 1] {
+                |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                    let span: |rel|::SyntaxSpan = lifetime.source_span.span;
+                    let slice: u64 = referee.arena_index as u64;
+                    transition {
+                        access != |semantics|::REF_SHARED || !follows(previous, lifetime, source.length) -> false,
+                        span.start >= span.end || span.end > source.length || !|keywords|::lexeme_equals(spelling, @source[span.start..span.end]) -> false,
+                        referee.generation != handle.generation || slice == 0 || slice > table.count || slice > table.nodes.length -> false,
+                        _ -> {
+                            transition table.nodes[slice - 1] {
+                                |types|::TypeReferenceNode::Slice { element_type } -> {
+                                    let element: u64 = element_type.arena_index as u64;
+                                    transition {
+                                        element_type.generation != handle.generation || element == 0 || element > table.count || element > table.nodes.length ->
+                                            false,
+                                        table.nodes[element - 1] in |types|::TypeReferenceNode::Named -> true,
+                                        _ -> shared_slice(source, table, element_type, spelling, lifetime, remaining - 1)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
