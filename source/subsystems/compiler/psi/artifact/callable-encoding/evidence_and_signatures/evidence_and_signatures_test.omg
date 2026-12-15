@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -144,4 +143,63 @@ public machine test_signatures_dependencies_and_tight_bounds()
     assert_true(enc_rl.code == |sig|::OK);
     let dec_rl: |sig|::DecodedResultLifetime = |sig|::decode_result_lifetime(@small[..], 0u64);
     assert_true(dec_rl.code == |sig|::ERR_COUNT_EXCEEDS_REMAINING);
+}
+
+public machine test_evidence_output_field_skip_combined_bounds_and_zero_mutation()
+    satisfies EvidenceAndSignaturesTests::run
+    crashes? Trap
+{
+    // 1. EvidenceLane with non-empty output_field text ("out" = 3 bytes) followed by subject_count = 1 and 5 subject bytes.
+    // Layout: owner(5) + kind(1) + pos(4) + term(4) + has_of(1) + of_len(4) + "out"(3) + subject_count(4) + subject(5) = 31 bytes.
+    mutable lane_buf: [u8; 31];
+    lane_buf[0] = |ev|::OWNER_MACHINE;
+    lane_buf[1] = 7u8;
+    lane_buf[5] = |ev|::LANE_ENSURES;
+    lane_buf[6] = 1u8;
+    lane_buf[10] = 9u8;
+    lane_buf[14] = 1u8;
+    lane_buf[15] = 3u8;
+    lane_buf[19] = 111u8;
+    lane_buf[20] = 117u8;
+    lane_buf[21] = 116u8;
+    lane_buf[22] = 1u8;
+    let dec_lane: |ev|::DecodedEvidenceLane = |ev|::decode_evidence_lane_head(@lane_buf[..], 0u64);
+    assert_true(dec_lane.code == |sig|::OK && dec_lane.offset == 26u64 && dec_lane.row.has_output_field && dec_lane.row.subject_count == 1u32);
+
+    // 2. Combined ResultLifetime tail bound: 10*6 + 2*4 = 68 > 56 remaining (even though each count fits individually).
+    mutable rl_buf: [u8; 64];
+    let combo_rl: |sig|::ResultLifetimeRow = |sig|::ResultLifetimeRow { input_count: 9u32, result_count: 2u32 };
+    let enc_combo: |sig|::WireCursor = |sig|::encode_result_lifetime(@mutable rl_buf[..], 0u64, combo_rl);
+    assert_true(enc_combo.code == |sig|::OK);
+    let dec_combo: |sig|::DecodedResultLifetime = |sig|::decode_result_lifetime(@rl_buf[..], 0u64);
+    assert_true(dec_combo.code == |sig|::ERR_COUNT_EXCEEDS_REMAINING && dec_combo.offset == 0u64);
+
+    // 3. Combined StructuralParameter tail bound: header(26) + remaining(16); q=2(8) + pq=2(16) = 24 > 16 -> refused.
+    mutable sp_buf: [u8; 42];
+    let combo_sp: |sig|::StructuralParameterRow = |sig|::StructuralParameterRow {
+        slot_id: 1u32,
+        position: 0u32,
+        structural_type_id: 2u32,
+        multiplicity: |sig|::MULT_ONE,
+        access: |sig|::ACCESS_OWNED,
+        qualification_count: 2u32,
+        projected_qualification_count: 2u32,
+        additional_input_qualification_count: 0u32
+    };
+    let enc_sp: |sig|::WireCursor = |sig|::encode_structural_parameter(@mutable sp_buf[..], 0u64, combo_sp);
+    assert_true(enc_sp.code == |sig|::OK && enc_sp.offset == 26u64);
+    let dec_sp: |sig|::DecodedStructuralParameter = |sig|::decode_structural_parameter(@sp_buf[..], 0u64);
+    assert_true(dec_sp.code == |sig|::ERR_COUNT_EXCEEDS_REMAINING && dec_sp.offset == 0u64);
+
+    // 4. Undersized buffer in encode_structural_parameter leaves output untouched instead of scribbling.
+    mutable tiny_sp: [u8; 20];
+    tiny_sp[0u64] = 0xAAu8;
+    tiny_sp[12u64] = 0xBBu8;
+    let ovf_sp: |sig|::WireCursor = |sig|::encode_structural_parameter(@mutable tiny_sp[..], 0u64, combo_sp);
+    assert_true(ovf_sp.code == |sig|::ERR_BUFFER_TOO_SMALL && ovf_sp.offset == 0u64 && tiny_sp[0u64] == 0xAAu8 && tiny_sp[12u64] == 0xBBu8);
+
+    // 5. read_bounded_count rejects min_elem_bytes == 0.
+    mutable zbuf: [u8; 8];
+    zbuf[0u64] = 1u8;
+    assert_true(|sig|::read_bounded_count(@zbuf[..], 0u64, 0u64).code == |sig|::ERR_COUNT_EXCEEDS_REMAINING);
 }

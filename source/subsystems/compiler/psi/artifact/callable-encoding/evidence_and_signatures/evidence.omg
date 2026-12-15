@@ -98,13 +98,17 @@ public machine encode_callable_owner(
         false ->
             match row.id == 0u32 {
                 true -> |sig|::WireCursor { code: |sig|::ERR_ZERO_IDENTITY, offset: offset },
-                false -> {
-                    let c0: |sig|::WireCursor = |sig|::write_u8(buf, offset, row.tag);
-                    match c0.code != |sig|::OK {
-                        true -> c0,
-                        false -> |sig|::write_id(buf, c0.offset, row.id)
+                false ->
+                    match |sig|::has_space(buf.length, offset, 5u64) {
+                        false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                        true -> {
+                            let c0: |sig|::WireCursor = |sig|::write_u8(buf, offset, row.tag);
+                            match c0.code != |sig|::OK {
+                                true -> |sig|::WireCursor { code: c0.code, offset: offset },
+                                false -> |sig|::write_id(buf, c0.offset, row.id)
+                            }
+                        }
                     }
-                }
             }
     }
 }
@@ -171,31 +175,44 @@ public machine encode_subject(
 ) -> |sig|::WireCursor {
     match row.tag == SUBJECT_PARAMETER {
         true -> {
-            let c0: |sig|::WireCursor = |sig|::write_u8(buf, offset, SUBJECT_PARAMETER);
-            match c0.code != |sig|::OK {
-                true -> c0,
-                false ->
-                    |sig|::encode_argument_substitution(
-                        buf,
-                        c0.offset,
-                        |sig|::ArgumentSubstitutionRow {
-                            argument_position: row.argument_position,
-                            parameter_position: row.parameter_position,
-                            has_steps: row.has_steps,
-                            step_count: row.step_count
-                        }
-                    )
+            let needed: u64 = match row.has_steps {
+                true -> 14u64,
+                false -> 10u64
+            };
+            match |sig|::has_space(buf.length, offset, needed) {
+                false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                true -> {
+                    let c0: |sig|::WireCursor = |sig|::write_u8(buf, offset, SUBJECT_PARAMETER);
+                    match c0.code != |sig|::OK {
+                        true -> |sig|::WireCursor { code: c0.code, offset: offset },
+                        false ->
+                            |sig|::encode_argument_substitution(
+                                buf,
+                                c0.offset,
+                                |sig|::ArgumentSubstitutionRow {
+                                    argument_position: row.argument_position,
+                                    parameter_position: row.parameter_position,
+                                    has_steps: row.has_steps,
+                                    step_count: row.step_count
+                                }
+                            )
+                    }
+                }
             }
         },
         false ->
             match row.tag >= SUBJECT_RESULT && row.tag <= SUBJECT_UNKNOWN {
-                true -> {
-                    let c0: |sig|::WireCursor = |sig|::write_u8(buf, offset, row.tag);
-                    match c0.code != |sig|::OK {
-                        true -> c0,
-                        false -> |sig|::write_u32_le(buf, c0.offset, row.argument_position)
-                    }
-                },
+                true ->
+                    match |sig|::has_space(buf.length, offset, 5u64) {
+                        false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                        true -> {
+                            let c0: |sig|::WireCursor = |sig|::write_u8(buf, offset, row.tag);
+                            match c0.code != |sig|::OK {
+                                true -> |sig|::WireCursor { code: c0.code, offset: offset },
+                                false -> |sig|::write_u32_le(buf, c0.offset, row.argument_position)
+                            }
+                        }
+                    },
                 false -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset }
             }
     }
@@ -263,41 +280,50 @@ public machine encode_evidence_lane_head(
     offset: u64,
     row: EvidenceLaneRow
 ) -> |sig|::WireCursor {
-    match row.term_id == 0u32 {
+    match row.term_id == 0u32 || row.owner.id == 0u32 {
         true -> |sig|::WireCursor { code: |sig|::ERR_ZERO_IDENTITY, offset: offset },
         false ->
-            match row.kind != LANE_REQUIRES && row.kind != LANE_ENSURES {
+            match (row.kind != LANE_REQUIRES && row.kind != LANE_ENSURES) || (row.owner.tag != OWNER_MACHINE && row.owner.tag != OWNER_RUNTIME) {
                 true -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset },
                 false -> {
-                    let c0: |sig|::WireCursor = encode_callable_owner(buf, offset, row.owner);
-                    match c0.code != |sig|::OK {
-                        true -> c0,
-                        false -> {
-                            let c1: |sig|::WireCursor = encode_lane_kind(buf, c0.offset, row.kind);
-                            match c1.code != |sig|::OK {
-                                true -> c1,
+                    let needed: u64 = match row.has_output_field {
+                        true -> 23u64,
+                        false -> 19u64
+                    };
+                    match |sig|::has_space(buf.length, offset, needed) {
+                        false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                        true -> {
+                            let c0: |sig|::WireCursor = encode_callable_owner(buf, offset, row.owner);
+                            match c0.code != |sig|::OK {
+                                true -> |sig|::WireCursor { code: c0.code, offset: offset },
                                 false -> {
-                                    let c2: |sig|::WireCursor = |sig|::write_u32_le(buf, c1.offset, row.position);
-                                    match c2.code != |sig|::OK {
-                                        true -> c2,
+                                    let c1: |sig|::WireCursor = encode_lane_kind(buf, c0.offset, row.kind);
+                                    match c1.code != |sig|::OK {
+                                        true -> |sig|::WireCursor { code: c1.code, offset: offset },
                                         false -> {
-                                            let c3: |sig|::WireCursor = |sig|::write_id(buf, c2.offset, row.term_id);
-                                            match c3.code != |sig|::OK {
-                                                true -> c3,
+                                            let c2: |sig|::WireCursor = |sig|::write_u32_le(buf, c1.offset, row.position);
+                                            match c2.code != |sig|::OK {
+                                                true -> |sig|::WireCursor { code: c2.code, offset: offset },
                                                 false -> {
-                                                    let c4: |sig|::WireCursor = match row.has_output_field {
-                                                        false -> |sig|::write_u8(buf, c3.offset, 0u8),
-                                                        true -> {
-                                                            let cb: |sig|::WireCursor = |sig|::write_u8(buf, c3.offset, 1u8);
-                                                            match cb.code != |sig|::OK {
-                                                                true -> cb,
-                                                                false -> |sig|::write_u32_le(buf, cb.offset, 0u32)
+                                                    let c3: |sig|::WireCursor = |sig|::write_id(buf, c2.offset, row.term_id);
+                                                    match c3.code != |sig|::OK {
+                                                        true -> |sig|::WireCursor { code: c3.code, offset: offset },
+                                                        false -> {
+                                                            let c4: |sig|::WireCursor = match row.has_output_field {
+                                                                false -> |sig|::write_u8(buf, c3.offset, 0u8),
+                                                                true -> {
+                                                                    let cb: |sig|::WireCursor = |sig|::write_u8(buf, c3.offset, 1u8);
+                                                                    match cb.code != |sig|::OK {
+                                                                        true -> cb,
+                                                                        false -> |sig|::write_u32_le(buf, cb.offset, 0u32)
+                                                                    }
+                                                                }
+                                                            };
+                                                            match c4.code != |sig|::OK {
+                                                                true -> |sig|::WireCursor { code: c4.code, offset: offset },
+                                                                false -> |sig|::write_u32_le(buf, c4.offset, row.subject_count)
                                                             }
                                                         }
-                                                    };
-                                                    match c4.code != |sig|::OK {
-                                                        true -> c4,
-                                                        false -> |sig|::write_u32_le(buf, c4.offset, row.subject_count)
                                                     }
                                                 }
                                             }
@@ -351,20 +377,48 @@ public machine decode_evidence_lane_head(
                                                     match r_len.code != |sig|::OK {
                                                         true -> DecodedEvidenceLane { code: r_len.code, offset: offset, row: empty_lane() },
                                                         false -> {
-                                                            let r_sub: |sig|::ReadU32 = |sig|::read_bounded_count(buf, r_len.offset, MIN_SUBJECT_BYTES);
-                                                            match r_sub.code != |sig|::OK {
-                                                                true -> DecodedEvidenceLane { code: r_sub.code, offset: offset, row: empty_lane() },
+                                                            // Advance past the optional output-field text bytes before decoding subject_count.
+                                                            let base_off: u64 = r_len.offset;
+                                                            let text_len: u64 = r_len.value as u64;
+                                                            match base_off <= buf.length {
                                                                 false ->
                                                                     DecodedEvidenceLane {
-                                                                        code: |sig|::OK,
-                                                                        offset: r_sub.offset,
-                                                                        row: EvidenceLaneRow {
-                                                                            owner: r_own.row,
-                                                                            kind: r_kind.value,
-                                                                            position: r_pos.value,
-                                                                            term_id: r_term.value,
-                                                                            has_output_field: has_of,
-                                                                            subject_count: r_sub.value
+                                                                        code: |sig|::ERR_UNEXPECTED_END,
+                                                                        offset: offset,
+                                                                        row: empty_lane()
+                                                                    },
+                                                                true ->
+                                                                    match text_len <= buf.length - base_off && base_off <= 0xffffffffffffffffu64 - text_len {
+                                                                        false ->
+                                                                            DecodedEvidenceLane {
+                                                                                code: |sig|::ERR_UNEXPECTED_END,
+                                                                                offset: offset,
+                                                                                row: empty_lane()
+                                                                            },
+                                                                        true -> {
+                                                                            let after_text: u64 = base_off + text_len;
+                                                                            let r_sub: |sig|::ReadU32 = |sig|::read_bounded_count(
+                                                                                buf,
+                                                                                after_text,
+                                                                                MIN_SUBJECT_BYTES
+                                                                            );
+                                                                            match r_sub.code != |sig|::OK {
+                                                                                true ->
+                                                                                    DecodedEvidenceLane { code: r_sub.code, offset: offset, row: empty_lane() },
+                                                                                false ->
+                                                                                    DecodedEvidenceLane {
+                                                                                        code: |sig|::OK,
+                                                                                        offset: r_sub.offset,
+                                                                                        row: EvidenceLaneRow {
+                                                                                            owner: r_own.row,
+                                                                                            kind: r_kind.value,
+                                                                                            position: r_pos.value,
+                                                                                            term_id: r_term.value,
+                                                                                            has_output_field: has_of,
+                                                                                            subject_count: r_sub.value
+                                                                                        }
+                                                                                    }
+                                                                            }
                                                                         }
                                                                     }
                                                             }
