@@ -2246,7 +2246,7 @@ CLI_DEPENDENCIES = {
     'stage06_verdict_checks': (),
     'stage06_verdict_publication': (),
     'checked_program_to_psi': (
-        'checked_program', 'lowered_program_names', 'psi_artifact_codec', 'psi_artifact_wire',
+        'checked_program', 'lowered_program_names', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_wire_block_wire',
         'published_target_program', 'symbol_table', 'typed_trees_type_system_indices',
         'stage07_accepted_production', 'stage07_build_bindings', 'stage07_build_companions',
         'stage07_build_custody', 'stage07_package_callables', 'stage07_package_review',
