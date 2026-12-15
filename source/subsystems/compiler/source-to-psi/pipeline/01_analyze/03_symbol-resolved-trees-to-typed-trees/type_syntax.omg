@@ -2716,6 +2716,7 @@ machine select_direct_call(
 
 machine check_call_arguments(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     args_span: |rel|::PageHandleSpan,
     param_start: u32,
     param_count: u32,
@@ -2734,7 +2735,7 @@ machine check_call_arguments(
                     let p_base: u64 = param_start as u64;
                     transition arg_base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - arg_base
                             && p_base <= |tside|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS - p_base {
-                        true -> loop_args(tables, arg_base, p_base, 0u64, count, typed),
+                        true -> loop_args(tables, resolved, arg_base, p_base, 0u64, count, typed),
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32, 0u32)
                     }
                 }
@@ -2744,6 +2745,7 @@ machine check_call_arguments(
 
     machine loop_args(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         arg_base: u64,
         p_base: u64,
         offset: u64,
@@ -2760,8 +2762,9 @@ machine check_call_arguments(
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[arg_base + offset];
-                let arg_ty: u32 = get_expr_type(typed, arg_handle);
                 let expected_ty: u32 = typed.pool.args[p_base + offset];
+                // construction_destinations pairs each argument with its selected formal.
+                let arg_ty: u32 = case_destination_type(tables, resolved, arg_handle, expected_ty, typed);
                 match |tside|::types_compatible(@typed.pool, expected_ty, arg_ty) {
                     true -> {},
                     false ->
@@ -2774,7 +2777,7 @@ machine check_call_arguments(
                             arg_ty
                         )
                 };
-                loop_args(tables, arg_base, p_base, offset + 1u64, count, typed)
+                loop_args(tables, resolved, arg_base, p_base, offset + 1u64, count, typed)
             },
             false -> {}
         }
@@ -4095,7 +4098,7 @@ machine finish_expression_type(
                                             let param_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
                                             let param_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
                                             let return_ty: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
-                                            check_call_arguments(tables, value.arguments, param_start, param_count, span_start, span_end, typed);
+                                            check_call_arguments(tables, resolved, value.arguments, param_start, param_count, span_start, span_end, typed);
                                             return_ty
                                         }
                                     }

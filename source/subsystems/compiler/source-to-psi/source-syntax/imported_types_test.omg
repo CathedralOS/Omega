@@ -192,6 +192,57 @@ public machine test_imported_constructor_does_not_fall_back_to_a_local_name()
     constructor_fixture("use a.omg as src; data Shape {} machine first() -> Shape { |other|::Shape {} }public data Shape {}", 78, ConstructorResult::Missing);
 }
 
+public machine test_call_arguments_use_the_selected_constructor_destination()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::from_source(|src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine from_source<'storage>(source: Source<'storage>) {}",
+        99,
+        ConstructorResult::Lifetime { slot: 2 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::receive(true, |src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine receive<'a>(flag: bool, source: Source<'a>) {}",
+        101,
+        ConstructorResult::Lifetime { slot: 3 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::from_product(|src|::Product { name: \"system\" }); }public data Product<'storage> { name: @'storage[u8]; }public machine from_product<'a>(p: Product<'a>) {}",
+        92,
+        ConstructorResult::Lifetime { slot: 2 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::from_source(|src|::Source::Empty); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine from_source<'storage>(source: Source<'storage>) {}",
+        78,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::from_source(|src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public data Product<'storage> { name: @'storage[u8]; }public machine from_source<'a>(x: Product<'a>) {}",
+        99,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; data Source<'storage> { case Bundled(name: @'storage[u8]); } machine main() { |src|::from_source(Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine from_source<'storage>(source: Source<'storage>) {}",
+        153,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::receive(|src|::Source::Bundled { name: \"system\" }, false); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine receive<'a>(source: Source<'a>, n: u32) {}",
+        102,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::receive(|src|::Optional::<bool>::None {}); }public data Optional<T> { case Some(value: T); case None; }public machine receive(option: Optional<u64>) {}",
+        86,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine main() { |src|::from_source(|src|::Source::Bundled { name: \"system\" }, |src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine from_source<'storage>(source: Source<'storage>) {}",
+        142,
+        ConstructorResult::Arity
+    );
+}
+
 public machine test_imported_empty_cases_take_only_their_own_destination()
     satisfies ImportedTypesTests::run
     crashes? Trap
