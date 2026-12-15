@@ -5,12 +5,12 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "select_native_pipeline" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/arithmetic_policies_and_shifts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/boolean_branch_fusion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/boolean_value_and_conversion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/call_marshaling_and_dispatch" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/control_flow_and_terminators" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/shifted_alu_fusion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/arithmetic_policies_and_shifts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/transport/boolean_branch_fusion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/boolean_value_and_conversion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/call_marshaling_and_dispatch" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/control_flow_and_terminators" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/transport/shifted_alu_fusion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering/control_flow_and_calls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../slp_vectorize" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));

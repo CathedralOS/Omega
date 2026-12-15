@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use bytes_view_homes_and_extent_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bytes_view_homes_and_extent" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../representations/target-operations/legalized-operations" })
+    );
+    _ = builder.tests.group::<|tests|::BytesViewHomesAndExtentTests::run>();
+}
