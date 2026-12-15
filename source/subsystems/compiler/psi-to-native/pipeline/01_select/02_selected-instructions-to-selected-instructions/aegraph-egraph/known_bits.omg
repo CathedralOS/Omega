@@ -43,22 +43,42 @@ public machine from_bounds(
     }
 }
 
+public machine is_consistent(
+    bits: KnownBits
+) -> bool {
+    (bits.known_zeros & bits.known_ones) == 0u64
+}
+
+public machine sanitize(
+    bits: KnownBits
+) -> KnownBits {
+    transition is_consistent(bits) {
+        true -> bits,
+        _ -> unknown()
+    }
+}
+
 public machine add(
     a: KnownBits,
     b: KnownBits
 ) -> KnownBits {
-    // Incoming carries are monotone in the lower operand bits.
-    let lo_a: u64 = a.known_ones;
-    let lo_b: u64 = b.known_ones;
-    let hi_a: u64 = a.known_zeros ^ ALL_BITS;
-    let hi_b: u64 = b.known_zeros ^ ALL_BITS;
-    let sum: u64 = lo_a +% lo_b;
-    let carry_lo: u64 = sum ^ lo_a ^ lo_b;
-    let carry_hi: u64 = (hi_a +% hi_b) ^ hi_a ^ hi_b;
-    let fixed: u64 = (a.known_zeros | lo_a) & (b.known_zeros | lo_b) & ((carry_hi ^ carry_lo) ^ ALL_BITS);
-    KnownBits {
-        known_zeros: (sum ^ ALL_BITS) & fixed,
-        known_ones: sum & fixed
+    transition is_consistent(a) && is_consistent(b) {
+        false -> unknown(),
+        true -> {
+            // Incoming carries are monotone in the lower operand bits.
+            let lo_a: u64 = a.known_ones;
+            let lo_b: u64 = b.known_ones;
+            let hi_a: u64 = a.known_zeros ^ ALL_BITS;
+            let hi_b: u64 = b.known_zeros ^ ALL_BITS;
+            let sum: u64 = lo_a +% lo_b;
+            let carry_lo: u64 = sum ^ lo_a ^ lo_b;
+            let carry_hi: u64 = (hi_a +% hi_b) ^ hi_a ^ hi_b;
+            let fixed: u64 = (a.known_zeros | lo_a) & (b.known_zeros | lo_b) & ((carry_hi ^ carry_lo) ^ ALL_BITS);
+            KnownBits {
+                known_zeros: (sum ^ ALL_BITS) & fixed,
+                known_ones: sum & fixed
+            }
+        }
     }
 }
 
@@ -115,33 +135,35 @@ public machine transfer(
     a: KnownBits,
     b: KnownBits
 ) -> KnownBits {
+    let sa: KnownBits = sanitize(a);
+    let sb: KnownBits = sanitize(b);
     transition {
         node.kind == |en|::ENODE_CONST -> constant(node.imm),
-        node.kind == |en|::ENODE_ADD -> add(a, b),
-        node.kind == |en|::ENODE_ADD_IMM -> add(a, constant(node.imm)),
-        node.kind == |en|::ENODE_AND -> binary_op(|en|::SALU_AND, a, b),
-        node.kind == |en|::ENODE_OR -> binary_op(|en|::SALU_OR, a, b),
-        node.kind == |en|::ENODE_XOR -> binary_op(|en|::SALU_XOR, a, b),
-        node.kind == |en|::ENODE_NOT -> KnownBits { known_zeros: a.known_ones, known_ones: a.known_zeros },
-        node.kind == |en|::ENODE_SHL_IMM && node.imm < 64u64 -> shifted(a, |en|::SHIFT_LEFT, node.imm),
-        node.kind == |en|::ENODE_SHR_S_IMM && node.imm < 64u64 -> shifted(a, |en|::SHIFT_RIGHT_S, node.imm),
-        node.kind == |en|::ENODE_SHR_U_IMM && node.imm < 64u64 -> shifted(a, |en|::SHIFT_RIGHT_U, node.imm),
-        node.kind == |en|::ENODE_ADD_SHIFTED_LEFT && node.imm >= 1u64 && node.imm <= 63u64 -> add(a, shifted(b, |en|::SHIFT_LEFT, node.imm)),
-        node.kind == |en|::ENODE_SHIFTED_ALU && node.imm >= 1u64 && node.imm <= 63u64 -> binary_op(node.aux, a, shifted(b, node.aux2, node.imm)),
+        node.kind == |en|::ENODE_ADD -> add(sa, sb),
+        node.kind == |en|::ENODE_ADD_IMM -> add(sa, constant(node.imm)),
+        node.kind == |en|::ENODE_AND -> binary_op(|en|::SALU_AND, sa, sb),
+        node.kind == |en|::ENODE_OR -> binary_op(|en|::SALU_OR, sa, sb),
+        node.kind == |en|::ENODE_XOR -> binary_op(|en|::SALU_XOR, sa, sb),
+        node.kind == |en|::ENODE_NOT -> KnownBits { known_zeros: sa.known_ones, known_ones: sa.known_zeros },
+        node.kind == |en|::ENODE_SHL_IMM && node.imm < 64u64 -> shifted(sa, |en|::SHIFT_LEFT, node.imm),
+        node.kind == |en|::ENODE_SHR_S_IMM && node.imm < 64u64 -> shifted(sa, |en|::SHIFT_RIGHT_S, node.imm),
+        node.kind == |en|::ENODE_SHR_U_IMM && node.imm < 64u64 -> shifted(sa, |en|::SHIFT_RIGHT_U, node.imm),
+        node.kind == |en|::ENODE_ADD_SHIFTED_LEFT && node.imm >= 1u64 && node.imm <= 63u64 -> add(sa, shifted(sb, |en|::SHIFT_LEFT, node.imm)),
+        node.kind == |en|::ENODE_SHIFTED_ALU && node.imm >= 1u64 && node.imm <= 63u64 -> binary_op(node.aux, sa, shifted(sb, node.aux2, node.imm)),
         node.kind == |en|::ENODE_EXTRACT_BITS && node.aux >= 1u8 && node.aux <= 63u8 && node.aux2 >= 1u8 && node.aux2 <= 63u8 && (node.aux as u64) + (node.aux2 as u64) <= 64u64 -> {
             let shift_u64: u64 = node.aux as u64;
             let width_u64: u64 = node.aux2 as u64;
             let mask: u64 = ALL_BITS >>(64u64 - width_u64);
             KnownBits {
-                known_zeros: (a.known_zeros >> shift_u64) | (mask ^ ALL_BITS),
-                known_ones: (a.known_ones >> shift_u64) & mask
+                known_zeros: (sa.known_zeros >> shift_u64) | (mask ^ ALL_BITS),
+                known_ones: (sa.known_ones >> shift_u64) & mask
             }
         },
         (node.kind == |en|::ENODE_AND_MASK || node.kind == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm <= 64u64 -> {
             let mask: u64 = ALL_BITS >>(64u64 - node.imm);
             KnownBits {
-                known_zeros: a.known_zeros | (mask ^ ALL_BITS),
-                known_ones: a.known_ones & mask
+                known_zeros: sa.known_zeros | (mask ^ ALL_BITS),
+                known_ones: sa.known_ones & mask
             }
         },
         _ -> unknown()
@@ -184,24 +206,26 @@ public machine rewrite(
     a: KnownBits,
     b: KnownBits
 ) -> Rewrite {
+    let sa: KnownBits = sanitize(a);
+    let sb: KnownBits = sanitize(b);
     let op: u8 = node.kind;
     let unchanged: Rewrite = Rewrite { union_operand: false, operand: 0u64, offer_or: false };
     transition {
         op == |en|::ENODE_ADD || op == |en|::ENODE_AND || op == |en|::ENODE_OR || op == |en|::ENODE_XOR -> {
             transition {
-                identity(op, a, b) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
-                identity(op, b, a) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
+                identity(op, sa, sb) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
+                identity(op, sb, sa) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
                 _ ->
                     Rewrite {
                         union_operand: false,
                         operand: 0u64,
-                        offer_or: (op == |en|::ENODE_ADD || op == |en|::ENODE_XOR) && (a.known_zeros | b.known_zeros) == ALL_BITS
+                        offer_or: (op == |en|::ENODE_ADD || op == |en|::ENODE_XOR) && (sa.known_zeros | sb.known_zeros) == ALL_BITS
                     }
             }
         },
         (op == |en|::ENODE_AND_MASK || op == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm < 64u64 ->
             Rewrite {
-                union_operand: ((a.known_zeros ^ ALL_BITS) >> node.imm) == 0u64,
+                union_operand: ((sa.known_zeros ^ ALL_BITS) >> node.imm) == 0u64,
                 operand: node.a,
                 offer_or: false
             },
@@ -310,7 +334,7 @@ machine analyze_class(
                                 true -> from_bounds(r.min_v as u64, r.max_v as u64),
                                 _ -> unknown()
                             };
-                            let bits: KnownBits = scan_nodes(parent, facts, nodes, next, n, nodes.length, seed);
+                            let bits: KnownBits = sanitize(scan_nodes(parent, facts, nodes, next, n, nodes.length, seed));
                             facts[c] = bits;
                         },
                         _ -> {}
