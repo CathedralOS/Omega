@@ -137,7 +137,8 @@ public data ExpressionQualifier [copy] {
 // arrays before the first call. Array elements and call operands share
 // one file-wide handle list. Their parent nodes also need source spans.
 public const EXPRESSION_HANDLE_CAPACITY: u64 = 1536u64;
-const EXPRESSION_CAPACITY: u64 = 2048u64;
+const EXPRESSION_CAPACITY: u64 = 4096u64;
+const PATH_MEMBER_CAPACITY: u64 = 2048u64;
 // Matches and transition dispatches share the file's subject captures.
 public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
 public const STRUCT_FIELD_CAPACITY: u64 = 512u64;
@@ -157,7 +158,7 @@ public data ExpressionTable {
     handle_count: u32;
     // Paths accumulate across declarations. Even a single-component
     // name needs a member slot as well as its expression node.
-    path_members: [|identifiers|::Identifier; EXPRESSION_CAPACITY];
+    path_members: [|identifiers|::Identifier; PATH_MEMBER_CAPACITY];
     path_count: u32;
     path_text: |identifiers|::IdentifierTextArena;
     fields: [TableStructLiteralField; STRUCT_FIELD_CAPACITY];
