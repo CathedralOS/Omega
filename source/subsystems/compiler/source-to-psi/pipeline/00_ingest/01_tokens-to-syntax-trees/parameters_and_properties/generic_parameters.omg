@@ -54,20 +54,6 @@ public data Result [copy] {
     case Incomplete;
 }
 
-machine range(
-    first: u32,
-    end: u32,
-    generation: u32
-) -> |spans|::PageHandleSpan {
-    match first < end && first < 4294967295u32 {
-        false -> |spans|::PageHandleSpan { .. },
-        true -> |spans|::PageHandleSpan {
-                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
-                count: end - first
-            }
-    }
-}
-
 public machine parse_generic_parameters(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -125,8 +111,8 @@ machine parse_list(
                         code == GREATER ->
                             Result::Parsed {
                                 binders: |decl|::GenericParameters {
-                                    lifetime_parameters: range(lifetimes, tables.generics.lifetime_count, generation),
-                                    type_parameters: range(types, tables.generics.type_count, generation)
+                                    lifetime_parameters: |spans|::page_handle_span(lifetimes, tables.generics.lifetime_count, generation),
+                                    type_parameters: |spans|::page_handle_span(types, tables.generics.type_count, generation)
                                 },
                                 after_header: next
                             },

@@ -11,6 +11,22 @@ public data PageHandleSpan [copy] {
     count: u32;
 }
 
+// Convert zero-based page offsets [first, end) to a one-based handle range.
+// An empty range has no generation or start handle.
+public machine page_handle_span(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> PageHandleSpan {
+    match first < end && first < 4294967295u32 {
+        false -> PageHandleSpan { .. },
+        true -> PageHandleSpan {
+                start: PageHandle { arena_index: first + 1u32, generation: generation },
+                count: end - first
+            }
+    }
+}
+
 public data SyntaxSpan [copy] {
     start: u64;
     end: u64;

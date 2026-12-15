@@ -130,39 +130,32 @@ machine parse_parameters(
                         code == |input|::PUNCT_COMMA && !trailing ->
                             parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, ordinal + 1u32, count),
                         code == |input|::PUNCT_RIGHT_PAREN || trailing -> {
-                            mutable item: |syntax|::Machine = declaration;
                             let inputs: u32 = ordinal + 1u32 - count;
-                            item.parameters = parameter_range(parameters.used, inputs, generation);
-                            item.native_callback_parameters = parameter_range(parameters.callback_count, count, generation);
-                            parameters.used += inputs;
-                            parameters.callback_count += count;
-                            let after: |input|::ParserCursor = match trailing {
-                                true -> |input|::cursor_advance(stream, next),
-                                false -> next
-                            };
-                            parse_optional_return_type(source, stream, after, item, generation, table)
+                            let first: u32 = parameters.used;
+                            let base: u32 = parameters.callback_count;
+                            let end: u64 = (first as u64) + (inputs as u64);
+                            let limit: u64 = (base as u64) + (count as u64);
+                            transition end <= parameters.items.length && limit <= parameters.callbacks.length && end <= 4294967295u64 && limit <= 4294967295u64 {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    mutable item: |syntax|::Machine = declaration;
+                                    parameters.used = end as u32;
+                                    parameters.callback_count = limit as u32;
+                                    item.parameters = |spans|::page_handle_span(first, parameters.used, generation);
+                                    item.native_callback_parameters = |spans|::page_handle_span(base, parameters.callback_count, generation);
+                                    let after: |input|::ParserCursor = match trailing {
+                                        true -> |input|::cursor_advance(stream, next),
+                                        false -> next
+                                    };
+                                    parse_optional_return_type(source, stream, after, item, generation, table)
+                                }
+                            }
                         },
                         _ -> expected(rest, |input|::PUNCT_RIGHT_PAREN)
                     }
                 }
             }
         }
-    }
-}
-
-machine parameter_range(
-    first: u32,
-    count: u32,
-    generation: u32
-) -> |spans|::PageHandleSpan
-    crashes? Trap
-{
-    match count == 0 {
-        true -> |spans|::PageHandleSpan { .. },
-        false -> |spans|::PageHandleSpan {
-                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
-                count: count
-            }
     }
 }
 
@@ -232,7 +225,7 @@ machine append_callback(
     let index: u64 = first + (callbacks as u64);
     transition {
         index >= parameters.callbacks.length -> Slot::Stop { result: Result::Incomplete },
-        duplicate_callback(source, @parameters.callbacks[first..index], name) ->
+        duplicate_callback(source, @parameters.callbacks[first..index], name, 0u64) ->
             Slot::Stop {
                 result: Result::Refused { error: Error::DuplicateCallback { name: name }, site: rest }
             },
@@ -246,17 +239,21 @@ machine append_callback(
 machine duplicate_callback(
     source: @[u8],
     prior: @[|syntax|::NativeCallbackParameterNode],
-    name: |tokens|::TokenSpan
+    name: |tokens|::TokenSpan,
+    index: u64
 ) -> bool
-    terminates by prior.length
-    crashes? Trap
+    requires index <= prior.length
+    terminates by prior.length - index
 {
-    transition prior.length == 0 {
-        true -> false,
-        false -> {
-            let span: |spans|::SyntaxSpan = prior[0].name.source_span.span;
-            let earlier: |tokens|::TokenSpan = |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 };
-            |tokens|::same_spelling(source, earlier, name) || duplicate_callback(source, @prior[1..], name)
+    transition index < prior.length {
+        false -> false,
+        true -> {
+            let span: |spans|::SyntaxSpan = prior[index].name.source_span.span;
+            transition {
+                span.start >= span.end || span.end > source.length -> true,
+                |keywords|::lexeme_equals(@source[span.start..span.end], |text|::spelling(source, name)) -> true,
+                _ -> duplicate_callback(source, prior, name, index + 1u64)
+            }
         }
     }
 }
