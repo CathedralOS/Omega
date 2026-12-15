@@ -575,142 +575,16 @@ machine runtime_value_dfs_loop(
                     },
                 _ -> {
                     let schema: StructuralSchemaRow = schemas[frame.schema_index];
-                    match frame.phase == 0 {
-                        true ->
-                            match schema.field_count > MAX_FIELDS {
-                                true -> RuntimeValueCheckResult {
-                                        status: STATUS_ERR_SCHEMA_ABSENT,
-                                        verified_mask: verified_mask,
-                                        visited_nodes: visited_nodes
-                                    },
-                                _ ->
-                                    match frame.field_cursor < schema.field_count {
-                                        true -> {
-                                            let field_row: StructuralFieldRow = schema.fields[frame.field_cursor];
-                                            stack[top_index].field_cursor = frame.field_cursor + 1;
-                                            match field_row.is_erased {
-                                                true ->
-                                                    RuntimeValueCheckResult {
-                                                        status: STATUS_ERR_NON_RUNTIME_FIELD,
-                                                        verified_mask: verified_mask,
-                                                        visited_nodes: visited_nodes
-                                                    },
-                                                _ ->
-                                                    match field_row.has_structural_child {
-                                                        false ->
-                                                            runtime_value_dfs_loop(
-                                                                schemas,
-                                                                schema_count,
-                                                                stack,
-                                                                stack_depth,
-                                                                active_mask,
-                                                                verified_mask,
-                                                                visited_nodes,
-                                                                remaining_steps - 1
-                                                            ),
-                                                        true ->
-                                                            match field_row.reference_storage_size_is_zero {
-                                                                true ->
-                                                                    RuntimeValueCheckResult {
-                                                                        status: STATUS_ERR_NON_RUNTIME_FIELD,
-                                                                        verified_mask: verified_mask,
-                                                                        visited_nodes: visited_nodes
-                                                                    },
-                                                                _ -> {
-                                                                    let child_index: u64 = find_schema_index_loop(
-                                                                        schemas,
-                                                                        schema_count,
-                                                                        field_row.child_type_id,
-                                                                        0
-                                                                    );
-                                                                    match child_index >= schema_count {
-                                                                        true ->
-                                                                            RuntimeValueCheckResult {
-                                                                                status: STATUS_ERR_SCHEMA_ABSENT,
-                                                                                verified_mask: verified_mask,
-                                                                                visited_nodes: visited_nodes
-                                                                            },
-                                                                        _ -> {
-                                                                            let child_bit: u64 = 1 << child_index;
-                                                                            match (active_mask & child_bit) != 0 {
-                                                                                true ->
-                                                                                    RuntimeValueCheckResult {
-                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
-                                                                                        verified_mask: verified_mask,
-                                                                                        visited_nodes: visited_nodes
-                                                                                    },
-                                                                                _ ->
-                                                                                    match (verified_mask & child_bit) != 0 {
-                                                                                        true ->
-                                                                                            runtime_value_dfs_loop(
-                                                                                                schemas,
-                                                                                                schema_count,
-                                                                                                stack,
-                                                                                                stack_depth,
-                                                                                                active_mask,
-                                                                                                verified_mask,
-                                                                                                visited_nodes,
-                                                                                                remaining_steps - 1
-                                                                                            ),
-                                                                                        _ ->
-                                                                                            match stack_depth >= MAX_SCHEMAS {
-                                                                                                true ->
-                                                                                                    RuntimeValueCheckResult {
-                                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
-                                                                                                        verified_mask: verified_mask,
-                                                                                                        visited_nodes: visited_nodes
-                                                                                                    },
-                                                                                                _ -> {
-                                                                                                    stack[stack_depth] = DfsFrame {
-                                                                                                        schema_index: child_index,
-                                                                                                        phase: schema_initial_phase(schemas[child_index].shape_kind),
-                                                                                                        field_cursor: 0
-                                                                                                    };
-                                                                                                    runtime_value_dfs_loop(
-                                                                                                        schemas,
-                                                                                                        schema_count,
-                                                                                                        stack,
-                                                                                                        stack_depth + 1,
-                                                                                                        active_mask | child_bit,
-                                                                                                        verified_mask,
-                                                                                                        visited_nodes + 1,
-                                                                                                        remaining_steps - 1
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                        },
-                                        _ -> {
-                                            let next_phase: u64 = match schema.shape_kind == SHAPE_MIXED || schema.shape_kind == SHAPE_TARGET_SUM {
-                                                true -> 1,
-                                                _ -> 3
-                                            };
-                                            stack[top_index].phase = next_phase;
-                                            stack[top_index].field_cursor = 0;
-                                            runtime_value_dfs_loop(
-                                                schemas,
-                                                schema_count,
-                                                stack,
-                                                stack_depth,
-                                                active_mask,
-                                                verified_mask,
-                                                visited_nodes,
-                                                remaining_steps - 1
-                                            )
-                                        }
-                                    }
+                    match schema.shape_kind > SHAPE_FIXED_ARRAY {
+                        true -> RuntimeValueCheckResult {
+                                status: STATUS_ERR_SCHEMA_ABSENT,
+                                verified_mask: verified_mask,
+                                visited_nodes: visited_nodes
                             },
                         _ ->
-                            match frame.phase == 1 {
+                            match frame.phase == 0 {
                                 true ->
-                                    match schema.case_field_count > MAX_FIELDS {
+                                    match schema.field_count > MAX_FIELDS {
                                         true ->
                                             RuntimeValueCheckResult {
                                                 status: STATUS_ERR_SCHEMA_ABSENT,
@@ -718,9 +592,9 @@ machine runtime_value_dfs_loop(
                                                 visited_nodes: visited_nodes
                                             },
                                         _ ->
-                                            match frame.field_cursor < schema.case_field_count {
+                                            match frame.field_cursor < schema.field_count {
                                                 true -> {
-                                                    let field_row: StructuralFieldRow = schema.case_fields[frame.field_cursor];
+                                                    let field_row: StructuralFieldRow = schema.fields[frame.field_cursor];
                                                     stack[top_index].field_cursor = frame.field_cursor + 1;
                                                     match field_row.is_erased {
                                                         true ->
@@ -822,7 +696,12 @@ machine runtime_value_dfs_loop(
                                                     }
                                                 },
                                                 _ -> {
-                                                    stack[top_index].phase = 3;
+                                                    let next_phase: u64 = match schema.shape_kind == SHAPE_MIXED || schema.shape_kind == SHAPE_TARGET_SUM {
+                                                        true -> 1,
+                                                        _ -> 3
+                                                    };
+                                                    stack[top_index].phase = next_phase;
+                                                    stack[top_index].field_cursor = 0;
                                                     runtime_value_dfs_loop(
                                                         schemas,
                                                         schema_count,
@@ -837,42 +716,30 @@ machine runtime_value_dfs_loop(
                                             }
                                     },
                                 _ ->
-                                    match frame.phase == 2 {
-                                        true -> {
-                                            stack[top_index].phase = 3;
-                                            match schema.array_length_is_literal_zero {
+                                    match frame.phase == 1 {
+                                        true ->
+                                            match schema.case_field_count > MAX_FIELDS {
                                                 true ->
-                                                    runtime_value_dfs_loop(
-                                                        schemas,
-                                                        schema_count,
-                                                        stack,
-                                                        stack_depth,
-                                                        active_mask,
-                                                        verified_mask,
-                                                        visited_nodes,
-                                                        remaining_steps - 1
-                                                    ),
-                                                _ -> {
-                                                    let elem_index: u64 = find_schema_index_loop(schemas, schema_count, schema.array_element_type_id, 0);
-                                                    match elem_index >= schema_count {
-                                                        true ->
-                                                            RuntimeValueCheckResult {
-                                                                status: STATUS_ERR_SCHEMA_ABSENT,
-                                                                verified_mask: verified_mask,
-                                                                visited_nodes: visited_nodes
-                                                            },
-                                                        _ -> {
-                                                            let elem_bit: u64 = 1 << elem_index;
-                                                            match (active_mask & elem_bit) != 0 {
+                                                    RuntimeValueCheckResult {
+                                                        status: STATUS_ERR_SCHEMA_ABSENT,
+                                                        verified_mask: verified_mask,
+                                                        visited_nodes: visited_nodes
+                                                    },
+                                                _ ->
+                                                    match frame.field_cursor < schema.case_field_count {
+                                                        true -> {
+                                                            let field_row: StructuralFieldRow = schema.case_fields[frame.field_cursor];
+                                                            stack[top_index].field_cursor = frame.field_cursor + 1;
+                                                            match field_row.is_erased {
                                                                 true ->
                                                                     RuntimeValueCheckResult {
-                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                        status: STATUS_ERR_NON_RUNTIME_FIELD,
                                                                         verified_mask: verified_mask,
                                                                         visited_nodes: visited_nodes
                                                                     },
                                                                 _ ->
-                                                                    match (verified_mask & elem_bit) != 0 {
-                                                                        true ->
+                                                                    match field_row.has_structural_child {
+                                                                        false ->
                                                                             runtime_value_dfs_loop(
                                                                                 schemas,
                                                                                 schema_count,
@@ -883,53 +750,195 @@ machine runtime_value_dfs_loop(
                                                                                 visited_nodes,
                                                                                 remaining_steps - 1
                                                                             ),
-                                                                        _ ->
-                                                                            match stack_depth >= MAX_SCHEMAS {
+                                                                        true ->
+                                                                            match field_row.reference_storage_size_is_zero {
                                                                                 true ->
                                                                                     RuntimeValueCheckResult {
-                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                        status: STATUS_ERR_NON_RUNTIME_FIELD,
                                                                                         verified_mask: verified_mask,
                                                                                         visited_nodes: visited_nodes
                                                                                     },
                                                                                 _ -> {
-                                                                                    stack[stack_depth] = DfsFrame {
-                                                                                        schema_index: elem_index,
-                                                                                        phase: schema_initial_phase(schemas[elem_index].shape_kind),
-                                                                                        field_cursor: 0
-                                                                                    };
-                                                                                    runtime_value_dfs_loop(
+                                                                                    let child_index: u64 = find_schema_index_loop(
                                                                                         schemas,
                                                                                         schema_count,
-                                                                                        stack,
-                                                                                        stack_depth + 1,
-                                                                                        active_mask | elem_bit,
-                                                                                        verified_mask,
-                                                                                        visited_nodes + 1,
-                                                                                        remaining_steps - 1
-                                                                                    )
+                                                                                        field_row.child_type_id,
+                                                                                        0
+                                                                                    );
+                                                                                    match child_index >= schema_count {
+                                                                                        true ->
+                                                                                            RuntimeValueCheckResult {
+                                                                                                status: STATUS_ERR_SCHEMA_ABSENT,
+                                                                                                verified_mask: verified_mask,
+                                                                                                visited_nodes: visited_nodes
+                                                                                            },
+                                                                                        _ -> {
+                                                                                            let child_bit: u64 = 1 << child_index;
+                                                                                            match (active_mask & child_bit) != 0 {
+                                                                                                true ->
+                                                                                                    RuntimeValueCheckResult {
+                                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                                        verified_mask: verified_mask,
+                                                                                                        visited_nodes: visited_nodes
+                                                                                                    },
+                                                                                                _ ->
+                                                                                                    match (verified_mask & child_bit) != 0 {
+                                                                                                        true ->
+                                                                                                            runtime_value_dfs_loop(
+                                                                                                                schemas,
+                                                                                                                schema_count,
+                                                                                                                stack,
+                                                                                                                stack_depth,
+                                                                                                                active_mask,
+                                                                                                                verified_mask,
+                                                                                                                visited_nodes,
+                                                                                                                remaining_steps - 1
+                                                                                                            ),
+                                                                                                        _ ->
+                                                                                                            match stack_depth >= MAX_SCHEMAS {
+                                                                                                                true ->
+                                                                                                                    RuntimeValueCheckResult {
+                                                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                                                        verified_mask: verified_mask,
+                                                                                                                        visited_nodes: visited_nodes
+                                                                                                                    },
+                                                                                                                _ -> {
+                                                                                                                    stack[stack_depth] = DfsFrame {
+                                                                                                                        schema_index: child_index,
+                                                                                                                        phase: schema_initial_phase(schemas[child_index].shape_kind),
+                                                                                                                        field_cursor: 0
+                                                                                                                    };
+                                                                                                                    runtime_value_dfs_loop(
+                                                                                                                        schemas,
+                                                                                                                        schema_count,
+                                                                                                                        stack,
+                                                                                                                        stack_depth + 1,
+                                                                                                                        active_mask | child_bit,
+                                                                                                                        verified_mask,
+                                                                                                                        visited_nodes + 1,
+                                                                                                                        remaining_steps - 1
+                                                                                                                    )
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                     }
                                                             }
+                                                        },
+                                                        _ -> {
+                                                            stack[top_index].phase = 3;
+                                                            runtime_value_dfs_loop(
+                                                                schemas,
+                                                                schema_count,
+                                                                stack,
+                                                                stack_depth,
+                                                                active_mask,
+                                                                verified_mask,
+                                                                visited_nodes,
+                                                                remaining_steps - 1
+                                                            )
                                                         }
                                                     }
+                                            },
+                                        _ ->
+                                            match frame.phase == 2 {
+                                                true -> {
+                                                    stack[top_index].phase = 3;
+                                                    match schema.array_length_is_literal_zero {
+                                                        true ->
+                                                            runtime_value_dfs_loop(
+                                                                schemas,
+                                                                schema_count,
+                                                                stack,
+                                                                stack_depth,
+                                                                active_mask,
+                                                                verified_mask,
+                                                                visited_nodes,
+                                                                remaining_steps - 1
+                                                            ),
+                                                        _ -> {
+                                                            let elem_index: u64 = find_schema_index_loop(schemas, schema_count, schema.array_element_type_id, 0);
+                                                            match elem_index >= schema_count {
+                                                                true ->
+                                                                    RuntimeValueCheckResult {
+                                                                        status: STATUS_ERR_SCHEMA_ABSENT,
+                                                                        verified_mask: verified_mask,
+                                                                        visited_nodes: visited_nodes
+                                                                    },
+                                                                _ -> {
+                                                                    let elem_bit: u64 = 1 << elem_index;
+                                                                    match (active_mask & elem_bit) != 0 {
+                                                                        true ->
+                                                                            RuntimeValueCheckResult {
+                                                                                status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                verified_mask: verified_mask,
+                                                                                visited_nodes: visited_nodes
+                                                                            },
+                                                                        _ ->
+                                                                            match (verified_mask & elem_bit) != 0 {
+                                                                                true ->
+                                                                                    runtime_value_dfs_loop(
+                                                                                        schemas,
+                                                                                        schema_count,
+                                                                                        stack,
+                                                                                        stack_depth,
+                                                                                        active_mask,
+                                                                                        verified_mask,
+                                                                                        visited_nodes,
+                                                                                        remaining_steps - 1
+                                                                                    ),
+                                                                                _ ->
+                                                                                    match stack_depth >= MAX_SCHEMAS {
+                                                                                        true ->
+                                                                                            RuntimeValueCheckResult {
+                                                                                                status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                                verified_mask: verified_mask,
+                                                                                                visited_nodes: visited_nodes
+                                                                                            },
+                                                                                        _ -> {
+                                                                                            stack[stack_depth] = DfsFrame {
+                                                                                                schema_index: elem_index,
+                                                                                                phase: schema_initial_phase(schemas[elem_index].shape_kind),
+                                                                                                field_cursor: 0
+                                                                                            };
+                                                                                            runtime_value_dfs_loop(
+                                                                                                schemas,
+                                                                                                schema_count,
+                                                                                                stack,
+                                                                                                stack_depth + 1,
+                                                                                                active_mask | elem_bit,
+                                                                                                verified_mask,
+                                                                                                visited_nodes + 1,
+                                                                                                remaining_steps - 1
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let self_bit: u64 = 1 << frame.schema_index;
+                                                    let cleared_active: u64 = active_mask & (self_bit ^ 18446744073709551615);
+                                                    runtime_value_dfs_loop(
+                                                        schemas,
+                                                        schema_count,
+                                                        stack,
+                                                        stack_depth - 1,
+                                                        cleared_active,
+                                                        verified_mask | self_bit,
+                                                        visited_nodes,
+                                                        remaining_steps - 1
+                                                    )
                                                 }
                                             }
-                                        },
-                                        _ -> {
-                                            let self_bit: u64 = 1 << frame.schema_index;
-                                            let cleared_active: u64 = active_mask & (self_bit ^ 18446744073709551615);
-                                            runtime_value_dfs_loop(
-                                                schemas,
-                                                schema_count,
-                                                stack,
-                                                stack_depth - 1,
-                                                cleared_active,
-                                                verified_mask | self_bit,
-                                                visited_nodes,
-                                                remaining_steps - 1
-                                            )
-                                        }
                                     }
                             }
                     }
@@ -959,67 +968,76 @@ public machine require_image_contract(
 ) -> RuntimeValueCheckResult
     requires schema_count <= MAX_SCHEMAS
 {
-    match plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
-        true ->
-            match plan.view_content_valid {
-                true -> RuntimeValueCheckResult { status: STATUS_OK, verified_mask: 0, visited_nodes: 0 },
-                _ -> RuntimeValueCheckResult {
-                        status: STATUS_ERR_VIEW_CONTENT_INVALID,
-                        verified_mask: 0,
-                        visited_nodes: 0
-                    }
+    match plan.operation_kind < LIFECYCLE_OPERATION_VIEW || plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
+        true -> RuntimeValueCheckResult {
+                status: STATUS_ERR_CONTRACT_REFUSED,
+                verified_mask: 0,
+                visited_nodes: 0
             },
-        _ -> {
-            let schema_index: u64 = find_schema_index_loop(schemas, schema_count, plan.schema_type_id, 0);
-            match schema_index >= schema_count {
-                true -> RuntimeValueCheckResult {
-                        status: STATUS_ERR_SCHEMA_ABSENT,
-                        verified_mask: 0,
-                        visited_nodes: 0
+        _ ->
+            match plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
+                true ->
+                    match plan.view_content_valid {
+                        true -> RuntimeValueCheckResult { status: STATUS_OK, verified_mask: 0, visited_nodes: 0 },
+                        _ -> RuntimeValueCheckResult {
+                                status: STATUS_ERR_VIEW_CONTENT_INVALID,
+                                verified_mask: 0,
+                                visited_nodes: 0
+                            }
                     },
                 _ -> {
-                    let schema: StructuralSchemaRow = schemas[schema_index];
-                    match schema.shape_kind == SHAPE_RECORD {
-                        false -> RuntimeValueCheckResult {
-                                status: STATUS_ERR_NOT_RECORD_IMAGE,
+                    let schema_index: u64 = find_schema_index_loop(schemas, schema_count, plan.schema_type_id, 0);
+                    match schema_index >= schema_count {
+                        true -> RuntimeValueCheckResult {
+                                status: STATUS_ERR_SCHEMA_ABSENT,
                                 verified_mask: 0,
                                 visited_nodes: 0
                             },
-                        true ->
-                            match schema.field_count <= MAX_FIELDS && plan.image_field_count <= MAX_IMAGE_FIELDS {
+                        _ -> {
+                            let schema: StructuralSchemaRow = schemas[schema_index];
+                            match schema.shape_kind == SHAPE_RECORD {
                                 false -> RuntimeValueCheckResult {
-                                        status: STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                        status: STATUS_ERR_NOT_RECORD_IMAGE,
                                         verified_mask: 0,
                                         visited_nodes: 0
                                     },
-                                true -> {
-                                    let image_fields_ok: bool = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
-                                        true -> check_image_fields_loop(@schema.fields, schema.field_count, @plan.image_fields, plan.image_field_count, 0),
-                                        _ -> true
-                                    };
-                                    match image_fields_ok {
+                                true ->
+                                    match schema.field_count <= MAX_FIELDS && plan.image_field_count <= MAX_IMAGE_FIELDS {
                                         false -> RuntimeValueCheckResult {
                                                 status: STATUS_ERR_IMAGE_FIELD_ABSENT,
                                                 verified_mask: 0,
                                                 visited_nodes: 0
                                             },
                                         true -> {
-                                            mutable stack: [DfsFrame; 16];
-                                            stack[0] = DfsFrame {
-                                                schema_index: schema_index,
-                                                phase: schema_initial_phase(schema.shape_kind),
-                                                field_cursor: 0
+                                            let image_fields_ok: bool = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
+                                                true ->
+                                                    check_image_fields_loop(@schema.fields, schema.field_count, @plan.image_fields, plan.image_field_count, 0),
+                                                _ -> true
                                             };
-                                            let root_bit: u64 = 1 << schema_index;
-                                            runtime_value_dfs_loop(schemas, schema_count, @mutable stack, 1, root_bit, 0, 1, MAX_DFS_STEPS)
+                                            match image_fields_ok {
+                                                false -> RuntimeValueCheckResult {
+                                                        status: STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                                        verified_mask: 0,
+                                                        visited_nodes: 0
+                                                    },
+                                                true -> {
+                                                    mutable stack: [DfsFrame; 16];
+                                                    stack[0] = DfsFrame {
+                                                        schema_index: schema_index,
+                                                        phase: schema_initial_phase(schema.shape_kind),
+                                                        field_cursor: 0
+                                                    };
+                                                    let root_bit: u64 = 1 << schema_index;
+                                                    runtime_value_dfs_loop(schemas, schema_count, @mutable stack, 1, root_bit, 0, 1, MAX_DFS_STEPS)
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -1640,12 +1658,16 @@ public machine bind_profile(
     requires input.local_step_count <= MAX_TRACE_STEPS
     requires input.move_step_count <= MAX_TRACE_STEPS
 {
-    match input.plan.execution_kind != LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE || input.plan.profile_type_id == 0 {
-        true -> STATUS_ERR_MISSING_PROFILE_REQUIREMENT,
+    match input.plan.operation_kind < LIFECYCLE_OPERATION_VIEW || input.plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
+        true -> STATUS_ERR_CONTRACT_REFUSED,
         _ ->
-            match input.plan.profile_requirement_count != input.operand_count {
-                true -> STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER,
-                _ -> bind_profile_operands_loop(input, 0)
+            match input.plan.execution_kind != LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE || input.plan.profile_type_id == 0 {
+                true -> STATUS_ERR_MISSING_PROFILE_REQUIREMENT,
+                _ ->
+                    match input.plan.profile_requirement_count != input.operand_count {
+                        true -> STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER,
+                        _ -> bind_profile_operands_loop(input, 0)
+                    }
             }
     }
 }
@@ -1864,6 +1886,12 @@ public machine settle_native_lifecycles(
                 0,
                 @mutable settled
             );
+            match settled.status != STATUS_OK {
+                true -> {
+                    settled.settlement_count = 0;
+                },
+                _ -> {}
+            };
             settled
         }
     }
@@ -2049,10 +2077,10 @@ machine settle_empty_releases_loop(
                 },
                 _ -> {
                     let row: EmptyReleaseBoundaryRow = boundaries[decl_index];
-                    match !is_run_custody_execution(row.execution_kind) {
+                    match row.execution_kind == CHECKED_EXECUTION_OTHER {
                         true -> settle_empty_releases_loop(unique_reached, unique_count, boundaries, boundary_count, reached_index + 1, result),
                         _ ->
-                            match !row.contract_ok {
+                            match !is_run_custody_execution(row.execution_kind) || !row.contract_ok {
                                 true -> {
                                     result.status = STATUS_ERR_CONTRACT_REFUSED;
                                     result.error_boundary_id = boundary_id;
@@ -2108,6 +2136,12 @@ public machine settle_empty_releases(
     mutable settled: EmptyReleaseSettlementResult;
     let unique_reached: DedupedIdList = sort_and_dedup_u64(reached_boundary_ids, reached_count);
     settle_empty_releases_loop(@unique_reached.values, unique_reached.count, boundaries, boundary_count, 0, @mutable settled);
+    match settled.status != STATUS_OK {
+        true -> {
+            settled.settlement_count = 0;
+        },
+        _ -> {}
+    };
     settled
 }
 
@@ -2278,8 +2312,9 @@ machine settle_accessors_loop(
                 },
                 _ -> {
                     let row: GeneratedAccessorRow = accessor_rows[row_index];
+                    let valid_kind: bool = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
                     let requires_stable: bool = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
-                    match !row.demand_valid {
+                    match !valid_kind || !row.demand_valid {
                         true -> {
                             result.status = STATUS_ERR_CONTRACT_REFUSED;
                             result.error_boundary_id = boundary_id;
@@ -2391,6 +2426,12 @@ public machine settle_native_accessors(
                     );
                     let unique_candidates: DedupedIdList = sort_and_dedup_u64(@candidates_raw, candidate_count);
                     settle_accessors_loop(accessor_rows, accessor_count, @unique_candidates.values, unique_candidates.count, 0, @mutable settled);
+                    match settled.status != STATUS_OK {
+                        true -> {
+                            settled.settlement_count = 0;
+                        },
+                        _ -> {}
+                    };
                     settled
                 }
             }
