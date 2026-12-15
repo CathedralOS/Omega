@@ -1414,7 +1414,7 @@ fn follow_arm_chain<'a>(
     Some((cur_idx, cur_edge, chain))
 }
 
-/// Evaluate a speculatable return arm under the *other* arm's guard.
+/// Evaluate a speculatable return arm under a given guard.
 /// Only live-ins may use that block's ranges. An arm-local result has
 /// evidence from its own path, which need not hold on the other path.
 /// The caller has already checked single definitions and bounded arm size.
@@ -1438,6 +1438,37 @@ fn return_source_on_path(
                 .range_at_block(register, path)
                 .is_some_and(|range| range.min == 0 && range.max == 0);
         };
+        // A left shift clears every lower bit. A live-in that fits
+        // entirely below that cutoff cannot intersect the shifted word.
+        let fits_below = |word, shift: u8| {
+            shift < 64
+                && definition(word).is_none()
+                && ranges
+                    .range_at_block(word, path)
+                    .is_some_and(|bound| bound.min >= 0 && bound.max < (1i128 << shift))
+        };
+        if let [left, right, output] = row.operands.as_slice()
+            && output.virtual_register == register
+        {
+            if let Kind::ShiftedAluI64 {
+                op: selected_instructions::ShiftedAluOp::BitwiseAnd,
+                shift_kind: selected_instructions::ShiftDirection::Left,
+                shift,
+            } = row.kind
+            {
+                return fits_below(left.virtual_register, shift);
+            }
+            if row.kind == Kind::BitwiseAndI64 {
+                return [(left, right), (right, left)]
+                    .into_iter()
+                    .any(|(word, shifted)| {
+                        definition(shifted.virtual_register).is_some_and(|producer| {
+                            matches!(producer.kind, Kind::ShiftLeftI64Immediate { shift }
+                            if fits_below(word.virtual_register, shift))
+                        })
+                    });
+            }
+        }
         let [input, output] = row.operands.as_slice() else {
             return false;
         };
@@ -1446,9 +1477,7 @@ fn return_source_on_path(
         }
         let incoming_range = || ranges.range_at_block(input.virtual_register, path);
         if let Kind::ShiftRightU64Immediate { shift } = row.kind {
-            shift < 64
-                && incoming_range()
-                    .is_some_and(|range| range.min >= 0 && range.max < (1i128 << shift))
+            fits_below(input.virtual_register, shift)
         } else if let Kind::BitwiseAndI64Immediate { mask } = row.kind {
             incoming_range().is_some_and(|range| range.masked_bits_are_zero(i128::from(mask)))
         } else {
@@ -1908,23 +1937,43 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
             let mut select_insts = Vec::new();
             if let Some((true_arg, false_arg, scalar_type)) = ret_val_pair {
-                // A candidate already computes the right value on its own
-                // path. It can replace the select if both arms reduce to
-                // the same source on the remaining path.
-                let common = ranges
-                    .filter(|ranges| !changed && !ranges.block_entries.is_empty())
-                    .and_then(|ranges| {
-                        [(true_path, false_arg), (false_path, true_arg)]
-                            .into_iter()
-                            .find_map(|(path, candidate)| {
-                                let left =
-                                    return_source_on_path(&moved_then, true_arg, path, ranges);
-                                let right =
-                                    return_source_on_path(&moved_else, false_arg, path, ranges);
-                                (left == right).then_some(candidate)
-                            })
-                    });
-                if let Some(source) = common.or((true_arg == false_arg).then_some(true_arg)) {
+                // The opposite result may replace the whole select if it also
+                // agrees here. Otherwise simplify each input under its own guard.
+                let mut selected_true = true_arg;
+                let mut selected_false = false_arg;
+                let mut common = (true_arg == false_arg).then_some(true_arg);
+                if let Some(ranges) = ranges.filter(|ranges| {
+                    !changed && common.is_none() && !ranges.block_entries.is_empty()
+                }) {
+                    for (path, arm, selected, other_arm, other) in [
+                        (
+                            true_path,
+                            &moved_then,
+                            &mut selected_true,
+                            &moved_else,
+                            false_arg,
+                        ),
+                        (
+                            false_path,
+                            &moved_else,
+                            &mut selected_false,
+                            &moved_then,
+                            true_arg,
+                        ),
+                    ] {
+                        let source = return_source_on_path(arm, *selected, path, ranges);
+                        if source == return_source_on_path(other_arm, other, path, ranges) {
+                            common = Some(other);
+                            break;
+                        }
+                        if vreg_info.get(&source) == Some(&(gpr64_class, scalar_type))
+                            && !multi_def_vregs.contains(&source)
+                        {
+                            *selected = source;
+                        }
+                    }
+                }
+                if let Some(source) = common {
                     ret_inst.operands[0].virtual_register = source;
                 } else {
                     let sel_inst_id = SelectedInstructionId(next_inst_id);
@@ -1949,7 +1998,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         operands: vec![
                             SelectedOperand {
                                 operand: 0,
-                                virtual_register: true_arg,
+                                virtual_register: selected_true,
                                 access: RegisterOperandAccess::Use,
                                 class: gpr64_class,
                                 fixed_view: None,
@@ -1958,7 +2007,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                             },
                             SelectedOperand {
                                 operand: 1,
-                                virtual_register: false_arg,
+                                virtual_register: selected_false,
                                 access: RegisterOperandAccess::Use,
                                 class: gpr64_class,
                                 fixed_view: None,

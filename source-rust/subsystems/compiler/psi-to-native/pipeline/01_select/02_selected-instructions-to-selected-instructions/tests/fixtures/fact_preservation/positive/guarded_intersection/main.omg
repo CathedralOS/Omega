@@ -1,0 +1,54 @@
+// The lower arm sees only a byte. The control admits bit eight too.
+machine guarded(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word < 256 {
+        true -> (word & (salt << 8)) ^ salt,
+        false -> word | 1
+    }
+}
+
+machine wider(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word < 257 {
+        true -> (word & (salt << 8)) ^ salt,
+        false -> word | 1
+    }
+}
+
+public trait GuardedIntersectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies GuardedIntersectionTests::run
+    crashes? Trap
+{
+    let low: bool = guarded(255, 255) == 255 && wider(255, 255) == 255;
+    let boundary: bool = guarded(256, 3) == 257 && wider(256, 3) == 259 && wider(256, 2) == 2;
+    transition low && boundary && guarded(258, 7) == 259 && wider(258, 7) == 259 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}
