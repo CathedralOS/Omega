@@ -4,6 +4,8 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
+use source-syntax/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public trait QualifiedMachineTests {
     machine run()
@@ -116,4 +118,73 @@ public machine test_attached_machine_resolution_policy()
     );
     resolve("data Counter {}\nmachine Counter::provider_defaults() {}\nmachine main() {}\n", |custody|::SOURCE_ORIGIN_USER, |side|::REFUSAL_NONE, 0, 0);
     resolve("machine ImaginaryBox::read() {}\nmachine main() {}\n", |custody|::SOURCE_ORIGIN_USER, |side|::REFUSAL_NONE, 0, 0);
+}
+
+public machine test_helper_calls_respect_declaration_precedence()
+    satisfies QualifiedMachineTests::run
+    crashes? Trap
+{
+    resolve(
+        "data Extent { base: address; length: u64; } machine Vacant::content(extent: @Extent) -> u64 { embed(extent.base) + embed(extent.length) }",
+        |custody|::SOURCE_ORIGIN_USER,
+        |side|::REFUSAL_NONE,
+        0,
+        0
+    );
+    resolve(
+        "machine read(x: u64) -> u64 { transition x == 0u64 { true -> { embed(x) }, false -> 1u64 } }",
+        |custody|::SOURCE_ORIGIN_USER,
+        |side|::REFUSAL_NONE,
+        0,
+        0
+    );
+    helper("machine Vacant::content(x: u64) -> u64 { embed(x) }", |side|::NS_BUILTIN_FUNCTION);
+    helper("machine read(x: u64) -> u64 { embed(x) } machine embed(x: u64) -> u64 { x }", |side|::NS_VALUE);
+    helper("machine read(x: u64) -> u64 { embed(x) } let embed(x: u64): u64 = x;", |side|::NS_MATHEMATICAL);
+    resolve("machine read() -> u64 { embed }", |custody|::SOURCE_ORIGIN_USER, |side|::REFUSAL_UNDECLARED_IDENTIFIER, 24, 29);
+    resolve("machine read(x: u64) -> u64 { mystery(x) }", |custody|::SOURCE_ORIGIN_USER, |side|::REFUSAL_UNDECLARED_IDENTIFIER, 30, 37);
+}
+
+machine helper(
+    source: @[u8],
+    expected: u32
+)
+    crashes? Trap
+{
+    let files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(0), source: |custody|::TextSpan { start: 0, len: source.length },.. }];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 1];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], source, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(source, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "embed");
+    let selected: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, name, expected);
+    let builtin: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
+    check(selected != 0 && builtin != 0);
+    // An ordinary machine binds the callee name. Free proof targets
+    // belong to the application itself and do not create a value.
+    match expected == |side|::NS_VALUE {
+        true -> check(bindings[0].expr_syms[0] == selected && bindings[0].expr_syms[2] != builtin),
+        false -> check(bindings[0].expr_syms[0] == 0 && bindings[0].expr_syms[2] == selected)
+    };
+    match expected == |side|::NS_BUILTIN_FUNCTION {
+        false -> {},
+        true -> {
+            mutable typed: |types|::TypedSyntaxSideTable;
+            mutable output: [|type_batch|::TypedPage; 1];
+            check(|type_batch|::type_with_entry(
+                source,
+                @pages[0].parsed.roots,
+                @bindings[0],
+                source,
+                @pages[1..],
+                @bindings[1..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output[..]
+            ) in |type_batch|::ModuleResult::Refused);
+            check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+        }
+    };
 }
