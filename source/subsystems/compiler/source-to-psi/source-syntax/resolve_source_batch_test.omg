@@ -456,3 +456,74 @@ public machine test_measure_refusals_do_not_leak_between_declarations()
         check(symbols.refusal.kind == expected);
     }
 }
+
+public machine test_ranking_inputs_use_entry_parameters()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine walk(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let walk: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
+    let i: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "i"), |side|::NS_VALUE);
+    let limit: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "limit"), |side|::NS_VALUE);
+    check(walk != 0 && i != 0 && limit != 0 && i != limit);
+    check(symbols.expr_syms[0] == i && symbols.expr_syms[1] == limit);
+    check(symbols.expr_syms[2] == limit && symbols.expr_syms[3] == i);
+    check(symbols.expr_syms[4] == i && symbols.expr_syms[5] == limit);
+    file.roots.tables.expressions.expression_handles[2].generation = 2u32;
+    |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine walk(n: u64) terminates by (n, size(n)) {}machine size(n: u64) -> u64 terminates by n { n }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 50), file(1, 50, 49)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "n");
+    let first: u32 = |side|::lookup_lexical(@symbols, bindings[0].root_syms[0], name, |side|::NS_VALUE);
+    let second: u32 = |side|::lookup_lexical(@symbols, bindings[1].root_syms[0], name, |side|::NS_VALUE);
+    check(first != 0 && second != 0 && first != second);
+    check(bindings[0].expr_syms[0] == first && bindings[0].expr_syms[2] == first);
+    // A unique call resolves on its callee name. Only an overload group
+    // needs a separate binding on the call expression.
+    check(bindings[0].expr_syms[1] == bindings[1].root_syms[0] && bindings[1].root_syms[0] != 0);
+    check(bindings[1].expr_syms[0] == second && bindings[1].expr_syms[1] == second);
+}
+
+public machine test_ranking_inputs_refuse_the_first_unbound_name()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    unbound("machine f() terminates by (later, other) { let later: u64 = 1u64; }", 27, 32);
+    unbound("machine f(n: u64) terminates by n -> Order(later) {}", 43, 48);
+    unbound("machine f(n: u64) terminates by n in later..n {}", 37, 42);
+    unbound("machine f(n: u64) terminates by n in n..=later {}", 41, 46);
+    unbound("machine f() { machine g() terminates by later {} }", 40, 45);
+
+    machine unbound(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+        check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+        check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);
+    }
+}

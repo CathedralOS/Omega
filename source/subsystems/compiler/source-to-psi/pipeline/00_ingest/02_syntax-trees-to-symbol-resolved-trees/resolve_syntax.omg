@@ -972,37 +972,40 @@ public machine resolve_measure(
         false -> {}
     };
     stack.lexicographic = declaration.lexicographic;
-    components(source, tables, signatures, parameters, declaration.body, owner, @mutable stack, resolved, 0);
+    resolve_ranking_list(source, tables, signatures, parameters, declaration.body, owner, @mutable stack, resolved, 0);
+}
 
-    machine components(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        signatures: @|machines|::MachinePage,
-        parameters: @|machines|::ParameterPage,
-        body: |rel|::PageHandleSpan,
-        owner: u32,
-        stack: @mutable WorkStack,
-        resolved: @mutable ResolvedSyntaxSideTable,
-        offset: u32
-    )
-        requires offset <= body.count
-        terminates by body.count - offset
-    {
-        transition offset < body.count && is_ok(resolved) {
-            false -> {},
-            true -> {
-                let at: u64 = (body.start.arena_index as u64) + (offset as u64);
-                transition at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
-                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                    true -> {
-                        let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
-                        match handle.arena_index == 0 || handle.generation != body.start.generation {
-                            true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                            false -> {
-                                push_work(stack, WORK_EXPR, handle, owner, resolved);
-                                drain_worklist(source, tables, signatures, parameters, stack, resolved);
-                                components(source, tables, signatures, parameters, body, owner, stack, resolved, offset + 1u32)
-                            }
+// Measure components, ranking subjects and view arguments share one handle
+// page. Resolve in source order without pushing an entire tuple at once.
+machine resolve_ranking_list(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    span: |rel|::PageHandleSpan,
+    owner: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable,
+    offset: u32
+)
+    requires offset <= span.count
+    terminates by span.count - offset
+{
+    transition offset < span.count && is_ok(resolved) {
+        false -> {},
+        true -> {
+            let at: u64 = (span.start.arena_index as u64) + (offset as u64);
+            let generation: u32 = tables.text.sources[0].generation;
+            transition generation != 0 && span.start.generation == generation && at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                true -> {
+                    let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+                    match handle.arena_index == 0 || handle.generation != span.start.generation {
+                        true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        false -> {
+                            push_work(stack, WORK_EXPR, handle, owner, resolved);
+                            drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                            resolve_ranking_list(source, tables, signatures, parameters, span, owner, stack, resolved, offset + 1u32)
                         }
                     }
                 }
@@ -4379,6 +4382,24 @@ machine resolve_single_machine_body(
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, machine_sym, @mutable stack, resolved);
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+    // names/bodies/statements.rs resolves ranking expressions in entry
+    // scope. The range is a single expression with two child bounds.
+    match declaration.ranking_subjects.count != 0 {
+        true -> {
+            resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_subjects, machine_sym, @mutable stack, resolved, 0);
+            resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_view_arguments, machine_sym, @mutable stack, resolved, 0);
+            let bounds: |rel|::PageHandle = declaration.ranking_range;
+            match {
+                bounds.arena_index == 0 -> {},
+                bounds.generation != tables.text.sources[0].generation -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, machine_sym, 0),
+                _ -> {
+                    push_work(@mutable stack, WORK_EXPR, bounds, machine_sym, resolved);
+                    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+                }
+            };
+        },
+        false -> {}
+    };
     // Preconditions can name parameters but cannot see locals introduced in the body.
     resolve_preconditions(source, tables, signatures, parameters, clauses, declaration.clauses, machine_sym, 0, @mutable stack, resolved);
     enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
