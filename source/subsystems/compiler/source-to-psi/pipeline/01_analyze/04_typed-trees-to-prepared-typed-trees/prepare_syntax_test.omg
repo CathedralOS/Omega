@@ -145,6 +145,63 @@ public machine test_const_eval_arithmetic_and_chaining()
     require_ok(|pside|::get_call_route_kind(@prepared, last) == 0);
 }
 
+public machine test_exact_shifts_use_the_value_width_before_folding()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    check(|tside|::TYPE_U8, 128, |exprs|::BinaryOperator::ShiftRight, 7, true, 1);
+    check(|tside|::TYPE_U8, 1, |exprs|::BinaryOperator::ShiftRight, 8, false, 0);
+    check(|tside|::TYPE_U16, 1, |exprs|::BinaryOperator::ShiftRight, 16, false, 0);
+    check(|tside|::TYPE_U32, 1, |exprs|::BinaryOperator::ShiftRight, 32, false, 0);
+    check(|tside|::TYPE_U8, 0, |exprs|::BinaryOperator::ShiftLeft, 8, false, 0);
+    check(|tside|::TYPE_U8, 1, |exprs|::BinaryOperator::ShiftLeft, 7, true, 128);
+    check(|tside|::TYPE_U8, 2, |exprs|::BinaryOperator::ShiftLeft, 7, false, 0);
+    check(|tside|::TYPE_I8, 1, |exprs|::BinaryOperator::ShiftLeft, 7, false, 0);
+
+    machine check(
+        carrier: u32,
+        value: u64,
+        operator: |exprs|::BinaryOperator,
+        count: u64,
+        accepted: bool,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable resolved: |rside|::ResolvedSyntaxSideTable;
+        |rside|::init_side_table(@mutable resolved);
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |tside|::init_typed_side_table(@mutable typed);
+        let name: u32 = |rside|::intern_name(@mutable resolved.names, "A");
+        let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
+        mutable tables: |trees|::SyntaxTreeTables;
+        |trees|::clear(@mutable tables);
+        tables.expressions.nodes[0] = make_uint_node(value);
+        tables.expressions.nodes[1] = make_uint_node(count);
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+            expression: |exprs|::TableBinaryExpression {
+                left: make_handle(0),
+                right: make_handle(1),
+                operator: operator,
+                policy: |numeric|::ARITH_EXACT,
+                negation: false
+            }
+        };
+        tables.expressions.count = 3;
+        typed.expr_types[0] = carrier;
+        typed.expr_types[1] = |tside|::TYPE_U8;
+        typed.expr_types[2] = carrier;
+        mutable prepared: |pside|::PreparedSyntaxSideTable;
+        |prep|::init_prepared_side_table(@mutable prepared);
+        |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2),.. }, symbol, @mutable prepared);
+        let result: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
+        match accepted {
+            true -> require_ok(|prep|::is_ok(@prepared) && result.kind == |pside|::CONST_UINT && result.u64_val == expected),
+            false -> require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW)
+        };
+    }
+}
+
 public machine test_const_eval_refuses_div_by_zero_and_overflow()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
