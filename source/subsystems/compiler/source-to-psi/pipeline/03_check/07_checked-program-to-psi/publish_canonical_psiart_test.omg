@@ -1708,7 +1708,8 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     );
     let n: u64 = publication.result.written;
     require_ok(publication.result.ok && n > 0 && n <= bufs.out_bytes.length);
-    require_ok(local_admission(@bufs.out_bytes[..n], @publication.closed_module.identity, 1, 1));
+    require_ok(|closed_module|::closed_requires_host_trust(@publication.closed_module) && !publication.closed_module.prep_ok);
+    require_ok(!local_admission(@bufs.out_bytes[..n], @publication.closed_module.identity, 1, 1));
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.input.boundary_machine_count == 1);
     require_ok(bufs.workspace.input.boundary_machines[0].owning_service == 1 && bufs.workspace.input.boundary_machines[0].name_len == 19);
     require_ok(bufs.workspace.input.boundary_scalar_param_count == 1 && bufs.workspace.input.boundary_param_order_count == 1);
@@ -1757,7 +1758,8 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     );
     let length: u64 = mixed.result.written;
     require_ok(mixed.result.ok && length > 0 && length <= bufs.out_bytes.length);
-    require_ok(local_admission(@bufs.out_bytes[..length], @mixed.closed_module.identity, 1, 1));
+    require_ok(|closed_module|::closed_requires_host_trust(@mixed.closed_module) && !mixed.closed_module.prep_ok);
+    require_ok(!local_admission(@bufs.out_bytes[..length], @mixed.closed_module.identity, 1, 1));
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.input.boundary_machine_count == 2);
     require_ok(bufs.workspace.input.boundary_machines[1].owning_service == 1 && bufs.workspace.input.boundary_machines[1].param_order_count == 3);
     require_ok(bufs.workspace.input.boundary_param_order[1] == |calling|::PARAMETER_KIND_SCALAR && bufs.workspace.input.boundary_param_order[2] == |calling|::PARAMETER_KIND_STRUCTURAL
@@ -1767,6 +1769,11 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     require_ok(bufs.workspace.input.struct_ops[2].id_a == 2 && bufs.workspace.input.struct_ops[2].result_kind == |declaration|::CALL_RESULT_UNIT);
     require_ok(bufs.workspace.input.args[2] == bufs.workspace.input.ops[3].result.id && bufs.workspace.input.args[3] == bufs.workspace.input.ops[4].result.id);
 
+    let member: u64 = typed.boundary_applications[0].symbol as u64;
+    require_ok(member > 0 && member <= typed.waiting.length);
+    typed.waiting[member - 1].block_modality = |semantics|::MODALITY_MAY;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.waiting[member - 1].block_modality = |semantics|::MODALITY_NEVER;
     program.insts[3].imm_u64 = 0;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.insts[3].imm_u64 = 1;

@@ -179,7 +179,7 @@ public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi
     check(publication.input.boundary_machines[0].scalar_param_count == 1 && publication.input.boundary_machines[0].struct_param_count == 1);
     check(publication.input.args[0] == publication.input.params[0].value.id);
     check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
-    check(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 1);
+    check(result.machine_count == 1 && result.entry_machine_id == 1);
 }
 
 public machine test_boundary_argument_lends_shared_access_only()

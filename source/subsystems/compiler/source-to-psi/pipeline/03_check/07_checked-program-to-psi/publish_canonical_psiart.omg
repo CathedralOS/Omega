@@ -1210,9 +1210,11 @@ public machine publish_for_entry(
                                                         false -> CANONICAL_PUB_UNSUPPORTED_OP
                                                     }
                                             };
-                                            transition translate_error != CANONICAL_PUB_OK {
-                                                true -> failed_custody_result(translate_error, 0u64, 0u64),
-                                                false -> {
+                                            transition {
+                                                translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
+                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || entry_name.length != 0) ->
+                                                    failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
+                                                _ -> {
                                                     workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
                                                     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
                                                         @workspace.input,
@@ -1226,15 +1228,17 @@ public machine publish_for_entry(
                                                                 vocabulary_marker: VOCABULARY_MARKER_V4,
                                                                 program_fingerprint: published.fingerprint
                                                             };
-                                                            match |report|::admit_local_publication(
+                                                            match |report|::reopen_publication(
                                                                     @output[..published.written],
                                                                     @expected,
                                                                     entry_id,
-                                                                    machine_count
+                                                                    machine_count,
+                                                                    workspace.input.service_count,
+                                                                    workspace.input.boundary_machine_count
                                                                 ) {
-                                                                |report|::LocalPublication::Refused ->
+                                                                |report|::ReopenedPublication::Refused ->
                                                                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
-                                                                |report|::LocalPublication::Admitted { module } ->
+                                                                |report|::ReopenedPublication::Checked { module } ->
                                                                     CanonicalPsiCustodyPublishResult {
                                                                         result: CanonicalPsiPublishResult {
                                                                             ok: true,
