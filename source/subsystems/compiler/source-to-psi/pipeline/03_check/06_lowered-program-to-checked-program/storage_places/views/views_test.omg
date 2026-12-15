@@ -378,3 +378,64 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
     assert_true(|aa|::field_shape_of(|aa|::FIELD_STORED_VIEW, false) == |aa|::SHAPE_VIEW);
     assert_true(|aa|::field_shape_of(|aa|::FIELD_BYTE_SEQ, false) == |aa|::SHAPE_INVALID);
 }
+
+public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_edge()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+{
+    // Node 0: BlockParam with 2 incoming edges [1 (target 10), 2 (non-target 30)].
+    // Node 3: BlockParam with 2 incoming edges [1 (target 10), 99 (out-of-bounds)].
+    let nodes: [|aa|::ArrivalPlaceNode; 4] = [
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 20u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_BLOCK_PARAM,
+            incoming_start: 0u64,
+            incoming_count: 2u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        },
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 10u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_OTHER,
+            incoming_start: 0u64,
+            incoming_count: 0u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        },
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 30u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_OTHER,
+            incoming_start: 0u64,
+            incoming_count: 0u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        },
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 20u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_BLOCK_PARAM,
+            incoming_start: 2u64,
+            incoming_count: 2u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        }
+    ];
+    let incoming_edges: [u64; 4] = [1u64, 2u64, 1u64, 99u64];
+    mutable seen: [bool; 4];
+    mutable tiny_wl: [u64; 1];
+    mutable big_wl: [u64; 4];
+
+    // Worklist overflow (1-slot worklist cannot hold both incoming edges [1, 2]) must return false,
+    // never silently drop edge 2 and accept because edge 1 matched target element 10.
+    assert_true(!|aa|::view_arrives_with_element(true, 0u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable tiny_wl[..]));
+
+    // Out-of-bounds incoming edge 99 must return false instead of being skipped.
+    assert_true(!|aa|::view_arrives_with_element(true, 3u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable big_wl[..]));
+}
