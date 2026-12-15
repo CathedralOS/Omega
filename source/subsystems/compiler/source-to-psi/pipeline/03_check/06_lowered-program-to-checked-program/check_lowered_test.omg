@@ -1,3 +1,4 @@
+use branch_bounds.omg as bounds;
 use check_lowered.omg as checker;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -1419,4 +1420,76 @@ public machine test_signed_quotient_overflow_governs_both_results()
     program.insts[2].imm_u64 = 0;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+public machine test_ssa_dominance_across_the_block_page()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let condition: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
+    let definition: u32 = chain(@mutable program, entry, 256);
+    let value: u32 = |lpir|::append_inst(@mutable program, definition, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 7);
+    let finish: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, definition, |lpir|::TERM_JUMP, 0, 0, finish, 0);
+    |lpir|::set_block_terminator(@mutable program, finish, |lpir|::TERM_RETURN, value, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 10,
+        spec_id: 1,
+        return_type: |tside|::TYPE_U64,
+        entry_block: entry,
+        block_count: program.block_count,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Block 257 and the entry have the same low byte. The new edge
+    // bypasses only the definition, so this use is no longer dominated.
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, condition, 0, 2, finish);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+
+    machine chain(
+        program: @mutable |lpir|::LoweredProgram,
+        previous: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> previous,
+            false -> {
+                let next: u32 = |lpir|::append_block(program);
+                |lpir|::set_block_terminator(program, previous, |lpir|::TERM_JUMP, 0, 0, next, 0);
+                chain(program, next, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine test_comparison_outcomes_in_distinct_block_words()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    let value: |bounds|::Operand = |bounds|::Operand { local: 1, range: |bounds|::carrier(64, false) };
+    let zero: |bounds|::Operand = |bounds|::zero();
+    mutable branches: [|bounds|::Branch; 129];
+    branches[0] = |bounds|::Branch { left: value, right: zero, op: |lpir|::OP_EQ, .. };
+    branches[128] = branches[0];
+    mutable positive: |bounds|::BlockSet;
+    mutable negative: |bounds|::BlockSet;
+    |bounds|::include(@mutable negative, 128);
+    let nonzero: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @negative, value, zero);
+    require_ok(!nonzero.equal && nonzero.less && nonzero.greater);
+    |bounds|::include(@mutable positive, 0);
+    |bounds|::intersect(@mutable negative, @positive);
+    let equal: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @negative, value, zero);
+    require_ok(equal.equal && !equal.less && !equal.greater);
 }

@@ -203,10 +203,60 @@ machine same(
 }
 
 // Intersect only comparisons whose chosen edge dominates this use.
+// Block slots are local to a machine and can span the entire lowered
+// block page. Keep both SSA and branch dominance in that same domain.
+const WORDS: u64 = (|ir|::MAX_LOWERED_BLOCKS + 63u64) / 64u64;
+
+public data BlockSet [copy] {
+    words: [u64; WORDS];
+}
+
+public machine include(
+    set: @mutable BlockSet,
+    slot: u64
+)
+    requires slot < |ir|::MAX_LOWERED_BLOCKS
+{
+    let word: u64 = slot >> 6u64;
+    set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
+}
+
+public machine has_block(
+    set: @BlockSet,
+    slot: u64
+) -> bool {
+    let word: u64 = slot >> 6u64;
+    word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+}
+
+public machine intersect(
+    set: @mutable BlockSet,
+    other: @BlockSet
+) {
+    step(set, other, 0);
+
+    machine step(
+        set: @mutable BlockSet,
+        other: @BlockSet,
+        i: u64
+    )
+        requires i <= WORDS
+        terminates by WORDS - i
+    {
+        transition i < WORDS {
+            false -> {},
+            true -> {
+                set.words[i] = set.words[i] & other.words[i];
+                step(set, other, i + 1)
+            }
+        }
+    }
+}
+
 public machine relative(
     branches: @[Branch],
-    positive: u64,
-    negative: u64,
+    positive: @BlockSet,
+    negative: @BlockSet,
     left: Operand,
     right: Operand
 ) -> Order {
@@ -220,8 +270,8 @@ public machine relative(
     machine scan(
         branches: @[Branch],
         slot: u64,
-        positive: u64,
-        negative: u64,
+        positive: @BlockSet,
+        negative: @BlockSet,
         left: Operand,
         right: Operand,
         prior: Order
@@ -229,12 +279,22 @@ public machine relative(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot < branches.length && (positive | negative) != 0 {
-            false -> prior,
-            true -> {
+        let word: u64 = slot >> 6u64;
+        let offset: u64 = slot & 63u64;
+        transition {
+            slot >= branches.length || word >= WORDS -> prior,
+            ((positive.words[word] | negative.words[word]) >> offset) == 0 -> {
+                // Only the selected edges can contribute an ordering.
+                let skip: u64 = 64u64 - offset;
+                transition skip < branches.length - slot {
+                    true -> scan(branches, slot + skip, positive, negative, left, right, prior),
+                    false -> prior
+                }
+            },
+            _ -> {
+                let yes: bool = has_block(positive, slot);
+                let no: bool = has_block(negative, slot);
                 let branch: Branch = branches[slot];
-                let yes: bool = (positive & 1u64) != 0;
-                let no: bool = (negative & 1u64) != 0;
                 let forward: bool = same(branch.left, left) && same(branch.right, right);
                 let reverse: bool = same(branch.left, right) && same(branch.right, left);
                 let common: Order = match yes != no && (forward || reverse) {
@@ -248,7 +308,7 @@ public machine relative(
                         }
                     }
                 };
-                scan(branches, slot + 1, positive >> 1u64, negative >> 1u64, left, right, common)
+                scan(branches, slot + 1, positive, negative, left, right, common)
             }
         }
     }
