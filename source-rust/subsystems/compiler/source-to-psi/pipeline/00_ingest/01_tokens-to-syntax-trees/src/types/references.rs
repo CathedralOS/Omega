@@ -15,19 +15,23 @@ pub(crate) const INLINE_CALLABLE_TYPE_ERROR: &str =
 pub(crate) fn parse_static_name<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Identifier> {
-    let (first, mut rest) = input.take_path_head()?;
-    if !rest.at_path_member() {
-        return Ok((first, rest));
-    }
-    let mut spelling_length = first.as_str(&input).len();
-    loop {
+    let (qualifier, declaration) = input.take_optional_file_qualifier()?;
+    let (first, after_first) = declaration.take_identifier()?;
+    // Measure the members before normalizing trivia. A rejected suffix
+    // must not publish the alias or allocate a spelling for the head.
+    let mut spelling_length = first.source_span().span.len();
+    let mut rest = after_first;
+    while rest.at_path_member() {
         let (member, after_member) = rest.take_path_separator()?.take_identifier()?;
         spelling_length += "::".len() + member.source_span().span.len();
         rest = after_member;
-        if !rest.at_path_member() {
-            return Ok((input.path_name_until(rest, spelling_length), rest));
-        }
     }
+    let name = match qualifier {
+        Some(alias) => input.file_qualified_name_until(rest, alias, spelling_length),
+        None if rest.token_position() == after_first.token_position() => first,
+        None => input.path_name_until(rest, spelling_length),
+    };
+    Ok((name, rest))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

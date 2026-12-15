@@ -804,6 +804,33 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((alias, rest.take_path_separator()?))
     }
 
+    /// Keep the alias borrowed until the caller has accepted the complete path.
+    pub(crate) fn take_optional_file_qualifier(
+        self,
+    ) -> ParseResult<'tokens, 'source, Option<&'tokens str>> {
+        if !self.at_punctuation(PunctuationKind::Pipe) {
+            return Ok((None, self));
+        }
+        let (alias, declaration) = self.file_qualified_declaration()?;
+        Ok((
+            Some(self.stream.spelling(alias.start as usize)),
+            declaration,
+        ))
+    }
+
+    pub(crate) fn file_qualified_name_until(
+        self,
+        rest: Self,
+        alias: &'tokens str,
+        path_length: usize,
+    ) -> Identifier {
+        let name = self.path_name_until(rest, "|".len() + alias.len() + "|::".len() + path_length);
+        if let Some(uses) = self.file_qualifiers() {
+            uses.record(name.source_span().span.start, alias);
+        }
+        name
+    }
+
     /// The carrier lookup uses the full selection. A domain declared on it
     /// uses the selected member's own spelling in the declaring file.
     pub(crate) fn take_file_qualified_head(
@@ -811,19 +838,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     ) -> Result<(Identifier, Identifier, Self), ParseError> {
         let (alias_start, declaration_start) = self.file_qualified_declaration()?;
         let (declaration, rest) = declaration_start.take_identifier()?;
-        let head_span = self.source_span_until(rest);
         let alias = self.stream.spelling(alias_start.start as usize);
-        if let Some(uses) = self.file_qualifiers() {
-            uses.record(head_span.span.start, alias);
-        }
-        // The four tokens before the declaration are `|`, the alias, `|` and
-        // `::`. Trivia after the declaration is outside the retained span.
-        let head = if declaration_start.start - self.start == 4 {
-            Identifier::source_backed(self.source_owner, head_span)
-        } else {
-            let name = format!("|{alias}|::{}", declaration.as_str(&self));
-            Identifier::new(name, head_span)
-        };
+        let head =
+            self.file_qualified_name_until(rest, alias, declaration.source_span().span.len());
         Ok((head, declaration, rest))
     }
 
