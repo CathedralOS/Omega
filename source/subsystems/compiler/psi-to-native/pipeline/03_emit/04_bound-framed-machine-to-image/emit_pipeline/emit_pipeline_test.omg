@@ -1505,9 +1505,21 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     );
     require_ok(arm_saved.admitted && arm_saved.status == |emitter|::EMIT_OK);
     require_ok(arm_saved.text_byte_length >= 8u64 && arm_saved.text_byte_length - 8u64 == arm_base.text_byte_length);
-    // Verify `STP X20, X19, [SP, #8]` (`0xA900_CFF4`) right after SUB SP (4B) + STR X30 (4B) at offset 8!
-    require_ok(bufs.workspace.text_bytes[8] == 244u8 && bufs.workspace.text_bytes[9] == 207u8 && bufs.workspace.text_bytes[10] == 0u8 && bufs.workspace.text_bytes[11] == 169u8);
+    // Verify `STP X19, X30, [SP, #16]` (`0xA901_7BF3`) right after SUB SP (4B) at offset 4!
+    require_ok(bufs.workspace.text_bytes[4] == 243u8 && bufs.workspace.text_bytes[5] == 123u8 && bufs.workspace.text_bytes[6] == 1u8 && bufs.workspace.text_bytes[7] == 169u8);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
+
+    // 3. AArch64 odd callee-saved count (x19 alone + has_calls): x19 pairs with LR (x30) in `STP X19, X30, [SP, #16]`,
+    //    adding ZERO extra bytes over `has_calls` alone!
+    bufs.bound.functions[0].callee_saved_mask = 1u32 << 19u32;
+    bufs.bound.functions[0].callee_saved_count = 1u64;
+    let arm_one_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_one_saved.admitted && arm_one_saved.text_byte_length == arm_base.text_byte_length);
 }
 
 public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
@@ -2190,17 +2202,17 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(x64_img.admitted && x64_img.text_byte_length == 22u64);
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 20u64);
     // LEA RAX, [RDI - 16]: 48 8D 47 F0
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 141u8 && bufs.workspace.text_bytes[2] == 71u8 && bufs.workspace.text_bytes[3] == 240u8);
     // NOT RAX: 48 F7 D0
     require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 247u8 && bufs.workspace.text_bytes[6] == 208u8);
-    // ADD RAX, -1000: 48 81 C0 18 FC FF FF
-    require_ok(bufs.workspace.text_bytes[7] == 72u8 && bufs.workspace.text_bytes[8] == 129u8 && bufs.workspace.text_bytes[9] == 192u8 && bufs.workspace.text_bytes[10] == 24u8
-        && bufs.workspace.text_bytes[11] == 252u8 && bufs.workspace.text_bytes[12] == 255u8 && bufs.workspace.text_bytes[13] == 255u8);
-    // CMP RAX, -1000: 48 81 F8 18 FC FF FF; RET: C3
-    require_ok(bufs.workspace.text_bytes[14] == 72u8 && bufs.workspace.text_bytes[15] == 129u8 && bufs.workspace.text_bytes[16] == 248u8 && bufs.workspace.text_bytes[17] == 24u8
-        && bufs.workspace.text_bytes[18] == 252u8 && bufs.workspace.text_bytes[19] == 255u8 && bufs.workspace.text_bytes[20] == 255u8 && bufs.workspace.text_bytes[21] == 195u8);
+    // ADD RAX, -1000: 48 05 18 FC FF FF (6 bytes)
+    require_ok(bufs.workspace.text_bytes[7] == 72u8 && bufs.workspace.text_bytes[8] == 5u8 && bufs.workspace.text_bytes[9] == 24u8 && bufs.workspace.text_bytes[10] == 252u8
+        && bufs.workspace.text_bytes[11] == 255u8 && bufs.workspace.text_bytes[12] == 255u8);
+    // CMP RAX, -1000: 48 3D 18 FC FF FF (6 bytes); RET: C3
+    require_ok(bufs.workspace.text_bytes[13] == 72u8 && bufs.workspace.text_bytes[14] == 61u8 && bufs.workspace.text_bytes[15] == 24u8 && bufs.workspace.text_bytes[16] == 252u8
+        && bufs.workspace.text_bytes[17] == 255u8 && bufs.workspace.text_bytes[18] == 255u8 && bufs.workspace.text_bytes[19] == 195u8);
 }
 
 public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
@@ -2883,4 +2895,48 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
     );
     require_ok(x64_img.admitted && x64_img.text_byte_length == 4u64);
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 1u8 && bufs.workspace.text_bytes[2] == 248u8 && bufs.workspace.text_bytes[3] == 195u8);
+}
+
+public machine test_emit_x86_64_short_rax_imm32_encodings(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. ADD RAX, 1000  -> 48 05 E8 03 00 00 (6 bytes, down from 7)
+    // 2. CMP RAX, 1000  -> 48 3D E8 03 00 00 (6 bytes, down from 7)
+    // 3. RET            -> C3 (1 byte) => Total = 13 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 1000u64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0u8,
+        immediate_value: 1000u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img.admitted && img.text_byte_length == 13u64);
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 5u8 && bufs.workspace.text_bytes[2] == 232u8 && bufs.workspace.text_bytes[3] == 3u8);
+    require_ok(bufs.workspace.text_bytes[6] == 72u8 && bufs.workspace.text_bytes[7] == 61u8 && bufs.workspace.text_bytes[8] == 232u8 && bufs.workspace.text_bytes[9] == 3u8
+        && bufs.workspace.text_bytes[12] == 195u8);
 }
