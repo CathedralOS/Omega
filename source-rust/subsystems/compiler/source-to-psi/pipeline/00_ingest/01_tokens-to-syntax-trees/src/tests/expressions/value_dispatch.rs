@@ -946,6 +946,69 @@ fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
 }
 
 #[test]
+fn tuple_record_fields_bind_after_sibling_tests() {
+    use syntax_trees::expression::MatchFieldAction;
+
+    let trees = crate::tests::parse_source(
+        "machine choose() { match packet { selected -> match (left, right) { (Pair { payload as selected, ignored as _, .. }, Status::Ready { code: selected, valid }) if valid -> selected, _ -> selected } } }",
+    );
+    let table = &trees.expressions;
+    let outer = table
+        .iter_expressions()
+        .filter_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(*dispatch),
+            _ => None,
+        })
+        .last()
+        .expect("outer match");
+    let enclosing = table.match_captures(outer)[0];
+    let ExpressionNode::Match(tuple) = table.expression(table.match_arms(outer.arms)[0].value)
+    else {
+        panic!("expected a tuple match");
+    };
+    let [first, second] = table.match_captures(*tuple) else {
+        panic!("expected two subjects");
+    };
+    let [records, fallback] = table.match_arms(tuple.arms) else {
+        panic!("expected a record row and fallback");
+    };
+    let [
+        MatchPattern::Destructure(pair),
+        MatchPattern::Destructure(status),
+    ] = table.match_patterns(records.patterns)
+    else {
+        panic!("expected two record patterns");
+    };
+    assert!(pair.has_rest && !status.has_rest);
+    assert!(matches!(
+        table.match_fields(pair.fields)[1].action,
+        MatchFieldAction::Waive
+    ));
+    let MatchFieldAction::Equal(expected) = table.match_fields(status.fields)[0].action else {
+        panic!("expected a field test");
+    };
+    for read in [expected, fallback.value] {
+        let ExpressionNode::SavedSubject(saved) = table.expression(read) else {
+            panic!("expected an enclosing subject");
+        };
+        assert_eq!(saved.capture, enclosing);
+    }
+    for (read, capture, head, name) in [
+        (records.guard, second, status.head, "valid"),
+        (records.value, first, pair.head, "payload"),
+    ] {
+        let ExpressionNode::Member(member) = table.expression(read) else {
+            panic!("expected a bound field");
+        };
+        assert_eq!(member.member.as_str(&trees), name);
+        let ExpressionNode::SavedSubject(saved) = table.expression(member.receiver) else {
+            panic!("expected the field's saved subject");
+        };
+        assert_eq!((saved.capture, saved.pattern_head), (*capture, head));
+    }
+}
+
+#[test]
 fn tuple_components_keep_nested_rows_and_enclosing_bindings() {
     let trees = crate::tests::parse_source(
         "machine choose() { match packet { selected -> match (left, right) { (selected, selected + 1) -> selected, (_, match flag { 0 -> 1, _ -> 2 }) -> selected } } }",
@@ -1090,6 +1153,26 @@ fn a_value_row_must_pair_each_pattern_with_one_subject() {
         ("1", "pattern arity 1 does not match subject arity 2"),
         ("(1)", "pattern arity 1 does not match subject arity 2"),
         ("(1, 2, 3)", "more than the 2 components"),
+        (
+            "(Pair { value, other as value }, _)",
+            "pattern binding `value` is introduced more than once in this arm",
+        ),
+        (
+            "(Pair { value }, Status { code as value })",
+            "tuple destructure binding `value` is introduced by more than one subject; rename one binding with `as`",
+        ),
+        (
+            "(value, Status { code as value })",
+            "tuple destructure binding `value` is introduced by more than one subject; rename one binding with `as`",
+        ),
+        (
+            "(Success { payload; selected: payload }, _)",
+            "pattern binding `payload` is introduced more than once in this arm",
+        ),
+        (
+            "(Success { ; selected }, _)",
+            "outcome proof selectors are only allowed on a single exact result-case arm",
+        ),
         (
             "(item, item)",
             "tuple destructure binding `item` is introduced by more than one subject",
