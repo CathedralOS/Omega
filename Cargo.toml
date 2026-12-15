@@ -250,3 +250,8 @@ opt-level = "z"
 codegen-units = 4
 lto = "off"
 strip = "symbols"
+
+# Proof search and verification run faster at "s" on the source package.
+# Limit the extra compiler size to the lowered-program checker.
+[profile.release.package.lowered-program-to-checked-program]
+opt-level = "s"
