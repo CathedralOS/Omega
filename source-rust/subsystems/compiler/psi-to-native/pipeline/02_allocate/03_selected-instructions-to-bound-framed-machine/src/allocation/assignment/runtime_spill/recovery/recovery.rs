@@ -4,6 +4,8 @@ mod batch_loop;
 mod candidates;
 pub(crate) use candidates::compute_loop_topology;
 mod next_use;
+#[cfg(feature = "allocation-research")]
+mod retention;
 mod selection;
 mod single_function;
 #[cfg(feature = "allocation-research")]

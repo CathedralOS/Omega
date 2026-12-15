@@ -45,3 +45,31 @@ contribute several attempts during recovery. Compare the measured and
 verified rows, the published files and, with `allocation-research` and a
 fresh `OMEGA_ALLOCATION_DIR`, the sorted traffic and recovery records.
 These counts measure placement work only.
+
+## Compare accumulator spill priorities
+
+A partial sum read once can look cheaper to spill than a reusable operand.
+Storing that sum can put a reload on every step of a reduction. To compare
+these costs, build with the allocator's `allocation-research` feature and set
+`OMEGA_RESEARCH_RETENTION` separately for each compilation. Use fresh output
+and cache directories for each run.
+
+- Unset or unrecognized values keep the original ranking.
+- `chain` favors keeping registers that connect two same-kind word operations
+  inside one block. The operations are 64-bit XOR, AND, OR, wrapping add
+  and wrapping multiply.
+- `8` and `16` favor keeping any range spanning at most that many live points.
+
+All three modes require a function with a connected path of four or more
+such operations of one kind. The initial single-function recovery roster
+records the links once. Links can include shorter paths in that function.
+New registers have no recorded link. The span modes use current range data.
+The preference breaks ties after direct pressure and positive relief, before
+next use and reload count. Explicit trial priorities still take precedence.
+No mode suppresses a candidate or changes admission. Check emitted code
+and measure execution independently because other values may spill instead.
+
+```sh
+timeout 1200 mbx build -p omega -p selected-instructions-to-bound-framed-machine --features selected-instructions-to-bound-framed-machine/allocation-research < /dev/null
+timeout 600 mbx test -p selected-instructions-to-bound-framed-machine --features allocation-research --lib retention < /dev/null
+```

@@ -1,5 +1,7 @@
 //! Failed-domain pressure analysis, candidate roster ranking, and split admissibility.
 
+#[cfg(feature = "allocation-research")]
+use super::retention::Retention;
 use super::*;
 
 pub(crate) struct FailedDomain<'ranges> {
@@ -711,6 +713,8 @@ const REMAT_CHEAP_FRAME_ADDRESS: u8 = 4;
 const REMAT_FRAME_ADDRESS: u8 = 5;
 
 pub(super) struct FunctionRoster {
+    #[cfg(feature = "allocation-research")]
+    retention: Retention,
     pub(super) priorities: Vec<VirtualRegisterId>,
     function: usize,
     architecture: target::Architecture,
@@ -743,6 +747,8 @@ impl FunctionRoster {
         }
         Self {
             function,
+            #[cfg(feature = "allocation-research")]
+            retention: Retention::default(),
             priorities: Vec::new(),
             architecture: target::Architecture::Aarch64,
             entries,
@@ -766,6 +772,10 @@ impl FunctionRoster {
         let Some(body) = body else {
             return roster;
         };
+        #[cfg(feature = "allocation-research")]
+        {
+            roster.retention = Retention::observe(body);
+        }
         let len = roster.pos_by_reg.len();
         roster.remat_kind_by_reg = vec![REMAT_NONE; len];
         let mut split_count = 0usize;
@@ -1007,6 +1017,8 @@ impl FunctionRoster {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "allocation-research", derive(Debug))]
 struct SpillCandidateRank {
+    #[cfg(feature = "allocation-research")]
+    retain: bool,
     extra_occurrences: u32,
     indirect: bool,
     zero_relief: bool,
@@ -1037,9 +1049,13 @@ impl Ord for SpillCandidateRank {
         //    live range, deterministic VirtualRegisterId.
         let self_span = self.live_points.clamp(1, MAX_RELIEF_SPAN);
         let other_span = other.live_points.clamp(1, MAX_RELIEF_SPAN);
-        self.indirect
+        let relief = self
+            .indirect
             .cmp(&other.indirect)
-            .then_with(|| self.zero_relief.cmp(&other.zero_relief))
+            .then_with(|| self.zero_relief.cmp(&other.zero_relief));
+        #[cfg(feature = "allocation-research")]
+        let relief = relief.then_with(|| self.retain.cmp(&other.retain));
+        relief
             .then_with(|| other.next_use.cmp(&self.next_use))
             .then_with(|| {
                 let lhs = u128::from(self.loop_uses) * u128::from(other_span);
@@ -1054,6 +1070,48 @@ impl Ord for SpillCandidateRank {
             .then_with(|| other.live_points.cmp(&self.live_points))
             .then_with(|| self.register.cmp(&other.register))
     }
+}
+
+#[cfg(all(test, feature = "allocation-research"))]
+#[test]
+fn retention_preserves_direct_pressure_and_positive_relief_priority() {
+    let ordinary = SpillCandidateRank {
+        retain: false,
+        extra_occurrences: 1,
+        indirect: false,
+        zero_relief: false,
+        next_use: None,
+        loop_uses: 0,
+        live_points: 16,
+        not_member: false,
+        direct_relief: 1,
+        register: VirtualRegisterId(1),
+    };
+    let partial_sum = SpillCandidateRank {
+        extra_occurrences: 0,
+        register: VirtualRegisterId(2),
+        ..ordinary
+    };
+    assert!(partial_sum < ordinary);
+    let protected = SpillCandidateRank {
+        retain: true,
+        ..partial_sum
+    };
+    assert!(ordinary < protected);
+    assert!(
+        protected
+            < SpillCandidateRank {
+                indirect: true,
+                ..ordinary
+            }
+    );
+    assert!(
+        protected
+            < SpillCandidateRank {
+                zero_relief: true,
+                ..ordinary
+            }
+    );
 }
 
 impl PartialOrd for SpillCandidateRank {
@@ -1118,7 +1176,10 @@ pub(super) fn select_roster_candidate(
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
         if roster.active_position(reg).is_some() {
             let is_member = domain.members.binary_search(&reg).is_ok();
+            let live_points = domain.live_points_of(reg);
             let key = SpillCandidateRank {
+                #[cfg(feature = "allocation-research")]
+                retain: roster.retention.protects(reg, live_points),
                 extra_occurrences: if price_reloads {
                     domain.occurrence_count_of(reg).saturating_sub(2)
                 } else {
@@ -1130,7 +1191,7 @@ pub(super) fn select_roster_candidate(
                     .as_ref()
                     .and_then(|s| s.distance(super::next_use::range_for(domain.ranges, reg)?)),
                 loop_uses: domain.loop_uses_of(reg),
-                live_points: domain.live_points_of(reg),
+                live_points,
                 not_member: !is_member,
                 direct_relief,
                 register: reg,
