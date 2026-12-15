@@ -2678,6 +2678,7 @@ public machine prepare_const_dependency_group(
     machine initializer_ready(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         root_handle: |rel|::PageHandle,
         prepared: @|pside|::PreparedSyntaxSideTable
     ) -> bool {
@@ -2693,13 +2694,14 @@ public machine prepare_const_dependency_group(
                     ..
                 };
                 scan_stack.length = 1u64;
-                scan_deps(tables, resolved, @mutable scan_stack, prepared, WORKLIST_FUEL)
+                scan_deps(tables, resolved, typed, @mutable scan_stack, prepared, WORKLIST_FUEL)
             }
         }
 
         machine scan_deps(
             tables: @|trees|::SyntaxTreeTables,
             resolved: @|rside|::ResolvedSyntaxSideTable,
+            typed: @|tside|::TypedSyntaxSideTable,
             scan_stack: @mutable PrepWorkStack,
             prepared: @|pside|::PreparedSyntaxSideTable,
             fuel: u64
@@ -2728,10 +2730,9 @@ public machine prepare_const_dependency_group(
                                                     let ref_sym: u32 = resolved.expr_syms[expr_slot];
                                                     let ref_val: |pside|::ConstValue = |pside|::get_sym_const(prepared, ref_sym);
                                                     // A constructor is a value, not a dependency on another initializer.
-                                                    let variant: bool = ref_sym > 0 && (ref_sym as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(ref_sym - 1) as u64] == |rside|::KIND_VARIANT;
-                                                    match ref_val.kind == |pside|::CONST_NONE && !variant {
+                                                    match ref_val.kind == |pside|::CONST_NONE && !|tside|::is_variant(typed, ref_sym) {
                                                         true -> false,
-                                                        false -> scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                        false -> scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                     }
                                                 },
                                                 |exprs|::ExpressionNode::Unary { expression } -> {
@@ -2742,7 +2743,7 @@ public machine prepare_const_dependency_group(
                                                         ..
                                                     };
                                                     scan_stack.length = top_idx + 1u64;
-                                                    scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                    scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                 },
                                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                                     match scan_stack.length + 2u64 <= WORKLIST_CAP {
@@ -2760,7 +2761,7 @@ public machine prepare_const_dependency_group(
                                                                 ..
                                                             };
                                                             scan_stack.length = scan_stack.length + 2u64;
-                                                            scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                            scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                         },
                                                         false -> false
                                                     }
@@ -2773,9 +2774,9 @@ public machine prepare_const_dependency_group(
                                                         ..
                                                     };
                                                     scan_stack.length = top_idx + 1u64;
-                                                    scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                    scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                 },
-                                                _ -> scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                _ -> scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                             }
                                         }
                                     }
@@ -2816,7 +2817,7 @@ public machine prepare_const_dependency_group(
                 match state == |pside|::CONST_STATE_EVALUATED {
                     true -> eval_ready_entries(tables, resolved, typed, declarations, entry_index + 1u64, entry_count, progress_count, pending_symbol, prepared),
                     false -> {
-                        let ready: bool = initializer_ready(tables, resolved, entry.declaration.initializer, prepared);
+                        let ready: bool = initializer_ready(tables, resolved, typed, entry.declaration.initializer, prepared);
                         match ready {
                             true -> {
                                 prepare_const_declaration(tables, resolved, typed, entry.declaration, entry.const_symbol, prepared);

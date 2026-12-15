@@ -683,10 +683,10 @@ public machine test_predicate_calls_keep_their_declaration_binders()
     check(|prep|::is_ok(@prepared));
     // The domain has no concrete copy. Only the machine call can close.
     check(prepared.open_count == 2 && prepared.closed_count == 1);
-    let domain: u32 = prepared.open_calls[0].caller;
-    let relay: u32 = prepared.open_calls[1].caller;
-    check(domain > 0 && (domain as u64) <= symbols.symbol_kind.length && symbols.symbol_kind[(domain - 1) as u64] == |side|::KIND_DOMAIN);
-    check(relay > 0 && (relay as u64) <= symbols.symbol_kind.length && symbols.symbol_kind[(relay - 1) as u64] == |side|::KIND_MACHINE);
+    let domain: u64 = prepared.open_calls[0].caller as u64;
+    let relay: u64 = prepared.open_calls[1].caller as u64;
+    check(domain > 0 && domain <= symbols.symbol_kind.length && symbols.symbol_kind[domain - 1] == |side|::KIND_DOMAIN);
+    check(relay > 0 && relay <= symbols.symbol_kind.length && symbols.symbol_kind[relay - 1] == |side|::KIND_MACHINE);
     check(prepared.closed_calls[0].site == prepared.open_calls[1].site);
     check(prepared.closed_calls[0].target in |prep|::CallTarget::Machine);
 }
