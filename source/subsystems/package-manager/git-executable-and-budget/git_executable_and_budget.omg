@@ -75,12 +75,17 @@ public machine project_deadline_error(
     err: u64,
     err_timeout_ms: u64
 ) -> ProjectedError {
-    transition (err == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
-        true -> ProjectedError {
-                err: ERR_GIT_RESOLUTION_TIMED_OUT,
-                timeout_ms: deadline.resolution_timeout_ms
-            },
-        false -> ProjectedError { err: err, timeout_ms: err_timeout_ms }
+    transition (err > ERR_GIT_OTHER) {
+        true -> ProjectedError { err: ERR_GIT_OTHER, timeout_ms: err_timeout_ms },
+        false -> {
+            transition (err == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
+                true -> ProjectedError {
+                        err: ERR_GIT_RESOLUTION_TIMED_OUT,
+                        timeout_ms: deadline.resolution_timeout_ms
+                    },
+                false -> ProjectedError { err: err, timeout_ms: err_timeout_ms }
+            }
+        }
     }
 }
 
@@ -110,7 +115,7 @@ public machine begin_launch(
                         clock_reads: 1u64
                     },
                 false -> {
-                    budget.launches = (cur_launches & 1048575u64) + 1u64;
+                    budget.launches = cur_launches + 1u64;
                     let dl: GitCommandDeadline = git_command_deadline_new(remaining_ms, budget.timeout_ms);
                     LaunchOutcome { err: ERR_OK, deadline: dl, clock_reads: 1u64 }
                 }
@@ -209,8 +214,8 @@ public machine verify_explicit_git_selection(
                                     }
                                 },
                                 false -> {
-                                    // 0o111 = 73
-                                    transition ((unix_mode & 73u64) == 0u64) {
+                                    // 0o111 = 73; require non-empty bounded basename as well as executable bit.
+                                    transition (basename_len == 0u64 || basename_len > 16u64 || (unix_mode & 73u64) == 0u64) {
                                         true ->
                                             ExplicitSelectionOutcome {
                                                 err: EXEC_NOT_EXECUTABLE,

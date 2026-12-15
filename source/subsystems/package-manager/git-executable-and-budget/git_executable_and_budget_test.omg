@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -125,4 +124,26 @@ public machine test_primary_git_launchability_and_windows_git_exe()
     let excluded: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, true, true, true, false, 493u64, @name, 3u64);
     assert_true(excluded.err == |geb|::EXEC_INSIDE_EXCLUDED_ROOT);
     assert_true(excluded.stat_calls == 0u64);
+
+    // Unix empty or overlong basename fails closed with EXEC_NOT_EXECUTABLE.
+    let unix_empty: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 493u64, @name, 0u64);
+    assert_true(unix_empty.err == |geb|::EXEC_NOT_EXECUTABLE);
+    let unix_over: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 493u64, @name, 17u64);
+    assert_true(unix_over.err == |geb|::EXEC_NOT_EXECUTABLE);
+
+    // Launches crossing 2^20 must increment monotonically without 20-bit wraparound.
+    mutable big_budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
+        timeout_ms: 100000u64,
+        launches: 1048576u64,
+        maximum_launches: 1048577u64
+    };
+    let big_ok: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable big_budget, 1000u64);
+    assert_true(big_ok.err == |geb|::ERR_OK && big_budget.launches == 1048577u64);
+    let big_cap: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable big_budget, 2000u64);
+    assert_true(big_cap.err == |geb|::ERR_GIT_COMMAND_LIMIT);
+
+    // Unknown error code normalizes to ERR_GIT_OTHER.
+    let dl: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(45000u64, 600000u64);
+    let unk_proj: |geb|::ProjectedError = |geb|::project_deadline_error(dl, 99u64, 123u64);
+    assert_true(unk_proj.err == |geb|::ERR_GIT_OTHER);
 }

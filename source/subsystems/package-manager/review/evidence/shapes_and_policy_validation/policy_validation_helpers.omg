@@ -36,11 +36,35 @@ public machine is_normalized_lifetime_partition(
     }
 }
 
+machine is_strictly_sorted_u32(
+    xs: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= xs.length
+    terminates by xs.length - idx
+{
+    match xs.length <= 1u64 {
+        true -> true,
+        false ->
+            match idx >= xs.length - 1u64 {
+                true -> true,
+                false ->
+                    match xs[idx] < xs[idx + 1u64] {
+                        true -> is_strictly_sorted_u32(xs, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
 public machine sorted_subset_u32(
     subset: @[u32],
     superset: @[u32]
 ) -> bool {
-    walk(subset, superset, 0u64, 0u64)
+    match !is_strictly_sorted_u32(subset, 0u64) || !is_strictly_sorted_u32(superset, 0u64) {
+        true -> false,
+        false -> walk(subset, superset, 0u64, 0u64)
+    }
 
     machine walk(
         subset: @[u32],
