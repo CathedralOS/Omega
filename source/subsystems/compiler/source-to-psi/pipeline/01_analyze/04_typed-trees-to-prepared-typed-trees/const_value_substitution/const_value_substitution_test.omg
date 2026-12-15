@@ -40,6 +40,75 @@ machine plain_expr(
     }
 }
 
+public machine test_static_parameter_lookup_respects_the_first_binding()
+    satisfies Stage04ConstValueSubstitutionTests::run
+    crashes? Trap
+{
+    let open_parameter: |cvs|::ClosedValueOperand = |cvs|::ClosedValueOperand { parameter_symbol: 20, .. };
+    let closed_parameter: |cvs|::ClosedValueOperand = |cvs|::ClosedValueOperand {
+        parameter_symbol: 20,
+        has_closed_value: true,
+        value_kind: |cvs|::EXPR_KIND_INTEGER,
+        integer_value: 17,
+        aggregate_offset: 1,
+        ..
+    };
+    let bindings: [|cvs|::ClosedValueOperand; 2] = [open_parameter, closed_parameter];
+    mutable expressions: [|cvs|::ExprNodeRow; 2] = [
+        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 20, member_count: 1, .. },
+        plain_expr(|cvs|::EXPR_KIND_INTEGER, 17)
+    ];
+    mutable fields: [|cvs|::StructFieldRow; 1] = [|cvs|::StructFieldRow { field_symbol: 7, value_expr_index: 0 }];
+    let elements: [u64; 0] = [];
+    // Only the full slice includes the matching third operand.
+    let ordered: [|cvs|::ClosedValueOperand; 3] = [
+        |cvs|::ClosedValueOperand { parameter_symbol: 5, .. },
+        |cvs|::ClosedValueOperand {
+            parameter_symbol: 10,
+            value_kind: |cvs|::EXPR_KIND_BOOLEAN,
+            has_closed_value: true,
+            ..
+        },
+        closed_parameter
+    ];
+    let prefix: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+        @mutable expressions[..],
+        0,
+        2,
+        @ordered[..],
+        2,
+        @fields[..],
+        @elements[..]
+    );
+    assert_true(prefix.replaced_name_count == 0 && expressions[0].kind == |cvs|::EXPR_KIND_NAME);
+    let result: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+        @mutable expressions[..],
+        0,
+        2,
+        @bindings[..],
+        2,
+        @fields[..],
+        @elements[..]
+    );
+    assert_true(result.replaced_name_count == 0 && expressions[0].kind == |cvs|::EXPR_KIND_NAME);
+    let folded: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 1, @expressions[..], @bindings[..], 2);
+    assert_true(!folded.all_resolved && !folded.changed && fields[0].value_expr_index == 0);
+    let complete: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 1, @expressions[..], @ordered[..], 3);
+    assert_true(complete.all_resolved && complete.changed && fields[0].value_expr_index == 1);
+
+    let reversed: [|cvs|::ClosedValueOperand; 2] = [closed_parameter, open_parameter];
+    let substituted: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+        @mutable expressions[..],
+        0,
+        2,
+        @reversed[..],
+        2,
+        @fields[..],
+        @elements[..]
+    );
+    assert_true(substituted.replaced_name_count == 1 && expressions[0].integer_value == 17);
+}
+
 public machine test_no_projection_fast_path_and_chained_projection_folding()
     satisfies Stage04ConstValueSubstitutionTests::run
     crashes? Trap

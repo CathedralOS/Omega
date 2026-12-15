@@ -88,15 +88,14 @@ data NameReplaceScanResult [copy] {
 
 machine scan_operands_summary_loop(
     operands: @[ClosedValueOperand],
-    operand_count: u64,
     operand_index: u64,
     any_closed: bool,
     strictly_sorted: bool
 ) -> OperandScanSummary
-    requires operand_index <= operand_count, operand_count <= operands.length
-    terminates by operand_count - operand_index
+    requires operand_index <= operands.length
+    terminates by operands.length - operand_index
 {
-    transition operand_index < operand_count {
+    transition operand_index < operands.length {
         false -> OperandScanSummary { any_closed: any_closed, strictly_sorted: strictly_sorted },
         true -> {
             let operand: ClosedValueOperand = operands[operand_index];
@@ -105,52 +104,35 @@ machine scan_operands_summary_loop(
                 true -> operands[operand_index - 1u64].parameter_symbol < operand.parameter_symbol,
                 false -> strictly_sorted
             };
-            scan_operands_summary_loop(operands, operand_count, operand_index + 1u64, next_any_closed, next_sorted)
+            scan_operands_summary_loop(operands, operand_index + 1u64, next_any_closed, next_sorted)
         }
     }
 }
 
-machine find_closed_operand_bsearch(
+machine find_ordered_parameter(
     operands: @[ClosedValueOperand],
-    operand_count: u64,
-    low: u64,
-    span: u64,
-    target_symbol: u64
+    first: u64,
+    remaining: u64,
+    symbol: u64
 ) -> u64
-    requires operand_count <= operands.length
-    requires low <= operand_count
-    requires span <= operand_count - low
-    ensures result <= operand_count
-    terminates by span
+    requires first <= operands.length, remaining <= operands.length - first
+    ensures result <= operands.length
+    terminates by remaining
 {
-    transition span > 0u64 {
-        false -> operand_count,
+    transition remaining > 0 {
+        false -> operands.length,
         true -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < operand_count - low {
-                false -> operand_count,
+            let half: u64 = remaining / 2;
+            let after_probe: u64 = remaining - 1;
+            match half <= after_probe && half < operands.length - first {
+                false -> operands.length,
                 true -> {
-                    let mid: u64 = low + half;
-                    let operand: ClosedValueOperand = operands[mid];
-                    match operand.parameter_symbol == target_symbol {
-                        true ->
-                            match operand.has_closed_value {
-                                true -> mid,
-                                false -> operand_count
-                            },
-                        false ->
-                            match operand.parameter_symbol < target_symbol {
-                                true -> {
-                                    let next_low: u64 = mid + 1u64;
-                                    let rem: u64 = span_m1 - half;
-                                    match next_low <= operand_count && rem <= operand_count - next_low {
-                                        true -> find_closed_operand_bsearch(operands, operand_count, next_low, rem, target_symbol),
-                                        false -> operand_count
-                                    }
-                                },
-                                false -> find_closed_operand_bsearch(operands, operand_count, low, half, target_symbol)
-                            }
+                    let middle: u64 = first + half;
+                    let parameter: u64 = operands[middle].parameter_symbol;
+                    match {
+                        parameter == symbol -> middle,
+                        parameter < symbol -> find_ordered_parameter(operands, middle + 1, after_probe - half, symbol),
+                        _ -> find_ordered_parameter(operands, first, half, symbol)
                     }
                 }
             }
@@ -158,40 +140,37 @@ machine find_closed_operand_bsearch(
     }
 }
 
-machine find_closed_operand_loop(
+machine find_first_parameter(
     operands: @[ClosedValueOperand],
-    operand_count: u64,
-    operand_index: u64,
-    target_symbol: u64
+    index: u64,
+    symbol: u64
 ) -> u64
-    requires operand_index <= operand_count, operand_count <= operands.length
-    ensures result <= operand_count
-    terminates by operand_count - operand_index
+    requires index <= operands.length
+    ensures result <= operands.length
+    terminates by operands.length - index
 {
-    transition operand_index < operand_count {
-        false -> operand_count,
-        true -> {
-            let operand: ClosedValueOperand = operands[operand_index];
-            match operand.has_closed_value && operand.parameter_symbol == target_symbol {
-                true -> operand_index,
-                false -> find_closed_operand_loop(operands, operand_count, operand_index + 1u64, target_symbol)
-            }
-        }
+    transition {
+        index == operands.length -> operands.length,
+        operands[index].parameter_symbol == symbol -> index,
+        _ -> find_first_parameter(operands, index + 1, symbol)
     }
 }
 
+// Resolve the parameter before testing its value. An open binding still owns its symbol.
 machine find_closed_operand(
     operands: @[ClosedValueOperand],
-    operand_count: u64,
     operands_sorted: bool,
-    target_symbol: u64
+    symbol: u64
 ) -> u64
-    requires operand_count <= operands.length
-    ensures result <= operand_count
+    ensures result <= operands.length
 {
-    match operands_sorted {
-        true -> find_closed_operand_bsearch(operands, operand_count, 0u64, operand_count, target_symbol),
-        false -> find_closed_operand_loop(operands, operand_count, 0u64, target_symbol)
+    let index: u64 = match operands_sorted {
+        true -> find_ordered_parameter(operands, 0, operands.length, symbol),
+        false -> find_first_parameter(operands, 0, symbol)
+    };
+    transition index < operands.length && operands[index].has_closed_value {
+        true -> index,
+        false -> operands.length
     }
 }
 
@@ -201,7 +180,6 @@ machine replace_names_and_detect_projections_loop(
     expression_count: u64,
     expression_index: u64,
     operands: @[ClosedValueOperand],
-    operand_count: u64,
     operands_sorted: bool,
     replaced_count: u64,
     has_projection: bool,
@@ -210,7 +188,6 @@ machine replace_names_and_detect_projections_loop(
 ) -> NameReplaceScanResult
     requires expression_start <= expression_index, expression_index <= expression_count, expression_count <= expressions.length
     requires first_projection <= last_projection_end, last_projection_end <= expression_index
-    requires operand_count <= operands.length
     ensures result.first_projection <= result.last_projection_end
     ensures result.last_projection_end <= expression_count
     terminates by expression_count - expression_index
@@ -227,8 +204,8 @@ machine replace_names_and_detect_projections_loop(
             let node: ExprNodeRow = expressions[expression_index];
             match {
                 node.kind == EXPR_KIND_NAME && node.symbol != 0u64 && !node.has_static_application && node.member_count == 1u64 -> {
-                    let operand_slot: u64 = find_closed_operand(operands, operand_count, operands_sorted, node.symbol);
-                    match operand_slot < operand_count {
+                    let operand_slot: u64 = find_closed_operand(operands, operands_sorted, node.symbol);
+                    match operand_slot < operands.length {
                         true -> {
                             let operand: ClosedValueOperand = operands[operand_slot];
                             expressions[expression_index] = ExprNodeRow {
@@ -255,7 +232,6 @@ machine replace_names_and_detect_projections_loop(
                                 expression_count,
                                 expression_index + 1u64,
                                 operands,
-                                operand_count,
                                 operands_sorted,
                                 next_replaced,
                                 has_projection,
@@ -270,7 +246,6 @@ machine replace_names_and_detect_projections_loop(
                                 expression_count,
                                 expression_index + 1u64,
                                 operands,
-                                operand_count,
                                 operands_sorted,
                                 replaced_count,
                                 has_projection,
@@ -291,7 +266,6 @@ machine replace_names_and_detect_projections_loop(
                         expression_count,
                         expression_index + 1u64,
                         operands,
-                        operand_count,
                         operands_sorted,
                         replaced_count,
                         true,
@@ -306,7 +280,6 @@ machine replace_names_and_detect_projections_loop(
                         expression_count,
                         expression_index + 1u64,
                         operands,
-                        operand_count,
                         operands_sorted,
                         replaced_count,
                         has_projection,
@@ -493,7 +466,8 @@ public machine substitute_values_and_fold_projections(
     requires expression_start <= expression_count, expression_count <= expressions.length
     requires operand_count <= operands.length
 {
-    let operand_summary: OperandScanSummary = scan_operands_summary_loop(operands, operand_count, 0u64, false, true);
+    let bindings: @[ClosedValueOperand] = @operands[..operand_count];
+    let operand_summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
     match operand_summary.any_closed {
         false -> ValueSubstitutionSummary {
                 replaced_name_count: 0u64,
@@ -507,8 +481,7 @@ public machine substitute_values_and_fold_projections(
                 expression_start,
                 expression_count,
                 expression_start,
-                operands,
-                operand_count,
+                bindings,
                 operand_summary.strictly_sorted,
                 0u64,
                 false,
@@ -552,8 +525,9 @@ public machine fold_struct_fields_in_place(
 ) -> AggregateFoldResult
     requires field_count <= fields.length, operand_count <= operands.length
 {
-    let operand_summary: OperandScanSummary = scan_operands_summary_loop(operands, operand_count, 0u64, false, true);
-    fold_struct_fields_loop(fields, field_count, 0u64, expressions, operands, operand_count, operand_summary.strictly_sorted, false)
+    let bindings: @[ClosedValueOperand] = @operands[..operand_count];
+    let operand_summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
+    fold_struct_fields_loop(fields, field_count, 0, expressions, bindings, operand_summary.strictly_sorted, false)
 }
 
 machine fold_struct_fields_loop(
@@ -562,11 +536,10 @@ machine fold_struct_fields_loop(
     field_index: u64,
     expressions: @[ExprNodeRow],
     operands: @[ClosedValueOperand],
-    operand_count: u64,
     operands_sorted: bool,
     changed: bool
 ) -> AggregateFoldResult
-    requires field_index <= field_count, field_count <= fields.length, operand_count <= operands.length
+    requires field_index <= field_count, field_count <= fields.length
     terminates by field_count - field_index
 {
     transition field_index < field_count {
@@ -579,26 +552,17 @@ machine fold_struct_fields_loop(
                     let node: ExprNodeRow = expressions[field.value_expr_index];
                     match {
                         node.kind == EXPR_KIND_INTEGER || node.kind == EXPR_KIND_BOOLEAN ->
-                            fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operand_count, operands_sorted, changed),
+                            fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operands_sorted, changed),
                         node.kind == EXPR_KIND_NAME && node.symbol != 0u64 && !node.has_static_application && node.member_count == 1u64 -> {
-                            let operand_slot: u64 = find_closed_operand(operands, operand_count, operands_sorted, node.symbol);
-                            match operand_slot < operand_count {
+                            let operand_slot: u64 = find_closed_operand(operands, operands_sorted, node.symbol);
+                            match operand_slot < operands.length {
                                 false -> AggregateFoldResult { all_resolved: false, changed: false },
                                 true -> {
                                     fields[field_index] = StructFieldRow {
                                         field_symbol: field.field_symbol,
                                         value_expr_index: operands[operand_slot].aggregate_offset
                                     };
-                                    fold_struct_fields_loop(
-                                        fields,
-                                        field_count,
-                                        field_index + 1u64,
-                                        expressions,
-                                        operands,
-                                        operand_count,
-                                        operands_sorted,
-                                        true
-                                    )
+                                    fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operands_sorted, true)
                                 }
                             }
                         },

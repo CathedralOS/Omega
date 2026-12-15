@@ -24,7 +24,7 @@ use crate::source_state::{
 use super::callable_binder;
 use super::requirements::selections;
 use super::substitution::{
-    copied_record_receivers, select_closed_overloads, select_requirements,
+    ParameterBindings, copied_record_receivers, select_closed_overloads, select_requirements,
     settle_const_expressions, substitute_arguments, substitute_record_receivers, substitute_values,
     substitute_widths,
 };
@@ -567,29 +567,7 @@ fn copy_declarations_with_region_binders(
     retain_originals: bool,
 ) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
-    let single_bound = match operands {
-        [single] => Some(symbol_order(single.parameter)),
-        _ => None,
-    };
-    let bound_parameters = if operands.len() > 1 {
-        let mut params = operands
-            .iter()
-            .map(|operand| symbol_order(operand.parameter))
-            .collect::<Vec<_>>();
-        if !params.is_sorted() {
-            params.sort_unstable();
-        }
-        params
-    } else {
-        Vec::new()
-    };
-    let is_bound = |symbol| {
-        let key = symbol_order(symbol);
-        if let Some(single) = single_bound {
-            return single == key;
-        }
-        !bound_parameters.is_empty() && bound_parameters.binary_search(&key).is_ok()
-    };
+    let bindings = ParameterBindings::new(operands);
     let selections = selections(program, operands)?;
     // Validate and stage the whole tree before adding any generated symbols.
     let mut staging = TypedTreeTables::default();
@@ -684,7 +662,7 @@ fn copy_declarations_with_region_binders(
                 .iter()
                 .filter(|parameter| {
                     program.symbols.get(parameter.symbol).parent == source.symbol
-                        && !is_bound(parameter.symbol)
+                        && bindings.get(parameter.symbol).is_none()
                 })
                 .map(|parameter| {
                     (
@@ -894,7 +872,7 @@ fn copy_declarations_with_region_binders(
                 .data_type_parameters
                 .span_or_empty(source_type_parameters)
                 .iter()
-                .filter(|parameter| !is_bound(parameter.symbol))
+                .filter(|parameter| bindings.get(parameter.symbol).is_none())
                 .cloned()
                 .map(|mut parameter| {
                     parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
@@ -1075,7 +1053,7 @@ fn copy_declarations_with_region_binders(
         .map_err(Stop::Defect)?;
     substitute_record_receivers(program, &record_receivers)?;
     substitute_widths(program, type_start, operands)?;
-    substitute_values(program, expression_start, operands)?;
+    substitute_values(program, expression_start, &bindings)?;
     select_closed_overloads(program, expression_start, template_symbol, machine_symbol)?;
     settle_const_expressions(program, type_start, operands)?;
     // Prepare substituted data views for copied type references before later
