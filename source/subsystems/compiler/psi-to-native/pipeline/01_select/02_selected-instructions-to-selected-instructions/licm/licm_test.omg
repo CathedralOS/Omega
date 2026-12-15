@@ -419,14 +419,7 @@ public machine test_unknown_pointer_writes_and_untracked_copy_escape()
     require_true(unknown_w.has_any_write && unknown_w.has_unknown_write);
 
     // Same write when explicitly rostered in memory_accesses as WriteBacking(place=4) is accounted for.
-    let rostered: [|wpa|::MemoryAccessEntry; 1] = [
-        |wpa|::MemoryAccessEntry {
-            instruction_id: 10u32,
-            role: |wpa|::MEM_ROLE_WRITE_BACKING,
-            slot_id: 0u32,
-            place_id: 4u32
-        }
-    ];
+    let rostered: [|wpa|::MemoryAccessEntry; 1] = [|wpa|::MemoryAccessEntry { instruction_id: 10u32, role: |wpa|::MEM_ROLE_WRITE_BACKING, slot_id: 0u32, place_id: 4u32 }];
     let rostered_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@insts[..], @ptr_summary.origins[..], @rostered[..]);
     require_true(rostered_w.has_any_write && !rostered_w.has_unknown_write && rostered_w.written_places_mask == (1u64 << 4u64));
 
@@ -528,14 +521,106 @@ public machine test_licm_fail_closed_guards()
     safe_insts[0u64].instruction_id = 3u32;
     safe_insts[0u64].in_loop = true;
     safe_insts[0u64].kind_tag = |wpa|::OP_PTR_LOAD;
-    let unknown_role_accesses: [|wpa|::MemoryAccessEntry; 1] = [
-        |wpa|::MemoryAccessEntry {
-            instruction_id: 3u32,
-            role: 99u8,
-            slot_id: 0u32,
-            place_id: 0u32
-        }
-    ];
+    let unknown_role_accesses: [|wpa|::MemoryAccessEntry; 1] = [|wpa|::MemoryAccessEntry { instruction_id: 3u32, role: 99u8, slot_id: 0u32, place_id: 0u32 }];
     let unknown_role_summary: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@safe_insts[..], @origins[..], @unknown_role_accesses[..]);
     require_true(unknown_role_summary.has_any_write && unknown_role_summary.has_unknown_write);
+}
+
+public machine test_licm_untracked_origins_and_convergence()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // 1. FrameAddressLocal into dst >= 64 (or >= origins_out.length) fails closed by escaping that slot.
+    mutable small_origins: [|wpa|::PtrOrigin; 4];
+    mutable untracked_insts: [|wpa|::PtrAnalysisInst; 2];
+    untracked_insts[0u64].instruction_id = 1u32;
+    untracked_insts[0u64].kind_tag = |wpa|::OP_FRAME_ADDRESS_LOCAL;
+    untracked_insts[0u64].slot_or_place_id = 5u32;
+    untracked_insts[0u64].has_dst = true;
+    untracked_insts[0u64].dst_vreg = 64u32;
+
+    untracked_insts[1u64].instruction_id = 2u32;
+    untracked_insts[1u64].kind_tag = |wpa|::OP_FRAME_ADDRESS_INCOMING;
+    untracked_insts[1u64].slot_or_place_id = 2u32;
+    untracked_insts[1u64].has_dst = true;
+    untracked_insts[1u64].dst_vreg = 4u32;
+
+    let empty_init: [|wpa|::PtrOrigin; 0] = [];
+    let untracked_esc: |wpa|::PtrEscapeMasks = |wpa|::build_pointer_origins_into(@empty_init[..], @untracked_insts[..], 0u64, @mutable small_origins[..]);
+    require_true((untracked_esc.escaped_locals_mask & (1u64 << 5u64)) != 0u64);
+    require_true((untracked_esc.escaped_incoming_mask & (1u64 << 2u64)) != 0u64);
+
+    // 2. Truncated initial_origins beyond origins_out.length and multi-def initial origins fail closed.
+    mutable wide_init: [|wpa|::PtrOrigin; 5];
+    wide_init[1u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_LOCAL,
+        root_id: 7u32,
+        byte_offset: 0u32
+    };
+    wide_init[4u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_STRUCTURAL_OWNED,
+        root_id: 3u32,
+        byte_offset: 0u32
+    };
+    let no_insts: [|wpa|::PtrAnalysisInst; 0] = [];
+    let trunc_esc: |wpa|::PtrEscapeMasks = |wpa|::build_pointer_origins_into(@wide_init[..], @no_insts[..], 1u64 << 1u64, @mutable small_origins[..]);
+    require_true(small_origins[1u64].root_kind == |wpa|::PTR_NONE);
+    require_true((trunc_esc.escaped_locals_mask & (1u64 << 7u64)) != 0u64);
+    require_true((trunc_esc.escaped_owned_places_mask & (1u64 << 3u64)) != 0u64);
+
+    // 3. CopyI64 / AddressOffset into a dst already holding a different origin must mark the source escaped.
+    mutable alias_init: [|wpa|::PtrOrigin; 3];
+    alias_init[0u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_LOCAL,
+        root_id: 6u32,
+        byte_offset: 0u32
+    };
+    alias_init[1u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_EXTERNAL,
+        root_id: 9u32,
+        byte_offset: 0u32
+    };
+    mutable alias_insts: [|wpa|::PtrAnalysisInst; 1];
+    alias_insts[0u64].instruction_id = 10u32;
+    alias_insts[0u64].kind_tag = |wpa|::OP_COPY_I64;
+    alias_insts[0u64].has_operand_0 = true;
+    alias_insts[0u64].operand_0 = 0u32;
+    alias_insts[0u64].has_dst = true;
+    alias_insts[0u64].dst_vreg = 1u32;
+    let alias_summary: |wpa|::PtrOriginSummary = |wpa|::build_pointer_origins(@alias_init[..], @alias_insts[..], 0u64);
+    require_true((alias_summary.escaped_locals_mask & (1u64 << 6u64)) != 0u64);
+
+    // Positive twin: CopyI64 into a clean single-def dst v2 tracks Local(6) without escaping.
+    alias_insts[0u64].dst_vreg = 2u32;
+    let clean_summary: |wpa|::PtrOriginSummary = |wpa|::build_pointer_origins(@alias_init[..], @alias_insts[..], 0u64);
+    require_true(clean_summary.escaped_locals_mask == 0u64);
+    require_true(clean_summary.origins[2u64].root_kind == |wpa|::PTR_LOCAL && clean_summary.origins[2u64].root_id == 6u32);
+
+    // 4. Corrupt root_kind (> PTR_EXTERNAL) fails closed in escape and write-summary analysis even if rostered.
+    mutable corrupt_origins: [|wpa|::PtrOrigin; 2];
+    corrupt_origins[0u64] = |wpa|::PtrOrigin { root_kind: 99u8, root_id: 0u32, byte_offset: 0u32 };
+    mutable corrupt_store: [|wpa|::PtrAnalysisInst; 1];
+    corrupt_store[0u64].instruction_id = 30u32;
+    corrupt_store[0u64].in_loop = true;
+    corrupt_store[0u64].kind_tag = |wpa|::OP_PTR_STORE;
+    corrupt_store[0u64].has_operand_0 = true;
+    corrupt_store[0u64].operand_0 = 0u32;
+    let rostered_30: [|wpa|::MemoryAccessEntry; 1] = [|wpa|::MemoryAccessEntry { instruction_id: 30u32, role: |wpa|::MEM_ROLE_WRITE_BACKING, slot_id: 0u32, place_id: 1u32 }];
+    let corrupt_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@corrupt_store[..], @corrupt_origins[..], @rostered_30[..]);
+    require_true(corrupt_w.has_any_write && corrupt_w.has_unknown_write);
+
+    // 5. Reverse-numbered CFG (entry=4: 4->3->2->1->0 and 4->1) converges accurately in compute_dominators.
+    let rev_preds: [u64; 5] = [
+        1u64 << 1u64,
+        (1u64 << 2u64) | (1u64 << 4u64),
+        1u64 << 3u64,
+        1u64 << 4u64,
+        0u64
+    ];
+    mutable rev_doms: [u64; 5];
+    |licm|::compute_dominators(@rev_preds[..], 5u64, 4u64, @mutable rev_doms[..]);
+    require_true(|licm|::dominates(@rev_doms[..], 4u64, 0u64));
+    require_true(|licm|::dominates(@rev_doms[..], 1u64, 0u64));
+    require_true(!|licm|::dominates(@rev_doms[..], 3u64, 1u64));
+    require_true(!|licm|::dominates(@rev_doms[..], 2u64, 0u64));
 }

@@ -195,16 +195,7 @@ machine dfs_postorder_loop(
                             visited[next_v] = true;
                             stack_nodes[stack_depth] = next_v;
                             stack_cursor[stack_depth] = 0u64;
-                            dfs_postorder_loop(
-                                succ_masks,
-                                visited,
-                                stack_nodes,
-                                stack_cursor,
-                                stack_depth + 1u64,
-                                postorder,
-                                post_len,
-                                remaining_steps - 1u64
-                            )
+                            dfs_postorder_loop(succ_masks, visited, stack_nodes, stack_cursor, stack_depth + 1u64, postorder, post_len, remaining_steps - 1u64)
                         },
                         false -> DfsPostorderResult { post_len: post_len, incomplete: true }
                     },
@@ -212,16 +203,7 @@ machine dfs_postorder_loop(
                     match post_len < postorder.length {
                         true -> {
                             postorder[post_len] = cur_node;
-                            dfs_postorder_loop(
-                                succ_masks,
-                                visited,
-                                stack_nodes,
-                                stack_cursor,
-                                top_slot,
-                                postorder,
-                                post_len + 1u64,
-                                remaining_steps - 1u64
-                            )
+                            dfs_postorder_loop(succ_masks, visited, stack_nodes, stack_cursor, top_slot, postorder, post_len + 1u64, remaining_steps - 1u64)
                         },
                         false -> DfsPostorderResult { post_len: post_len, incomplete: true }
                     }
@@ -320,16 +302,7 @@ public machine has_rpo_backedge_in_cfg_with_scratch(
                     stack_nodes[0u64] = entry_idx;
                     stack_cursor[0u64] = 0u64;
                     let budget: u64 = (n * 2u64) + 2u64;
-                    let dfs: DfsPostorderResult = dfs_postorder_loop(
-                        succ_masks,
-                        visited,
-                        stack_nodes,
-                        stack_cursor,
-                        1u64,
-                        postorder,
-                        0u64,
-                        budget
-                    );
+                    let dfs: DfsPostorderResult = dfs_postorder_loop(succ_masks, visited, stack_nodes, stack_cursor, 1u64, postorder, 0u64, budget);
                     match dfs.incomplete {
                         true -> true,
                         false -> {
@@ -379,7 +352,8 @@ machine seed_inst_origins_loop(
     insts: @[PtrAnalysisInst],
     inst_index: u64,
     multi_def_mask: u64,
-    origins: @mutable [PtrOrigin]
+    origins: @mutable [PtrOrigin],
+    escapes: @mutable PtrEscapeMasks
 )
     requires inst_index <= insts.length
     terminates by insts.length - inst_index
@@ -387,50 +361,56 @@ machine seed_inst_origins_loop(
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
-            match inst.has_dst {
+            let is_local: bool = inst.kind_tag == OP_FRAME_ADDRESS_LOCAL;
+            let is_incoming: bool = inst.kind_tag == OP_FRAME_ADDRESS_INCOMING;
+            let is_image: bool = inst.kind_tag == OP_IMAGE_ADDRESS;
+            match is_local || is_incoming || is_image {
                 true -> {
-                    let dst: u64 = inst.dst_vreg as u64;
-                    match dst < origins.length && is_single_def_vreg(dst, multi_def_mask) {
-                        true -> {
-                            match inst.kind_tag == OP_IMAGE_ADDRESS {
-                                true -> {
-                                    origins[dst] = PtrOrigin {
-                                        root_kind: PTR_READ_ONLY_STATIC,
+                    let candidate: PtrOrigin = match is_image {
+                        true -> PtrOrigin {
+                                root_kind: PTR_READ_ONLY_STATIC,
+                                root_id: inst.slot_or_place_id,
+                                byte_offset: 0u32
+                            },
+                        false ->
+                            match is_local {
+                                true -> PtrOrigin {
+                                        root_kind: PTR_LOCAL,
                                         root_id: inst.slot_or_place_id,
-                                        byte_offset: 0u32
-                                    };
+                                        byte_offset: inst.byte_offset
+                                    },
+                                false -> PtrOrigin {
+                                        root_kind: PTR_INCOMING,
+                                        root_id: inst.slot_or_place_id,
+                                        byte_offset: inst.byte_offset
+                                    }
+                            }
+                    };
+                    let dst: u64 = inst.dst_vreg as u64;
+                    match inst.has_dst && dst < origins.length && is_single_def_vreg(dst, multi_def_mask) {
+                        true -> {
+                            let existing: PtrOrigin = origins[dst];
+                            let conflicts: bool = existing.root_kind != PTR_NONE && (existing.root_kind != candidate.root_kind || existing.root_id != candidate.root_id
+                                || existing.byte_offset != candidate.byte_offset);
+                            match conflicts {
+                                true -> {
+                                    mark_root_escaped(existing, escapes);
+                                    mark_root_escaped(candidate, escapes);
+                                    origins[dst] = PtrOrigin { root_kind: PTR_NONE, root_id: 0u32, byte_offset: 0u32 };
                                 },
                                 false -> {
-                                    match inst.kind_tag == OP_FRAME_ADDRESS_LOCAL {
-                                        true -> {
-                                            origins[dst] = PtrOrigin {
-                                                root_kind: PTR_LOCAL,
-                                                root_id: inst.slot_or_place_id,
-                                                byte_offset: inst.byte_offset
-                                            };
-                                        },
-                                        false -> {
-                                            match inst.kind_tag == OP_FRAME_ADDRESS_INCOMING {
-                                                true -> {
-                                                    origins[dst] = PtrOrigin {
-                                                        root_kind: PTR_INCOMING,
-                                                        root_id: inst.slot_or_place_id,
-                                                        byte_offset: inst.byte_offset
-                                                    };
-                                                },
-                                                _ -> {}
-                                            };
-                                        }
-                                    };
+                                    origins[dst] = candidate;
                                 }
                             };
                         },
-                        _ -> {}
+                        false -> {
+                            mark_root_escaped(candidate, escapes);
+                        }
                     };
                 },
-                _ -> {}
+                false -> {}
             };
-            seed_inst_origins_loop(insts, inst_index + 1u64, multi_def_mask, origins)
+            seed_inst_origins_loop(insts, inst_index + 1u64, multi_def_mask, origins, escapes)
         },
         _ -> {}
     }
@@ -549,7 +529,13 @@ machine mark_root_escaped(
                                     escapes.has_untrackable_escape = true;
                                 }
                             },
-                        _ -> {}
+                        false ->
+                            match orig.root_kind > PTR_EXTERNAL {
+                                true -> {
+                                    escapes.has_untrackable_escape = true;
+                                },
+                                false -> {}
+                            }
                     }
             }
     }
@@ -558,11 +544,23 @@ machine mark_root_escaped(
 machine is_safe_ptr_use(
     inst: PtrAnalysisInst,
     operand_position: u8,
+    src_orig: PtrOrigin,
     origins: @[PtrOrigin]
 ) -> bool {
     let dst_idx: u64 = inst.dst_vreg as u64;
-    let safe_copy_or_offset: bool = (inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET) && inst.has_dst && dst_idx < origins.length
-        && origins[dst_idx].root_kind != PTR_NONE;
+    let is_copy: bool = inst.kind_tag == OP_COPY_I64;
+    let is_offset: bool = inst.kind_tag == OP_ADDRESS_OFFSET;
+    let safe_copy_or_offset: bool = match (is_copy || is_offset) && inst.has_dst && dst_idx < origins.length {
+        true -> {
+            let dst_orig: PtrOrigin = origins[dst_idx];
+            let delta: u64 = match is_offset {
+                true -> inst.byte_offset as u64,
+                false -> 0u64
+            };
+            dst_orig.root_kind != PTR_NONE && dst_orig.root_kind == src_orig.root_kind && dst_orig.root_id == src_orig.root_id && (src_orig.byte_offset as u64) + delta == (dst_orig.byte_offset as u64)
+        },
+        false -> false
+    };
     let safe_pos0: bool = operand_position == 0u8 && (safe_copy_or_offset || inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PTR_STORE || inst.kind_tag == OP_PTR_LOAD
         || inst.kind_tag == OP_PACKED_MEM_OP);
     let safe_pos1: bool = operand_position == 1u8 && (inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PACKED_MEM_OP);
@@ -584,10 +582,10 @@ machine scan_escapes_loop(
             match inst.has_operand_0 {
                 true -> {
                     let v0: u64 = inst.operand_0 as u64;
-                    match v0 < origins.length && !is_safe_ptr_use(inst, 0u8, origins) {
+                    match v0 < origins.length {
                         true -> {
                             let o0: PtrOrigin = origins[v0];
-                            match o0.root_kind != PTR_NONE {
+                            match o0.root_kind != PTR_NONE && !is_safe_ptr_use(inst, 0u8, o0, origins) {
                                 true -> {
                                     mark_root_escaped(o0, escapes);
                                 },
@@ -602,10 +600,10 @@ machine scan_escapes_loop(
             match inst.has_operand_1 {
                 true -> {
                     let v1: u64 = inst.operand_1 as u64;
-                    match v1 < origins.length && !is_safe_ptr_use(inst, 1u8, origins) {
+                    match v1 < origins.length {
                         true -> {
                             let o1: PtrOrigin = origins[v1];
-                            match o1.root_kind != PTR_NONE {
+                            match o1.root_kind != PTR_NONE && !is_safe_ptr_use(inst, 1u8, o1, origins) {
                                 true -> {
                                     mark_root_escaped(o1, escapes);
                                 },
@@ -626,18 +624,58 @@ machine scan_escapes_loop(
 machine copy_or_zero_origins_loop(
     src: @[PtrOrigin],
     idx: u64,
-    dst: @mutable [PtrOrigin]
+    multi_def_mask: u64,
+    dst: @mutable [PtrOrigin],
+    escapes: @mutable PtrEscapeMasks
 )
     requires idx <= dst.length
     terminates by dst.length - idx
 {
     transition idx < dst.length {
         true -> {
-            dst[idx] = match idx < src.length {
-                true -> src[idx],
-                false -> PtrOrigin { root_kind: PTR_NONE, root_id: 0u32, byte_offset: 0u32 }
+            let empty: PtrOrigin = PtrOrigin { root_kind: PTR_NONE, root_id: 0u32, byte_offset: 0u32 };
+            match idx < src.length {
+                true -> {
+                    let entry: PtrOrigin = src[idx];
+                    let is_multi: bool = idx < 64u64 && (multi_def_mask & |licm|::bit_u64(idx)) != 0u64;
+                    match entry.root_kind != PTR_NONE && is_multi {
+                        true -> {
+                            mark_root_escaped(entry, escapes);
+                            dst[idx] = empty;
+                        },
+                        false -> {
+                            dst[idx] = entry;
+                        }
+                    };
+                },
+                false -> {
+                    dst[idx] = empty;
+                }
             };
-            copy_or_zero_origins_loop(src, idx + 1u64, dst)
+            copy_or_zero_origins_loop(src, idx + 1u64, multi_def_mask, dst, escapes)
+        },
+        _ -> {}
+    }
+}
+
+machine mark_truncated_initial_origins_loop(
+    src: @[PtrOrigin],
+    idx: u64,
+    escapes: @mutable PtrEscapeMasks
+)
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            let entry: PtrOrigin = src[idx];
+            match entry.root_kind != PTR_NONE {
+                true -> {
+                    mark_root_escaped(entry, escapes);
+                },
+                false -> {}
+            };
+            mark_truncated_initial_origins_loop(src, idx + 1u64, escapes)
         },
         _ -> {}
     }
@@ -649,10 +687,16 @@ public machine build_pointer_origins_into(
     multi_def_mask: u64,
     origins_out: @mutable [PtrOrigin]
 ) -> PtrEscapeMasks {
-    copy_or_zero_origins_loop(initial_origins, 0u64, origins_out);
-    seed_inst_origins_loop(insts, 0u64, multi_def_mask, origins_out);
-    propagate_origins_rounds(insts, multi_def_mask, origins_out, insts.length);
     mutable escapes: PtrEscapeMasks;
+    copy_or_zero_origins_loop(initial_origins, 0u64, multi_def_mask, origins_out, @mutable escapes);
+    match initial_origins.length > origins_out.length {
+        true -> {
+            mark_truncated_initial_origins_loop(initial_origins, origins_out.length, @mutable escapes);
+        },
+        false -> {}
+    };
+    seed_inst_origins_loop(insts, 0u64, multi_def_mask, origins_out, @mutable escapes);
+    propagate_origins_rounds(insts, multi_def_mask, origins_out, insts.length);
     scan_escapes_loop(insts, 0u64, origins_out, @mutable escapes);
     escapes
 }
@@ -663,12 +707,7 @@ public machine build_pointer_origins(
     multi_def_mask: u64
 ) -> PtrOriginSummary {
     mutable summary: PtrOriginSummary;
-    let escapes: PtrEscapeMasks = build_pointer_origins_into(
-        initial_origins,
-        insts,
-        multi_def_mask,
-        @mutable summary.origins[..]
-    );
+    let escapes: PtrEscapeMasks = build_pointer_origins_into(initial_origins, insts, multi_def_mask, @mutable summary.origins[..]);
     summary.escaped_locals_mask = escapes.escaped_locals_mask;
     summary.escaped_incoming_mask = escapes.escaped_incoming_mask;
     summary.escaped_owned_places_mask = escapes.escaped_owned_places_mask;
@@ -752,17 +791,17 @@ machine record_ptr_write_origin(
                                     };
                                 },
                                 false -> {
-                                    match orig.root_kind == PTR_READ_ONLY_STATIC {
+                                    match orig.root_kind == PTR_NONE || orig.root_kind == PTR_EXTERNAL {
                                         true -> {
-                                            summary.has_unknown_write = true;
-                                        },
-                                        false -> {
                                             match !inst_has_rostered_write(accesses, 0u64, inst_id) {
                                                 true -> {
                                                     summary.has_unknown_write = true;
                                                 },
                                                 _ -> {}
                                             };
+                                        },
+                                        false -> {
+                                            summary.has_unknown_write = true;
                                         }
                                     };
                                 }
@@ -864,13 +903,7 @@ machine scan_loop_inst_writes_loop(
                                                 true -> {
                                                     match inst.has_operand_1 {
                                                         true -> {
-                                                            record_ptr_write_origin(
-                                                                inst.instruction_id,
-                                                                inst.operand_1,
-                                                                origins,
-                                                                accesses,
-                                                                summary
-                                                            );
+                                                            record_ptr_write_origin(inst.instruction_id, inst.operand_1, origins, accesses, summary);
                                                         },
                                                         false -> {
                                                             summary.has_any_write = true;
@@ -883,13 +916,7 @@ machine scan_loop_inst_writes_loop(
                                                         true -> {
                                                             match inst.has_operand_0 {
                                                                 true -> {
-                                                                    record_ptr_write_origin(
-                                                                        inst.instruction_id,
-                                                                        inst.operand_0,
-                                                                        origins,
-                                                                        accesses,
-                                                                        summary
-                                                                    );
+                                                                    record_ptr_write_origin(inst.instruction_id, inst.operand_0, origins, accesses, summary);
                                                                 },
                                                                 false -> {
                                                                     summary.has_any_write = true;
@@ -943,9 +970,16 @@ machine scan_loop_mem_accesses_loop(
                     match entry.role == MEM_ROLE_WRITE_LOCAL {
                         true -> {
                             summary.has_any_write = true;
-                            match sid < 64u64 && pid < 64u64 {
+                            match sid < 64u64 {
                                 true -> {
                                     summary.written_locals_mask = summary.written_locals_mask | bit_if_small(sid);
+                                },
+                                false -> {
+                                    summary.has_unknown_write = true;
+                                }
+                            };
+                            match pid < 64u64 {
+                                true -> {
                                     summary.written_places_mask = summary.written_places_mask | place_bit;
                                     summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | place_bit;
                                 },
