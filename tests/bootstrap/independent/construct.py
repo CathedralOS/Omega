@@ -2101,7 +2101,7 @@ CLI_DEPENDENCIES = {
     'stage04_finite_families_core': (),
     'stage04_finite_families': (),
     'stage04_mathematical_definitions': (),
-    'stage04_preparation_passes': (),
+    'stage04_preparation_passes': ('typed_trees_native_locators_and_expression_spans',),
     'stage04_provider_methods': (),
     'stage04_quotients_and_integer_families': (),
     'stage04_reflection_targets': (),
