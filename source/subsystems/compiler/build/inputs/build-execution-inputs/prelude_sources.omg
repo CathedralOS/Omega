@@ -266,13 +266,15 @@ machine retain_namespaces(
                     let path: |custody|::TextSpan = files[id].path;
                     let prefix: @[u8] = "<build-prelude>/";
                     let suffix: @[u8] = "/mod.omg";
-                    transition path.len > prefix.length + suffix.length && path.start <= byte_count && path.len <= byte_count - path.start {
+                    let start: u64 = path.start +| prefix.length;
+                    let end: u64 = path.start +| path.len;
+                    transition path.start <= end && end <= byte_count && end - path.start == path.len && start < end && suffix.length < end - start && suffix.length <= end {
                         false -> false,
                         true -> {
                             roots.namespaces[slot - 1] = |sources|::SourceNamespace {
                                 source_id: id,
-                                name_start: path.start + prefix.length,
-                                name_end: path.start + path.len - suffix.length
+                                name_start: start,
+                                name_end: end - suffix.length
                             };
                             roots.namespace_count = slot;
                             retain_namespaces(files, byte_count, units, roots, slot + 1)
