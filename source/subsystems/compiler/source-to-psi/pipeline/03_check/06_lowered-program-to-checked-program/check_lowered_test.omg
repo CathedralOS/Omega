@@ -1629,6 +1629,11 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     program.args[0] = 2;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted && verdict.moved_into_argument[1] == 1);
+    // The ordinary return schedule cannot be attached to a crash.
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_CRASH, 0, 0, 0, 0);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, 0, 0, 0, 0);
     program.blocks[1].inst_start = 4;
     _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, outer, param, 0, 0);
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);

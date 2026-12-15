@@ -197,6 +197,31 @@ public machine test_borrowed_direct_call_preserves_nested_fields()
     check(publication.input.path_segs[0].u64_a == 3 && publication.input.path_segs[1].u64_a == 2);
 }
 
+public machine test_affine_record_arguments_settle_only_the_selected_case()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Ticket { code: u64; } data Bundle { case Single(item: Ticket); case Pair(left: Ticket, right: Ticket); case Nothing; } machine read(t: Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { transition b { Bundle::Single { item } -> read(item), Bundle::Pair { right, .. } -> read(right), _ -> 0u64 } }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_op_result_count == 2 && publication.input.cleanup_action_count == 1);
+    check(publication.input.struct_arg_count == 4 && publication.input.path_seg_count == 6);
+    check(publication.input.struct_args[0].seg_count == 2 && publication.input.struct_args[2].seg_count == 2);
+    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.struct_args[3].place_id == publication.input.struct_op_results[1].place_id);
+    check(publication.input.cleanup_actions[0].place_id == publication.input.struct_args[2].place_id && publication.input.cleanup_actions[0].seg_count == 2);
+    check(publication.input.path_segs[2].u64_a == publication.input.structural_cases[1].id && publication.input.path_segs[3].field_index == 1);
+    check(publication.input.path_segs[4].u64_a == publication.input.structural_cases[1].id && publication.input.path_segs[5].field_index == 0);
+}
+
 public machine test_affine_record_arguments_settle_the_unmoved_siblings()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

@@ -88,6 +88,8 @@ data MachineCheckWorkspace {
     exit_kb_mask: [u64; MAX_BLOCK_LOCAL_SLOTS];
     exit_kb_value: [u64; MAX_BLOCK_LOCAL_SLOTS];
     exit_kb_width: [u32; MAX_BLOCK_LOCAL_SLOTS];
+    // A terminal move invalidates earlier loads only on its own arm.
+    val_retired_in: [u32; |lpir|::MAX_LOWERED_INSTS];
     val_def_block: [u32; |lpir|::MAX_LOWERED_INSTS];
     val_kb_mask: [u64; |lpir|::MAX_LOWERED_INSTS];
     val_kb_value: [u64; |lpir|::MAX_LOWERED_INSTS];
@@ -176,6 +178,7 @@ machine reset_machine_workspace(
         transition value_slot < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 workspace.val_def_block[value_slot] = 0u32;
+                workspace.val_retired_in[value_slot] = 0u32;
                 workspace.val_kb_mask[value_slot] = 0u64;
                 workspace.val_kb_value[value_slot] = 0u64;
                 workspace.val_kb_width[value_slot] = 64u32;
@@ -652,6 +655,19 @@ machine compute_block_dominators(
     }
 }
 
+machine visible_definition(
+    workspace: @MachineCheckWorkspace,
+    slot: u64,
+    block_id: u32
+) -> u32
+    requires slot < |lpir|::MAX_LOWERED_INSTS
+{
+    match workspace.val_retired_in[slot] == block_id {
+        true -> 0,
+        false -> workspace.val_def_block[slot]
+    }
+}
+
 machine check_ssa_use(
     value_id: u32,
     current_inst_id: u32,
@@ -667,7 +683,7 @@ machine check_ssa_use(
     match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, value_id),
         false -> {
-            let def_tag: u32 = workspace.val_def_block[(value_id - 1u32) as u64];
+            let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
             match def_tag == 0u32 {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, value_id),
                 false -> {
@@ -703,7 +719,7 @@ machine check_ssa_use_at_terminator(
     match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, 0u32, value_id),
         false -> {
-            let def_tag: u32 = workspace.val_def_block[(value_id - 1u32) as u64];
+            let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
             let valid_use: bool = match def_tag > 0u32 {
                 false -> false,
                 true -> {
@@ -807,7 +823,7 @@ machine move_argument(
     let kind: u8 = |tside|::type_kind(@typed.pool, source.type_id);
     let owner: u64 = |tside|::type_data_a(@typed.pool, source.type_id) as u64;
     let op: u8 = source.op;
-    let field: bool = op == |lpir|::OP_FIELD_READ && source.imm_u64 == 0 && workspace.val_origin_has_field[slot];
+    let field: bool = op == |lpir|::OP_FIELD_READ && workspace.val_origin_has_field[slot];
     let root: u32 = match field {
         true -> workspace.val_origin_local[slot],
         false -> source.arg_a
@@ -823,14 +839,14 @@ machine move_argument(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !states.initialized[resident] ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
-                field && !owned_field(program, typed, source, root, machine_idx) ->
+                field && ((source.imm_u64 != 0 && verdict.payload_test[slot] == 0) || !owned_field(program, typed, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     check_write_against_active_loans(root, field, workspace.val_origin_field_offset[slot], machine_idx, block_idx, inst_id, workspace, verdict);
                     states.initialized[resident] = false;
                     verdict.moved_into_argument[slot] = position;
                     match field {
-                        true -> retire_loaded_root(program, root, inst_id as u64, workspace),
+                        true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
                         false -> {}
                     };
                 }
@@ -842,20 +858,22 @@ machine move_argument(
         _ -> {}
     }
 
-    // The normal return can settle the complement of one owned field of
-    // an input. A branch needs a separate schedule on each outgoing edge.
+    // Emit the move where its field is evaluated. The same block must
+    // consume it and settle the remaining fields at its normal return.
     machine owned_field(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
         field: |lpir|::LoweredInst,
         root: u32,
-        machine_id: u32
+        slot: u64,
+        block_id: u32
     ) -> bool {
         let local: u64 = (root as u64) -| 1;
         let parent: u64 = (field.arg_a as u64) -| 1;
-        let owner: u64 = (machine_id as u64) -| 1;
+        let block: u64 = (block_id as u64) -| 1;
         transition {
-            machine_id == 0 || owner >= program.machines.length || program.machines[owner].block_count != 1 -> false,
+            block_id == 0 || block >= program.blocks.length -> false,
+            program.blocks[block].terminator_kind != |lpir|::TERM_RETURN || slot < (program.blocks[block].inst_start as u64) -> false,
             field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length || !program.locals[local].is_param -> false,
             _ -> {
                 let load: |lpir|::LoweredInst = program.insts[parent];
@@ -871,6 +889,7 @@ machine move_argument(
     machine retire_loaded_root(
         program: @|lpir|::LoweredProgram,
         root: u32,
+        block_id: u32,
         remaining: u64,
         workspace: @mutable MachineCheckWorkspace
     )
@@ -883,11 +902,11 @@ machine move_argument(
                 let load: |lpir|::LoweredInst = program.insts[index];
                 match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
                     true -> {
-                        workspace.val_def_block[index] = 0;
+                        workspace.val_retired_in[index] = block_id;
                     },
                     false -> {}
                 };
-                retire_loaded_root(program, root, index, workspace)
+                retire_loaded_root(program, root, block_id, index, workspace)
             }
         }
     }
