@@ -707,6 +707,51 @@ public machine push_name_bytes(
         _ -> CANONICAL_MAX_NAMES
     }
 }
+// Installed selection owns both the service surface and its source digest.
+// Reserve the entire row before copying. The existing entry path checks
+// the machine, digest and target uniqueness before committing the target.
+public machine append_toolchain_entry(
+    input: @mutable CanonicalPublishInput,
+    target: @[u8],
+    physical_source_digest: [u8; 32],
+    declaration: @[u8],
+    application: @[u8],
+    surface: @[u8]
+) -> bool {
+    let index: u64 = input.interfaces.schema_count;
+    let start: u64 = input.name_len;
+    transition {
+        index >= input.interfaces.schemas.length || start > CANONICAL_MAX_NAMES -> false,
+        declaration.length == 0 || declaration.length > CANONICAL_MAX_NAMES - start -> false,
+        application.length == 0 || application.length > CANONICAL_MAX_NAMES - start - declaration.length -> false,
+        surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - start - declaration.length - application.length -> false,
+        target.length > CANONICAL_MAX_NAMES - start - declaration.length - application.length - surface.length -> false,
+        _ -> {
+            // Reserve the index for the entry. No schema or name bytes are
+            // written on refusal, including a duplicate target.
+            input.interfaces.schema_count = index + 1;
+            transition append_program_entry(input, target, index, physical_source_digest) {
+                false -> {
+                    input.interfaces.schema_count = index;
+                    false
+                },
+                true -> {
+                    let owner: u64 = push_name_bytes(input, declaration);
+                    let applied: u64 = push_name_bytes(input, application);
+                    let data_start: u64 = push_name_bytes(input, surface);
+                    input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
+                        declaration: |entry_wire|::ByteSpan { start: owner, len: declaration.length },
+                        application: |entry_wire|::ByteSpan { start: applied, len: application.length },
+                        surface: |entry_wire|::ByteSpan { start: data_start, len: surface.length },
+                        custody: |pub_entry|::custody_simple(|pub_entry|::CUSTODY_TOOLCHAIN_CONTRACT)
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 // The source selector owns the physical digest. The checked module owns
 // the entry machine. Refusal must consume neither a name nor a target row.
 public machine append_program_entry(

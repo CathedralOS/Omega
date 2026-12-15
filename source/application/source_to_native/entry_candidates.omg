@@ -16,22 +16,70 @@ use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {psi_artifact_codec}/canonical_publish.omg as publisher;
 
-// Resolve the physical owner of this slot. The projection that supplied
-// schema_index owns the service surface and the separate calling policy.
+public data InstalledProjection {
+    candidates: |frontend|::Workspace;
+    surface: |projection|::LocalSurface;
+    calling_page: |syntax|::ParsedText;
+    helpers: |plans|::Shapes;
+    storage: |storage_parent|::Page;
+    names: |identity|::Names;
+}
+
+// Project once per target. The previous page can be reused as soon as the
+// publisher owns the service bytes and the exact physical source digest.
 public machine append_installed_target(
     slot: |targets|::EntrySlotInfo,
     sources: @|seed|::EntryContractSeeds,
     bytes: @[u8],
     generation: u32,
-    workspace: @mutable |frontend|::Workspace,
-    schema_index: u64,
+    workspace: @mutable InstalledProjection,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool
     crashes? Trap
 {
-    match select_installed_entry(slot, sources, bytes, generation, workspace) {
-        |frontend|::Selection::Selected { physical_source_digest,.. } ->
-            |publisher|::append_program_entry(input, |targets|::profile_target_name(slot.owner), schema_index, physical_source_digest),
+    let binding: |vocabulary|::Binding = project_installed_entry(
+        slot,
+        sources,
+        bytes,
+        generation,
+        @mutable workspace.candidates,
+        @mutable workspace.surface,
+        @mutable workspace.calling_page,
+        @mutable workspace.helpers,
+        @mutable workspace.storage,
+        @mutable workspace.names
+    );
+    transition binding in |vocabulary|::Binding::Bound {
+        false -> false,
+        true -> append_projection(slot, generation, workspace.surface.selection, @workspace.names, input)
+    }
+}
+
+machine append_projection(
+    slot: |targets|::EntrySlotInfo,
+    generation: u32,
+    selected: |frontend|::Selection,
+    names: @|identity|::Names,
+    input: @mutable |publisher|::CanonicalPublishInput
+) -> bool {
+    let declaration: u64 = names.declaration.length;
+    let application: u64 = names.application.length;
+    let surface: u64 = names.service.length;
+    transition selected {
+        |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
+            match {
+                generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
+                declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > names.service.bytes.length -> false,
+                _ ->
+                    |publisher|::append_toolchain_entry(
+                        input,
+                        |targets|::profile_target_name(slot.owner),
+                        physical_source_digest,
+                        @names.declaration.bytes[..declaration],
+                        @names.application.bytes[..application],
+                        @names.service.bytes[..surface]
+                    )
+            },
         _ -> false
     }
 }
