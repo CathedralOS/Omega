@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -205,4 +204,76 @@ machine test_lockstep_method_rows_and_sorted_permission_subset()
     assert_true(|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @valid_permissions[..], 2u64));
     assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @missing_permission[..], 2u64));
     assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @trailing_missing[..], 2u64));
+}
+
+machine test_fail_closed_unsorted_and_duplicate_inputs()
+    satisfies ProviderAndCallingChecksTests::run
+    crashes? Trap
+{
+    // Unsorted or duplicate lockstep method/row pairs must fail closed.
+    let unsorted_methods: [|provider_and_calling_checks|::ProviderMethodSummary; 2] = [
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 20u64, name_identifier: 200u64 },
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 10u64, name_identifier: 100u64 }
+    ];
+    let unsorted_rows: [|provider_and_calling_checks|::ProviderRowSummary; 2] = [
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 20u64,
+            method_name_identifier: 200u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 10u64,
+            method_name_identifier: 100u64
+        }
+    ];
+    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@unsorted_methods[..], @unsorted_rows[..], 2u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_REQUIREMENT_MISMATCH);
+
+    let dup_methods: [|provider_and_calling_checks|::ProviderMethodSummary; 2] = [
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 10u64, name_identifier: 100u64 },
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 10u64, name_identifier: 100u64 }
+    ];
+    let dup_rows: [|provider_and_calling_checks|::ProviderRowSummary; 2] = [
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 10u64,
+            method_name_identifier: 100u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 10u64,
+            method_name_identifier: 100u64
+        }
+    ];
+    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@dup_methods[..], @dup_rows[..], 2u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_REQUIREMENT_MISMATCH);
+
+    // Unsorted or duplicate permission/method arrays must fail closed (even with permission_count == 0).
+    let unsorted_m: [u64; 3] = [10u64, 5u64, 20u64];
+    let ok_p: [u64; 2] = [10u64, 20u64];
+    let dup_u: [u64; 2] = [10u64, 10u64];
+    assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@unsorted_m[..], 3u64, @ok_p[..], 2u64));
+    assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@unsorted_m[..], 3u64, @ok_p[..], 0u64));
+    assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@dup_u[..], 2u64, @dup_u[..], 2u64));
+
+    // Unsorted family plan index must fail closed with empty range.
+    let unsorted_entries: [|provider_and_calling_checks|::FamilyPlanIndexEntry; 3] = [
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 2u64,
+            provider_identifier: 20u64,
+            plan_index: 0u64
+        },
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 2u64,
+            provider_identifier: 10u64,
+            plan_index: 1u64
+        },
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 3u64,
+            provider_identifier: 10u64,
+            plan_index: 2u64
+        }
+    ];
+    let bad_range: |provider_and_calling_checks|::FamilyPlanRange = |provider_and_calling_checks|::find_indexed_family_plan_range(
+        @unsorted_entries[..],
+        3u64,
+        2u64,
+        10u64
+    );
+    assert_true(bad_range.start_index == 3u64 && bad_range.match_count == 0u64);
 }

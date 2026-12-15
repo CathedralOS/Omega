@@ -196,6 +196,26 @@ public machine has_unique_keys_monotonic(
     checked.is_unique
 }
 
+machine is_strictly_ascending_u64(
+    values: @[u64],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= values.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true -> {
+            transition index > 0u64 && values[index - 1u64] >= values[index] {
+                true -> false,
+                false -> is_strictly_ascending_u64(values, count, index + 1u64)
+            }
+        }
+    }
+}
+
 // O(M) lockstep validation when both `methods` and `rows` are strictly ascending
 // by `requirement_identifier` and have equal length.
 // Mirrors `provider_policy/validation.rs::validate_canonical_structure`.
@@ -227,17 +247,24 @@ public machine verify_methods_match_rows_sorted_lockstep(
             true -> {
                 let method: ProviderMethodSummary = methods[entry_index];
                 let row: ProviderRowSummary = rows[entry_index];
-                transition row.requirement_identifier != method.requirement_identifier {
+                transition entry_index > 0u64 && methods[entry_index - 1u64].requirement_identifier >= method.requirement_identifier {
                     true -> {
                         METHOD_ROW_ERR_REQUIREMENT_MISMATCH
                     },
                     false -> {
-                        transition row.method_name_identifier != method.name_identifier {
+                        transition row.requirement_identifier != method.requirement_identifier {
                             true -> {
-                                METHOD_ROW_ERR_SPELLING_MISMATCH
+                                METHOD_ROW_ERR_REQUIREMENT_MISMATCH
                             },
                             false -> {
-                                scan_lockstep(methods, rows, entry_count, entry_index + 1u64)
+                                transition row.method_name_identifier != method.name_identifier {
+                                    true -> {
+                                        METHOD_ROW_ERR_SPELLING_MISMATCH
+                                    },
+                                    false -> {
+                                        scan_lockstep(methods, rows, entry_count, entry_index + 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -259,7 +286,10 @@ public machine permissions_subset_of_sorted_methods(
     requires method_count <= method_requirements.length
     requires permission_count <= permission_requirements.length
 {
-    merge_loop(method_requirements, method_count, permission_requirements, permission_count, 0u64, 0u64)
+    transition is_strictly_ascending_u64(method_requirements, method_count, 0u64) && is_strictly_ascending_u64(permission_requirements, permission_count, 0u64) {
+        false -> false,
+        true -> merge_loop(method_requirements, method_count, permission_requirements, permission_count, 0u64, 0u64)
+    }
 
     machine merge_loop(
         method_requirements: @[u64],
@@ -332,6 +362,34 @@ machine entry_matches_target(
     entry.schema_identifier == schema_identifier && entry.provider_identifier == provider_identifier
 }
 
+machine family_entries_nondecreasing(
+    entries: @[FamilyPlanIndexEntry],
+    entry_count: u64,
+    index: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires index <= entry_count
+    terminates by entry_count - index
+{
+    transition index < entry_count {
+        false -> true,
+        true -> {
+            transition index == 0u64 {
+                true -> family_entries_nondecreasing(entries, entry_count, 1u64),
+                false -> {
+                    let prev: FamilyPlanIndexEntry = entries[index - 1u64];
+                    let cur: FamilyPlanIndexEntry = entries[index];
+                    let ordered: bool = prev.schema_identifier < cur.schema_identifier || (prev.schema_identifier == cur.schema_identifier && prev.provider_identifier <= cur.provider_identifier);
+                    transition ordered {
+                        false -> false,
+                        true -> family_entries_nondecreasing(entries, entry_count, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Binary-searches a sorted `(schema_identifier, provider_identifier)` index for the
 // contiguous range of plans matching a provider family.
 // Mirrors `provider_policy/validation.rs::validate_families`.
@@ -345,9 +403,14 @@ public machine find_indexed_family_plan_range(
     ensures result.start_index <= entry_count
     ensures result.match_count <= entry_count - result.start_index
 {
-    let start_index: u64 = lower_bound(entries, entry_count, schema_identifier, provider_identifier, 0u64, entry_count);
-    let match_count: u64 = count_matches(entries, entry_count, schema_identifier, provider_identifier, start_index, entry_count - start_index, 0u64);
-    FamilyPlanRange { start_index: start_index, match_count: match_count }
+    transition family_entries_nondecreasing(entries, entry_count, 0u64) {
+        false -> FamilyPlanRange { start_index: entry_count, match_count: 0u64 },
+        true -> {
+            let start_index: u64 = lower_bound(entries, entry_count, schema_identifier, provider_identifier, 0u64, entry_count);
+            let match_count: u64 = count_matches(entries, entry_count, schema_identifier, provider_identifier, start_index, entry_count - start_index, 0u64);
+            FamilyPlanRange { start_index: start_index, match_count: match_count }
+        }
+    }
 
     machine lower_bound(
         entries: @[FamilyPlanIndexEntry],

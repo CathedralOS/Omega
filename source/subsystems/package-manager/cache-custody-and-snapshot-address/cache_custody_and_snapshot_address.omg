@@ -127,8 +127,7 @@ machine copy_identity_into_80(
     terminates by id_len - pos
 {
     transition (pos >= id_len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let out_idx: u64 = dst_base + pos;
             transition (out_idx < 80u64) {
@@ -136,8 +135,7 @@ machine copy_identity_into_80(
                     dst[out_idx] = id[pos];
                     copy_identity_into_80(id, id_len, pos + 1u64, dst, dst_base)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -164,12 +162,17 @@ public machine snapshot_publication_name(
     id_len: u64
 ) -> SnapshotNameResult {
     mutable out: [u8; 80] = zero80();
-    transition (id_len > 64u64) {
+    transition (id_len == 0u64 || id_len > 64u64) {
         true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
         false -> {
-            write_source_v2_prefix(@mutable out);
-            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64);
-            SnapshotNameResult { bytes: out, len: 10u64 + id_len, heap_allocs: 1u64 }
+            transition (!has_no_slash_loop(custody_id, 0u64, id_len)) {
+                true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
+                false -> {
+                    write_source_v2_prefix(@mutable out);
+                    copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64);
+                    SnapshotNameResult { bytes: out, len: 10u64 + id_len, heap_allocs: 1u64 }
+                }
+            }
         }
     }
 }
@@ -187,8 +190,7 @@ machine write_dot_lock_suffix(
             dst[base + 3u64] = 99u8;
             dst[base + 4u64] = 107u8;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -197,14 +199,19 @@ public machine snapshot_lock_name(
     id_len: u64
 ) -> SnapshotNameResult {
     mutable out: [u8; 80] = zero80();
-    transition (id_len > 64u64) {
+    transition (id_len == 0u64 || id_len > 64u64) {
         true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
         false -> {
-            write_source_v2_prefix(@mutable out);
-            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64);
-            let suffix_start: u64 = 10u64 + id_len;
-            write_dot_lock_suffix(@mutable out, suffix_start);
-            SnapshotNameResult { bytes: out, len: suffix_start + 5u64, heap_allocs: 1u64 }
+            transition (!has_no_slash_loop(custody_id, 0u64, id_len)) {
+                true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
+                false -> {
+                    write_source_v2_prefix(@mutable out);
+                    copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64);
+                    let suffix_start: u64 = 10u64 + id_len;
+                    write_dot_lock_suffix(@mutable out, suffix_start);
+                    SnapshotNameResult { bytes: out, len: suffix_start + 5u64, heap_allocs: 1u64 }
+                }
+            }
         }
     }
 }
@@ -294,8 +301,8 @@ public machine retain_private_cache_directory_plan(
                 extra_syscalls: 0u64
             },
         false -> {
-            // 0o777 = 511, 0o700 = 448
-            transition ((opened_mode & 511u64) == 448u64) {
+            // 0o7777 = 4095, 0o700 = 448 (must not retain setuid/setgid/sticky bits)
+            transition ((opened_mode & 4095u64) == 448u64) {
                 true -> RetainPrivateDirResult {
                         err: RETAIN_OK,
                         skipped_chmod_and_recheck: true,
@@ -309,7 +316,7 @@ public machine retain_private_cache_directory_plan(
                                 extra_syscalls: 2u64
                             },
                         false -> {
-                            transition ((after_chmod_mode & 511u64) == 448u64) {
+                            transition ((after_chmod_mode & 4095u64) == 448u64) {
                                 true -> RetainPrivateDirResult {
                                         err: RETAIN_OK,
                                         skipped_chmod_and_recheck: false,
