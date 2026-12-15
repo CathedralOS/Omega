@@ -9,6 +9,7 @@ public const PHASE_REPO_INIT: u64 = 2u64;
 public const PHASE_FETCH: u64 = 3u64;
 public const PHASE_REPO_INSPECTION: u64 = 4u64;
 
+public const ROOT_INVALID: u64 = 0u64;
 public const ROOT_MUTABLE: u64 = 1u64;
 public const ROOT_INSPECTION_READ: u64 = 2u64;
 public const ROOT_DISCOVERY_READ: u64 = 3u64;
@@ -27,6 +28,7 @@ public const FETCH_NEEDED: u64 = 1u64;
 public const FETCH_OFFLINE_UNAVAILABLE: u64 = 2u64;
 public const FETCH_FORMAT_MISMATCH: u64 = 3u64;
 public const FETCH_WRONG_OBJECT_KIND: u64 = 4u64;
+public const FETCH_INVALID_MODE: u64 = 5u64;
 
 public data BackendOpenResult [copy] {
     err: u64;
@@ -48,6 +50,8 @@ machine scan_unix_canonical_loop(
 ) -> bool
     requires len <= 64u64
     requires pos <= len
+    requires seg_len <= pos
+    requires dot_count <= seg_len
     terminates by len - pos
 {
     transition (pos >= len) {
@@ -57,19 +61,24 @@ machine scan_unix_canonical_loop(
         },
         false -> {
             let b: u8 = buf[pos];
-            transition (b == 47u8) {
-                true -> {
-                    let bad_seg: bool = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
-                    transition (bad_seg) {
-                        true -> false,
-                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, 0u64, 0u64)
-                    }
-                },
+            transition (b == 0u8) {
+                true -> false,
                 false -> {
-                    let next_seg: u64 = (seg_len & 127u64) + 1u64;
-                    transition (b == 46u8) {
-                        true -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, (dot_count & 127u64) + 1u64),
-                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count)
+                    transition (b == 47u8) {
+                        true -> {
+                            let bad_seg: bool = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
+                            transition (bad_seg) {
+                                true -> false,
+                                false -> scan_unix_canonical_loop(buf, pos + 1u64, len, 0u64, 0u64)
+                            }
+                        },
+                        false -> {
+                            let next_seg: u64 = seg_len + 1u64;
+                            transition (b == 46u8) {
+                                true -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count + 1u64),
+                                false -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count)
+                            }
+                        }
                     }
                 }
             }
@@ -90,7 +99,7 @@ public machine is_lexically_canonical_unix_bytes(
                     transition (len == 1u64 && buf[0u64] == 47u8) {
                         true -> true,
                         false -> {
-                            let last_idx: u64 = (len - 1u64) & 63u64;
+                            let last_idx: u64 = len - 1u64;
                             transition (buf[last_idx] == 47u8) {
                                 true -> false,
                                 false -> {
@@ -116,7 +125,12 @@ public machine phase_root_kind(
         false -> {
             transition (phase == PHASE_REPO_INSPECTION) {
                 true -> ROOT_INSPECTION_READ,
-                false -> ROOT_DISCOVERY_READ
+                false -> {
+                    transition (phase == PHASE_TRANSPORT_DISCOVERY) {
+                        true -> ROOT_DISCOVERY_READ,
+                        false -> ROOT_INVALID
+                    }
+                }
             }
         }
     }
@@ -210,24 +224,29 @@ public machine exact_revision_fetch_decision(
     tree_kind_ok: bool,
     acquisition_mode: u64
 ) -> ExactFetchDecision {
-    transition (!repo_format_matches) {
-        true -> ExactFetchDecision { outcome: FETCH_FORMAT_MISMATCH, cloned_tree_string: false },
+    transition (acquisition_mode != ACQ_OFFLINE && acquisition_mode != ACQ_ALLOW_FETCH) {
+        true -> ExactFetchDecision { outcome: FETCH_INVALID_MODE, cloned_tree_string: false },
         false -> {
-            transition (commit_present && !commit_kind_ok) {
-                true -> ExactFetchDecision { outcome: FETCH_WRONG_OBJECT_KIND, cloned_tree_string: false },
+            transition (!repo_format_matches) {
+                true -> ExactFetchDecision { outcome: FETCH_FORMAT_MISMATCH, cloned_tree_string: false },
                 false -> {
-                    transition (has_tree_to_probe && tree_present && !tree_kind_ok) {
+                    transition (commit_present && !commit_kind_ok) {
                         true -> ExactFetchDecision { outcome: FETCH_WRONG_OBJECT_KIND, cloned_tree_string: false },
                         false -> {
-                            transition (commit_present && has_tree_to_probe && tree_present) {
-                                true -> ExactFetchDecision { outcome: FETCH_REUSE_CACHED, cloned_tree_string: false },
+                            transition (has_tree_to_probe && tree_present && !tree_kind_ok) {
+                                true -> ExactFetchDecision { outcome: FETCH_WRONG_OBJECT_KIND, cloned_tree_string: false },
                                 false -> {
-                                    transition (acquisition_mode == ACQ_OFFLINE) {
-                                        true -> ExactFetchDecision {
-                                                outcome: FETCH_OFFLINE_UNAVAILABLE,
-                                                cloned_tree_string: false
-                                            },
-                                        false -> ExactFetchDecision { outcome: FETCH_NEEDED, cloned_tree_string: false }
+                                    transition (commit_present && has_tree_to_probe && tree_present) {
+                                        true -> ExactFetchDecision { outcome: FETCH_REUSE_CACHED, cloned_tree_string: false },
+                                        false -> {
+                                            transition (acquisition_mode == ACQ_OFFLINE) {
+                                                true -> ExactFetchDecision {
+                                                        outcome: FETCH_OFFLINE_UNAVAILABLE,
+                                                        cloned_tree_string: false
+                                                    },
+                                                false -> ExactFetchDecision { outcome: FETCH_NEEDED, cloned_tree_string: false }
+                                            }
+                                        }
                                     }
                                 }
                             }

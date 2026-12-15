@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -194,4 +193,26 @@ public machine test_exact_revision_selection_and_fetch_decision_matrix()
     // Wrong tree kind -> FETCH_WRONG_OBJECT_KIND
     let kind_err: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, true, true, true, true, false, |ger|::ACQ_ALLOW_FETCH);
     assert_true(kind_err.outcome == |ger|::FETCH_WRONG_OBJECT_KIND);
+}
+
+public machine test_fail_closed_nul_path_unknown_phase_and_mode()
+    satisfies GitExecutionAndExactRevisionTests::run
+    crashes? Trap
+{
+    mutable p: [u8; 64] = zero64();
+    p[0u64] = 47u8;
+    p[1u64] = 97u8;
+    p[2u64] = 0u8;
+    p[3u64] = 98u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 4u64));
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 65u64));
+
+    assert_true(|ger|::phase_root_kind(0u64) == |ger|::ROOT_INVALID);
+    assert_true(|ger|::phase_root_kind(99u64) == |ger|::ROOT_INVALID);
+
+    let bad_uncached: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, false, true, true, false, true, 99u64);
+    assert_true(bad_uncached.outcome == |ger|::FETCH_INVALID_MODE && !bad_uncached.cloned_tree_string);
+
+    let bad_cached: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, true, true, true, true, true, 0u64);
+    assert_true(bad_cached.outcome == |ger|::FETCH_INVALID_MODE && !bad_cached.cloned_tree_string);
 }
