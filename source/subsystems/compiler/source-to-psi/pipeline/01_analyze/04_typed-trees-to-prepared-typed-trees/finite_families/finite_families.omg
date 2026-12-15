@@ -12,13 +12,6 @@ public const REFUSE_RUNTIME_FOR_CONST: u64 = 3u64;
 public const REFUSE_NOT_IN_ROSTER: u64 = 4u64;
 public const REFUSE_INVALID_RUNTIME_EXPR: u64 = 5u64;
 
-public data ContractSlotRow [copy] {
-    occupied: bool;
-    record_id: u64;
-    row_start: u64;
-    row_count: u64;
-}
-
 public data IdentityEntryRow [copy] {
     identity_digest: u64;
     record_id: u64;
@@ -55,45 +48,6 @@ public data CallArgumentSpec [copy] {
 public data ClassifyCallOutcome [copy] {
     kind: u64;
     row_index: u64;
-}
-
-public machine contract_table_insert(
-    slots: @mutable [ContractSlotRow],
-    active_count: u64,
-    arena_index: u64,
-    record_id: u64,
-    row_start: u64,
-    row_count: u64
-) -> u64
-    requires arena_index < slots.length
-    requires active_count <= slots.length
-    ensures result <= slots.length
-{
-    let was_occupied: bool = slots[arena_index].occupied;
-    slots[arena_index] = ContractSlotRow {
-        occupied: true,
-        record_id: record_id,
-        row_start: row_start,
-        row_count: row_count
-    };
-    match was_occupied {
-        true -> active_count,
-        false ->
-            match active_count < slots.length {
-                true -> active_count + 1u64,
-                false -> active_count
-            }
-    }
-}
-
-public machine contract_table_contains(
-    slots: @[ContractSlotRow],
-    arena_index: u64
-) -> bool {
-    match arena_index < slots.length {
-        false -> false,
-        true -> slots[arena_index].occupied
-    }
 }
 
 machine identity_partition_point_loop(

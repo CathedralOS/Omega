@@ -53,22 +53,103 @@ public machine test_deep_callable_contract()
     assert_true(!|ff|::callable_contract_of(@nodes[..], 0u32).found);
 }
 
-public machine test_contract_table_and_callable_peeling()
+public machine test_contract_table_tracks_sparse_indices_and_overwrites()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    // 1. ContractTable insert/get/overwrite preserves occupied_count.
-    mutable slots: [|ff|::ContractSlot; 8];
-    let c1: u64 = |ff|::contract_table_insert(@mutable slots[..], 0u64, 3u32, 100u32, 2u32);
-    let c2: u64 = |ff|::contract_table_insert(@mutable slots[..], c1, 3u32, 101u32, 4u32);
-    let c3: u64 = |ff|::contract_table_insert(@mutable slots[..], c2, 6u32, 200u32, 3u32);
-    let hit3: |ff|::ContractLookupResult = |ff|::contract_table_get(@slots[..], 3u32);
-    let miss2: |ff|::ContractLookupResult = |ff|::contract_table_get(@slots[..], 2u32);
-    assert_true(c1 == 1u64 && c2 == 1u64 && c3 == 2u64);
-    assert_true(hit3.found && hit3.record_symbol == 101u32 && hit3.row_count == 4u32);
-    assert_true(!miss2.found);
+    mutable slots: [u32; 4097];
+    mutable entries: [|ff|::ContractEntry; 2];
+    let first: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 3u32, generation: 1u32 };
+    let original: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 4097u32, generation: 3u32 };
+    let replacement: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 4097u32, generation: 4u32 };
+    let inserted: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        0u64,
+        |ff|::ContractEntry {
+            contract: first,
+            record_index: 100u64,
+            row_start: 0u64,
+            row_count: 2u64
+        }
+    );
+    let added: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        inserted.count,
+        |ff|::ContractEntry {
+            contract: original,
+            record_index: 0u64,
+            row_start: 2u64,
+            row_count: 4u64
+        }
+    );
+    assert_true(inserted.ok && inserted.count == 1u64 && added.ok && added.count == 2u64);
+    let record_zero: |ff|::ContractEntry = |ff|::contract_table_get(@slots[..], @entries[..], original);
+    assert_true(record_zero.contract.arena_index == 4097u32 && record_zero.record_index == 0u64 && record_zero.row_start == 2u64);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], replacement).contract.arena_index == 0u32);
 
-    // 2. callable_contract_of peels Constrained chains and rejects cycles & non-callable leaves.
+    let overwritten: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        added.count,
+        |ff|::ContractEntry {
+            contract: first,
+            record_index: 150u64,
+            row_start: 6u64,
+            row_count: 3u64
+        }
+    );
+    let replaced: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        overwritten.count,
+        |ff|::ContractEntry {
+            contract: replacement,
+            record_index: 91u64,
+            row_start: 9u64,
+            row_count: 2u64
+        }
+    );
+    assert_true(overwritten.ok && replaced.ok && replaced.count == 2u64);
+    let current: |ff|::ContractEntry = |ff|::contract_table_get(@slots[..], @entries[..], first);
+    assert_true(current.record_index == 150u64 && current.row_start == 6u64 && current.row_count == 3u64);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], original).contract.arena_index == 0u32);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], replacement).record_index == 91u64);
+
+    let gap: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 5u32, generation: 1u32 };
+    let full: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        replaced.count,
+        |ff|::ContractEntry { contract: gap, .. }
+    );
+    assert_true(!full.ok && full.count == 2u64 && |ff|::contract_table_get(@slots[..], @entries[..], gap).contract.arena_index == 0u32);
+}
+
+public machine test_contract_table_rejects_invalid_handles()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable slots: [u32; 1];
+    mutable entries: [|ff|::ContractEntry; 1];
+    let absent: |ff|::ContractInsertResult = |ff|::contract_table_insert(@mutable slots[..], @mutable entries[..], 0u64, |ff|::ContractEntry { .. });
+    assert_true(!absent.ok && absent.count == 0u64 && slots[0] == 0u32);
+    let outside: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 2u32, generation: 1u32 };
+    let refused: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        0u64,
+        |ff|::ContractEntry { contract: outside, .. }
+    );
+    assert_true(!refused.ok && refused.count == 0u64 && slots[0] == 0u32);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], outside).contract.arena_index == 0u32);
+}
+
+public machine test_callable_peeling()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
     let type_refs: [|ff|::TypeRefEntry; 6] = [
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 1u32 },
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 2u32 },
