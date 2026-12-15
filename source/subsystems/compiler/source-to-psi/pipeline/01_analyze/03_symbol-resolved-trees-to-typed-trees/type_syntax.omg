@@ -1360,19 +1360,60 @@ machine check_struct_literal_fields(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
     fields_span: |rel|::PageHandleSpan,
+    zero_omitted: bool,
+    start: u64,
+    end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition fields_span.count == 0u32 || fields_span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
-            let base: u64 = (fields_span.start.arena_index - 1u32) as u64;
+    mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
+    match fields_span.count > 0 && |tside|::is_ok(typed) {
+        true -> {
+            let base: u64 = match fields_span.start.arena_index > 0 {
+                true -> (fields_span.start.arena_index - 1) as u64,
+                false -> tables.expressions.fields.length
+            };
             let count: u64 = fields_span.count as u64;
-            transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-                true -> {
-                    mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
-                    loop_fields(source, tables, resolved, owner, base, 0u64, count, @mutable seen[..], typed)
-                },
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
+                true -> loop_fields(source, tables, resolved, owner, base, 0, count, @mutable seen[..], typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
+            };
+        },
+        false -> {}
+    };
+    let limit: u64 = resolved.symbol_count as u64;
+    transition {
+        !|tside|::is_ok(typed) || |tside|::is_variant(typed, owner) -> {},
+        limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        _ -> check_record(resolved, owner, @seen, zero_omitted, start, end, 0, limit, typed)
+    }
+
+    // A record supplies every declared field unless it has an explicit ..
+    // marker. Even an empty literal must select a case when the owner is a sum.
+    machine check_record(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        seen: @[bool; |rside|::MAX_SYMBOLS],
+        zero_omitted: bool,
+        start: u64,
+        end: u64,
+        slot: u64,
+        limit: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let child: bool = resolved.symbol_parent[slot] == owner;
+                transition {
+                    child && resolved.symbol_kind[slot] == |rside|::KIND_VARIANT ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
+                    child && resolved.symbol_kind[slot] == |rside|::KIND_FIELD && !seen[slot] && !zero_omitted ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, 0, 0),
+                    _ -> check_record(resolved, owner, seen, zero_omitted, start, end, slot + 1, limit, typed)
+                }
             }
         }
     }
@@ -1409,12 +1450,7 @@ machine check_struct_literal_fields(
                             0u32
                         ),
                     false -> {
-                        match field_slot > 0 && field_slot <= seen.length {
-                            true -> {
-                                seen[field_slot - 1] = true;
-                            },
-                            false -> {}
-                        };
+                        seen[field_slot - 1] = true;
                         let expected_ty: u32 = get_sym_type(typed, field_sym);
                         let actual_ty: u32 = get_expr_type(typed, field_init.value);
                         match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {
@@ -1864,7 +1900,17 @@ machine finish_expression_type(
                                         },
                                         false -> data_sym
                                     };
-                                    check_struct_literal_fields(source, tables, resolved, owner, value.fields, typed);
+                                    check_struct_literal_fields(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        owner,
+                                        value.fields,
+                                        value.zero_omitted_fields,
+                                        span_start,
+                                        span_end,
+                                        typed
+                                    );
                                     ctor_ty
                                 },
                                 false -> {
