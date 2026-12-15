@@ -223,7 +223,7 @@ machine execute_targets(
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
                 false -> unavailable(),
                 true -> {
-                    let result: |staged|::Preparation = match dirs.active > 0 {
+                    let result: |staged|::Preparation = match dirs.any_active {
                         true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
                         false -> |staged|::Preparation::Unavailable
                     };

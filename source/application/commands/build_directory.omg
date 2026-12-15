@@ -19,7 +19,7 @@ public data Directory {
 public data Directories {
     rows: [Directory; 15];
     count: u64;
-    active: u64;
+    any_active: bool;
     batch: bool;
 }
 
@@ -35,7 +35,7 @@ public machine prepare(
     blocks?
 {
     dirs.count = 0;
-    dirs.active = 0;
+    dirs.any_active = false;
     dirs.batch = targets in |compile|::RequestedTargets::Batch;
     match targets {
         |compile|::RequestedTargets::Host -> {
@@ -78,30 +78,42 @@ machine prepare_all(
                 false -> ""
             };
             dirs.rows[index].target = id;
-            let written: |names|::WriteNameResult = |output|::build_directory_path(parent, requested, component, windows, @mutable dirs.rows[index].path[..]);
-            transition written.ok && written.len > 0 && written.len <= dirs.rows[index].path.length {
+            transition blocks? prepare_one(parent, requested, component, windows, @mutable dirs.rows[index]) {
                 false -> {
                     dirs.count = 0;
-                    dirs.active = 0;
+                    dirs.any_active = false;
                 },
                 true -> {
-                    dirs.rows[index].length = written.len;
-                    let path: @[u8] = @dirs.rows[index].path[..written.len];
-                    let created: bool = match |bytes|::no_nul(path) {
-                        true -> blocks? create(path),
-                        false -> false
-                    };
-                    dirs.rows[index].created = created;
                     dirs.count = index + 1;
-                    match created && dirs.active <= index {
-                        true -> {
-                            dirs.active = dirs.active + 1;
-                        },
-                        false -> {}
-                    };
+                    dirs.any_active = dirs.any_active || dirs.rows[index].created;
                     blocks? prepare_all(profiles, parent, requested, windows, dirs, index + 1)
                 }
             }
+        }
+    }
+}
+
+machine prepare_one(
+    parent: @[u8],
+    requested: @[u8],
+    component: @[u8],
+    windows: bool,
+    row: @mutable Directory
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+{
+    let written: |names|::WriteNameResult = |output|::build_directory_path(parent, requested, component, windows, @mutable row.path[..]);
+    transition written.ok && written.len > 0 && written.len <= row.path.length {
+        false -> false,
+        true -> {
+            row.length = written.len;
+            let path: @[u8] = @row.path[..written.len];
+            row.created = match |bytes|::no_nul(path) {
+                true -> blocks? create(path),
+                false -> false
+            };
+            (true)
         }
     }
 }
