@@ -2394,6 +2394,16 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
+                    // The entry, roster and digest are authentic. An effectful
+                    // image can be inspected but cannot acquire local custody.
+                    let expected: |cm|::TerminalPsiIdentity = |cm|::TerminalPsiIdentity {
+                        vocabulary_marker: summary.identity.vocabulary_marker,
+                        program_fingerprint: summary.identity.program_fingerprint
+                    };
+                    match |report|::admit_local_publication(@bufs.artifact[..art_len], @expected, 1, summary.counts.machine_count) {
+                        |report|::LocalPublication::Refused -> {},
+                        |report|::LocalPublication::Admitted { module as _ } -> require_ok(false)
+                    };
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
 
                     // Positive twin: exact byte-for-byte verification of `control_cycle`,

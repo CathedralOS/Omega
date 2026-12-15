@@ -30,6 +30,30 @@ timeout 60 lean -DwarningAsError=true --run PsiCompatibilitySources.lean "$manif
 
 The restricted prelude accepts the atomic store and classifies Dijkstra at its first import. Expect `certified-v6` and `first-import` in that order for this grammar. Replace the second path with the workload under review. Keep the known witness. Investigate a changed witness or missing result before attempting an expensive publication run. The diagnostic tokenizer groups refusals and cannot issue a certificate.
 
+## Check publication before a long run
+
+For a local self-host publication, first check the declarations and refusal clauses on the actual source. With current compiled imports as above, run the following from a scratch shell. The checker takes the **Omega repository root** because it checks both producers.
+
+```bash
+cd "$PROOFS/soundness/synchronization"
+timeout 120 lean -DwarningAsError=true --run PsiSelfPublicationCheck.lean "$OMEGA" </dev/null
+```
+
+If the check fails, compare the named clause or caller before refreshing any pins. Verify the checker detects deletion of a component check and replacement of the written prefix with the entire buffer. This catches selected source changes. It cannot establish that the compiled decoder produced every row.
+
+Use the same compiler and library root as in [the integration commands](#commands-for-the-affected-boundary). From the Omega worker, exercise both sides of the decision.
+
+```bash
+compiler=source/subsystems/compiler
+stage="$compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi"
+timeout 3600 "$OMEGA_BIN" run --tests --group PublishCanonicalPsiartTests::run --target linux_x86_64 "$stage/build.omg" </dev/null
+timeout 3600 "$OMEGA_BIN" run --tests --group ModuleReportTests::run --target linux_x86_64 "$compiler/psi/artifact/codec/build.omg" </dev/null
+```
+
+1. Start with a successful publication and its exact written length. Change just the expected entry, count or last fingerprint byte. Try a one-byte truncation. Each changed input must fail.
+2. Use a genuinely inspectable module with synchronization effects. Supply its own identity and count. Require local refusal. A broken checksum alone would exercise a different check.
+3. Trace both single-file and Build callers through the shared check. On refusal, confirm zero bytes are published even if the scratch buffer was filled. On success, require fresh admission on reload. Compare Rust roots and components independently.
+
 ## Test a coordinated control change
 
 Use this when a compiler inlines machines, reorders branches or turns a tail call into a jump. A direct call count can change legitimately. First hold the original publication and source fixed. Require a full source check with `--psi-workload` on `samples/programs/arithmetic/wrapping_collatz_max/main.omg`. Look for `loop-source=checked` on the paired result. A zero obligation count alone gives no control guarantee.
