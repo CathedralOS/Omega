@@ -1611,7 +1611,25 @@ public machine test_application_publishes_a_domain_guard_over_a_call()
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
 }
 
-public machine test_application_publishes_plain_scalar_domain_tests()
+public machine test_application_publishes_a_folded_domain_index_over_a_call()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine tick() -> u64 { 4u64 } machine main() crashes? Trap { transition tick() in AtMost::<3u64 + 4u64> { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CALL);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[2].imm_u64 == 7);
+    let guard: |lpir|::LoweredInst = workspace.lowered.insts[3];
+    require_ok(guard.op == |lpir|::OP_LE && guard.arg_a == 2 && guard.arg_b == 3);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.entry_machine_id == 2 && result.written > 0 && result.written <= bytes.length);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+}
+
+public machine test_application_publishes_scalar_domain_tests()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
@@ -1624,6 +1642,12 @@ public machine test_application_publishes_plain_scalar_domain_tests()
     check(boolean, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(empty, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(literal, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let nested: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain u64::Bounded requires self in D::<7>; machine main() { let ok: bool = 4u64 in Bounded; }";
+    let narrow: @[u8] = "domain<const N: u8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<255>; }";
+    let flag: @[u8] = "domain<const N: bool> bool::Same<N> requires self == N; machine main() { let ok: bool = true in Same::<true>; }";
+    check(nested, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(narrow, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(flag, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     machine check(
         source: @[u8],
@@ -1653,6 +1677,12 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     refuse(qualified, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(conjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(generic, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine main() {}";
+    let symbolic: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain<const K: u64> u64::Unused<K> requires self in D::<K>; machine main() {}";
+    let signed: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<3>; }";
+    refuse(reversed, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    refuse(symbolic, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    refuse(signed, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     machine refuse(
         source: @[u8],
