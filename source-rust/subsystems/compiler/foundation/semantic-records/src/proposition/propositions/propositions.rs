@@ -445,6 +445,33 @@ fn find_sorted_id<K: Copy + Ord, V>(
     }
 }
 
+fn normalize_bindings<Identity: Copy + Ord, Binding: Copy + Eq>(
+    entries: &mut Vec<(Identity, Binding)>,
+    conflict: impl FnOnce(Identity, Binding, Binding) -> PropositionError,
+) -> Result<(), PropositionError> {
+    if entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        return Ok(());
+    }
+
+    // Stable order determines which conflicting declarations are first and second.
+    entries.sort_by_key(|&(id, _)| id);
+    let mut retained = 0;
+    for index in 0..entries.len() {
+        let (id, binding) = entries[index];
+        if retained > 0 && entries[retained - 1].0 == id {
+            let first = entries[retained - 1].1;
+            if first != binding {
+                return Err(conflict(id, first, binding));
+            }
+        } else {
+            entries[retained] = (id, binding);
+            retained += 1;
+        }
+    }
+    entries.truncate(retained);
+    Ok(())
+}
+
 impl PropositionContext {
     #[inline]
     fn value_type(&self, id: ValueId) -> Option<ScalarType> {
@@ -516,56 +543,31 @@ impl PropositionContext {
         value_types: impl IntoIterator<Item = (ValueId, ScalarType)>,
         structural_places: impl IntoIterator<Item = (PlaceId, StructuralPlaceKind)>,
     ) -> Result<Self, PropositionError> {
-        let mut sorted_values: Vec<(ValueId, ScalarType)> = value_types.into_iter().collect();
-        if !sorted_values.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            sorted_values.sort_by_key(|&(id, _)| id);
-            let mut write = 0usize;
-            for read in 0..sorted_values.len() {
-                let entry = sorted_values[read];
-                if write > 0 && sorted_values[write - 1].0 == entry.0 {
-                    let previous = sorted_values[write - 1].1;
-                    if previous != entry.1 {
-                        return Err(PropositionError::ConflictingValueType {
-                            id: entry.0,
-                            first: previous,
-                            second: entry.1,
-                        });
-                    }
-                } else {
-                    sorted_values[write] = entry;
-                    write += 1;
-                }
-            }
-            sorted_values.truncate(write);
-        }
-
-        let mut sorted_places: Vec<(PlaceId, StructuralPlaceKind)> =
-            structural_places.into_iter().collect();
-        if !sorted_places.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            sorted_places.sort_by_key(|&(id, _)| id);
-            let mut write_place = 0usize;
-            for read in 0..sorted_places.len() {
-                let entry = sorted_places[read];
-                if write_place > 0 && sorted_places[write_place - 1].0 == entry.0 {
-                    let previous = sorted_places[write_place - 1].1;
-                    if previous != entry.1 {
-                        return Err(PropositionError::ConflictingStructuralPlaceKind {
-                            id: entry.0,
-                            first: previous,
-                            second: entry.1,
-                        });
-                    }
-                } else {
-                    sorted_places[write_place] = entry;
-                    write_place += 1;
-                }
-            }
-            sorted_places.truncate(write_place);
-        }
-
+        let mut value_types = value_types.into_iter().collect();
+        Self::normalize_value_types(&mut value_types)?;
+        let mut structural_places = structural_places.into_iter().collect();
+        Self::normalize_structural_places(&mut structural_places)?;
         Ok(Self {
-            value_types: sorted_values,
-            structural_places: sorted_places,
+            value_types,
+            structural_places,
+        })
+    }
+
+    // Keep the sorts independent of the callers' iterator types. Validate values
+    // before consuming places so that a conflict still stops at the first input.
+    fn normalize_value_types(
+        entries: &mut Vec<(ValueId, ScalarType)>,
+    ) -> Result<(), PropositionError> {
+        normalize_bindings(entries, |id, first, second| {
+            PropositionError::ConflictingValueType { id, first, second }
+        })
+    }
+
+    fn normalize_structural_places(
+        entries: &mut Vec<(PlaceId, StructuralPlaceKind)>,
+    ) -> Result<(), PropositionError> {
+        normalize_bindings(entries, |id, first, second| {
+            PropositionError::ConflictingStructuralPlaceKind { id, first, second }
         })
     }
 
