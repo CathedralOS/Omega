@@ -185,10 +185,13 @@ public const CARRIER_UNBOUNDED: u8 = 2u8;
 public const SIGN_UNSIGNED: u8 = 0u8;
 public const SIGN_SIGNED: u8 = 1u8;
 
+// Host-closed width limit from semantic_vocabulary::MAXIMUM_FIXED_INTEGER_WIDTH.
+const MAX_FIXED_CARRIER_BITS: u16 = 4096u16;
+
 public data IntegerCarrierSpec [copy] {
     carrier: u8;
     sign: u8;
-    bits: u8;
+    bits: u16;
 }
 
 public data SignedEndpoint [copy] {
@@ -252,28 +255,68 @@ public machine fixed_carrier_max(
     }
 }
 
-// Mirrors `kernel/kernel.rs::integer_carrier_bound` 1:1 for up to 64-bit carriers:
-// - Fixed: lower == min, upper == max
-// - Address: lower == 0 only (upper is target-owned and never assumed here)
-// - Unbounded: unsigned lower == 0 only
+// Mirrors kernel/kernel.rs::integer_carrier_bound. A one-word literal
+// may bound a much wider carrier, for example the unsigned minimum.
 public machine check_integer_carrier_bound(
     spec: IntegerCarrierSpec,
     is_lower: bool,
     lit_is_negative: bool,
     lit_magnitude: u64
 ) -> bool {
-    let is_zero: bool = !lit_is_negative && lit_magnitude == 0u64;
-    match spec.carrier {
-        0u8 -> {
-            let ep: SignedEndpoint = match is_lower {
-                true -> fixed_carrier_min(spec.sign, spec.bits),
-                _ -> fixed_carrier_max(spec.sign, spec.bits)
+    let words: [u64; 1] = [lit_magnitude];
+    check_integer_carrier_bound_words(spec, is_lower, lit_is_negative, @words[..])
+}
+
+// Canonical little-endian magnitude, with one word for zero. Only the
+// high word needs the declared sign and partial width. The remaining
+// words of a fixed endpoint are uniformly zero or uniformly all ones.
+public machine check_integer_carrier_bound_words(
+    spec: IntegerCarrierSpec,
+    is_lower: bool,
+    lit_is_negative: bool,
+    words: @[u64]
+) -> bool {
+    let is_zero: bool = !lit_is_negative && words.length == 1u64 && words[0u64] == 0u64;
+    transition {
+        spec.carrier == CARRIER_ADDRESS || spec.carrier == CARRIER_UNBOUNDED -> is_lower && spec.sign == SIGN_UNSIGNED && is_zero,
+        spec.carrier != CARRIER_FIXED || spec.bits == 0u16 || spec.bits > MAX_FIXED_CARRIER_BITS -> false,
+        is_lower && spec.sign == SIGN_UNSIGNED -> is_zero,
+        _ -> {
+            let last_bit: u64 = (spec.bits - 1u16) as u64;
+            let last_word: u64 = last_bit / 64u64;
+            let high_bits: u8 = ((last_bit % 64u64) + 1u64) as u8;
+            let high: SignedEndpoint = match is_lower {
+                true -> fixed_carrier_min(spec.sign, high_bits),
+                false -> fixed_carrier_max(spec.sign, high_bits)
             };
-            ep.valid && ep.is_negative == lit_is_negative && ep.magnitude == lit_magnitude
-        },
-        1u8 -> is_lower && is_zero,
-        2u8 -> is_lower && spec.sign == SIGN_UNSIGNED && is_zero,
-        _ -> false
+            let fill: u64 = match is_lower {
+                true -> 0u64,
+                false -> 0xffffffffffffffffu64
+            };
+            transition {
+                !high.valid || high.is_negative != lit_is_negative -> false,
+                // With only the sign bit in the top word (i65, i129, ...),
+                // the positive maximum omits that zero word.
+                last_word > 0u64 && high.magnitude == 0u64 -> words.length == last_word && all_equal(words, fill, 0u64),
+                last_word >= words.length || words.length != last_word + 1u64 -> false,
+                _ -> words[last_word] == high.magnitude && all_equal(@words[0u64..last_word], fill, 0u64)
+            }
+        }
+    }
+
+    machine all_equal(
+        words: @[u64],
+        expected: u64,
+        position: u64
+    ) -> bool
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        transition {
+            position == words.length -> true,
+            words[position] != expected -> false,
+            _ -> all_equal(words, expected, position + 1u64)
+        }
     }
 }
 
