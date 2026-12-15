@@ -2236,6 +2236,50 @@ public machine test_boundary_calls_bind_each_structural_result_to_its_own_home(
     require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
 }
 
+public machine test_owned_record_arguments_transfer_a_child_of_the_parameter(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let borrow: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_MUTABLE);
+    let ty: u32 = |typed_table|::type_data_a(@typed.pool, borrow);
+    let child: u32 = program.fields[0].type_id;
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Sink");
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, child));
+    let app: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "consume", first, |typed_table|::TYPE_UNIT);
+    let param: u32 = |lowered_ir|::append_local(@mutable program, 100, ty, true, false);
+    program.machines[0].param_count = 1;
+    program.machines[0].local_count = 1;
+    let parent: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, ty, param, 0, 0);
+    let actual: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_READ, child, parent, 0, 0);
+    require_ok(app > 0 && |lowered_ir|::append_arg(@mutable program, actual));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, app, 0, 1);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    verdict.moved_into_argument[4] = 1;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_MOVE_STRUCTURAL_VALUE);
+    require_ok(bufs.workspace.input.struct_args[0].place_id == bufs.workspace.input.structural_params[0].place_id);
+    require_ok(bufs.workspace.input.struct_args[0].seg_count == 1 && bufs.workspace.input.struct_args[1].seg_count == 0);
+    require_ok(bufs.workspace.input.struct_args[1].place_id == bufs.workspace.input.struct_op_results[0].place_id);
+    require_ok(bufs.workspace.input.cleanup_action_count == 0);
+    verdict.moved_into_argument[4] = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.moved_into_argument[4] = 1;
+    program.locals[0].type_id = borrow;
+    program.insts[3].type_id = borrow;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_owned_record_arguments_preserve_boundary_access(
     bufs: @mutable CanonicalPsiartTestBufs
 )

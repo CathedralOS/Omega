@@ -2905,6 +2905,67 @@ public machine push_structural_return(
     }
 }
 
+public machine push_residual(
+    input: @mutable CanonicalPublishInput,
+    root: u64,
+    ordinal: u64,
+    storage: u64
+) -> bool {
+    let at: u64 = input.cleanup_action_count;
+    let first: u64 = input.path_seg_count;
+    transition {
+        root == 0 || storage == 0 || storage > input.structural_type_count || ordinal >= CANONICAL_MAX_STRUCTURAL_FIELDS -> false,
+        at >= input.cleanup_actions.length || first >= input.path_segs.length -> false,
+        _ -> {
+            input.path_segs[first] = PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: ordinal as u32, .. };
+            input.path_seg_count = first + 1;
+            input.cleanup_actions[at] = PublishedCleanupAction {
+                tag: |spwire|::TAG_CLEANUP_DISCARD_RESIDUAL,
+                place_id: root,
+                first_seg: first as u32,
+                seg_count: 1,
+                structural_type: storage,
+                ..
+            };
+            input.cleanup_action_count = at + 1;
+            true
+        }
+    }
+}
+
+// An owned argument with a path transfers exactly that subtree.
+// The call receives the fresh result, never a reference to the parent.
+public machine push_projected_move(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    source: u64,
+    first: u64
+) -> u64 {
+    let at: u64 = input.struct_arg_count;
+    let key: u64 = storage -| 1;
+    transition {
+        producer == 0 || source == 0 || storage == 0 || key >= input.structural_type_count || key >= input.structural_types.length -> 0,
+        at >= input.struct_args.length || first >= input.path_seg_count || first >= CANONICAL_MAX_PATH_SEGS -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[key];
+            transition {
+                row.id != storage || row.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE || row.owns_linear_claim || !row.descriptor_cleanup -> 0,
+                _ -> {
+                    input.struct_args[at] = PublishedStructArg {
+                        place_id: source,
+                        first_seg: first as u32,
+                        seg_count: 1,
+                        access: |decl_tags|::ACCESS_OWNED
+                    };
+                    input.struct_arg_count = at + 1;
+                    push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_MOVE_STRUCTURAL_VALUE, 0, at as u32, 1)
+                }
+            }
+        }
+    }
+}
+
 public machine push_structural_call(
     input: @mutable CanonicalPublishInput,
     producer: u64,

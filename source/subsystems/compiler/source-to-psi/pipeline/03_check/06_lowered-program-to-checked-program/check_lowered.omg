@@ -786,9 +786,9 @@ machine check_arg_list(
     }
 }
 
-// A whole affine argument consumes fresh storage or the current resident
-// of a local. Feed the latter into the ordinary predecessor join. Projected
-// arguments need independent field and residual cleanup evidence.
+// An affine transfer consumes fresh storage or the current resident.
+// A field transfer also invalidates the whole resident. A disjoint loan
+// already evaluated for this call may still borrow its sibling.
 machine move_argument(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -807,32 +807,89 @@ machine move_argument(
     let kind: u8 = |tside|::type_kind(@typed.pool, source.type_id);
     let owner: u64 = |tside|::type_data_a(@typed.pool, source.type_id) as u64;
     let op: u8 = source.op;
-    let id: u64 = source.arg_a as u64;
-    let resident: u64 = id -| 1;
+    let field: bool = op == |lpir|::OP_FIELD_READ && source.imm_u64 == 0 && workspace.val_origin_has_field[slot];
+    let root: u32 = match field {
+        true -> workspace.val_origin_local[slot],
+        false -> source.arg_a
+    };
+    let resident: u64 = (root as u64) -| 1;
     let record: u64 = owner -| 1;
     transition {
         kind != |tside|::TY_KIND_DATA && kind != |tside|::TY_KIND_GENERIC_INSTANCE -> {},
         owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !program.affine_records[record] -> {},
-        op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM -> {
-            transition id > 0 && resident < |lpir|::MAX_LOWERED_LOCALS {
-                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
-                true -> {
-                    transition states.initialized[resident] {
-                        false ->
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, source.arg_a),
-                        true -> {
-                            check_write_against_active_loans(source.arg_a, false, 0, machine_idx, block_idx, inst_id, workspace, verdict);
-                            states.initialized[resident] = false;
-                            verdict.moved_into_argument[slot] = position;
-                        }
-                    }
+        op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field -> {
+            transition {
+                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
+                !states.initialized[resident] ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
+                field && !owned_field(program, typed, source, root, machine_idx) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
+                _ -> {
+                    check_write_against_active_loans(root, field, workspace.val_origin_field_offset[slot], machine_idx, block_idx, inst_id, workspace, verdict);
+                    states.initialized[resident] = false;
+                    verdict.moved_into_argument[slot] = position;
+                    match field {
+                        true -> retire_loaded_root(program, root, inst_id as u64, workspace),
+                        false -> {}
+                    };
                 }
             }
         },
-        op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+        op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             verdict.moved_into_argument[slot] = position;
         },
         _ -> {}
+    }
+
+    // The normal return can settle the complement of one owned field of
+    // an input. A branch needs a separate schedule on each outgoing edge.
+    machine owned_field(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        field: |lpir|::LoweredInst,
+        root: u32,
+        machine_id: u32
+    ) -> bool {
+        let local: u64 = (root as u64) -| 1;
+        let parent: u64 = (field.arg_a as u64) -| 1;
+        let owner: u64 = (machine_id as u64) -| 1;
+        transition {
+            machine_id == 0 || owner >= program.machines.length || program.machines[owner].block_count != 1 -> false,
+            field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length || !program.locals[local].is_param -> false,
+            _ -> {
+                let load: |lpir|::LoweredInst = program.insts[parent];
+                let kind: u8 = |tside|::type_kind(@typed.pool, load.type_id);
+                (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == program.locals[local].type_id
+                    && (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE)
+            }
+        }
+    }
+
+    // A preloaded SSA name must not let a later use recover the whole
+    // parameter after one field has been transferred.
+    machine retire_loaded_root(
+        program: @|lpir|::LoweredProgram,
+        root: u32,
+        remaining: u64,
+        workspace: @mutable MachineCheckWorkspace
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.insts.length {
+            false -> {},
+            true -> {
+                let index: u64 = remaining - 1;
+                let load: |lpir|::LoweredInst = program.insts[index];
+                match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
+                    true -> {
+                        workspace.val_def_block[index] = 0;
+                    },
+                    false -> {}
+                };
+                retire_loaded_root(program, root, index, workspace)
+            }
+        }
     }
 }
 
@@ -1845,7 +1902,13 @@ machine check_instruction(
             let local_end: u64 = (local_start as u64) + (local_count as u64);
             match inst.arg_a == |lpir|::LOCAL_NONE || (inst.arg_a - 1u32) < local_start || ((inst.arg_a - 1u32) as u64) >= local_end || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
-                false -> record_local_origin(typed, program.locals[(inst.arg_a - 1) as u64], inst, inst_slot, workspace)
+                false -> {
+                    let at: u64 = (inst.arg_a - 1) as u64;
+                    match states.initialized[at] {
+                        true -> record_local_origin(typed, program.locals[at], inst, inst_slot, workspace),
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a)
+                    }
+                }
             };
         },
         op == |lpir|::OP_LOAD_LOCAL -> {

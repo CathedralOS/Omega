@@ -1,5 +1,6 @@
 use stored_views.omg as views;
 use constructors.omg;
+use cleanup.omg;
 use boundary_calls.omg;
 use call_arguments.omg;
 use machine_results.omg;
@@ -945,6 +946,7 @@ machine emit_place(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
+    transfer: u32,
     local_start: u64,
     local_count: u64,
     state: MachineBlockState,
@@ -957,6 +959,24 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
+        transfer != 0 && inst.op == |lowered_ir|::OP_FIELD_READ -> {
+            let moved: |projection|::Place = |projection|::transfer(
+                typed,
+                program,
+                @workspace.storage_types,
+                @workspace.value_places[..],
+                slot,
+                state.next_op_id,
+                @mutable workspace.input
+            );
+            transition moved.id == 0 {
+                true -> invalid,
+                false -> {
+                    workspace.value_places[slot] = moved;
+                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
+                }
+            }
+        },
         projects_place(inst.op) -> emit_projection(typed, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_BORROW -> {
             let loan: |projection|::Place = |projection|::lend(
@@ -1737,11 +1757,12 @@ machine publish_selected(
                                             unit -> source == |lowered_ir|::VALUE_NONE || is_unit_scalar(ty),
                                             _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
                                         };
-                                        transition valid && (shape.storage != 0 || |constructors|::return_discards(
+                                        transition valid && |cleanup|::return_discards(
                                                 @mutable workspace.input,
                                                 first_op,
-                                                output_block_slot
-                                            )) {
+                                                output_block_slot,
+                                                shape.storage != 0
+                                            ) {
                                             false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             true -> {
                                                 workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
@@ -2009,7 +2030,17 @@ machine publish_selected(
                 };
                 match {
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
-                        let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
+                        let next: MachineBlockState = emit_place(
+                            resolved,
+                            typed,
+                            program,
+                            inst_slot,
+                            verdict.moved_into_argument[inst_slot],
+                            local_start,
+                            local_count,
+                            state,
+                            workspace
+                        );
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),

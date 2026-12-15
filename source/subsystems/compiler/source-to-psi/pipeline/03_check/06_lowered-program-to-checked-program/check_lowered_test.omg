@@ -1615,4 +1615,25 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     program.affine_records[50] = false;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted && verdict.moved_into_argument[0] == 0);
+
+    let outer: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 52, 0, 0);
+    program.affine_records[50] = true;
+    program.affine_records[51] = true;
+    program.records[51] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |lpir|::SourceField { symbol: 53, type_id: record, .. };
+    typed.sym_types[52] = record;
+    program.field_count = 1;
+    program.locals[0].type_id = outer;
+    program.insts[0].type_id = outer;
+    program.insts[1] = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, type_id: record, arg_a: actual, .. };
+    program.args[0] = 2;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.moved_into_argument[1] == 1);
+    program.blocks[1].inst_start = 4;
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, outer, param, 0, 0);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+    program.insts[3] = program.insts[1];
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
