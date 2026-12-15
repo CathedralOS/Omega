@@ -262,6 +262,29 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::UnsupportedEntry);
 }
 
+public machine test_portable_batch_compares_the_complete_written_prefix(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let manifest: [u8; 32] = buffers.retained.manifest;
+    let length: u64 = 65537;
+    buffers.application_workspace.artifact[65536] = 91;
+    buffers.retained.bytes[65537] = 42;
+    require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, |application|::MAX_ARTIFACT_BYTES + 1, manifest));
+    require_ok(buffers.retained.length == 0);
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    require_ok(buffers.retained.bytes[65536] == 91 && buffers.retained.bytes[65537] == 42);
+
+    buffers.application_workspace.artifact[65537] = 12;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    require_ok(!buffers.retained.disagree);
+    buffers.application_workspace.artifact[65536] = 90;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    require_ok(buffers.retained.disagree && buffers.retained.bytes[65536] == 91);
+}
+
 public machine test_thirteen_stage_canonical_source_to_native_pipeline(
     buffers: @mutable SourceToNativeTestBuffers
 )

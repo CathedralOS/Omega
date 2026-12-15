@@ -8,10 +8,14 @@ use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
 
+// Use the same artifact envelope as hosted run and inspect. The caller's
+// output quota applies to the written prefix, independently of workspace size.
+public const MAX_ARTIFACT_BYTES: u64 = 8388608u64;
+
 // A portable batch owns a single unpublished product. Compare the complete
 // canonical bytes as well as the identity before the CLI touches its path.
 public data SharedPsi {
-    bytes: [u8; 65536];
+    bytes: [u8; MAX_ARTIFACT_BYTES];
     length: u64;
     manifest: [u8; 32];
     disagree: bool;
@@ -20,7 +24,7 @@ public data SharedPsi {
 public data Workspace {
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
-    artifact: [u8; 65536];
+    artifact: [u8; MAX_ARTIFACT_BYTES];
     backend_workspace: |backend|::SavedPsiCompileWorkspace;
 }
 
@@ -115,6 +119,23 @@ public machine emit_default_application(
     }
 }
 
+machine copy_artifact(
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
+)
+    requires destination.length == source.length, index <= source.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            destination[index] = source[index];
+            copy_artifact(destination, source, index + 1)
+        },
+        false -> {}
+    }
+}
+
 public machine retain_portable(
     retained: @mutable SharedPsi,
     workspace: @Workspace,
@@ -126,7 +147,7 @@ public machine retain_portable(
         retained.length == 0 -> {
             retained.length = length;
             retained.manifest = manifest;
-            retained.bytes = workspace.artifact;
+            copy_artifact(@mutable retained.bytes[..length], @workspace.artifact[..length], 0);
             true
         },
         _ -> {
