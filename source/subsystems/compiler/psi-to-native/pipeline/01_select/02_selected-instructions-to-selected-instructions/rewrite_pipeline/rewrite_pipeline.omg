@@ -904,7 +904,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
         || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8
         || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
-        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_CSEL
+        || opcode == |selected_ir|::SEL_OP_ROR_RI
 }
 
 machine opcode_is_commutative_rr(
@@ -3290,7 +3290,7 @@ machine opcode_reads_right_operand(
         || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_TEST_RR
         || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_CALL_DIRECT
-        || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
+        || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_CSEL
 }
 
 machine mark_block_instructions_uses(

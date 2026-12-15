@@ -52,6 +52,8 @@ public const ADMIT_OP_STORE_FIELD: u8 = 19u8;
 public const ADMIT_OP_COPY_VALUE: u8 = 20u8;
 public const ADMIT_OP_ZEXT: u8 = 21u8;
 public const ADMIT_OP_SEXT: u8 = 22u8;
+public const ADMIT_OP_MIN: u8 = 23u8;
+public const ADMIT_OP_MAX: u8 = 24u8;
 
 // Block terminator kinds.
 public const ADMIT_TERM_RETURN_VALUE: u8 = 1u8;

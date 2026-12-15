@@ -125,11 +125,13 @@ machine lower_operation_entry(
     let is_call: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
     let is_storage: bool = op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD;
     let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
+    let is_minmax: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
     let extend_ok: bool = !is_extend
         || (is_integer_scalar_type(source_op.result_scalar_type)
             && (source_op.immediate_magnitude == 8u64 || source_op.immediate_magnitude == 16u64 || source_op.immediate_magnitude == 32u64));
-    let is_known_op: bool = (op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || is_extend || is_arithmetic || is_bitwise
-            || is_shift || is_compare || is_call || is_storage) && extend_ok;
+    let minmax_ok: bool = !is_minmax || is_integer_scalar_type(source_op.result_scalar_type);
+    let is_known_op: bool = (op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || is_extend || is_minmax || is_arithmetic
+            || is_bitwise || is_shift || is_compare || is_call || is_storage) && extend_ok && minmax_ok;
     match is_known_op {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
         true -> {
