@@ -49,6 +49,27 @@ machine checked_add(
     }
 }
 
+machine operands_have_valid_access(
+    operands: @[PmOperand],
+    op_idx: u64,
+    op_end: u64
+) -> bool
+    requires op_idx <= op_end
+    requires op_end <= operands.length
+    terminates by op_end - op_idx
+{
+    transition op_idx >= op_end {
+        true -> true,
+        _ -> {
+            let access: u8 = operands[op_idx].access;
+            transition access > ACCESS_USE_DEF {
+                true -> false,
+                _ -> operands_have_valid_access(operands, op_idx + 1u64, op_end)
+            }
+        }
+    }
+}
+
 machine inst_defines_vreg(
     operands: @[PmOperand],
     op_idx: u64,
@@ -63,7 +84,7 @@ machine inst_defines_vreg(
         true -> false,
         _ -> {
             let op: PmOperand = operands[op_idx];
-            transition op.access != ACCESS_USE && op.vreg == vreg {
+            transition (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && op.vreg == vreg {
                 true -> true,
                 _ -> inst_defines_vreg(operands, op_idx + 1u64, op_end, vreg)
             }
@@ -207,7 +228,7 @@ machine record_defs_loop(
         _ -> {
             let op: PmOperand = operands[op_idx];
             let v_idx: u64 = op.vreg as u64;
-            transition op.access != ACCESS_USE && v_idx < last_def_stamp.length {
+            transition (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && v_idx < last_def_stamp.length {
                 true -> {
                     last_def_stamp[v_idx] = block_stamp;
                     last_def_rank[v_idx] = new_rank;
@@ -246,52 +267,57 @@ machine score_block_insts(
             transition s > operands.length || e > operands.length {
                 true -> CheckedU64 { ok: false, value: 0u64 },
                 _ -> {
-                    let bonus0: u64 = bool_u64(inst.is_narrow_load || inst.is_extension_candidate);
-                    let s1: CheckedU64 = checked_add(acc, bonus0);
-                    transition !s1.ok {
-                        true -> s1,
+                    transition !operands_have_valid_access(operands, s, e) {
+                        true -> CheckedU64 { ok: false, value: 0u64 },
                         _ -> {
-                            let ranked_end: u64 = ranked_slice_end(inst, s, len, e);
-                            transition ranked_end < s || ranked_end > operands.length || pos > insts.length - block_start {
-                                true -> CheckedU64 { ok: false, value: 0u64 },
+                            let bonus0: u64 = bool_u64(inst.is_narrow_load || inst.is_extension_candidate);
+                            let s1: CheckedU64 = checked_add(acc, bonus0);
+                            transition !s1.ok {
+                                true -> s1,
                                 _ -> {
-                                    let s2: CheckedU64 = add_ranked_operands_loop(
-                                        insts,
-                                        operands,
-                                        block_start,
-                                        pos,
-                                        s,
-                                        ranked_end,
-                                        block_stamp,
-                                        last_def_stamp,
-                                        last_def_rank,
-                                        s1.value
-                                    );
-                                    transition !s2.ok {
-                                        true -> s2,
+                                    let ranked_end: u64 = ranked_slice_end(inst, s, len, e);
+                                    transition ranked_end < s || ranked_end > operands.length || pos > insts.length - block_start {
+                                        true -> CheckedU64 { ok: false, value: 0u64 },
                                         _ -> {
-                                            _ = record_defs_loop(operands, s, e, block_stamp, pos + 1u64, last_def_stamp, last_def_rank);
-                                            let bool_bonus: u64 = cond_u64(inst.is_boolean_reader, inst.implicit_uses_len as u64);
-                                            let cmp_bonus: u64 = bool_u64(inst.is_compare_publisher);
-                                            let s3: CheckedU64 = checked_add(s2.value, bool_bonus);
-                                            transition !s3.ok {
-                                                true -> s3,
+                                            let s2: CheckedU64 = add_ranked_operands_loop(
+                                                insts,
+                                                operands,
+                                                block_start,
+                                                pos,
+                                                s,
+                                                ranked_end,
+                                                block_stamp,
+                                                last_def_stamp,
+                                                last_def_rank,
+                                                s1.value
+                                            );
+                                            transition !s2.ok {
+                                                true -> s2,
                                                 _ -> {
-                                                    let s4: CheckedU64 = checked_add(s3.value, cmp_bonus);
-                                                    transition !s4.ok {
-                                                        true -> s4,
-                                                        _ ->
-                                                            score_block_insts(
-                                                                insts,
-                                                                operands,
-                                                                block_start,
-                                                                block_len,
-                                                                pos + 1u64,
-                                                                block_stamp,
-                                                                last_def_stamp,
-                                                                last_def_rank,
-                                                                s4.value
-                                                            )
+                                                    _ = record_defs_loop(operands, s, e, block_stamp, pos + 1u64, last_def_stamp, last_def_rank);
+                                                    let bool_bonus: u64 = cond_u64(inst.is_boolean_reader, inst.implicit_uses_len as u64);
+                                                    let cmp_bonus: u64 = bool_u64(inst.is_compare_publisher);
+                                                    let s3: CheckedU64 = checked_add(s2.value, bool_bonus);
+                                                    transition !s3.ok {
+                                                        true -> s3,
+                                                        _ -> {
+                                                            let s4: CheckedU64 = checked_add(s3.value, cmp_bonus);
+                                                            transition !s4.ok {
+                                                                true -> s4,
+                                                                _ ->
+                                                                    score_block_insts(
+                                                                        insts,
+                                                                        operands,
+                                                                        block_start,
+                                                                        block_len,
+                                                                        pos + 1u64,
+                                                                        block_stamp,
+                                                                        last_def_stamp,
+                                                                        last_def_rank,
+                                                                        s4.value
+                                                                    )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

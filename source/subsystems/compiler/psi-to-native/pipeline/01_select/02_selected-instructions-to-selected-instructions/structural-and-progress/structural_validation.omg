@@ -180,6 +180,23 @@ machine origin_resolves(
     }
 }
 
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        _ -> {
+            buf[idx] = false;
+            clear_bool_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
 public machine references_resolve(
     ids_are_positions: bool,
     block_count: u64,
@@ -197,6 +214,8 @@ public machine references_resolve(
             transition (entry_block as u64) >= block_count {
                 true -> REF_ERR_MISSING_ENTRY,
                 _ -> {
+                    let defined_len: u64 = defined.length;
+                    clear_bool_prefix(defined, defined_len, 0u64);
                     let reg_count: u64 = origins.length;
                     let mark_rc: u8 = mark_instructions_loop(insts, operand_vregs, reg_count, 0u64, defined);
                     transition mark_rc != REF_OK {
@@ -411,6 +430,9 @@ public machine calls_stay_within_reach(
                                     && direct_targets_match_in_bounds(targets, start_offset, after_calls, 0u64, reach_limit) {
                                 true -> true,
                                 _ -> {
+                                    let reached_len: u64 = reached.length;
+                                    clear_bool_prefix(reached, reached_len, 0u64);
+                                    clear_bool_prefix(expanded, exp_cap, 0u64);
                                     expanded[start_index] = true;
                                     pending[0u64] = start_fn;
                                     let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, exp_cap - 1u64);
@@ -509,7 +531,10 @@ public machine calls_and_entry_unchanged(
                 _ -> {
                     transition after_calls.length > used.length {
                         true -> false,
-                        _ -> multiset_match_loop(before_calls, after_calls, 0u64, used)
+                        _ -> {
+                            clear_bool_prefix(used, after_calls.length, 0u64);
+                            multiset_match_loop(before_calls, after_calls, 0u64, used)
+                        }
                     }
                 }
             }
