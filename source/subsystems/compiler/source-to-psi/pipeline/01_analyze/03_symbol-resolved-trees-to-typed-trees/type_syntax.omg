@@ -3208,7 +3208,11 @@ public machine type_domain_predicates(
         true -> {
             mutable stack: ExprWorkStack;
             stack.len = 0;
-            type_domain_facts(source, tables, resolved, clauses, facts, 0, 0, @mutable stack, typed);
+            mutable local_ctx: LocalTypeContext;
+            init_local_type_context(@mutable local_ctx);
+            mutable expr_index_ctx: LoweredExprIndexContext;
+            init_lowered_expr_index_context(@mutable expr_index_ctx);
+            type_domain_facts(source, tables, resolved, clauses, facts, 0, 0, @mutable stack, @mutable local_ctx, @mutable expr_index_ctx, typed);
         },
         false -> {}
     }
@@ -3223,6 +3227,8 @@ machine type_domain_facts(
     offset: u32,
     previous: u32,
     stack: @mutable ExprWorkStack,
+    local_ctx: @mutable LocalTypeContext,
+    expr_index_ctx: @mutable LoweredExprIndexContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= facts.count
@@ -3249,7 +3255,7 @@ machine type_domain_facts(
                         true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
                         false -> {}
                     };
-                    drain_expr_worklist(source, tables, resolved, stack, typed, EXPR_WORKLIST_FUEL);
+                    drain_expr_worklist(source, tables, resolved, stack, local_ctx, expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
                     match fact {
                         |machines|::ProofFact::Membership { test } -> {
                             let selected: u32 = membership_target(
@@ -3265,7 +3271,7 @@ machine type_domain_facts(
                         },
                         _ -> {}
                     };
-                    type_domain_facts(source, tables, resolved, clauses, facts, offset + 1, value.arena_index, stack, typed)
+                    type_domain_facts(source, tables, resolved, clauses, facts, offset + 1, value.arena_index, stack, local_ctx, expr_index_ctx, typed)
                 }
             }
         }
