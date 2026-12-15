@@ -259,7 +259,7 @@ public machine load(
                         },
                         false -> {}
                     };
-                    transition parsed && project.manifest.free_build_machine_count > 0 {
+                    match parsed && project.manifest.free_build_machine_count > 0 {
                         true -> |build_sources|::retain(source, @mutable project.build_inputs) || failure("omega: build source exceeds hosted storage"),
                         false -> parsed
                     }
