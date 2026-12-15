@@ -73,15 +73,15 @@ public machine verify_owner_and_mode(
     }
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
-{
-    transition (value > limit) {
-        true -> limit,
-        false -> value
+const U64_MAX: u64 = 18446744073709551615u64;
+
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (b <= U64_MAX - a) {
+        true -> a + b,
+        false -> U64_MAX
     }
 }
 
@@ -128,8 +128,10 @@ public machine verify_extended_acl_tags(
     transition (has_acl) {
         false -> ACL_OK,
         true -> {
-            let count: u64 = cap_u64(raw_count, 8u64);
-            scan_acl_tags_loop(tags, count, 0u64)
+            transition (raw_count <= 8u64) {
+                true -> scan_acl_tags_loop(tags, raw_count, 0u64),
+                false -> ACL_ERR_UNKNOWN_TAG
+            }
         }
     }
 }
@@ -202,7 +204,7 @@ machine lock_wait_loop(
                 false -> {
                     transition (outcome == TRY_LOCK_OK) {
                         true -> {
-                            let finish_elapsed: u64 = (elapsed_ms & 65535u64) + (acquire_overhead_ms & 65535u64);
+                            let finish_elapsed: u64 = saturating_add_u64(elapsed_ms, acquire_overhead_ms);
                             transition (finish_elapsed >= timeout_ms) {
                                 true ->
                                     LockWaitOutcome {
@@ -221,28 +223,39 @@ machine lock_wait_loop(
                             }
                         },
                         false -> {
-                            transition (elapsed_ms >= timeout_ms) {
-                                true ->
+                            transition (outcome == TRY_LOCK_WOULD_BLOCK) {
+                                true -> {
+                                    transition (elapsed_ms >= timeout_ms) {
+                                        true ->
+                                            LockWaitOutcome {
+                                                status: LOCK_WAIT_TIMED_OUT,
+                                                attempts: idx + 1u64,
+                                                total_sleep_ms: total_sleep_ms,
+                                                unlocked_after_timeout: false
+                                            },
+                                        false -> {
+                                            let remaining_ms: u64 = timeout_ms - elapsed_ms;
+                                            let sleep_ms: u64 = min_u64(poll_interval_ms, remaining_ms);
+                                            lock_wait_loop(
+                                                outcomes,
+                                                count,
+                                                idx + 1u64,
+                                                saturating_add_u64(elapsed_ms, sleep_ms),
+                                                saturating_add_u64(total_sleep_ms, sleep_ms),
+                                                acquire_overhead_ms,
+                                                timeout_ms,
+                                                poll_interval_ms
+                                            )
+                                        }
+                                    }
+                                },
+                                false ->
                                     LockWaitOutcome {
-                                        status: LOCK_WAIT_TIMED_OUT,
+                                        status: LOCK_WAIT_IO_ERROR,
                                         attempts: idx + 1u64,
                                         total_sleep_ms: total_sleep_ms,
                                         unlocked_after_timeout: false
-                                    },
-                                false -> {
-                                    let remaining_ms: u64 = timeout_ms - elapsed_ms;
-                                    let sleep_ms: u64 = min_u64(poll_interval_ms & 65535u64, remaining_ms & 65535u64) & 65535u64;
-                                    lock_wait_loop(
-                                        outcomes,
-                                        count,
-                                        idx + 1u64,
-                                        (elapsed_ms & 65535u64) + sleep_ms,
-                                        (total_sleep_ms & 65535u64) + sleep_ms,
-                                        acquire_overhead_ms,
-                                        timeout_ms,
-                                        poll_interval_ms
-                                    )
-                                }
+                                    }
                             }
                         }
                     }
@@ -259,6 +272,13 @@ public machine plan_lock_wait_within_timeout(
     timeout_ms: u64,
     poll_interval_ms: u64
 ) -> LockWaitOutcome {
-    let count: u64 = cap_u64(raw_count, 8u64);
-    lock_wait_loop(outcomes, count, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms)
+    transition (raw_count <= 8u64) {
+        true -> lock_wait_loop(outcomes, raw_count, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms),
+        false -> LockWaitOutcome {
+                status: LOCK_WAIT_IO_ERROR,
+                attempts: 0u64,
+                total_sleep_ms: 0u64,
+                unlocked_after_timeout: false
+            }
+    }
 }
