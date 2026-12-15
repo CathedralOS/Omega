@@ -600,3 +600,76 @@ public machine test_parameters_fill_across_machine_bodies()
         }
     }
 }
+
+public machine test_domain_carriers_and_indices()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "public domain C /* gap */ :: Point; domain<X, T> T::Selected<X>; domain<const T: u64> T::Bound;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 3 && file.roots.tables.type_references.constraint_count == 0);
+    match file.roots.items[0] {
+        |parser|::Root::Domain { declaration } -> {
+            check(declaration.is_public && declaration.target_type.arena_index == 1u32);
+            check(declaration.name.kind == |ids|::IDENT_KIND_OWNED && declaration.name.source_span.span.start == 29);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..8], "C::Point"));
+        },
+        _ -> check(false)
+    };
+    match file.roots.items[1] {
+        |parser|::Root::Domain { declaration } -> {
+            check(!declaration.is_public && declaration.generics.type_parameters.count == 2u32);
+            check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && |ids|::ident_is_source_backed(declaration.name));
+            check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 1u32);
+            check(file.roots.tables.type_references.arguments[0].arena_index == 3u32);
+        },
+        _ -> check(false)
+    };
+    match file.roots.items[2] {
+        |parser|::Root::Domain { declaration } -> {
+            check(|ids|::ident_is_source_backed(declaration.carrier));
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[8..16], "T::Bound"));
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_domain_refusal_rewinds_the_file()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    refused(@mutable file, "domain C::Point; domain C::;", 27, 28);
+    refused(@mutable file, "domain Point;", 12, 13);
+    refused(@mutable file, "boundary domain C::Point;", 9, 15);
+    refused(@mutable file, "domain C::Point", 15, 15);
+    refused(@mutable file, "domain<'a, T> T::Point;", 14, 15);
+    refused(@mutable file, "domain C::Point {}", 16, 17);
+    check(|syntax|::parse_text("public domain<T> T::Placement;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 1 && file.roots.tables.generics.type_count == 1u32);
+    check(|syntax|::parse_text("domain<T, const N: u64> Buffer<Pair<T, u32>, N>::Live<T>;", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.items[0] {
+        |parser|::Root::Domain { declaration } -> {
+            check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 5u32);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..12], "Buffer::Live"));
+        },
+        _ -> check(false)
+    };
+
+    machine refused(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, file) {
+            |syntax|::ParseResult::Parse { error } -> check(error.start == start && error.end == end),
+            _ -> check(false)
+        };
+        check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.generics.type_count == 0u32);
+        check(file.roots.tables.type_references.generated_names.owned_len == 0);
+    }
+}

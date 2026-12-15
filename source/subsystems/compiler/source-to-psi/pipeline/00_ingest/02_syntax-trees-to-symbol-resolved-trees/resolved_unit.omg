@@ -74,6 +74,7 @@ public const DIAG_UNRESOLVED_MEMBER: u32 = 12u32;
 public const DIAG_UNRESOLVED_DOMAIN: u32 = 13u32;
 public const DIAG_MALFORMED_SYNTAX_HANDLE: u32 = 14u32;
 public const DIAG_CAPACITY_EXCEEDED: u32 = 15u32;
+public const DIAG_AMBIGUOUS_MEMBERSHIP: u32 = 16u32;
 
 // Canonical Stage 02 import input projected from Stage 01 `UseItem` using only `syntax_trees_text` records.
 public data ImportDeclaration [copy] {
@@ -87,6 +88,7 @@ public data ImportDeclaration [copy] {
 public data RootDeclaration [copy] {
     case DataDefinition(definition: |syntax_decl|::DataDefinition);
     case TypeAlias(definition: |syntax_decl|::TypeAliasDefinition);
+    case Domain(declaration: |syntax_decl|::DomainDefinition);
     case Constant(declaration: |syntax_decl|::ConstSyntax);
     case Conformance(declaration: |syntax_machines|::ConformanceItem);
     case Trait(declaration: |syntax_machines|::TraitDefinition);
@@ -587,16 +589,30 @@ public machine find_top_level_declaration_index(
     required_kind: u8,
     match_any_kind: bool
 ) -> u32 {
+    find_scoped_declaration_index(source, unit, @source[..0], name_bytes, required_kind, match_any_kind)
+}
+
+// Domain identities use both authored spans. A generic carrier contributes
+// no prefix, while fixed carriers may export the same terminal spelling.
+public machine find_scoped_declaration_index(
+    source: @[u8],
+    unit: @SymbolResolvedUnit,
+    owner: @[u8],
+    name_bytes: @[u8],
+    required_kind: u8,
+    match_any_kind: bool
+) -> u32 {
     let target_hash: u64 = hash_name_bytes(name_bytes);
     let limit: u64 = match unit.declaration_count <= RESOLVED_DECLARATION_CAPACITY {
         true -> unit.declaration_count,
         false -> RESOLVED_DECLARATION_CAPACITY
     };
-    scan_declarations(source, unit, name_bytes, target_hash, required_kind, match_any_kind, 0u64, limit)
+    scan_declarations(source, unit, owner, name_bytes, target_hash, required_kind, match_any_kind, 0u64, limit)
 
     machine scan_declarations(
         source_text: @[u8],
         resolved: @SymbolResolvedUnit,
+        owner_bytes: @[u8],
         target_bytes: @[u8],
         target_hash: u64,
         kind_filter: u8,
@@ -611,11 +627,29 @@ public machine find_top_level_declaration_index(
             true -> RESOLVED_ABSENT_INDEX,
             false -> {
                 let row: ResolvedDeclarationRow = resolved.declarations[declaration_cursor];
-                let is_top_level: bool = symbol_handles_equal(row.parent_symbol, resolved.root_module_symbol) && row.owner_scope_span.start == row.owner_scope_span.end;
-                let kind_matches: bool = any_kind || row.kind == kind_filter;
+                let is_top_level: bool = symbol_handles_equal(row.parent_symbol, resolved.root_module_symbol) && span_equals_bytes(
+                    source_text,
+                    row.owner_scope_span,
+                    owner_bytes
+                );
+                let kind_matches: bool = match any_kind {
+                    true -> row.kind != SYMBOL_KIND_DOMAIN,
+                    false -> row.kind == kind_filter
+                };
                 transition is_top_level && kind_matches && row.name_hash == target_hash && span_equals_bytes(source_text, row.name_span, target_bytes) {
                     true -> declaration_cursor as u32,
-                    false -> scan_declarations(source_text, resolved, target_bytes, target_hash, kind_filter, any_kind, declaration_cursor + 1u64, limit)
+                    false ->
+                        scan_declarations(
+                            source_text,
+                            resolved,
+                            owner_bytes,
+                            target_bytes,
+                            target_hash,
+                            kind_filter,
+                            any_kind,
+                            declaration_cursor + 1u64,
+                            limit
+                        )
                 }
             }
         }
@@ -660,7 +694,7 @@ public machine find_member_declaration_index(
                 let direct_child: bool = |sym_storage|::sym_handle_is_valid_shape(parent) && symbol_handles_equal(row.parent_symbol, parent);
                 let attached_member: bool = owner_bytes.length > 0u64 && row.owner_scope_span.start < row.owner_scope_span.end && row.owner_scope_hash == owner_hash
                     && span_equals_bytes(source_text, row.owner_scope_span, owner_bytes);
-                transition (direct_child || attached_member) && row.name_hash == target_member_hash && span_equals_bytes(
+                transition row.kind != SYMBOL_KIND_DOMAIN && (direct_child || attached_member) && row.name_hash == target_member_hash && span_equals_bytes(
                         source_text,
                         row.name_span,
                         target_member_bytes
@@ -714,8 +748,7 @@ public machine lookup_top_level_type_declaration(
             true -> accumulated,
             false -> {
                 let row: ResolvedDeclarationRow = resolved.declarations[declaration_cursor];
-                let is_type_kind: bool = row.kind == SYMBOL_KIND_DATA || row.kind == SYMBOL_KIND_TYPE_ALIAS || row.kind == SYMBOL_KIND_TRAIT || row.kind == SYMBOL_KIND_CAPABILITY
-                    || row.kind == SYMBOL_KIND_DOMAIN;
+                let is_type_kind: bool = row.kind == SYMBOL_KIND_DATA || row.kind == SYMBOL_KIND_TYPE_ALIAS || row.kind == SYMBOL_KIND_TRAIT || row.kind == SYMBOL_KIND_CAPABILITY;
                 let is_top_level: bool = symbol_handles_equal(row.parent_symbol, resolved.root_module_symbol) && row.owner_scope_span.start == row.owner_scope_span.end;
                 transition is_type_kind && is_top_level && row.name_hash == target_hash && span_equals_bytes(source_text, row.name_span, target_bytes) {
                     true -> {

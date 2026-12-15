@@ -522,6 +522,55 @@ public machine index_type_alias(
     }
 }
 
+// Stage 01 keeps the carrier in the name only for a fixed target. Both
+// spellings retain the terminal segment's source span for duplicate errors.
+public machine index_domain_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |decl|::DomainDefinition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
+    let span: |rel|::SyntaxSpan = declaration.name.source_span.span;
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true -> {
+            let sym: u32 = insert_unique_symbol(
+                resolved,
+                |lookup|::KIND_DOMAIN,
+                ROOT_SYMBOL,
+                name_id,
+                NS_DOMAIN,
+                declaration.is_public,
+                decl_index,
+                span.start,
+                span.end
+            );
+            transition sym != SYMBOL_NONE && is_ok(resolved) {
+                false -> SYMBOL_NONE,
+                true -> {
+                    index_generic_parameters(source, tables, declaration.generics, sym, resolved);
+                    // Rust's insert_domain_symbol_children appends the implicit subject last.
+                    match is_ok(resolved) {
+                        true -> {
+                            let subject: u32 = intern_name(@mutable resolved.names, "self");
+                            match subject == 0u32 {
+                                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                                false -> {
+                                    _ = insert_unique_symbol(resolved, KIND_PARAMETER, sym, subject, NS_VALUE, false, 0u32, span.start, span.end);
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    sym
+                }
+            }
+        }
+    }
+}
+
 public machine index_const_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -784,6 +833,39 @@ public machine index_machine_declaration(
     }
 }
 
+// parse_static_name keeps source-backed components. Look up the same
+// normalized spelling as index_domain_declaration even with trivia around ::.
+machine scoped_domain_name_id(
+    source: @[u8],
+    carrier: |ids|::Identifier,
+    member: |ids|::Identifier,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let left: |rel|::SyntaxSpan = carrier.source_span.span;
+    let right: |rel|::SyntaxSpan = member.source_span.span;
+    transition {
+        carrier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || member.kind != |ids|::IDENT_KIND_SOURCE_BACKED || left.start >= left.end || left.end > source.length || right.start >= right.end || right.end > source.length -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, right.start, right.end, SYMBOL_NONE, SYMBOL_NONE);
+            0u32
+        },
+        _ -> {
+            mutable scratch: |ids|::IdentifierTextArena;
+            |ids|::ident_text_arena_init(@mutable scratch);
+            let prefix: |ids|::Identifier = |ids|::ident_new_owned(@mutable scratch, @source[left.start..left.end], carrier.source_span);
+            let separator: |ids|::Identifier = |ids|::ident_new_owned(@mutable scratch, "::", carrier.source_span);
+            let leaf: |ids|::Identifier = |ids|::ident_new_owned(@mutable scratch, @source[right.start..right.end], member.source_span);
+            transition prefix.kind == |ids|::IDENT_KIND_MISSING || separator.kind == |ids|::IDENT_KIND_MISSING || leaf.kind == |ids|::IDENT_KIND_MISSING
+                    || scratch.owned_len > scratch.owned_bytes.length {
+                true -> {
+                    record_refusal(resolved, REFUSAL_CAPACITY, right.start, right.end, SYMBOL_NONE, SYMBOL_NONE);
+                    0u32
+                },
+                false -> lookup_name_id(@resolved.names, @scratch.owned_bytes[..scratch.owned_len])
+            }
+        }
+    }
+}
+
 machine resolve_static_name(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -810,8 +892,21 @@ machine resolve_static_name(
                         },
                         true -> {
                             let head: |ids|::Identifier = tables.type_references.names[start_slot];
-                            let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, head, resolved);
-                            transition name_id == 0u32 || !is_ok(resolved) {
+                            let scoped: bool = namespace_mask == NS_DOMAIN && count > 1u64;
+                            let end_slot: u64 = start_slot + count;
+                            let site: |ids|::Identifier = match scoped && end_slot > 0u64 && end_slot <= tables.type_references.names.length {
+                                true -> tables.type_references.names[end_slot - 1u64],
+                                false -> head
+                            };
+                            let name_id: u32 = match scoped {
+                                false -> intern_identifier(source, @tables.type_references.generated_names, head, resolved),
+                                true ->
+                                    match count {
+                                        2u64 -> scoped_domain_name_id(source, head, site, resolved),
+                                        _ -> 0u32
+                                    }
+                            };
+                            transition !is_ok(resolved) || (!scoped && name_id == 0u32) {
                                 true -> SYMBOL_NONE,
                                 false -> {
                                     let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, namespace_mask);
@@ -820,8 +915,8 @@ machine resolve_static_name(
                                             record_refusal(
                                                 resolved,
                                                 REFUSAL_UNDECLARED_TYPE,
-                                                head.source_span.span.start,
-                                                head.source_span.span.end,
+                                                site.source_span.span.start,
+                                                site.source_span.span.end,
                                                 0u32,
                                                 0u32
                                             );
@@ -1467,7 +1562,7 @@ machine enqueue_domain_constraints(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let constraint: |types|::DomainConstraint = tables.type_references.constraints[start_slot + offset];
-                _ = resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN | NS_TYPE, resolved);
+                _ = resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved);
                 enqueue_handle_slice(@tables.type_references.arguments[..], constraint.arguments, WORK_TYPE, scope_symbol, stack, resolved);
                 walk_constraints(source, tables, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
             },
@@ -1976,6 +2071,36 @@ public machine resolve_type_alias_types(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     _ = resolve_type_reference(source, tables, definition.expansion, alias_sym, resolved);
+}
+
+public machine resolve_domain_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |decl|::DomainDefinition,
+    sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let arguments: |rel|::PageHandleSpan = declaration.index_arguments;
+    let used: u64 = tables.type_references.argument_count;
+    transition declaration.target_type.arena_index == 0u32 || used > tables.type_references.arguments.length || (arguments.count > 0u32 && arguments.start.arena_index == 0u32) {
+        true ->
+            record_refusal(
+                resolved,
+                REFUSAL_INVALID_HANDLE,
+                declaration.name.source_span.span.start,
+                declaration.name.source_span.span.end,
+                SYMBOL_NONE,
+                SYMBOL_NONE
+            ),
+        false -> {
+            // The stack visits the target first, then the written indices in source order.
+            mutable stack: WorkStack;
+            stack.len = 0u64;
+            enqueue_handle_slice(@tables.type_references.arguments[..used], arguments, WORK_TYPE, sym, @mutable stack, resolved);
+            push_work(@mutable stack, WORK_TYPE, declaration.target_type, sym, resolved);
+            drain_worklist(source, tables, @mutable stack, resolved);
+        }
+    }
 }
 
 public machine resolve_const_body(

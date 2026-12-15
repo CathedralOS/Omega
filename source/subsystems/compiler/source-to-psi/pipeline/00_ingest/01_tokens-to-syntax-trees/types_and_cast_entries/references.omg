@@ -27,6 +27,7 @@ public data TypePosition [copy] {
     case Ordinary;
     case BindingAnnotation;
     case WithoutDomainSuffix;
+    case DomainTarget;
     case Effect;
     case TraitApplication;
 }
@@ -101,6 +102,7 @@ data TypeFrame [copy] {
 }
 
 data Step [copy] {
+    case DomainIndices(arguments: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
     case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
     case Block(opening: |input|::ParserCursor, depth: u64);
     case Expression(next: |expressions|::Step);
@@ -314,7 +316,7 @@ machine finish_generic(
                         }
                     },
                 // A bounded expression receiver has its own selection frame.
-                !post_check.trait_application && post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) ->
+                !post_check.trait_application && !post_check.domain_target && post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) ->
                     Step::Selection {
                         post_check: post_check,
                         position: |generic|::SelectionPosition::Type
@@ -500,6 +502,10 @@ machine finish_argument(
                                 action: |casts|::Action::Ready { site: cast, rest: |input|::cursor_advance(stream, cursor) }
                             }
                         },
+                        |args|::Target::DomainIndices -> Step::DomainIndices {
+                                arguments: range,
+                                rest: |input|::cursor_advance(stream, cursor)
+                            },
                         |args|::Target::Domain { base, first } -> {
                             let domain: |types|::DomainConstraint = |types|::DomainConstraint { name: call.name, arguments: range };
                             finish_domain(stream, |input|::cursor_advance(stream, cursor), base, first, domain, table, pending)
@@ -624,6 +630,7 @@ machine enter_named(
                     let post_check: |args|::NamedPostCheck = |args|::NamedPostCheck {
                         authored: cursor,
                         trait_application: position in TypePosition::TraitApplication,
+                        domain_target: position in TypePosition::DomainTarget,
                         types_before: types_before,
                         values_before: |values|::checkpoint(@tables.expressions)
                     };
@@ -829,6 +836,44 @@ public data Stack {
     expressions: |expressions|::ExpressionStack;
 }
 
+public data DomainArguments [copy] {
+    case Parsed(arguments: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
+    case Refused(error: TypeError, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+// A declaration owns its argument span directly. Use the same static
+// argument frames as a membership without publishing a constraint.
+public machine parse_domain_argument_handles(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> DomainArguments {
+    transition |input|::cursor_code(stream, cursor) == LESS {
+        false -> DomainArguments::Parsed { arguments: |spans|::PageHandleSpan { .. }, rest: cursor },
+        true -> {
+            mutable stack: Stack;
+            initialize(@mutable stack, tables.expressions.field_count);
+            let call: |args|::Application = |args|::Application { target: |args|::Target::DomainIndices, .. };
+            let first: Step = Step::Enter {
+                frame: TypeFrame::Application { call: call },
+                rest: |input|::cursor_advance(stream, cursor)
+            };
+            transition run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+                Step::DomainIndices { arguments, rest } -> DomainArguments::Parsed { arguments: arguments, rest: rest },
+                Step::Stop { result } ->
+                    match result {
+                        TypeResult::Refused { error, site } -> DomainArguments::Refused { error: error, site: site },
+                        _ -> DomainArguments::Incomplete
+                    },
+                _ -> DomainArguments::Incomplete
+            }
+        }
+    }
+}
+
 public machine parse_type_reference_handle(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -963,7 +1008,8 @@ machine parse(
     initialize(@mutable stack, tables.expressions.field_count);
     stack.without_domain_suffix = match start {
         Start::Type { position } ->
-            (position in TypePosition::WithoutDomainSuffix) || (position in TypePosition::Effect) || (position in TypePosition::TraitApplication),
+            (position in TypePosition::WithoutDomainSuffix) || (position in TypePosition::DomainTarget) || (position in TypePosition::Effect)
+                || (position in TypePosition::TraitApplication),
         _ -> false
     };
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
@@ -971,6 +1017,7 @@ machine parse(
     let first: Step = match start {
         Start::Type { position } ->
             match position {
+                TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
                 TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
                 TypePosition::TraitApplication -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
                 _ -> enter_type(source, stream, cursor, generation, tables, 0, position in TypePosition::BindingAnnotation)
@@ -1366,6 +1413,7 @@ machine advance_type(
                                             post_check: |args|::NamedPostCheck {
                                                 authored: rest,
                                                 trait_application: false,
+                                                domain_target: false,
                                                 types_before: |types|::checkpoint(@tables.type_references),
                                                 values_before: |values|::checkpoint(@tables.expressions)
                                             }
@@ -1452,6 +1500,7 @@ machine advance_type(
                 }
             }
         },
+        Step::DomainIndices { .. } -> step,
         Step::Conjunct { .. } -> step,
         Step::Block { .. } -> step,
         Step::Stop { .. } -> step
@@ -1470,6 +1519,7 @@ machine run(
     terminates by remaining
 {
     transition step {
+        Step::DomainIndices { .. } -> step,
         Step::Conjunct { .. } -> step,
         Step::Block { .. } -> step,
         Step::Stop { result } -> {
