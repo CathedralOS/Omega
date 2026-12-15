@@ -773,6 +773,40 @@ public machine test_duplicate_domain_reports_the_second_terminal_name()
 
 // The only use of port is inside the nested machine. Check the symbol
 // published for the expression, since both declarations have the same type.
+public machine test_type_scoped_constants_keep_the_whole_name()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage05Workspace;
+    let source: @[u8] = "const A :: N: u64 = 13u64; data A {} data B {} const B::N: u64 = 22u64; const N: u64 = 7u64; const SUM: u64 = A::N + B :: N + N; machine total() -> u64 { SUM }";
+    require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.lowered.machine_count == 1 && workspace.lowered.inst_count == 1);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 42);
+}
+
+public machine test_type_scoped_constant_refusals()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    refuse("data A {} const A::N: u64 = 1u64; machine f() -> u64 { N }", |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+    refuse("data A {} const A::N: u64 = 1u64; const A :: N: u64 = 2u64;", |envelope|::STAGE02_REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+    refuse("const A::N: u64 = 1u64; data A { case N; }", |envelope|::STAGE02_REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        expected: u8,
+        workspace: @mutable |envelope|::Stage02Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_and_resolve_text(source, workspace) {
+            |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == expected),
+            _ -> require_ok(false)
+        }
+    }
+}
+
 public machine test_nested_machine_reads_package_constant()
     satisfies ResolvePipelineTests::run
     crashes? Trap
