@@ -995,17 +995,27 @@ public machine read_scalar_representation(
         width == 0u64 || width > backing || backing > 8u64 || backing % width != 0u64 -> missing,
         _ -> {
             let lanes: u64 = backing / width;
-            transition lanes == 0u64 || lanes > 8u64 {
+            // Both widths are powers of two. High index bits select the
+            // backing cell and low bits select the lane within that cell.
+            let index_shift: u8 = match lanes {
+                1u64 -> 0u8,
+                2u64 -> 1u8,
+                4u64 -> 2u8,
+                8u64 -> 3u8,
+                _ -> 255u8
+            };
+            transition index_shift > 3u8 {
                 true -> missing,
                 false -> {
-                    let path: PathKey = path_append(binding.path, SEG_KIND_INDEX, position / lanes);
+                    let path: PathKey = path_append(binding.path, SEG_KIND_INDEX, |vals|::wshr64(position, index_shift));
                     let cell: ScalarLookupResult = cell_get(vm, binding.root_id, path);
-                    let byte_offset: u64 = (position % lanes) * width;
+                    let lane: u64 = position & |vals|::wsub64(lanes, 1u64);
+                    let shift: u64 = |vals|::wmul64(lane, width * 8u64);
                     transition {
-                        byte_offset >= 8u64 || (cell.found && cell.val.width_bits as u64 != backing * 8u64) -> missing,
+                        shift >= 64u64 || (cell.found && cell.val.width_bits as u64 != backing * 8u64) -> missing,
                         _ -> {
                             let raw: u64 = match cell.found {
-                                true -> |vals|::wshr64(cell.val.lo, (byte_offset * 8u64) as u8),
+                                true -> |vals|::wshr64(cell.val.lo, (shift & 63u64) as u8),
                                 false -> 0u64
                             };
                             transition {
