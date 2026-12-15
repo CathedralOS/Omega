@@ -52,6 +52,14 @@ line of numeric_policy.omg was reported when the parser had retained 74
 roots. [The page counts](https://github.com/CathedralOS/Omega/pull/17214)
 show several tables needed more room. Test exact fit, overflow and reuse.
 
+Before increasing a file table, search its consumers for the old numeric
+bound in helper contracts. Follow the actual array through each call.
+For example, generic parameters share a file page, while one declaration
+has its own binder limit. [Binder collection](https://github.com/CathedralOS/Omega/pull/17243)
+used 128 for the page even after the caller checked its actual length.
+Keep the declaration limit independent. Run the consumer's final-slot
+and one-past-end tests at both sizes before paying for a hosted rebuild.
+
 When valid Build files repeatedly fail name lookup, keep one compiled CLI.
 Run the same project with just the product assignment, then add a single
 binding to a local machine, then use the imported machine. Compare the first

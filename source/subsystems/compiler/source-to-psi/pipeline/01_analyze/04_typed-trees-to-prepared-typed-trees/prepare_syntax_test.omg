@@ -1220,3 +1220,33 @@ public machine test_domain_schema_and_application_validation()
     let class_indirect: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_sub[..], @mutable prepared);
     require_ok(class_indirect == |dom_app|::DOMAIN_APPLY_INDIRECT_TELESCOPE && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 }
+
+public machine test_generic_binders_at_page_end()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let last: u64 = tables.generics.types.length - 1;
+    tables.generics.types[last] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED }
+    };
+    tables.generics.type_count = tables.generics.types.length as u32;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "Container");
+    let parameter_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, owner_name, true, 0u32, 0, 9);
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, parameter_name, false, last as u32, 10, 14);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    mutable definition: |decl|::DataDefinition = |decl|::DataDefinition { .. };
+    definition.generics.type_parameters = make_span(last, 1);
+    |prep|::prepare_data_layout(@tables, @resolved, definition, owner, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    definition.generics.type_parameters = make_span(last, 2);
+    |prep|::prepare_data_layout(@tables, @resolved, definition, owner, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+}
