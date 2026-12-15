@@ -158,7 +158,7 @@ machine verify_uses(
             true -> {
                 let row: AddrInstRow = insts[pos];
                 let src_idx: u64 = row.base_or_src as u64;
-                match !row.deleted && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
+                match !row.deleted && row.kind != 4u8 && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
                     true -> {
                         let slot: u64 = cand_slots[src_idx] as u64;
                         match slot < cands.length {
@@ -518,8 +518,8 @@ machine collect_cse(
                                             true -> {
                                                 let prev: PureSeenEntry = seen[hit];
                                                 let dst_idx: u64 = row.def_vreg as u64;
-                                                let can_cse: bool = row.dst_block_local && dst_idx < repl_stamps.length && prev.inst_idx <= pos
-                                                    && pos - prev.inst_idx <= max_dist;
+                                                let can_cse: bool = row.dst_block_local && prev.vreg != row.def_vreg && dst_idx < repl_stamps.length
+                                                    && prev.inst_idx <= pos && pos - prev.inst_idx <= max_dist;
                                                 match can_cse {
                                                     true -> {
                                                         repl_stamps[dst_idx] = gen;
@@ -615,7 +615,7 @@ machine rewrite_cse_uses(
             true -> {
                 let row: AddrInstRow = insts[pos];
                 let src_idx: u64 = row.base_or_src as u64;
-                let do_rewrite: bool = !row.deleted && src_idx < repl_stamps.length && repl_stamps[src_idx] == gen;
+                let do_rewrite: bool = !row.deleted && row.kind != 3u8 && row.kind != 4u8 && src_idx < repl_stamps.length && repl_stamps[src_idx] == gen;
                 match do_rewrite {
                     true -> {
                         insts[pos] = AddrInstRow {

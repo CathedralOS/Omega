@@ -627,3 +627,317 @@ public machine test_aarch64_large_offset_split_and_same_block_address_cse()
     );
     require_true(dirty_stats.folded_bool_compares == 0u32 && !flag_block[0u64].deleted && flag_block[1u64].cond == 1u8);
 }
+
+public machine test_flag_ccmp_and_addr_cse_fail_closed()
+    satisfies FlagCcmpAddrCseTests::run
+    crashes? Trap
+{
+    // 1. plan_ccmp_chain_fold rejects invalid condition codes and chain_len == 0.
+    let base_q: |frc|::CcmpFoldQuery = |frc|::CcmpFoldQuery {
+        sel_cond: 0u8,
+        t_const_valid: true,
+        t_const_val: 1u8,
+        f_const_valid: false,
+        f_const_val: 0u8,
+        chain_head_cond: 0u8,
+        chain_out_cond: 0u8,
+        chain_uniform_op: 1u8,
+        chain_len: 1u32,
+        cmp2_kind: 1u8,
+        cmp2_imm: 0u64,
+        head_cmp_kind: 1u8,
+        head_cmp_imm: 0u64,
+        cmp2_inputs_safe: true,
+        span_flags_clean: true
+    };
+    require_true(|frc|::plan_ccmp_chain_fold(base_q).fold_case == 1u8);
+
+    let bad_sel: |frc|::CcmpFoldQuery = |frc|::CcmpFoldQuery {
+        sel_cond: 99u8,
+        t_const_valid: true,
+        t_const_val: 1u8,
+        f_const_valid: false,
+        f_const_val: 0u8,
+        chain_head_cond: 0u8,
+        chain_out_cond: 0u8,
+        chain_uniform_op: 1u8,
+        chain_len: 1u32,
+        cmp2_kind: 1u8,
+        cmp2_imm: 0u64,
+        head_cmp_kind: 1u8,
+        head_cmp_imm: 0u64,
+        cmp2_inputs_safe: true,
+        span_flags_clean: true
+    };
+    require_true(|frc|::plan_ccmp_chain_fold(bad_sel).fold_case == 0u8);
+
+    let bad_out: |frc|::CcmpFoldQuery = |frc|::CcmpFoldQuery {
+        sel_cond: 0u8,
+        t_const_valid: true,
+        t_const_val: 1u8,
+        f_const_valid: false,
+        f_const_val: 0u8,
+        chain_head_cond: 0u8,
+        chain_out_cond: 99u8,
+        chain_uniform_op: 1u8,
+        chain_len: 1u32,
+        cmp2_kind: 1u8,
+        cmp2_imm: 0u64,
+        head_cmp_kind: 1u8,
+        head_cmp_imm: 0u64,
+        cmp2_inputs_safe: true,
+        span_flags_clean: true
+    };
+    require_true(|frc|::plan_ccmp_chain_fold(bad_out).fold_case == 0u8);
+
+    let bad_head: |frc|::CcmpFoldQuery = |frc|::CcmpFoldQuery {
+        sel_cond: 1u8,
+        t_const_valid: true,
+        t_const_val: 1u8,
+        f_const_valid: false,
+        f_const_val: 0u8,
+        chain_head_cond: 99u8,
+        chain_out_cond: 0u8,
+        chain_uniform_op: 1u8,
+        chain_len: 1u32,
+        cmp2_kind: 2u8,
+        cmp2_imm: 100u64,
+        head_cmp_kind: 1u8,
+        head_cmp_imm: 0u64,
+        cmp2_inputs_safe: true,
+        span_flags_clean: true
+    };
+    require_true(|frc|::plan_ccmp_chain_fold(bad_head).fold_case == 0u8);
+
+    let zero_chain: |frc|::CcmpFoldQuery = |frc|::CcmpFoldQuery {
+        sel_cond: 0u8,
+        t_const_valid: true,
+        t_const_val: 1u8,
+        f_const_valid: false,
+        f_const_val: 0u8,
+        chain_head_cond: 0u8,
+        chain_out_cond: 0u8,
+        chain_uniform_op: 1u8,
+        chain_len: 0u32,
+        cmp2_kind: 1u8,
+        cmp2_imm: 0u64,
+        head_cmp_kind: 1u8,
+        head_cmp_imm: 0u64,
+        cmp2_inputs_safe: true,
+        span_flags_clean: true
+    };
+    require_true(|frc|::plan_ccmp_chain_fold(zero_chain).fold_case == 0u8);
+
+    // 2. cse_same_block_pure_defs does NOT rewrite MaterializeI64.base_or_src (kind == 4)
+    //    or self-delete when prev.vreg == row.def_vreg.
+    mutable cse_insts: [|acse|::AddrInstRow; 4] = [
+        |acse|::AddrInstRow {
+            kind: 4u8,
+            base_or_src: 0u32,
+            def_vreg: 2u32,
+            byte_offset: 0u32,
+            mem_scale: 0u32,
+            imm_value: 42u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        // Duplicate MaterializeI64 into v0 -> eliminated, maps v0 -> v2.
+        |acse|::AddrInstRow {
+            kind: 4u8,
+            base_or_src: 0u32,
+            def_vreg: 0u32,
+            byte_offset: 0u32,
+            mem_scale: 0u32,
+            imm_value: 42u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        // Unrelated MaterializeI64 with default base_or_src == 0 must NOT be rewritten!
+        |acse|::AddrInstRow {
+            kind: 4u8,
+            base_or_src: 0u32,
+            def_vreg: 3u32,
+            byte_offset: 0u32,
+            mem_scale: 0u32,
+            imm_value: 99u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        // Same def_vreg == 2u32 as inst 0 must NOT self-delete!
+        |acse|::AddrInstRow {
+            kind: 4u8,
+            base_or_src: 0u32,
+            def_vreg: 2u32,
+            byte_offset: 0u32,
+            mem_scale: 0u32,
+            imm_value: 42u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        }
+    ];
+    mutable seen: [|acse|::PureSeenEntry; 4] = [
+        |acse|::PureSeenEntry {
+            kind: 0u8,
+            base: 0u32,
+            byte_offset: 0u32,
+            imm_value: 0u64,
+            vreg_class: 0u16,
+            scalar_type: 0u16,
+            vreg: 0u32,
+            inst_idx: 0u64
+        },
+        |acse|::PureSeenEntry {
+            kind: 0u8,
+            base: 0u32,
+            byte_offset: 0u32,
+            imm_value: 0u64,
+            vreg_class: 0u16,
+            scalar_type: 0u16,
+            vreg: 0u32,
+            inst_idx: 0u64
+        },
+        |acse|::PureSeenEntry {
+            kind: 0u8,
+            base: 0u32,
+            byte_offset: 0u32,
+            imm_value: 0u64,
+            vreg_class: 0u16,
+            scalar_type: 0u16,
+            vreg: 0u32,
+            inst_idx: 0u64
+        },
+        |acse|::PureSeenEntry {
+            kind: 0u8,
+            base: 0u32,
+            byte_offset: 0u32,
+            imm_value: 0u64,
+            vreg_class: 0u16,
+            scalar_type: 0u16,
+            vreg: 0u32,
+            inst_idx: 0u64
+        }
+    ];
+    mutable repl_stamps: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable repl_vals: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let cse_res: |acse|::CseSummary = |acse|::cse_same_block_pure_defs(
+        @mutable cse_insts[..],
+        @mutable seen[..],
+        @mutable repl_stamps[..],
+        @mutable repl_vals[..]
+    );
+    require_true(cse_res.eliminated_count == 1u32 && cse_res.rewritten_uses == 0u32);
+    require_true(cse_insts[1u64].deleted && !cse_insts[3u64].deleted && cse_insts[2u64].base_or_src == 0u32);
+
+    // 3. split_aarch64_large_offsets_in_block: MaterializeI64 (base_or_src == 0) does NOT disqualify def_vreg == 0.
+    mutable split_insts: [|acse|::AddrInstRow; 3] = [
+        |acse|::AddrInstRow {
+            kind: 1u8,
+            base_or_src: 1u32,
+            def_vreg: 0u32,
+            byte_offset: 98312u32,
+            mem_scale: 0u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        |acse|::AddrInstRow {
+            kind: 4u8,
+            base_or_src: 0u32,
+            def_vreg: 5u32,
+            byte_offset: 0u32,
+            mem_scale: 0u32,
+            imm_value: 7u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        },
+        |acse|::AddrInstRow {
+            kind: 2u8,
+            base_or_src: 0u32,
+            def_vreg: 6u32,
+            byte_offset: 8u32,
+            mem_scale: 8u32,
+            imm_value: 0u64,
+            vreg_class: 1u16,
+            scalar_type: 1u16,
+            is_protected: false,
+            is_multi_def_base: false,
+            is_multi_def_dst: false,
+            dst_block_local: true,
+            deleted: false
+        }
+    ];
+    mutable cand_stamps: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable cand_slots: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable cands: [|acse|::SplitCandidateMeta; 4] = [
+        |acse|::SplitCandidateMeta {
+            def_idx: 0u64,
+            off1: 0u32,
+            disqualified: false,
+            has_hi: false,
+            target_hi: 0u32,
+            user_count: 0u32
+        },
+        |acse|::SplitCandidateMeta {
+            def_idx: 0u64,
+            off1: 0u32,
+            disqualified: false,
+            has_hi: false,
+            target_hi: 0u32,
+            user_count: 0u32
+        },
+        |acse|::SplitCandidateMeta {
+            def_idx: 0u64,
+            off1: 0u32,
+            disqualified: false,
+            has_hi: false,
+            target_hi: 0u32,
+            user_count: 0u32
+        },
+        |acse|::SplitCandidateMeta {
+            def_idx: 0u64,
+            off1: 0u32,
+            disqualified: false,
+            has_hi: false,
+            target_hi: 0u32,
+            user_count: 0u32
+        }
+    ];
+    let sp: |acse|::SplitSummary = |acse|::split_aarch64_large_offsets_in_block(
+        @mutable split_insts[..],
+        @mutable cand_stamps[..],
+        @mutable cand_slots[..],
+        @mutable cands[..]
+    );
+    require_true(sp.split_defs == 1u32 && sp.updated_users == 1u32);
+    require_true(split_insts[0u64].byte_offset == 98304u32 && split_insts[2u64].byte_offset == 16u32);
+}
