@@ -1,0 +1,12 @@
+{
+  "role": "intended-invalid",
+  "package_workflow": "staged",
+  "saved_psi_inspection": {
+    "mode": "replay-profile",
+    "replay_entry": "replay_target/build.omg"
+  },
+  "rejection_contains": [
+    "cannot inspect Psi observation profile",
+    "ModuleCommitment"
+  ]
+}

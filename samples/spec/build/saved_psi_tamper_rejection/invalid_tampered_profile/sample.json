@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "package_workflow": "staged",
+  "saved_psi_inspection": {
+    "mode": "tamper-profile"
+  },
+  "rejection_contains": ["cannot inspect Psi observation profile"]
+}
