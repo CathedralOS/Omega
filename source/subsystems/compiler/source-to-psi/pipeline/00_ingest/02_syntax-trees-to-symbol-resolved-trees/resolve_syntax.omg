@@ -1532,7 +1532,8 @@ machine imported_type(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     let alias: u32 = intern_identifier(source, @tables.type_references.generated_names, name.qualifier, resolved);
-    let owner: u32 = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+    let owner: u32 = file.scope;
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
         owner == SYMBOL_NONE || name.path.count != 1 || at == 0 || at > tables.type_references.names.length -> {
@@ -1545,7 +1546,7 @@ machine imported_type(
             let found: u32 = match scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_MATHEMATICAL_DEFINITION
                     && (owner as u64) <= MAX_SYMBOLS && owner > 0 && resolved.module_is_foundation[(owner - 1) as u64] {
                 true -> foundation_member(source, leaf, resolved),
-                false -> exported_type(resolved, owner, id)
+                false -> visible_type(resolved, file, id)
             };
             transition found != SYMBOL_NONE {
                 true -> found,
@@ -1594,29 +1595,29 @@ machine imported_scope(
     source_id: u64,
     alias: u32,
     index: u64
-) -> u32
+) -> |rside|::FileAlias
     requires index <= resolved.file_aliases.length
     terminates by resolved.file_aliases.length - index
 {
     transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
-        false -> SYMBOL_NONE,
+        false -> |rside|::FileAlias { .. },
         true -> {
             let row: |rside|::FileAlias = resolved.file_aliases[index];
             transition row.importer == source_id && row.name == alias {
-                true -> row.scope,
+                true -> row,
                 false -> imported_scope(resolved, source_id, alias, index + 1)
             }
         }
     }
 }
 
-machine exported_type(
+machine visible_type(
     resolved: @ResolvedSyntaxSideTable,
-    owner: u32,
+    file: |rside|::FileAlias,
     id: u32
 ) -> u32 {
-    let found: u32 = find_direct_child_in_namespace(resolved, owner, id, NS_TYPE);
-    transition found > 0 && (found as u64) <= MAX_SYMBOLS && resolved.symbol_is_public[(found - 1) as u64] {
+    let found: u32 = find_direct_child_in_namespace(resolved, file.scope, id, NS_TYPE);
+    transition found > 0 && (found as u64) <= MAX_SYMBOLS && (file.same_instance || resolved.symbol_is_public[(found - 1) as u64]) {
         true -> found,
         false -> SYMBOL_NONE
     }
@@ -1798,7 +1799,7 @@ machine resolve_constructor(
             transition start <= end && end <= resolved.names.bytes.length {
                 true -> {
                     let spelling: @[u8] = @resolved.names.bytes[start..end];
-                    qualified(resolved, scope, source_id, spelling, 0, 0)
+                    qualified(resolved, scope, source_id, spelling, |rside|::FileAlias { .. }, 0, 0)
                 },
                 false -> SYMBOL_NONE
             }
@@ -1807,10 +1808,10 @@ machine resolve_constructor(
 
     machine imported_constructor(
         resolved: @ResolvedSyntaxSideTable,
-        owner: u32,
+        file: |rside|::FileAlias,
         name: u32
     ) -> u32 {
-        let symbol: u32 = exported_type(resolved, owner, name);
+        let symbol: u32 = visible_type(resolved, file, name);
         transition symbol > 0 && (symbol as u64) <= MAX_SYMBOLS {
             false -> SYMBOL_NONE,
             true -> {
@@ -1830,6 +1831,7 @@ machine resolve_constructor(
         scope: u32,
         source_id: u64,
         spelling: @[u8],
+        file: |rside|::FileAlias,
         start: u64,
         pos: u64
     ) -> u32
@@ -1839,15 +1841,15 @@ machine resolve_constructor(
         transition {
             pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
                 match start > 0 {
-                    true -> imported_constructor(resolved, scope, lookup_name_id(@resolved.names, @spelling[start..])),
+                    true -> imported_constructor(resolved, file, lookup_name_id(@resolved.names, @spelling[start..])),
                     false -> SYMBOL_NONE
                 },
-            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, start, pos + 1),
+            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, file, start, pos + 1),
             start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
                 let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
-                let file: u32 = imported_scope(resolved, source_id, alias, 0);
-                transition file != SYMBOL_NONE {
-                    true -> qualified(resolved, file, source_id, spelling, pos + 2, pos + 2),
+                let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
+                transition selected.scope != SYMBOL_NONE {
+                    true -> qualified(resolved, scope, source_id, spelling, selected, pos + 2, pos + 2),
                     false -> SYMBOL_NONE
                 }
             },
@@ -1855,7 +1857,7 @@ machine resolve_constructor(
                 let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[start..pos]);
                 let case_name: u32 = lookup_name_id(@resolved.names, @spelling[pos + 2..]);
                 let owner: u32 = match start > 0 {
-                    true -> imported_constructor(resolved, scope, owner_name),
+                    true -> imported_constructor(resolved, file, owner_name),
                     false -> lookup_lexical(resolved, scope, owner_name, NS_TYPE)
                 };
                 transition owner != SYMBOL_NONE && case_name != 0 {

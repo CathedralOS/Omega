@@ -161,7 +161,7 @@ public machine resolve_entry(
         _ ->
             |resolver|::resolve_imported_with_entry(
                 @inputs.pool[..length],
-                0,
+                inputs.files[0],
                 roots,
                 @inputs.pool[..used],
                 @inputs.additional[..count],

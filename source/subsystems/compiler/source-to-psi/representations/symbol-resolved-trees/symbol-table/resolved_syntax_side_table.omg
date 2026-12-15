@@ -98,6 +98,7 @@ public data FileAlias [copy] {
     importer: u64;
     name: u32;
     scope: u32;
+    same_instance: bool;
 }
 
 // Only ordinary free machines from the same file can share this group.

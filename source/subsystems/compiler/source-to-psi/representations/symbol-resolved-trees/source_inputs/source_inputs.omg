@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 /*
     Source selection, visibility strata, checked-instance package equality,
     source rejoins, sorted toolchain-identity maintenance, and core-reuse root
@@ -104,6 +106,42 @@ public machine reference_can_see_stratum_at(
         0u8 -> true,
         1u8 -> reference_scope == SCOPE_PRODUCT,
         _ -> true
+    }
+}
+
+public data FileVisibility [copy] {
+    visible: bool;
+    same_instance: bool;
+}
+
+// SourceMap::reference_can_see_declaration and same_checked_instance for
+// two selected files. The source map uses the foundation's scope tags.
+// Private access needs the full package key or the actual origin and root.
+public machine file_visibility(
+    reference: |custody|::SourceFile,
+    declaration: |custody|::SourceFile,
+    bytes: @[u8]
+) -> FileVisibility {
+    let scope: u8 = reference.dependency_scope;
+    let valid: bool = (scope == |provenance|::DEP_SCOPE_PRODUCT || scope == |provenance|::DEP_SCOPE_BUILD) && scope == declaration.dependency_scope
+        && declaration.resolution_stratum <= |custody|::STRATUM_DEP_ACTIVATION_EXT;
+    transition valid {
+        false -> FileVisibility { .. },
+        true -> {
+            let selected: u8 = match scope == |provenance|::DEP_SCOPE_PRODUCT {
+                true -> SCOPE_PRODUCT,
+                false -> SCOPE_BUILD
+            };
+            let same: bool = match {
+                reference.has_package_identity != declaration.has_package_identity -> false,
+                reference.has_package_identity -> |provenance|::package_key_eq(reference.package_identity, declaration.package_identity),
+                _ -> reference.origin == declaration.origin && |custody|::text_span_eq(reference.package_root, bytes, declaration.package_root, bytes)
+            };
+            FileVisibility {
+                visible: reference_can_see_stratum_at(selected, declaration.resolution_stratum),
+                same_instance: same
+            }
+        }
     }
 }
 

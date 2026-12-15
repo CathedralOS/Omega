@@ -73,6 +73,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/parse_source_batch" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/entry_targets_and_contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/source_inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/type_system_indices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/prepared-source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }));
