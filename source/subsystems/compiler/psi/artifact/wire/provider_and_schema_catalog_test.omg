@@ -738,6 +738,7 @@ public machine test_provider_selections_and_exports(
     put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 7u32);
     put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 8u32);
     put_bool(@mutable selection_writer, @mutable buffers.encoded[..], false);
+    let package_present_offset: u64 = selection_writer.offset;
     put_optional_package(@mutable selection_writer, @mutable buffers.encoded[..], true, 21u8);
     let custody_tag_offset: u64 = selection_writer.offset;
     put_u8(@mutable selection_writer, @mutable buffers.encoded[..], 1u8); // Package
@@ -747,6 +748,9 @@ public machine test_provider_selections_and_exports(
     require_true(selection_length <= buffers.encoded.length && mode_offset < buffers.encoded.length && opt_app_offset < buffers.encoded.length
         && custody_tag_offset < buffers.encoded.length && custody_present_offset < buffers.encoded.length);
 
+    // Reuse a row with old package offsets for a toolchain selection.
+    buffers.provider_selections[0].provider_package_offset = 1u64;
+    buffers.provider_selections[0].custody_package_offset = 2u64;
     let sel_ok: |catalog|::CatalogResult = |catalog|::decode_provider_selection_catalog(
         @buffers.encoded[0..selection_length],
         0u64,
@@ -756,6 +760,12 @@ public machine test_provider_selections_and_exports(
     require_true(buffers.provider_selections[0].has_provider_application && buffers.provider_selections[0].provider_application == 9u32);
     require_true(!buffers.provider_selections[1].has_provider_application && buffers.provider_selections[1].has_provider_package);
     require_true(buffers.provider_selections[1].provider_custody_tag == 1u8);
+    require_true(buffers.provider_selections[0].provider_package_offset == 0u64 && buffers.provider_selections[0].custody_package_offset == 0u64);
+    let provider_key: u64 = buffers.provider_selections[1].provider_package_offset;
+    let custody_key: u64 = buffers.provider_selections[1].custody_package_offset;
+    require_true(provider_key > 0u64 && provider_key - 1u64 == package_present_offset && provider_key < selection_length);
+    require_true(custody_key > 0u64 && custody_key - 1u64 == custody_present_offset && custody_key < selection_length);
+    require_true(buffers.encoded[provider_key] == 21u8 && buffers.encoded[custody_key] == 22u8);
 
     // Negative selection checks: small buffer, invalid mode tag, invalid bool, absent Package custody, unknown custody tag.
     require_true(|catalog|::decode_provider_selection_catalog(@buffers.encoded[0..selection_length], 0u64, @mutable buffers.provider_selections[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
@@ -1081,6 +1091,15 @@ public machine test_provider_candidates_and_instance_requirements(
     require_true(buffers.provider_candidates[0].boundary == 1u64 && buffers.provider_candidates[0].candidate == 10u64);
     require_true(buffers.provider_candidates[0].signature_parameter_count == 1u64 && buffers.provider_candidates[0].realized_service_ceiling_count == 2u64);
     require_true(buffers.provider_candidates[1].candidate == 11u64);
+    let first_key: u64 = buffers.provider_candidates[0].source_candidate_package_offset;
+    let second_key: u64 = buffers.provider_candidates[1].source_candidate_package_offset;
+    require_true(buffers.provider_candidates[0].has_source_candidate_package && buffers.provider_candidates[1].has_source_candidate_package);
+    require_true(first_key >= first_boundary_offset && first_key < multiplicity_offset && second_key < candidate_length);
+    // One boundary ID, ten u32 fields including the region count and
+    // argument, and the package presence flag precede each 32-byte key.
+    require_true(first_key - first_boundary_offset == 49u64 && second_key > buffers.provider_candidates[1].start);
+    require_true(second_key - buffers.provider_candidates[1].start == 49u64);
+    require_true(buffers.encoded[first_key] == 55u8 && buffers.encoded[second_key] == 55u8);
 
     // Decreasing boundary ID fails with CODEC_ERR_NON_CANONICAL_ORDER.
     buffers.encoded[first_boundary_offset] = 2u8;
