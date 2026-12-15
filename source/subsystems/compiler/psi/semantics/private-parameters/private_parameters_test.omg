@@ -196,3 +196,64 @@ public machine test_call_restoration_table_promotes_past_inline_threshold()
     let miss: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get(@table, |pp|::CallRestorationPosition { block_id: 999u64, operation_index: 0u64 });
     require_true(!miss.found);
 }
+
+public machine test_fail_closed_privacy_and_restoration_invariants()
+    satisfies PrivateParametersTests::run
+    crashes? Trap
+{
+    // Unsorted candidates fail closed by exposing all entries and returning 0.
+    mutable unsorted_cands: [|pp|::CandidateSlot; 2] = [
+        |pp|::CandidateSlot { place: 30u64, is_private: true },
+        |pp|::CandidateSlot { place: 10u64, is_private: true }
+    ];
+    let no_uses: [u64; 0] = [];
+    require_true(|pp|::expose_private_candidates(@mutable unsorted_cands[..], 2u64, @no_uses[..]) == 0u64);
+    require_true(!unsorted_cands[0u64].is_private && !unsorted_cands[1u64].is_private);
+
+    // Pre-exposed candidates report accurate initial remaining private count.
+    mutable partial_cands: [|pp|::CandidateSlot; 2] = [
+        |pp|::CandidateSlot { place: 10u64, is_private: false },
+        |pp|::CandidateSlot { place: 20u64, is_private: true }
+    ];
+    require_true(|pp|::expose_private_candidates(@mutable partial_cands[..], 2u64, @no_uses[..]) == 1u64);
+
+    // Out-of-bounds path spans fail closed (treated as overwriting).
+    let pool: [|pp|::PathSegment; 1] = [|pp|::PathSegment { kind: |pp|::SEG_FIELD, id: 1u64 }];
+    require_true(|pp|::path_overwrites_tag(@pool[..], 0u64, 5u64, 0u64, 1u64));
+    require_true(|pp|::path_overwrites_tag(@pool[..], 0u64, 1u64, 2u64, 1u64));
+
+    // Unsorted tags fall back to linear scan so matching roots are still exposed.
+    mutable unsorted_tags: [|pp|::TagEntry; 2] = [
+        |pp|::TagEntry {
+            root: 2u64,
+            path_start: 0u64,
+            path_len: 0u64,
+            is_private: true
+        },
+        |pp|::TagEntry {
+            root: 1u64,
+            path_start: 0u64,
+            path_len: 0u64,
+            is_private: true
+        }
+    ];
+    _ = |pp|::observe_private_locations(@mutable unsorted_tags[..], 2u64, @pool[..], 1u64, false, 0u64, 0u64);
+    require_true(unsorted_tags[0u64].is_private && !unsorted_tags[1u64].is_private);
+
+    // Duplicate slots or unsorted outputs must not falsely pass 1:1 coverage.
+    let dup_slots: [u64; 2] = [10u64, 10u64];
+    let ok_outputs: [u64; 2] = [10u64, 20u64];
+    let unsorted_outputs: [u64; 2] = [20u64, 10u64];
+    let ok_slots: [u64; 2] = [10u64, 20u64];
+    require_true(!|pp|::provider_outputs_cover_slots(@dup_slots[..], @ok_outputs[..]));
+    require_true(!|pp|::provider_outputs_cover_slots(@ok_slots[..], @unsorted_outputs[..]));
+
+    // CallRestorationTable supports > u32::MAX counts and rejects u64 overflow.
+    mutable table: |pp|::CallRestorationTable = |pp|::call_restoration_table_new();
+    let pos: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: 1u64, operation_index: 1u64 };
+    require_true(|pp|::call_restoration_table_record(@mutable table, pos, 5000000000u64));
+    require_true(|pp|::call_restoration_table_record(@mutable table, pos, 5000000000u64));
+    let wide: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get(@table, pos);
+    require_true(wide.found && wide.restored_count == 10000000000u64);
+    require_true(!|pp|::call_restoration_table_record(@mutable table, pos, 18446744073709551615u64));
+}
