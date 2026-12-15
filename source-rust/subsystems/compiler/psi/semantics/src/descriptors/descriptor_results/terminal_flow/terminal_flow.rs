@@ -275,6 +275,14 @@ fn adapt_flow(
     if !scalar_formals.is_sorted() {
         scalar_formals.sort_unstable();
     }
+    // Every operation contributes one position and every block ends with
+    // one terminator. Count the positions without visiting the operations.
+    let flow_positions = machine
+        .blocks
+        .iter()
+        .fold(machine.blocks.len(), |count, block| {
+            count + block.operations.len()
+        });
     let mut graph = DescriptorMachine {
         id: machine.id,
         returns: machine
@@ -291,7 +299,7 @@ fn adapt_flow(
         places: Vec::new(),
         place_types: FlatIdMap::new(),
         entry: (machine.entry, 0),
-        flow: FlatIdMap::new(),
+        flow: FlatIdMap(Vec::with_capacity(flow_positions)),
         case_constructors: FlatIdMap::new(),
         zeroed_case_roots: FlatIdMap::new(),
         case_successors: FlatIdMap::new(),
