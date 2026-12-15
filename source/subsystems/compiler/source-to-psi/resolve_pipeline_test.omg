@@ -420,6 +420,53 @@ public machine test_domain_membership_reads_the_carrier_and_checks_literal_width
     require_ok(|envelope|::parse_through_check_text(large, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
+public machine test_domain_call_binds_once_and_runs_for_each_subject()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "domain bool::Live requires echo(self); machine echo(x: bool) -> bool { x } machine f(a: bool, b: bool) -> bool { (a in Live) && (b in Live) }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 9);
+    let echo: u32 = workspace.lowered.machines[0].spec_id;
+    let left: |lpir|::LoweredInst = workspace.lowered.insts[5];
+    let right: |lpir|::LoweredInst = workspace.lowered.insts[7];
+    require_ok(echo != 0 && left.op == |lpir|::OP_CALL && left.arg_a == echo);
+    require_ok(right.op == |lpir|::OP_CALL && right.arg_a == echo);
+    require_ok(workspace.lowered.arg_count == 2 && workspace.lowered.args[0] == 5 && workspace.lowered.args[1] == 7);
+    let both: |lpir|::LoweredInst = workspace.lowered.insts[8];
+    require_ok(both.op == |lpir|::OP_LOG_AND && both.arg_a == 6 && both.arg_b == 8);
+}
+
+public machine test_domain_facts_share_the_prepared_call_and_its_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; machine tick(x: u64) -> u64 { x } domain u64::Both requires tick(self) in Small & Positive, self != 6u64; machine f(x: u64) -> bool { x in Both }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 13);
+    require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CALL && workspace.lowered.args[0] == 4);
+    // Both tests consume tick(self). The following comparison uses the original self.
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_LT && workspace.lowered.insts[6].arg_a == 5);
+    require_ok(workspace.lowered.insts[8].op == |lpir|::OP_GT && workspace.lowered.insts[8].arg_a == 5);
+    require_ok(workspace.lowered.insts[11].op == |lpir|::OP_NE && workspace.lowered.insts[11].arg_a == 4);
+}
+
+public machine test_unused_domain_checks_constant_subexpressions()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "domain u64::Bad requires self < 1u64 / 0u64;";
+    match |envelope|::parse_through_prepare_text(source, @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_unused_domain_predicates_are_checked_in_their_own_scope()
     satisfies ResolvePipelineTests::run
     crashes? Trap
