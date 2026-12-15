@@ -159,17 +159,18 @@ public machine validate_emitted_receiver_binding(
             },
         _ ->
             match spec.owner_profile {
+                0u8 ->
+                    match !spec.has_physical_binding && spec.has_hosted_binding && spec.hosted_source_matches && spec.hosted_contract_matches {
+                        true -> ERR_OK,
+                        _ -> ERR_RECEIVER_BINDING
+                    },
                 1u8 ->
                     match (!spec.has_hosted_binding && spec.has_physical_binding && spec.physical_semantic_entry_matches && spec.physical_contract_matches
                             && spec.physical_plan_matches && spec.physical_stack_matches && spec.physical_machine_matches_object) {
                         true -> ERR_OK,
                         _ -> ERR_RECEIVER_BINDING
                     },
-                _ ->
-                    match spec.has_hosted_binding && spec.hosted_source_matches && spec.hosted_contract_matches {
-                        true -> ERR_OK,
-                        _ -> ERR_RECEIVER_BINDING
-                    }
+                _ -> ERR_RECEIVER_BINDING
             }
     }
 }
@@ -336,8 +337,8 @@ machine check_receipts_match_loop(
             let idx: u64 = remaining - 1u64;
             let r: ComponentProductRow = receipts[idx].product;
             let c: ComponentProductRow = components[idx];
-            match (r.locator != c.locator || r.selection_id != c.selection_id || r.application_id != c.application_id || r.artifact_id != c.artifact_id
-                    || r.authority_id != c.authority_id) {
+            match (r.locator != c.locator || r.receiver_psi != c.receiver_psi || r.selection_id != c.selection_id || r.application_id != c.application_id
+                    || r.artifact_id != c.artifact_id || r.authority_id != c.authority_id) {
                 true -> ERR_COMPONENT_ROSTER_MISMATCH,
                 _ -> check_receipts_match_loop(receipts, components, idx)
             }
@@ -506,11 +507,11 @@ public machine validate_component_process_inputs(
     requires component_count <= MAX_ITEMS
     requires receipt_count <= MAX_ITEMS
 {
-    match component_count == 0u64 {
-        true -> ERR_OK,
+    match receipt_count != component_count {
+        true -> ERR_COMPONENT_ROSTER_MISMATCH,
         _ ->
-            match receipt_count != component_count {
-                true -> ERR_COMPONENT_ROSTER_MISMATCH,
+            match component_count == 0u64 {
+                true -> ERR_OK,
                 _ -> check_process_receipts_loop(receipts, receipt_count, root_dir_id)
             }
     }
