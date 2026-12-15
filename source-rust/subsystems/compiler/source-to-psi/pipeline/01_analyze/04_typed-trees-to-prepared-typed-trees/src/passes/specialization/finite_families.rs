@@ -39,7 +39,7 @@ use typed_trees::static_operand_binding::{Served, Stop, unserved};
 
 use super::GeneratedMachines;
 use super::application::specialize_application;
-use super::sites::entered_machine;
+use super::sites::{Site, entered_machine};
 
 pub(super) fn ensure_contract_rows(
     program: &mut TypedTrees,
@@ -618,98 +618,77 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // arguments for `const` family parameters).
     let mut dispatch_machines: ContractTable<(SymbolHandle, Identifier)> = ContractTable::default();
     let machine_count = program.machines().len();
-    let mut enclosing_static_params_pool: Vec<Vec<SymbolHandle>> = Vec::new();
-    let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Option<usize>)> = Vec::new();
-    let mut stmt_calls: Vec<(
-        crate::source_state::statement::StatementHandle,
-        RuntimeCallBinding,
-        Option<usize>,
-    )> = Vec::new();
+    let mut parameter_symbols = arena::Arena::new();
+    let mut expression_calls = Vec::new();
+    let mut statement_calls = Vec::new();
     for position in 0..machine_count {
         let machine = &program.machines()[position];
         if machine.body_status == MachineBodyStatus::Deferred {
             continue;
         }
-        let mut enclosing_slot: Option<Option<usize>> = None;
-        let mut get_enclosing_slot = || -> Option<usize> {
-            *enclosing_slot.get_or_insert_with(|| {
-                let params: Vec<SymbolHandle> = program
-                    .machine_callable_parameters(machine)
-                    .iter()
-                    .filter(|param| {
-                        matches!(
-                            param.kind,
-                            crate::source_state::data::TypeParameterKind::Const { .. }
-                                | crate::source_state::data::TypeParameterKind::Value { .. }
-                        )
-                    })
-                    .map(|param| param.symbol)
-                    .collect();
-                if params.is_empty() {
-                    None
-                } else {
-                    let index = enclosing_static_params_pool.len();
-                    enclosing_static_params_pool.push(params);
-                    Some(index)
-                }
+        let mut parameter_span = None;
+        let mut enclosing_parameters = || {
+            *parameter_span.get_or_insert_with(|| {
+                // Conformance bounds add implementation binders only.
+                let declared = program.machine_type_parameters(machine);
+                parameter_symbols.insert_many(declared.iter().filter_map(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                    .then_some(parameter.symbol)
+                }))
             })
         };
         for state in program.machine_states(machine) {
-            for stmt_handle in state.statement_nodes.handles() {
-                let statement = program.statement_table.statement(stmt_handle);
+            for statement_handle in state.statement_nodes.handles() {
+                let statement = program.statement_table.statement(statement_handle);
                 if let StatementNode::Call(call) = statement
                     && let Some(binding) = call.runtime_call
                     && lowered.contains(binding.contract)
                 {
-                    stmt_calls.push((stmt_handle, binding, get_enclosing_slot()));
+                    statement_calls.push((
+                        Site::Statement(statement_handle),
+                        binding,
+                        enclosing_parameters(),
+                    ));
                 }
                 for (_, root) in program.tables.expression_roots(statement) {
                     if !root.is_valid() {
                         continue;
                     }
-                    program.subtree_for_each(root, SubtreeEdges::default(), |expr_handle, node| {
-                        if let ExpressionNode::Call(call) = node
-                            && let Some(binding) = call.runtime_call
-                            && lowered.contains(binding.contract)
-                        {
-                            expr_calls.push((expr_handle, binding, get_enclosing_slot()));
-                        }
-                    });
+                    program.subtree_for_each(
+                        root,
+                        SubtreeEdges::default(),
+                        |expression_handle, node| {
+                            if let ExpressionNode::Call(call) = node
+                                && let Some(binding) = call.runtime_call
+                                && lowered.contains(binding.contract)
+                            {
+                                expression_calls.push((
+                                    Site::Expression(expression_handle),
+                                    binding,
+                                    enclosing_parameters(),
+                                ));
+                            }
+                        },
+                    );
                 }
             }
         }
     }
 
-    for (expr_handle, binding, enclosing_slot) in expr_calls {
+    // Preserve the existing expression-before-statement specialization order.
+    for (site, binding, parameter_span) in expression_calls.into_iter().chain(statement_calls) {
         let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
         let record = &records[info.record_index];
-        let (machine_arguments, orig_args_span) = {
-            let ExpressionNode::Call(call) = program.expression_table.expression(expr_handle)
-            else {
-                continue;
-            };
-            if call.machine_arguments.len() != info.family.parameters.len() {
-                return Err(Stop::Rejected(format!(
-                    "finite-family callable expects {} family argument(s), got {}",
-                    info.family.parameters.len(),
-                    call.machine_arguments.len()
-                )));
-            }
-            (call.machine_arguments.to_vec(), call.arguments)
-        };
-        let enclosing_static_params: &[SymbolHandle] = enclosing_slot
-            .map(|index| enclosing_static_params_pool[index].as_slice())
-            .unwrap_or(&[]);
-        match classify_call_arguments(
-            program,
-            &info.family,
-            &machine_arguments,
-            enclosing_static_params,
-        )? {
+        let enclosing_parameters = parameter_symbols.span_or_empty(parameter_span);
+        match classify_site_arguments(program, site, &info.family, enclosing_parameters)? {
             CallDispatchKind::StaticRow(row_index) => {
-                let member_expr = program.expression_table.insert(ExpressionNode::Member(
+                let member = program.expression_table.insert(ExpressionNode::Member(
                     TableMemberExpression {
                         receiver: binding.callee,
                         selection: MemberSelection::Field(record.field_symbols[row_index]),
@@ -717,19 +696,33 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         case_variant: None,
                     },
                 ));
-                let ExpressionNode::Call(call) =
-                    program.expression_table.expression_mut(expr_handle)
-                else {
-                    continue;
+                let runtime_call = match site {
+                    Site::Expression(handle) => {
+                        let ExpressionNode::Call(call) =
+                            program.expression_table.expression_mut(handle)
+                        else {
+                            continue;
+                        };
+                        call.authored_machine_application = Default::default();
+                        call.machine_arguments = Box::default();
+                        &mut call.runtime_call
+                    }
+                    Site::Statement(handle) => {
+                        let Some(call) = program.statement_table.call_mut(handle) else {
+                            continue;
+                        };
+                        call.authored_machine_application = Default::default();
+                        call.machine_arguments = Box::default();
+                        &mut call.runtime_call
+                    }
+                    Site::MachineValue(_) => continue,
                 };
-                if let Some(rc) = &mut call.runtime_call {
-                    rc.callee = member_expr;
-                    rc.contract = record.row_contracts[row_index];
+                if let Some(runtime_call) = runtime_call {
+                    runtime_call.callee = member;
+                    runtime_call.contract = record.row_contracts[row_index];
                 }
-                call.authored_machine_application = Default::default();
-                call.machine_arguments = Box::default();
             }
-            CallDispatchKind::RuntimeValues(index_exprs) => {
+            CallDispatchKind::RuntimeValues(index_arguments) => {
                 let (dispatch_symbol, dispatch_name) = ensure_dispatch_machine(
                     program,
                     binding.contract,
@@ -737,122 +730,105 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     record,
                     &mut dispatch_machines,
                 )?;
-                let orig_arguments = program.expression_table.expression_handles(orig_args_span);
-                let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
-                new_args.push(binding.callee);
-                new_args.extend(index_exprs);
-                new_args.extend_from_slice(orig_arguments);
-                let args_span = program.expression_table.insert_expression_handles(new_args);
-                let selection = {
-                    let ExpressionNode::Call(call) =
-                        program.expression_table.expression_mut(expr_handle)
-                    else {
-                        continue;
-                    };
-                    call.runtime_call = None;
-                    call.authored_call_binding = None;
-                    call.target_symbol = dispatch_symbol;
-                    call.target = dispatch_name;
-                    call.authored_machine_application = Default::default();
-                    call.machine_arguments = Box::default();
-                    call.arguments = args_span;
-                    call.authored_call_selection
-                };
-                if let Some(occurrence) = selection {
-                    let _ = program.finalize_authored_declaration_selection(
-                        occurrence,
-                        source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
-                        dispatch_symbol,
-                    );
-                }
-            }
-        }
-    }
-
-    for (stmt_handle, binding, enclosing_slot) in stmt_calls {
-        let Some(info) = lowered.get(binding.contract) else {
-            continue;
-        };
-        let record = &records[info.record_index];
-        let (machine_arguments, orig_args_span) = {
-            let StatementNode::Call(call) = program.statement_table.statement(stmt_handle) else {
-                continue;
-            };
-            if call.machine_arguments.len() != info.family.parameters.len() {
-                return Err(Stop::Rejected(format!(
-                    "finite-family callable expects {} family argument(s), got {}",
-                    info.family.parameters.len(),
-                    call.machine_arguments.len()
-                )));
-            }
-            (call.machine_arguments.to_vec(), call.arguments)
-        };
-        let enclosing_static_params: &[SymbolHandle] = enclosing_slot
-            .map(|index| enclosing_static_params_pool[index].as_slice())
-            .unwrap_or(&[]);
-        match classify_call_arguments(
-            program,
-            &info.family,
-            &machine_arguments,
-            enclosing_static_params,
-        )? {
-            CallDispatchKind::StaticRow(row_index) => {
-                let member_expr = program.expression_table.insert(ExpressionNode::Member(
-                    TableMemberExpression {
-                        receiver: binding.callee,
-                        selection: MemberSelection::Field(record.field_symbols[row_index]),
-                        member: record.field_names[row_index].clone(),
-                        case_variant: None,
-                    },
-                ));
-                let Some(call) = program.statement_table.call_mut(stmt_handle) else {
-                    continue;
-                };
-                if let Some(rc) = &mut call.runtime_call {
-                    rc.callee = member_expr;
-                    rc.contract = record.row_contracts[row_index];
-                }
-                call.authored_machine_application = Default::default();
-                call.machine_arguments = Box::default();
-            }
-            CallDispatchKind::RuntimeValues(index_exprs) => {
-                let (dispatch_symbol, dispatch_name) = ensure_dispatch_machine(
+                rewrite_runtime_dispatch(
                     program,
-                    binding.contract,
-                    info,
-                    record,
-                    &mut dispatch_machines,
-                )?;
-                let orig_arguments = program.expression_table.expression_handles(orig_args_span);
-                let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
-                new_args.push(binding.callee);
-                new_args.extend(index_exprs);
-                new_args.extend_from_slice(orig_arguments);
-                let args_span = program.expression_table.insert_expression_handles(new_args);
-                let selection = {
-                    let Some(call) = program.statement_table.call_mut(stmt_handle) else {
-                        continue;
-                    };
-                    call.runtime_call = None;
-                    call.target_symbol = dispatch_symbol;
-                    call.target = dispatch_name;
-                    call.authored_machine_application = Default::default();
-                    call.machine_arguments = Box::default();
-                    call.arguments = args_span;
-                    call.authored_call_selection
-                };
-                if let Some(occurrence) = selection {
-                    let _ = program.finalize_authored_declaration_selection(
-                        occurrence,
-                        source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
-                        dispatch_symbol,
-                    );
-                }
+                    site,
+                    binding.callee,
+                    &index_arguments,
+                    dispatch_symbol,
+                    dispatch_name,
+                );
             }
         }
     }
-
     Ok(())
+}
+
+fn classify_site_arguments(
+    program: &mut TypedTrees,
+    site: Site,
+    family: &FiniteCallableFamily,
+    enclosing_parameters: &[SymbolHandle],
+) -> Served<CallDispatchKind> {
+    // Classification can insert expressions. Move the box across the mutable
+    // borrow and restore it before propagating a refusal.
+    let fields = site
+        .static_fields_mut(program)
+        .ok_or(Stop::Defect("missing finite-family call site"))?;
+    let arguments = std::mem::take(fields.arguments);
+    let dispatch = classify_call_arguments(program, family, &arguments, enclosing_parameters);
+    let fields = site.static_fields_mut(program).ok_or(Stop::Defect(
+        "finite-family classification lost the call site",
+    ))?;
+    *fields.arguments = arguments;
+    dispatch
+}
+
+fn rewrite_runtime_dispatch(
+    program: &mut TypedTrees,
+    site: Site,
+    callee: ExpressionHandle,
+    index_arguments: &[ExpressionHandle],
+    dispatch_symbol: SymbolHandle,
+    dispatch_name: Identifier,
+) {
+    // The spans index separate columns even though both contain expression handles.
+    let prefix = std::iter::once(callee).chain(index_arguments.iter().copied());
+    let selection = match site {
+        Site::Expression(handle) => {
+            let table = &mut program.expression_table;
+            let ExpressionNode::Call(call) = table.expression(handle) else {
+                return;
+            };
+            let original = call.arguments;
+            let mut arguments = table.insert_expression_handles(prefix);
+            for position in 0..original.len() {
+                let argument = table.expression_handles(original)[position];
+                table.push_expression_handle(&mut arguments, argument);
+            }
+            let ExpressionNode::Call(call) = table.expression_mut(handle) else {
+                return;
+            };
+            call.runtime_call = None;
+            call.authored_call_binding = None;
+            call.target_symbol = dispatch_symbol;
+            call.target = dispatch_name;
+            call.authored_machine_application = Default::default();
+            call.machine_arguments = Box::default();
+            call.arguments = arguments;
+            call.authored_call_selection
+        }
+        Site::Statement(handle) => {
+            let table = &mut program.statement_table;
+            let Some(call) = table.statement(handle).as_call() else {
+                return;
+            };
+            let original = call.arguments;
+            let mut arguments = table.insert_expression_handles(prefix);
+            for position in 0..original.len() {
+                let argument = table.expression_handles(original)[position];
+                table.push_expression_handle(&mut arguments, argument);
+            }
+            let Some(call) = table.call_mut(handle) else {
+                return;
+            };
+            call.runtime_call = None;
+            call.target_symbol = dispatch_symbol;
+            call.target = dispatch_name;
+            call.authored_machine_application = Default::default();
+            call.machine_arguments = Box::default();
+            call.arguments = arguments;
+            call.authored_call_selection
+        }
+        Site::MachineValue(_) => return,
+    };
+    if let Some(occurrence) = selection {
+        let _ = program.finalize_authored_declaration_selection(
+            occurrence,
+            source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+            dispatch_symbol,
+        );
+    }
 }
 
 enum CallDispatchKind {
@@ -1275,6 +1251,107 @@ mod tests {
     use super::{ContractTable, callable_contract_of};
     use crate::source_state::callable_values::RuntimeCallableContractHandle;
     use crate::source_state::types::{TypeReferenceNode, TypeReferenceTable};
+
+    #[test]
+    fn runtime_dispatch_keeps_static_arguments_on_refusal() {
+        use super::*;
+        let mut program = TypedTrees::default();
+        let family = FiniteCallableFamily {
+            parameters: Vec::new(),
+            rows: Vec::new(),
+        };
+        let arguments = vec![StaticMachineArgument::default()].into_boxed_slice();
+        let original = arguments.as_ptr();
+        let expression = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                machine_arguments: arguments,
+                ..Default::default()
+            })));
+        let result =
+            classify_site_arguments(&mut program, Site::Expression(expression), &family, &[]);
+        assert!(matches!(result, Err(Stop::Rejected(_))));
+        let call = program.expression_table.call_node(expression).unwrap();
+        assert_eq!(call.machine_arguments.len(), 1);
+        assert_eq!(call.machine_arguments.as_ptr(), original);
+    }
+
+    #[test]
+    fn runtime_dispatch_keeps_the_ordinary_arguments_of_each_call_site() {
+        use super::*;
+        use crate::source_state::statement::TableCall;
+
+        let mut program = TypedTrees::default();
+        let mut integer = |value| {
+            program.expression_table.insert(ExpressionNode::Integer(
+                numeric_literals::IntegerLiteral::from_value(value),
+            ))
+        };
+        let callee = integer(10);
+        let width = integer(16);
+        let height = integer(32);
+        let first = integer(40);
+        let second = integer(41);
+        let expression_arguments = program
+            .expression_table
+            .insert_expression_handles([first, second]);
+        let statement_arguments = program
+            .statement_table
+            .insert_expression_handles([second, first]);
+        // Equal span coordinates in different columns must resolve to different values.
+        assert_eq!(expression_arguments, statement_arguments);
+        let binding = RuntimeCallBinding {
+            callee,
+            contract: RuntimeCallableContractHandle::from_parts(1, 1),
+        };
+        let expression = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                arguments: expression_arguments,
+                runtime_call: Some(binding),
+                ..Default::default()
+            })));
+        let statement = program
+            .statement_table
+            .insert(StatementNode::Call(Box::new(TableCall {
+                arguments: statement_arguments,
+                runtime_call: Some(binding),
+                ..Default::default()
+            })));
+        let target = SymbolHandle::from_parts(9, 1);
+        for site in [Site::Statement(statement), Site::Expression(expression)] {
+            rewrite_runtime_dispatch(
+                &mut program,
+                site,
+                callee,
+                &[width, height],
+                target,
+                Identifier::generated("dispatch"),
+            );
+        }
+        let statement_call = program
+            .statement_table
+            .statement(statement)
+            .as_call()
+            .unwrap();
+        assert!(statement_call.runtime_call.is_none());
+        assert_eq!(statement_call.target_symbol, target);
+        assert_eq!(
+            program
+                .statement_table
+                .expression_handles(statement_call.arguments),
+            &[callee, width, height, second, first]
+        );
+        let expression_call = program.expression_table.call_node(expression).unwrap();
+        assert!(expression_call.runtime_call.is_none());
+        assert_eq!(expression_call.target_symbol, target);
+        assert_eq!(
+            program
+                .expression_table
+                .expression_handles(expression_call.arguments),
+            &[callee, width, height, first, second]
+        );
+    }
 
     #[test]
     fn contract_table_tracks_sparse_arena_indices_and_overwrites() {

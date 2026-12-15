@@ -40,7 +40,7 @@ public data CallRewritePlan [copy] {
     row_index: u64;
     field_symbol: u32;
     row_contract: u32;
-    new_arg_count: u64;
+    new_argument_count: u64;
 }
 
 public data DispatchParamSlot [copy] {
@@ -144,185 +144,120 @@ public machine pool_append_static_params(
     }
 }
 
-machine write_runtime_arg_ids(
+machine write_runtime_arguments(
     plans: @[|ff|::RuntimeArgPlan],
-    count: u64,
-    dst: @mutable [u64],
-    dst_offset: u64,
-    cursor: u64
-) -> u64
-    requires plans.length <= 1048576u64
-    requires dst.length <= 1048576u64
-    requires count <= plans.length
-    requires dst_offset <= dst.length
-    requires count <= dst.length - dst_offset
-    requires cursor <= count
-    terminates by count - cursor
+    arguments: @mutable [u64],
+    position: u64
+)
+    requires plans.length < arguments.length, position <= plans.length
+    terminates by plans.length - position
 {
-    transition cursor == count {
-        true -> cursor,
-        false -> {
-            dst[dst_offset + cursor] = plans[cursor].value_or_id;
-            write_runtime_arg_ids(plans, count, dst, dst_offset, cursor + 1u64)
+    transition position < plans.length {
+        false -> {},
+        true -> {
+            arguments[position + 1u64] = plans[position].value_or_id;
+            write_runtime_arguments(plans, arguments, position + 1u64)
         }
     }
 }
 
-machine write_orig_arg_ids(
-    orig_args: @[u32],
-    dst: @mutable [u64],
-    dst_offset: u64,
-    cursor: u64
-) -> u64
-    requires orig_args.length <= 1048576u64
-    requires dst.length <= 1048576u64
-    requires dst_offset <= dst.length
-    requires orig_args.length <= dst.length - dst_offset
-    requires cursor <= orig_args.length
-    terminates by orig_args.length - cursor
+machine write_ordinary_arguments(
+    ordinary_arguments: @[u32],
+    arguments: @mutable [u64],
+    position: u64
+)
+    requires ordinary_arguments.length <= arguments.length, position <= ordinary_arguments.length
+    terminates by ordinary_arguments.length - position
 {
-    transition cursor == orig_args.length {
-        true -> cursor,
-        false -> {
-            dst[dst_offset + cursor] = orig_args[cursor] as u64;
-            write_orig_arg_ids(orig_args, dst, dst_offset, cursor + 1u64)
+    transition position < ordinary_arguments.length {
+        false -> {},
+        true -> {
+            arguments[position] = ordinary_arguments[position] as u64;
+            write_ordinary_arguments(ordinary_arguments, arguments, position + 1u64)
         }
     }
 }
 
-// 1:1 port of Phase 4 call rewrite decision (`lower_all` call loops):
-// - StaticRow: projects `callee.row_k` with `row_contracts[k]`, never copying
-//   `orig_args` into `new_args_out`.
-// - RuntimeValues: builds `[callee_expr, index_exprs..., orig_args...]` into
-//   `new_args_out` for dispatch-machine invocation.
+// The caller supplies the ordinary argument slice from the call's own table.
+// Static projection preserves it. Runtime dispatch prefixes the callee and indices.
 public machine plan_call_rewrite(
-    type_refs: @[|ff|::TypeRefEntry],
-    params: @[|ff|::FamilyParamSpec],
+    type_references: @[|ff|::TypeRefEntry],
+    parameters: @[|ff|::FamilyParamSpec],
     roster: @[u64],
     row_count: u64,
     field_symbols: @[u32],
     row_contracts: @[u32],
-    call_args: @[|ff|::FamilyCallArg],
-    enclosing_static_params: @[u32],
-    callee_expr: u32,
-    orig_args: @[u32],
-    runtime_plans_out: @mutable [|ff|::RuntimeArgPlan],
-    new_args_out: @mutable [u64]
+    call_arguments: @[|ff|::FamilyCallArg],
+    enclosing_static_parameters: @[u32],
+    callee: u32,
+    ordinary_arguments: @[u32],
+    runtime_plans: @mutable [|ff|::RuntimeArgPlan],
+    dispatch_arguments: @mutable [u64]
 ) -> CallRewritePlan
-    requires params.length <= 64u64
-    requires row_count <= 4096u64
-    requires field_symbols.length == row_count
-    requires row_contracts.length == row_count
-    requires call_args.length <= 64u64
-    requires enclosing_static_params.length <= 256u64
-    requires orig_args.length <= 1048576u64
-    requires runtime_plans_out.length <= 1048576u64
-    requires new_args_out.length <= 1048576u64
+    requires field_symbols.length == row_count, row_contracts.length == row_count
+    ensures result.new_argument_count <= dispatch_arguments.length
 {
     let classified: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        type_refs,
-        params,
+        type_references,
+        parameters,
         roster,
         row_count,
-        call_args,
-        enclosing_static_params,
-        runtime_plans_out
+        call_arguments,
+        enclosing_static_parameters,
+        runtime_plans
     );
-    transition classified.kind == |ff|::DISPATCH_STATIC_ROW {
-        true -> {
-            let row_idx: u64 = classified.row_index;
-            transition row_idx < row_count {
+    match {
+        classified.kind == |ff|::DISPATCH_STATIC_ROW -> {
+            let row_index: u64 = classified.row_index;
+            match row_index < row_count {
                 true ->
                     CallRewritePlan {
                         kind: REWRITE_STATIC_ROW,
-                        error_code: 0u8,
-                        row_index: row_idx,
-                        field_symbol: field_symbols[row_idx],
-                        row_contract: row_contracts[row_idx],
-                        new_arg_count: 0u64
+                        row_index: row_index,
+                        field_symbol: field_symbols[row_index],
+                        row_contract: row_contracts[row_index],
+                        ..
                     },
-                false ->
-                    CallRewritePlan {
+                false -> CallRewritePlan {
                         kind: REWRITE_ERROR,
                         error_code: |ff|::DISPATCH_ERR_NOT_IN_ROSTER,
-                        row_index: 0u64,
-                        field_symbol: 0u32,
-                        row_contract: 0u32,
-                        new_arg_count: 0u64
+                        ..
                     }
             }
         },
-        false -> {
-            transition classified.kind == |ff|::DISPATCH_RUNTIME_VALUES {
-                false ->
-                    CallRewritePlan {
+        classified.kind == |ff|::DISPATCH_RUNTIME_VALUES -> {
+            let index_count: u64 = classified.runtime_arg_count;
+            match index_count <= runtime_plans.length && index_count < dispatch_arguments.length {
+                false -> CallRewritePlan {
                         kind: REWRITE_ERROR,
-                        error_code: classified.kind,
-                        row_index: 0u64,
-                        field_symbol: 0u32,
-                        row_contract: 0u32,
-                        new_arg_count: 0u64
+                        error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                        ..
                     },
                 true -> {
-                    let rt_count: u64 = classified.runtime_arg_count;
-                    let orig_len: u64 = orig_args.length;
-                    let plans_len: u64 = runtime_plans_out.length;
-                    let out_len: u64 = new_args_out.length;
-                    transition rt_count <= plans_len && rt_count <= 64u64 && out_len >= 1u64 {
-                        false ->
-                            CallRewritePlan {
+                    let prefix_count: u64 = index_count + 1u64;
+                    let available: u64 = dispatch_arguments.length - prefix_count;
+                    match ordinary_arguments.length <= available {
+                        false -> CallRewritePlan {
                                 kind: REWRITE_ERROR,
                                 error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
-                                row_index: 0u64,
-                                field_symbol: 0u32,
-                                row_contract: 0u32,
-                                new_arg_count: 0u64
+                                ..
                             },
                         true -> {
-                            let rem_after_callee: u64 = out_len - 1u64;
-                            transition rt_count <= rem_after_callee {
-                                false ->
-                                    CallRewritePlan {
-                                        kind: REWRITE_ERROR,
-                                        error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
-                                        row_index: 0u64,
-                                        field_symbol: 0u32,
-                                        row_contract: 0u32,
-                                        new_arg_count: 0u64
-                                    },
-                                true -> {
-                                    let rem_after_rt: u64 = rem_after_callee - rt_count;
-                                    transition orig_len <= rem_after_rt {
-                                        false ->
-                                            CallRewritePlan {
-                                                kind: REWRITE_ERROR,
-                                                error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
-                                                row_index: 0u64,
-                                                field_symbol: 0u32,
-                                                row_contract: 0u32,
-                                                new_arg_count: 0u64
-                                            },
-                                        true -> {
-                                            new_args_out[0u64] = callee_expr as u64;
-                                            _ = write_runtime_arg_ids(@runtime_plans_out[..], rt_count, new_args_out, 1u64, 0u64);
-                                            _ = write_orig_arg_ids(orig_args, new_args_out, 1u64 + rt_count, 0u64);
-                                            CallRewritePlan {
-                                                kind: REWRITE_RUNTIME_DISPATCH,
-                                                error_code: 0u8,
-                                                row_index: 0u64,
-                                                field_symbol: 0u32,
-                                                row_contract: 0u32,
-                                                new_arg_count: 1u64 + rt_count + orig_len
-                                            }
-                                        }
-                                    }
-                                }
+                            dispatch_arguments[0] = callee as u64;
+                            write_runtime_arguments(@runtime_plans[..index_count], dispatch_arguments, 0u64);
+                            write_ordinary_arguments(ordinary_arguments, @mutable dispatch_arguments[prefix_count..], 0u64);
+                            let unused: u64 = available - ordinary_arguments.length;
+                            CallRewritePlan {
+                                kind: REWRITE_RUNTIME_DISPATCH,
+                                new_argument_count: dispatch_arguments.length - unused,
+                                ..
                             }
                         }
                     }
                 }
             }
-        }
+        },
+        _ -> CallRewritePlan { kind: REWRITE_ERROR, error_code: classified.kind, .. }
     }
 }
 
