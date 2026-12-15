@@ -81,7 +81,25 @@ machine publish_plan(
         field_type: |fields|::FieldType::Structural { type_id: 2 },
         ..
     };
-    b.input.structural_field_count = 3;
+    let package_root: u64 = |publish|::push_name_bytes(@mutable b.input, "package_root");
+    let directories: u64 = |publish|::push_name_bytes(@mutable b.input, "directories");
+    let path: u64 = |publish|::push_name_bytes(@mutable b.input, "path");
+    b.input.structural_fields[3] = b.input.structural_fields[2];
+    b.input.structural_fields[3].id = 11;
+    b.input.structural_fields[3].name_start = package_root;
+    b.input.structural_fields[3].name_len = 12;
+    b.input.structural_fields[3].field_type = |fields|::FieldType::Structural { type_id: 4 };
+    b.input.structural_fields[4] = b.input.structural_fields[2];
+    b.input.structural_fields[4].id = 12;
+    b.input.structural_fields[4].name_start = directories;
+    b.input.structural_fields[4].name_len = 11;
+    b.input.structural_fields[4].field_type = |fields|::FieldType::Structural { type_id: 5 };
+    b.input.structural_fields[5] = b.input.structural_fields[2];
+    b.input.structural_fields[5].id = 1;
+    b.input.structural_fields[5].name_start = path;
+    b.input.structural_fields[5].name_len = 4;
+    b.input.structural_fields[5].field_type = |fields|::FieldType::Structural { type_id: 6 };
+    b.input.structural_field_count = 6;
     b.input.structural_cases[0] = |publish|::PublishedStructuralCase { id: 2, name_start: unselected, name_len: 10, .. };
     b.input.structural_cases[1] = |publish|::PublishedStructuralCase { id: 4, name_start: package, name_len: 15, field_count: 1, .. };
     b.input.structural_cases[2] = |publish|::PublishedStructuralCase {
@@ -91,7 +109,17 @@ machine publish_plan(
         first_field: 1,
         field_count: 1
     };
-    b.input.structural_case_count = 3;
+    let current: u64 = |publish|::push_name_bytes(@mutable b.input, "Root::Current");
+    let directory: u64 = |publish|::push_name_bytes(@mutable b.input, "Root::Directory");
+    b.input.structural_cases[3] = |publish|::PublishedStructuralCase { id: 12, name_start: current, name_len: 13, .. };
+    b.input.structural_cases[4] = |publish|::PublishedStructuralCase {
+        id: 14,
+        name_start: directory,
+        name_len: 15,
+        first_field: 5,
+        field_count: 1
+    };
+    b.input.structural_case_count = 5;
     b.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
         id: 1,
         name_start: bytes,
@@ -124,10 +152,37 @@ machine publish_plan(
         descriptor_cleanup: true,
         shape_tag: |types|::TAG_RECORD_PACKED,
         first_field: 2,
-        field_count: 1,
+        field_count: 3,
         ..
     };
-    b.input.structural_type_count = 3;
+    let root_type: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Root");
+    let directory_type: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Directories");
+    let path_type: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Path");
+    b.input.structural_types[3] = |publish|::PublishedStructuralTypeSpec {
+        id: 4,
+        name_start: root_type,
+        name_len: 9,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        shape_tag: |types|::TAG_SUM,
+        first_case: 3,
+        case_count: 2,
+        ..
+    };
+    b.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
+        id: 5,
+        name_start: directory_type,
+        name_len: 16,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        ..
+    };
+    b.input.structural_types[5] = b.input.structural_types[4];
+    b.input.structural_types[5].id = 6;
+    b.input.structural_types[5].name_start = path_type;
+    b.input.structural_types[5].name_len = 9;
+    b.input.structural_type_count = 6;
     check(|publish|::push_parameter_order(@mutable b.input, true));
     check(|publish|::push_parameter_place(@mutable b.input, 0, 3, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
     b.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
@@ -175,7 +230,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
             check(start <= artifact.length && size <= artifact.length - start && summary.identity_count <= b.identities.length);
-            check(summary.counts.structural_type_count == 3);
+            check(summary.counts.structural_type_count == 6);
             mutable empty: [|views|::FieldSpan; 1];
             let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
                 artifact,
@@ -193,7 +248,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @mutable b.vm
             );
             check(result.event in |engine|::RunEvent::CompleteUnit && result.root_id > 0);
-            exercise(@artifact[start..start + size], @b.identities[..summary.identity_count], @b.tables.structural_types[..3], @mutable b.vm, result.root_id);
+            exercise(@artifact[start..start + size], @b.identities[..summary.identity_count], @b.tables.structural_types[..6], @mutable b.vm, result.root_id);
         },
         _ -> {
             crash Trap;
@@ -213,7 +268,12 @@ machine exercise(
     mutable out: [u8; 32];
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
     check(|product|::read(semantic, ids, types, vm, 3, 0, @mutable out[..]) in |product|::Destination::InvalidPlan);
-    check(vm.field_map_count == 3 && vm.field_case_ids[0] == 4 && vm.field_case_ids[1] == 8 && vm.field_ids[2] == 7);
+    check(vm.field_map_count == 6 && vm.field_case_ids[0] == 4 && vm.field_case_ids[1] == 8 && vm.field_ids[2] == 7);
+    let package_root: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[3] as u64);
+    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::MissingProjectRole);
+    check(types.length == 6);
+    check(|product|::complete_closed(semantic, ids, @types[..3], vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
+    check(|product|::complete_closed(semantic, ids, @types[..4], vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidDirectories);
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[2] as u64);
     let package: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 4);
     let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, vm.field_identities[0] as u64);
@@ -241,6 +301,10 @@ machine exercise(
         }
     };
     check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 4 }, "tiny"));
+    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Named);
+    check(|storage|::case_set(vm, root, package_root, 4));
+    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
+    check(|storage|::case_set(vm, root, package_root, 12));
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..3]) in |product|::Destination::Capacity);
     vm.byte_arena[1] = 65;
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidProjectName);
@@ -262,6 +326,10 @@ machine exercise(
         }
     };
     check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 11 }, "product.omg"));
+    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Successor);
+    check(|storage|::case_set(vm, root, package_root, 14));
+    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::DirectoryNeedsHost);
+    check(|storage|::case_set(vm, root, package_root, 12));
     vm.byte_arena_used = 15;
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
     vm.byte_arena_used = 16;

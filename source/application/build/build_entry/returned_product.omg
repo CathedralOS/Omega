@@ -2,6 +2,7 @@
 // completed receiver of the admitted invocation. Keep the selected text
 // before reusing the interpreter and artifact workspaces.
 use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_evaluation_activation}/lifecycle_and_coordinator.omg as lifecycle;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_interpreter}/storage.omg;
@@ -9,6 +10,7 @@ use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {wire}/codec_bytes.omg as codec;
 use {wire}/record_views.omg as views;
 
@@ -17,6 +19,10 @@ public data Destination [copy] {
     case Named(variant: u8, length: u64);
     case Successor(length: u64);
     case WorkspaceNeedsHost;
+    case DirectoryNeedsHost;
+    case MissingProjectRole;
+    case InvalidPackageRoot;
+    case InvalidDirectories;
     case InvalidPlan;
     case InvalidCase;
     case InvalidPayload;
@@ -24,6 +30,88 @@ public data Destination [copy] {
     case InvalidProjectName;
     case InvalidEntryPath;
     case Capacity;
+}
+
+// activation.rs::complete for an explicit Build executed without host
+// boundaries. No requests, directory handles or descriptions were issued.
+public machine complete_closed(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    receiver: u64,
+    root: u64,
+    output: @mutable [u8]
+) -> Destination {
+    let product: Destination = read(semantic, identities, records, vm, receiver, root, output);
+    transition {
+        !(product in Destination::Unselected) && !(product in Destination::Named) && !(product in Destination::Successor) -> product,
+        _ ->
+            match active_case(semantic, identities, records, vm, receiver, root, "package_root") {
+                Selection::Selected { selected,.. } ->
+                    match selected {
+                        |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+                            let label: |views|::FieldSpan = case_label(semantic, identities, identity as u64);
+                            transition {
+                                |views|::view_bytes_equal(semantic, label, "Directory") -> Destination::DirectoryNeedsHost,
+                                field_count != 0 || !|views|::view_bytes_equal(semantic, label, "Current") -> Destination::InvalidPackageRoot,
+                                !empty_directories(semantic, identities, records, receiver) -> Destination::InvalidDirectories,
+                                _ -> {
+                                    let status: u8 = |lifecycle|::validate_completed_build_destination(
+                                        false,
+                                        !(product in Destination::Unselected),
+                                        product in Destination::Successor,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false
+                                    );
+                                    transition {
+                                        status == |lifecycle|::COMPLETION_MISSING_PROJECT_ROLE -> Destination::MissingProjectRole,
+                                        status == |lifecycle|::COMPLETION_OK -> product,
+                                        _ -> Destination::InvalidPlan
+                                    }
+                                }
+                            }
+                        },
+                        _ -> Destination::InvalidPackageRoot
+                    },
+                _ -> Destination::InvalidPackageRoot
+            }
+    }
+}
+
+// Without a host the only possible BuildDirectories is its empty record.
+machine empty_directories(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver: u64
+) -> bool {
+    transition |catalog|::find_field(semantic, identities, records, receiver, "directories") {
+        |catalog|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Structural { type_id } -> value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && empty_record(records, type_id, 0),
+                _ -> false
+            },
+        _ -> false
+    }
+
+    machine empty_record(
+        rows: @[|catalog|::StructuralRow],
+        id: u64,
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length || id == 0 -> false,
+            rows[index].header.type_id != id -> empty_record(rows, id, index + 1),
+            _ -> rows[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && rows[index].field_count == 0 && rows[index].clause_count == 0
+        }
+    }
 }
 
 public machine read(
@@ -35,25 +123,47 @@ public machine read(
     root: u64,
     output: @mutable [u8]
 ) -> Destination {
-    transition |catalog|::find_field(semantic, identities, records, receiver, "product") {
+    transition active_case(semantic, identities, records, vm, receiver, root, "product") {
+        Selection::Selected { selected, path } -> decode(semantic, identities, selected, vm, root, path, output),
+        Selection::InvalidCase -> Destination::InvalidCase,
+        Selection::InvalidPlan -> Destination::InvalidPlan
+    }
+}
+
+data Selection [copy] {
+    case Selected(selected: |catalog|::CaseLookup, path: |storage|::PathKey);
+    case InvalidPlan;
+    case InvalidCase;
+}
+
+machine active_case(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    receiver: u64,
+    root: u64,
+    key: @[u8]
+) -> Selection {
+    transition |catalog|::find_field(semantic, identities, records, receiver, key) {
         |catalog|::NamedField::Found { value } -> {
             let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, value.header.identity as u64);
             let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, path);
             transition {
-                root == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> Destination::InvalidPlan,
-                !active.found || active.case_id == 0 -> Destination::InvalidCase,
+                root == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> Selection::InvalidPlan,
+                !active.found || active.case_id == 0 -> Selection::InvalidCase,
                 _ ->
                     match value.field_type {
                         |fields|::FieldType::Structural { type_id } -> {
                             let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, type_id, active.case_id);
                             let payload: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, active.case_id);
-                            decode(semantic, identities, selected, vm, root, payload, output)
+                            Selection::Selected { selected: selected, path: payload }
                         },
-                        _ -> Destination::InvalidPlan
+                        _ -> Selection::InvalidPlan
                     }
             }
         },
-        _ -> Destination::InvalidPlan
+        _ -> Selection::InvalidPlan
     }
 }
 
@@ -137,32 +247,40 @@ machine retain(
     }
 }
 
-// The Rust evaluator matches the last component of a qualified case.
 machine case_kind(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     id: u64
 ) -> u8 {
+    let label: |views|::FieldSpan = case_label(semantic, identities, id);
     transition {
-        id == 0 || id >= identities.length -> 255,
+        |views|::view_bytes_equal(semantic, label, "Unselected") -> |project|::PRODUCT_VARIANT_UNSELECTED,
+        |views|::view_bytes_equal(semantic, label, "Package") -> |project|::PRODUCT_VARIANT_PACKAGE,
+        |views|::view_bytes_equal(semantic, label, "Application") -> |project|::PRODUCT_VARIANT_APPLICATION,
+        |views|::view_bytes_equal(semantic, label, "SharedLibrary") -> |project|::PRODUCT_VARIANT_SHARED_LIBRARY,
+        |views|::view_bytes_equal(semantic, label, "InterpretedBuild") -> |project|::PRODUCT_VARIANT_INTERPRETED_BUILD,
+        |views|::view_bytes_equal(semantic, label, "Workspace") -> |project|::PRODUCT_VARIANT_WORKSPACE,
+        _ -> 255
+    }
+}
+
+// The Rust evaluator matches the last component of a qualified case.
+machine case_label(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    id: u64
+) -> |views|::FieldSpan {
+    transition {
+        id == 0 || id >= identities.length -> |views|::FieldSpan { .. },
         _ -> {
             let full: |prefix|::IdentitySlot = identities[id];
             transition {
-                full.start >= full.end || full.end > semantic.length -> 255,
+                full.start >= full.end || full.end > semantic.length -> |views|::FieldSpan { .. },
                 _ -> {
                     let start: u64 = last(@semantic[full.start..full.end], full.end - full.start);
-                    let label: |views|::FieldSpan = |views|::FieldSpan {
+                    |views|::FieldSpan {
                         offset: full.start + start,
                         length: full.end - full.start - start
-                    };
-                    transition {
-                        |views|::view_bytes_equal(semantic, label, "Unselected") -> |project|::PRODUCT_VARIANT_UNSELECTED,
-                        |views|::view_bytes_equal(semantic, label, "Package") -> |project|::PRODUCT_VARIANT_PACKAGE,
-                        |views|::view_bytes_equal(semantic, label, "Application") -> |project|::PRODUCT_VARIANT_APPLICATION,
-                        |views|::view_bytes_equal(semantic, label, "SharedLibrary") -> |project|::PRODUCT_VARIANT_SHARED_LIBRARY,
-                        |views|::view_bytes_equal(semantic, label, "InterpretedBuild") -> |project|::PRODUCT_VARIANT_INTERPRETED_BUILD,
-                        |views|::view_bytes_equal(semantic, label, "Workspace") -> |project|::PRODUCT_VARIANT_WORKSPACE,
-                        _ -> 255
                     }
                 }
             }
