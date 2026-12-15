@@ -537,14 +537,16 @@ fn produce_inner(
                     "native cohort compilation does not support Wasm targets",
                 )]);
             }
-            stack::produce(
+            let product = stack::produce(
                 artifact,
                 proposal,
                 target,
                 realization,
                 admission.providers.selected_provider_plans,
                 &request.image_request,
-            )
+            )?;
+            observation.complete();
+            Ok(product)
         }
         target::MachineModel::Register => {
             let planning = image::plan_callables::NativeProgramPlanningRequest {
