@@ -988,7 +988,9 @@ across every incoming edge. A self transfer alone cannot establish a value. Chec
 System V x86-64 register inputs at visits and publication. A provider call
 also needs the boundary and candidate from its `DAGPROVIDER1` declaration.
 A normalized foreign call needs a `DAGFOREIGN1` contract and the corresponding
-opcode, operation and scalar register producers. The retained line counts
+opcode, operation and scalar register producers. Require the scalar and
+structural slots to follow the Psi boundary signature in both snapshots.
+The retained line counts
 each site once, including boundary resolutions of opaque execution edges.
 
 For each scalar argument, follow the actual single-input copies to their
@@ -997,9 +999,22 @@ dominance across blocks. Count incoming transfers separately for block
 parameters. A direct call must retain the same parameter or instruction
 source as its last visit, or the same literal word. Check the source
 against captured Psi even when both snapshots agree. A normalized
-foreign argument must reach its declared scalar value. The check stops at
+foreign scalar argument must reach its declared value. The check stops at
 the first non-copy writer. It does not establish the semantics of a load
 address or an opcode omitted by the capture.
+
+For foreign structural arguments the admitted wrapper directly exports
+a whole borrowed scalar from an entry parameter. Derive the indirect
+descriptor register from the scalar and structural parameter order
+under the System V x86-64 or Arm64 integer convention. Compare its ABI
+placement with the incoming parameter view. Follow the selected argument
+through the copy, address-word load at byte zero and descriptor copy
+to that parameter. Require each writer to precede its use in the entry
+block and carry the same Psi place. Only copies and address-word loads
+may precede the export. Reject projections, extra operands, other
+transports and unverified writers. The `foreign_pointers` count reports
+argument slots per original plan, checked at each visit and publication.
+This does not verify the referenced memory or the external implementation.
 
 The Omega bridge checks typed site, target, provider and ordered value
 rows with positive and mutated inputs. Raw trace decoding, substitution
