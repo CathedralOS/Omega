@@ -1201,3 +1201,50 @@ public machine test_integer_array_literals_check_each_receiving_element()
         }
     }
 }
+
+public machine test_shared_byte_view_selects_its_own_slice_domain()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "domain [u16]::Visible; domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible; }";
+    let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, @mutable workspace);
+    check(result in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(workspace.resolved.domain_count == 2 && !workspace.resolved.domains[0].byte_slice && workspace.resolved.domains[1].byte_slice);
+    let domain: u32 = workspace.resolved.domains[1].symbol;
+    check(domain != 0 && bound(@workspace.resolved.type_syms[..], domain, workspace.parsed.roots.tables.type_references.count));
+
+    refused("domain [u16]::Visible; data Message<'a> { text: @'a[u8] in Visible; }", @mutable workspace);
+    refused("domain [u8; 2]::Visible; data Message<'a> { text: @'a[u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message { text: [u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message { text: @[u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Other; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a mutable [u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u16] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible<3>; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8<u64>] in Visible; }", @mutable workspace);
+
+    machine bound(
+        symbols: @[u32],
+        domain: u32,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > symbols.length -> false,
+            symbols[remaining - 1] == domain -> true,
+            _ -> bound(symbols, domain, remaining - 1)
+        }
+    }
+
+    machine refused(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        check(result in |envelope|::ParseResolveAndTypeResult::ResolveRefused)
+    }
+}
