@@ -1451,8 +1451,11 @@ machine collect_machine_unavailable_step(
                                 written_count + 1u64
                             )
                         },
-                        false ->
-                            collect_machine_unavailable_step(origins, unavailable_rows, machine, row_index + 1u64, end_index, unestablished_out, written_count)
+                        false -> UnavailableCollectResult {
+                                ok: false,
+                                defect_machine: machine,
+                                written_count: written_count
+                            }
                     }
                 }
             }
@@ -1525,25 +1528,29 @@ machine check_affine_plans_step(
         true -> {
             let plan: AffineMachinePlanRow = plans[plan_index];
             match plan.status == AFFINE_PLAN_UNSUPPORTED {
-                true -> {
-                    let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, plan.machine, plan.refusal.refusal);
-                    check_affine_plans_step(
-                        roster,
-                        origins,
-                        plans,
-                        unavailable_rows,
-                        plan_index + 1u64,
-                        unestablished_out,
-                        unestablished_count,
-                        borrow_end_machines_out,
-                        borrow_ends_count,
-                        claim_machines_out,
-                        claims_count,
-                        unsupported_scratch,
-                        next_unsupported,
-                        further_out
-                    )
-                },
+                true ->
+                    match unsupported_count < unsupported_scratch.length {
+                        false -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
+                        true -> {
+                            let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, plan.machine, plan.refusal.refusal);
+                            check_affine_plans_step(
+                                roster,
+                                origins,
+                                plans,
+                                unavailable_rows,
+                                plan_index + 1u64,
+                                unestablished_out,
+                                unestablished_count,
+                                borrow_end_machines_out,
+                                borrow_ends_count,
+                                claim_machines_out,
+                                claims_count,
+                                unsupported_scratch,
+                                next_unsupported,
+                                further_out
+                            )
+                        }
+                    },
                 false ->
                     match plan.status == AFFINE_PLAN_REFUSED {
                         true -> {
@@ -1574,58 +1581,63 @@ machine check_affine_plans_step(
                                     }
                                 },
                                 false ->
-                                    match plan.status == AFFINE_PLAN_SKIPPED {
+                                    match plan.status != AFFINE_PLAN_OK {
                                         true -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
                                         false ->
                                             match plan.has_sources {
                                                 false -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
                                                 true -> {
-                                                    let next_claims: u64 = append_u64_slot(claim_machines_out, claims_count, plan.machine);
                                                     let record_borrow_end: bool = plan.unavailable_count == 0u64 && plan.borrowed_header_ends_count > 0u64;
-                                                    let next_borrow_ends: u64 = maybe_append_u64_slot(
-                                                        record_borrow_end,
-                                                        borrow_end_machines_out,
-                                                        borrow_ends_count,
-                                                        plan.machine
-                                                    );
-                                                    let end_index: u64 = saturating_add_u64(plan.unavailable_start, plan.unavailable_count);
-                                                    match plan.unavailable_start <= end_index && end_index <= unavailable_rows.length {
-                                                        false -> affine_defect_result(plan.machine, unestablished_count, next_borrow_ends, next_claims),
+                                                    match claims_count < claim_machines_out.length && (!record_borrow_end || borrow_ends_count < borrow_end_machines_out.length) {
+                                                        false -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
                                                         true -> {
-                                                            let collected: UnavailableCollectResult = collect_machine_unavailable_step(
-                                                                origins,
-                                                                unavailable_rows,
-                                                                plan.machine,
-                                                                plan.unavailable_start,
-                                                                end_index,
-                                                                unestablished_out,
-                                                                unestablished_count
+                                                            let next_claims: u64 = append_u64_slot(claim_machines_out, claims_count, plan.machine);
+                                                            let next_borrow_ends: u64 = maybe_append_u64_slot(
+                                                                record_borrow_end,
+                                                                borrow_end_machines_out,
+                                                                borrow_ends_count,
+                                                                plan.machine
                                                             );
-                                                            match collected.ok {
-                                                                false ->
-                                                                    affine_defect_result(
-                                                                        collected.defect_machine,
-                                                                        collected.written_count,
-                                                                        next_borrow_ends,
-                                                                        next_claims
-                                                                    ),
-                                                                true ->
-                                                                    check_affine_plans_step(
-                                                                        roster,
+                                                            let end_index: u64 = saturating_add_u64(plan.unavailable_start, plan.unavailable_count);
+                                                            match plan.unavailable_start <= end_index && end_index <= unavailable_rows.length {
+                                                                false -> affine_defect_result(plan.machine, unestablished_count, next_borrow_ends, next_claims),
+                                                                true -> {
+                                                                    let collected: UnavailableCollectResult = collect_machine_unavailable_step(
                                                                         origins,
-                                                                        plans,
                                                                         unavailable_rows,
-                                                                        plan_index + 1u64,
+                                                                        plan.machine,
+                                                                        plan.unavailable_start,
+                                                                        end_index,
                                                                         unestablished_out,
-                                                                        collected.written_count,
-                                                                        borrow_end_machines_out,
-                                                                        next_borrow_ends,
-                                                                        claim_machines_out,
-                                                                        next_claims,
-                                                                        unsupported_scratch,
-                                                                        unsupported_count,
-                                                                        further_out
-                                                                    )
+                                                                        unestablished_count
+                                                                    );
+                                                                    match collected.ok {
+                                                                        false ->
+                                                                            affine_defect_result(
+                                                                                collected.defect_machine,
+                                                                                collected.written_count,
+                                                                                next_borrow_ends,
+                                                                                next_claims
+                                                                            ),
+                                                                        true ->
+                                                                            check_affine_plans_step(
+                                                                                roster,
+                                                                                origins,
+                                                                                plans,
+                                                                                unavailable_rows,
+                                                                                plan_index + 1u64,
+                                                                                unestablished_out,
+                                                                                collected.written_count,
+                                                                                borrow_end_machines_out,
+                                                                                next_borrow_ends,
+                                                                                claim_machines_out,
+                                                                                next_claims,
+                                                                                unsupported_scratch,
+                                                                                unsupported_count,
+                                                                                further_out
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -2545,26 +2557,35 @@ machine conclude_verdicts_step(
                             ),
                         false ->
                             match row.refusal.refusal.reason == |vd|::REASON_UNSUPPORTED {
-                                true -> {
-                                    let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
-                                    conclude_verdicts_step(
-                                        roster,
-                                        origins,
-                                        verdict_rows,
-                                        conflict_rows,
-                                        machine,
-                                        row_index + 1u64,
-                                        end_index,
-                                        conflicts_start,
-                                        conflicts_end,
-                                        unproved_out,
-                                        unproved_count,
-                                        unestablished_count,
-                                        conflicts_count,
-                                        unsupported_scratch,
-                                        next_unsupported
-                                    )
-                                },
+                                true ->
+                                    match unsupported_count < unsupported_scratch.length {
+                                        false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
+                                        true -> {
+                                            let next_unsupported: u64 = |vd|::note_unsupported(
+                                                unsupported_scratch,
+                                                unsupported_count,
+                                                machine,
+                                                row.refusal.refusal
+                                            );
+                                            conclude_verdicts_step(
+                                                roster,
+                                                origins,
+                                                verdict_rows,
+                                                conflict_rows,
+                                                machine,
+                                                row_index + 1u64,
+                                                end_index,
+                                                conflicts_start,
+                                                conflicts_end,
+                                                unproved_out,
+                                                unproved_count,
+                                                unestablished_count,
+                                                conflicts_count,
+                                                unsupported_scratch,
+                                                next_unsupported
+                                            )
+                                        }
+                                    },
                                 false ->
                                     match row.refusal.refusal.reason == REASON_UNPROVED {
                                         false -> {
@@ -2582,7 +2603,7 @@ machine conclude_verdicts_step(
                                         },
                                         true -> {
                                             let lookup: SourceLookupResult = source_of_checked(origins, machine, CONSTRUCT_OBLIGATION, row.obligation_id);
-                                            match lookup.found {
+                                            match lookup.found && unproved_count < unproved_out.length {
                                                 false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
                                                 true -> {
                                                     let next_unproved: u64 = append_unproved_obligation(
@@ -2709,25 +2730,29 @@ machine conclude_windows_step(
                     ),
                 false ->
                     match row.refusal.refusal.reason == |vd|::REASON_UNSUPPORTED {
-                        true -> {
-                            let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
-                            conclude_windows_step(
-                                roster,
-                                origins,
-                                window_rows,
-                                machine,
-                                row_index + 1u64,
-                                end_index,
-                                reported_scratch,
-                                reported_count,
-                                unproved_out,
-                                unproved_count,
-                                unestablished_count,
-                                conflicts_count,
-                                unsupported_scratch,
-                                next_unsupported
-                            )
-                        },
+                        true ->
+                            match unsupported_count < unsupported_scratch.length {
+                                false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
+                                true -> {
+                                    let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
+                                    conclude_windows_step(
+                                        roster,
+                                        origins,
+                                        window_rows,
+                                        machine,
+                                        row_index + 1u64,
+                                        end_index,
+                                        reported_scratch,
+                                        reported_count,
+                                        unproved_out,
+                                        unproved_count,
+                                        unestablished_count,
+                                        conflicts_count,
+                                        unsupported_scratch,
+                                        next_unsupported
+                                    )
+                                }
+                            },
                         false ->
                             match row.refusal.refusal.reason == REASON_UNPROVED {
                                 false -> {
@@ -2770,7 +2795,7 @@ machine conclude_windows_step(
                                                 row.at_construct_kind,
                                                 row.at_construct_id
                                             );
-                                            match open_lookup.found && consumed_lookup.found {
+                                            match open_lookup.found && consumed_lookup.found && reported_count < reported_scratch.length && unproved_count < unproved_out.length {
                                                 false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
                                                 true -> {
                                                     let next_reported: u64 = append_u64_slot(reported_scratch, reported_count, row.opened_by);
@@ -2932,22 +2957,26 @@ machine conclude_uses_step(
                     ),
                 false ->
                     match row.refusal.refusal.reason == |vd|::REASON_UNSUPPORTED {
-                        true -> {
-                            let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
-                            conclude_uses_step(
-                                roster,
-                                origins,
-                                use_rows,
-                                machine,
-                                row_index + 1u64,
-                                end_index,
-                                unproved_count,
-                                unestablished_count,
-                                conflicts_count,
-                                unsupported_scratch,
-                                next_unsupported
-                            )
-                        },
+                        true ->
+                            match unsupported_count < unsupported_scratch.length {
+                                false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
+                                true -> {
+                                    let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
+                                    conclude_uses_step(
+                                        roster,
+                                        origins,
+                                        use_rows,
+                                        machine,
+                                        row_index + 1u64,
+                                        end_index,
+                                        unproved_count,
+                                        unestablished_count,
+                                        conflicts_count,
+                                        unsupported_scratch,
+                                        next_unsupported
+                                    )
+                                }
+                            },
                         false ->
                             match row.refusal.refusal.reason == |vd|::REASON_UNESTABLISHED {
                                 false -> {
@@ -3487,45 +3516,71 @@ machine conclude_sync_and_unproved(
         },
         false -> {
             let add_sync_unproved: bool = subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause != PROGRESS_OK;
-            let total_unproved: u64 = maybe_append_unproved_obligation(
-                add_sync_unproved,
-                unproved_scratch,
-                unproved_count,
-                |vd|::UnprovedObligation {
-                    machine: sync_failure.machine,
-                    kind: |vd|::OBL_OTHER,
-                    source_obligation: sync_failure.operation_id,
-                    published_target: 0u64,
-                    is_incomplete: false
-                }
-            );
-            match total_unproved > 0u64 {
-                true -> {
-                    let summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
-                        false,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        unproved_scratch,
-                        total_unproved,
-                        filtered_unproved_out
-                    );
+            match add_sync_unproved && unproved_count >= unproved_scratch.length {
+                true ->
                     ConcludeResult {
-                        summary: summary,
+                        summary: |vd|::VerdictSummary {
+                            outcome: |vd|::VERDICT_DEFECT,
+                            primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                            primary_machine: sync_failure.machine,
+                            formations_count: 0u64,
+                            violations_count: 0u64,
+                            unproved_count: unproved_count,
+                            unestablished_count: 0u64,
+                            conflicts_count: 0u64,
+                            exceeded_count: 0u64
+                        },
                         first_unsupported: empty_refusal(),
                         further_count: 0u64,
                         emit_operation_seals: false,
-                        kept_unproved_count: summary.unproved_count,
+                        kept_unproved_count: 0u64,
                         unestablished_count: 0u64,
                         conflicts_count: 0u64,
                         exceeded_count: 0u64,
                         primary_refusal_kind: CHECK_REFUSAL_NONE
+                    },
+                false -> {
+                    let total_unproved: u64 = maybe_append_unproved_obligation(
+                        add_sync_unproved,
+                        unproved_scratch,
+                        unproved_count,
+                        |vd|::UnprovedObligation {
+                            machine: sync_failure.machine,
+                            kind: |vd|::OBL_OTHER,
+                            source_obligation: sync_failure.operation_id,
+                            published_target: 0u64,
+                            is_incomplete: false
+                        }
+                    );
+                    match total_unproved > 0u64 {
+                        true -> {
+                            let summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
+                                false,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                unproved_scratch,
+                                total_unproved,
+                                filtered_unproved_out
+                            );
+                            ConcludeResult {
+                                summary: summary,
+                                first_unsupported: empty_refusal(),
+                                further_count: 0u64,
+                                emit_operation_seals: false,
+                                kept_unproved_count: summary.unproved_count,
+                                unestablished_count: 0u64,
+                                conflicts_count: 0u64,
+                                exceeded_count: 0u64,
+                                primary_refusal_kind: CHECK_REFUSAL_NONE
+                            }
+                        },
+                        false -> conclude_publication_gates(roster, origins, subject_kind, gates)
                     }
-                },
-                false -> conclude_publication_gates(roster, origins, subject_kind, gates)
+                }
             }
         }
     }
@@ -4762,16 +4817,16 @@ machine check_root_callee_links_step(
         false -> RootCalleeCheckResult { ok: true, refusal_detail_code: 0u64 },
         true -> {
             let link: RootWitnessCalleeLink = links[link_index];
-            let witness_is_accepted: bool = match link.witness_index < witness_verdicts.length {
-                true -> witness_verdicts[link.witness_index].kind == COMP_VERDICT_ACCEPTED,
-                false -> false
-            };
-            match witness_is_accepted {
-                false -> check_root_callee_links_step(links, witness_verdicts, witness_props, root_props, link_index + 1u64),
+            match link.witness_index < witness_verdicts.length {
+                false -> RootCalleeCheckResult { ok: false, refusal_detail_code: 2u64 },
                 true ->
-                    match root_callee_link_matches(link, witness_props, root_props) {
-                        false -> RootCalleeCheckResult { ok: false, refusal_detail_code: 2u64 },
-                        true -> check_root_callee_links_step(links, witness_verdicts, witness_props, root_props, link_index + 1u64)
+                    match witness_verdicts[link.witness_index].kind == COMP_VERDICT_ACCEPTED {
+                        false -> check_root_callee_links_step(links, witness_verdicts, witness_props, root_props, link_index + 1u64),
+                        true ->
+                            match root_callee_link_matches(link, witness_props, root_props) {
+                                false -> RootCalleeCheckResult { ok: false, refusal_detail_code: 2u64 },
+                                true -> check_root_callee_links_step(links, witness_verdicts, witness_props, root_props, link_index + 1u64)
+                            }
                     }
             }
         }
@@ -5054,19 +5109,51 @@ machine assemble_prepared_judgment(
             }
         },
         true -> {
-            let witness_start: u64 = saturating_add_u64(1u64, form_entries.length);
-            let witness_count: u64 = witness_verdicts.length;
-            let after_root: u64 = append_comp_verdict(verdicts_out, 0u64, root_verdict);
-            let after_forms: u64 = append_form_verdicts_step(form_entries, 0u64, verdicts_out, after_root);
-            let after_witnesses: u64 = append_witness_verdicts_step(witness_verdicts, 0u64, verdicts_out, after_forms);
-            let after_prepared_further: u64 = append_prepared_further_step(prepared_further, 0u64, verdicts_out, after_witnesses);
-            let after_exam_further: u64 = append_exam_further_step(examination_further, exam_further_count, 0u64, verdicts_out, after_prepared_further);
-            let final_written: u64 = append_laws_verdict(verdicts_out, after_exam_further, laws_status, unproved_laws_count);
-            CompilationJudgmentResult {
-                total_verdicts: final_written,
-                witness_start: witness_start,
-                witness_count: witness_count,
-                short_circuited: false
+            let laws_rows: u64 = match laws_status == LAWS_PROVED || laws_status == LAWS_UNPROVED {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let need_after_forms: u64 = saturating_add_u64(1u64, form_entries.length);
+            let need_after_witnesses: u64 = saturating_add_u64(need_after_forms, witness_verdicts.length);
+            let need_after_prepared: u64 = saturating_add_u64(need_after_witnesses, prepared_further.length);
+            let need_after_exam: u64 = saturating_add_u64(need_after_prepared, exam_further_count);
+            let total_needed: u64 = saturating_add_u64(need_after_exam, laws_rows);
+            match total_needed <= verdicts_out.length {
+                false -> {
+                    let written: u64 = append_comp_verdict(
+                        verdicts_out,
+                        0u64,
+                        CompilationVerdictRow {
+                            kind: COMP_VERDICT_REFUSAL,
+                            refusal_kind: COMP_REFUSAL_ELABORATION,
+                            refusal_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                            detail_code: 3u64,
+                            count: 1u64
+                        }
+                    );
+                    CompilationJudgmentResult {
+                        total_verdicts: written,
+                        witness_start: 0u64,
+                        witness_count: 0u64,
+                        short_circuited: true
+                    }
+                },
+                true -> {
+                    let witness_start: u64 = need_after_forms;
+                    let witness_count: u64 = witness_verdicts.length;
+                    let after_root: u64 = append_comp_verdict(verdicts_out, 0u64, root_verdict);
+                    let after_forms: u64 = append_form_verdicts_step(form_entries, 0u64, verdicts_out, after_root);
+                    let after_witnesses: u64 = append_witness_verdicts_step(witness_verdicts, 0u64, verdicts_out, after_forms);
+                    let after_prepared_further: u64 = append_prepared_further_step(prepared_further, 0u64, verdicts_out, after_witnesses);
+                    let after_exam_further: u64 = append_exam_further_step(examination_further, exam_further_count, 0u64, verdicts_out, after_prepared_further);
+                    let final_written: u64 = append_laws_verdict(verdicts_out, after_exam_further, laws_status, unproved_laws_count);
+                    CompilationJudgmentResult {
+                        total_verdicts: final_written,
+                        witness_start: witness_start,
+                        witness_count: witness_count,
+                        short_circuited: false
+                    }
+                }
             }
         }
     }
