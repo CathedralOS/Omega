@@ -1,0 +1,256 @@
+// service_declarations/projection.rs::receiver_applications retains Calling
+// even though that parent contributes no methods. Its argument is the
+// verified named CallingPolicy record, including its static plan callable.
+use {psi_application_identity}/encoding.omg as enc;
+use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
+use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/identifiers.omg as ids;
+
+public data Text {
+    bytes: [u8; 2048];
+    writer: |enc|::Writer;
+}
+
+public data Receiver {
+    argument: Text;
+    application: Text;
+}
+
+public machine clear(
+    receiver: @mutable Receiver
+) {
+    receiver.argument.writer = |enc|::start();
+    receiver.application.writer = |enc|::start();
+}
+
+public machine text(
+    value: @Text
+) -> @[u8] {
+    let count: u64 = value.writer.length;
+    transition value.writer.ok && count <= value.bytes.length {
+        true -> @value.bytes[..count],
+        false -> @value.bytes[..0]
+    }
+}
+
+// Both signatures were matched by the entry and Calling vocabulary
+// selectors. Require their common immutable BoundarySignature parameter
+// before encoding this closed, non-generic form.
+public machine project(
+    source: @[u8],
+    source_id: u64,
+    expected: u32,
+    path: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    imported: @|parser|::ParsedRootItems,
+    binding: |vocabulary|::Binding,
+    receiver: @mutable Receiver
+) -> bool {
+    clear(receiver);
+    transition binding {
+        |vocabulary|::Binding::Bound { generation, provider, plan_index,.. } ->
+            match {
+                generation != expected || !|calling|::valid_for(provider, generation) -> false,
+                plan_index >= imported.signatures.used as u64 || plan_index >= imported.signatures.items.length -> false,
+                !one_input(imported, imported.signatures.items[plan_index]) -> false,
+                _ -> project_provider(source, source_id, generation, path, roots, provider, receiver)
+            },
+        _ -> false
+    }
+}
+
+machine project_provider(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    path: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    provider: |calling|::Policy,
+    receiver: @mutable Receiver
+) -> bool {
+    transition provider {
+        |calling|::Policy::Named { conformance_index, plan_index,.. } ->
+            project_named(source, source_id, generation, path, roots, conformance_index, plan_index, receiver),
+        _ -> false
+    }
+}
+
+machine one_input(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machines|::Machine
+) -> bool {
+    let slot: u64 = declaration.parameters.start.arena_index as u64;
+    transition declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
+        true -> {
+            let arg: |machines|::StateParameterNode = roots.parameters.items[slot - 1];
+            !arg.is_mutable && !arg.is_const && !arg.is_erased
+        },
+        false -> false
+    }
+}
+
+machine project_named(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    path: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    plan: u64,
+    receiver: @mutable Receiver
+) -> bool {
+    transition {
+        index >= roots.count || index >= roots.items.length || plan >= roots.conformances.used as u64 || plan >= roots.conformances.items.length -> false,
+        _ -> {
+            let row: |parser|::Root = roots.items[index];
+            let alias: |ids|::Identifier = match row {
+                |parser|::Root::Conformance { declaration } -> declaration.alias,
+                _ -> |ids|::ident_missing()
+            };
+            let member: |machines|::ConformanceMember = roots.conformances.items[plan];
+            let ordinary: bool = match member {
+                |machines|::ConformanceMember::Machine { declaration,.. } -> one_input(roots, declaration),
+                _ -> false
+            };
+            let name: @[u8] = |calling|::text(source, alias);
+            let prefix: u64 = module_end(path, path.length);
+            transition ordinary && name.length > 0 && alias.source_span.source_id == source_id && alias.source_gen == generation && prefix > 0
+                    && prefix < path.length {
+                true -> encode(@path[..prefix], name, receiver),
+                false -> false
+            }
+        }
+    }
+
+    machine module_end(
+        path: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= path.length
+        terminates by end
+    {
+        transition {
+            end < 2 -> 0,
+            path[end - 1] == 58 && path[end - 2] == 58 -> end,
+            _ -> module_end(path, end - 1)
+        }
+    }
+}
+
+machine start(
+    value: @mutable Text,
+    prefix: @[u8]
+) {
+    value.writer = |enc|::start();
+    append(value, prefix)
+}
+
+machine append(
+    value: @mutable Text,
+    bytes: @[u8]
+) {
+    |enc|::append(@mutable value.bytes[..], @mutable value.writer, bytes)
+}
+
+machine atom(
+    value: @mutable Text,
+    tag: @[u8],
+    bytes: @[u8]
+) {
+    |enc|::atom(@mutable value.bytes[..], @mutable value.writer, tag, bytes)
+}
+
+machine nominal(
+    value: @mutable Text,
+    path: @[u8]
+) {
+    start(value, "nominal(toolchain-owner,");
+    atom(value, "path", path);
+    append(value, ")")
+}
+
+machine application(
+    value: @mutable Text,
+    path: @[u8],
+    argument: @[u8]
+) {
+    mutable owner: Text;
+    nominal(@mutable owner, path);
+    start(value, "trait-application(");
+    atom(value, "declaration", text(@owner));
+    append(value, ",arguments(");
+    append(value, argument);
+    append(value, "),lifetimes())")
+}
+
+// const_value/encoding.rs::push_framed_piece counts raw bytes before
+// the containing type identity escapes the record as one atom.
+machine piece(
+    value: @mutable Text,
+    bytes: @[u8]
+) {
+    |enc|::decimal(@mutable value.bytes[..], @mutable value.writer, bytes.length);
+    append(value, ":");
+    append(value, bytes)
+}
+
+machine encode(
+    prefix: @[u8],
+    alias: @[u8],
+    receiver: @mutable Receiver
+) -> bool {
+    mutable path: Text;
+    start(@mutable path, prefix);
+    append(@mutable path, alias);
+    append(@mutable path, "::plan");
+    mutable arg: Text;
+    nominal(@mutable arg, "BoundarySignature");
+    mutable param: Text;
+    start(@mutable param, "parameter(mutable(no),const(no),named(");
+    atom(@mutable param, "name", text(@arg));
+    append(@mutable param, "))");
+    mutable requirement: Text;
+    mutable implementation: Text;
+    mutable owner: Text;
+    nominal(@mutable owner, "CallingPolicy::plan");
+    start(@mutable requirement, "");
+    |enc|::named_callable(@mutable requirement.bytes[..], @mutable requirement.writer, text(@owner), text(@param), "");
+    nominal(@mutable owner, text(@path));
+    start(@mutable implementation, "");
+    |enc|::named_callable(@mutable implementation.bytes[..], @mutable implementation.writer, text(@owner), text(@param), "");
+    mutable declaration: Text;
+    start(@mutable declaration, "");
+    |enc|::callable_declaration_path(@mutable declaration.bytes[..], @mutable declaration.writer, text(@owner), text(@implementation));
+    transition path.writer.ok && owner.writer.ok && implementation.writer.ok && declaration.writer.ok && requirement.writer.ok && param.writer.ok {
+        true -> record(text(@declaration), text(@requirement), receiver),
+        false -> false
+    }
+}
+
+machine record(
+    declaration: @[u8],
+    requirement: @[u8],
+    receiver: @mutable Receiver
+) -> bool {
+    mutable callable: Text;
+    start(@mutable callable, "static-callable");
+    piece(@mutable callable, declaration);
+    piece(@mutable callable, "");
+    piece(@mutable callable, requirement);
+    mutable policy: Text;
+    application(@mutable policy, "CallingPolicy", "");
+    mutable value: Text;
+    start(@mutable value, "record");
+    piece(@mutable value, text(@policy));
+    piece(@mutable value, requirement);
+    piece(@mutable value, text(@callable));
+    start(@mutable receiver.argument, "canonical-const(");
+    atom(@mutable receiver.argument, "type", text(@policy));
+    append(@mutable receiver.argument, ",");
+    atom(@mutable receiver.argument, "encoding", text(@value));
+    append(@mutable receiver.argument, ")");
+    application(@mutable receiver.application, "Calling", text(@receiver.argument));
+    callable.writer.ok && policy.writer.ok && value.writer.ok && receiver.argument.writer.ok && receiver.application.writer.ok
+}

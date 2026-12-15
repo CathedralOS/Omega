@@ -77,7 +77,17 @@ public machine project_installed_entry(
                         _ -> |vocabulary|::Binding::Refused
                     };
                     transition binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, input, generation, workspace, surface, storage)
-                            || !retain_selected(slot, @sources.files[..sources.file_count], input, workspace.file_index, surface.selection, generation, names) {
+                            || !retain_selected(
+                            slot,
+                            @sources.files[..sources.file_count],
+                            input,
+                            workspace,
+                            calling_page,
+                            binding,
+                            surface.selection,
+                            generation,
+                            names
+                        ) {
                         true -> {
                             |vocabulary|::clear(surface, calling_page);
                             |storage_parent|::clear(storage);
@@ -206,15 +216,28 @@ machine retain_selected(
     slot: |targets|::EntrySlotInfo,
     files: @[|driver|::EntryContractSourceFile],
     input: @[u8],
-    index: u64,
+    workspace: @|frontend|::Workspace,
+    calling_page: @|syntax|::ParsedText,
+    binding: |vocabulary|::Binding,
     selection: |frontend|::Selection,
     generation: u32,
     names: @mutable |identity|::Names
 ) -> bool {
+    let index: u64 = workspace.file_index;
     transition selection {
         |frontend|::Selection::Selected { source_id,.. } ->
             match index < files.length && files[index].source_id == source_id as u64 {
-                true -> |identity|::retain(input, files[index], |targets|::entry_slot_boundary_schema(slot), generation, names),
+                true ->
+                    |identity|::retain(
+                        input,
+                        files[index],
+                        |targets|::entry_slot_boundary_schema(slot),
+                        generation,
+                        @workspace.page.roots,
+                        @calling_page.roots,
+                        binding,
+                        names
+                    ),
                 false -> false
             },
         _ -> false

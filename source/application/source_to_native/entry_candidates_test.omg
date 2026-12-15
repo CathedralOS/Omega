@@ -1,3 +1,4 @@
+use entry_policy.omg as receiver;
 use entry_identity.omg as identity;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -81,6 +82,7 @@ public machine physical_and_cli_slots(
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
     require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
+    x64_policy(@storage.names.calling);
     check_names(
         @storage.names,
         37,
@@ -142,6 +144,7 @@ public machine physical_and_cli_slots(
         @mutable storage.storage_page,
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
+    x64_policy(@storage.names.calling);
     check_names(
         @storage.names,
         37,
@@ -236,6 +239,7 @@ public machine typed_parent_requirements(
         @mutable storage.storage_page,
         @mutable storage.names
     );
+    arm_policy(@storage.names.calling);
     check_names(
         @storage.names,
         81,
@@ -263,6 +267,7 @@ public machine typed_parent_requirements(
         @mutable storage.storage_page,
         @mutable storage.names
     );
+    arm_policy(@storage.names.calling);
     check_names(
         @storage.names,
         81,
@@ -339,6 +344,7 @@ machine refused(
         @mutable storage.storage_page,
         @mutable storage.names
     ) in |vocabulary|::Binding::Refused);
+    require_true(|receiver|::text(@storage.names.calling.argument).length == 0 && |receiver|::text(@storage.names.calling.application).length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
@@ -472,4 +478,38 @@ machine check_names(
             false -> false
         }
     }
+}
+
+// BLAKE3 of the complete Rust receiver argument and application text.
+// The CLI and physical applications share this parent in each target.
+machine arm_policy(
+    value: @|receiver|::Receiver
+)
+    crashes? Trap
+{
+    digest_matches(@value.argument, 1360, "b65bd5fbebf498af9612ae8430f82a2f1ab4a62b5cb094d84a6fa3b80ef49a3f");
+    digest_matches(@value.application, 1459, "f1a3a6dca1d3625e9e5921f1528b0ae7171c1bc0183d6f10cf4729bf8d57a096")
+}
+
+machine x64_policy(
+    value: @|receiver|::Receiver
+)
+    crashes? Trap
+{
+    digest_matches(@value.argument, 1364, "1a0dad7ea73e0d5c7dba168894d336c818eea52080fcf816f587f00bbe18f480");
+    digest_matches(@value.application, 1463, "98641a95d385c580fc6b80953b37dd0dd61bc164d9870accda6530aaa0892873")
+}
+
+machine digest_matches(
+    value: @|receiver|::Text,
+    length: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let payload: @[u8] = |receiver|::text(value);
+    require_true(payload.length == length);
+    let hash: |blake3|::Hash = |blake3|::hash(payload);
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
+    require_true(|targets|::bytes_eq(@hex.bytes[..], expected))
 }

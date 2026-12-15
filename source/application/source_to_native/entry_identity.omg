@@ -4,6 +4,9 @@
 // from the entry contract digest, which commits to the manifest and route.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
+use entry_policy.omg as policy;
+use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {psi_application_identity}/encoding.omg;
 use {wire}/digest_encoder.omg as digest;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
@@ -19,6 +22,7 @@ public data Names {
     exact: Text;
     declaration: Text;
     application: Text;
+    calling: |policy|::Receiver;
 }
 
 public machine clear(
@@ -29,6 +33,7 @@ public machine clear(
     names.exact.length = 0;
     names.declaration.length = 0;
     names.application.length = 0;
+    |policy|::clear(@mutable names.calling);
 }
 
 // The caller has selected this closed, non-generic boundary in the exact
@@ -38,6 +43,9 @@ public machine retain(
     file: |driver|::EntryContractSourceFile,
     path: @[u8],
     generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    imported: @|parser|::ParsedRootItems,
+    binding: |vocabulary|::Binding,
     names: @mutable Names
 ) -> bool {
     clear(names);
@@ -53,7 +61,16 @@ public machine retain(
         route > input.length || length > input.length - route || length > 1048576 || start > input.length || size > input.length - start -> false,
         _ -> {
             let owner: |provenance|::DigestResult = revision(@input[route..route + length], @input[start..start + size]);
-            transition owner.ok && encode(path, @owner.digest, names) {
+            transition owner.ok && encode(path, @owner.digest, names) && |policy|::project(
+                    @input[start..start + size],
+                    file.source_id,
+                    generation,
+                    path,
+                    roots,
+                    imported,
+                    binding,
+                    @mutable names.calling
+                ) {
                 true -> {
                     names.source_id = file.source_id;
                     names.generation = generation;
