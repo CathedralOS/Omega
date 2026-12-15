@@ -241,10 +241,13 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                             id,
                         );
                         if matches!(callee, Ok(None))
-                            && declaration.is_some_and(|decl| {
-                                execution
-                                    .external_bindings
-                                    .contains_key(&decl.external_completion_requirement())
+                            && row.exit_requirement(module).is_some_and(|boundary| {
+                                execution.admits_external_completion(
+                                    crate::engine::capabilities::TerminalExternalCompletionDemand {
+                                        boundary,
+                                        kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                                    },
+                                )
                             })
                         {
                             5
@@ -538,7 +541,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                 .external_demands
                 .iter()
                 .copied()
-                .filter(|demand| !execution.external_bindings.contains_key(&demand.boundary))
+                .filter(|demand| !execution.admits_external_completion(*demand))
         })
     }
 
@@ -1120,6 +1123,9 @@ impl<T> BoundarySlots<T> {
         self.0.clear();
     }
 }
+
+#[cfg(test)]
+mod exit_admission_tests;
 
 #[cfg(test)]
 mod boundary_slots_tests {

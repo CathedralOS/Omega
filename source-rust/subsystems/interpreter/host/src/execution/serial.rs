@@ -19,6 +19,8 @@ type Bindings = std::collections::BTreeMap<(u64, bool), (u8, u64)>;
 
 struct Projection {
     bindings: Bindings,
+    // Per occurrence, in traversal order, including dormant and repeated exits.
+    exits: Vec<(u64, u64)>,
     entry: u64,
     catalog: Vec<u64>,
     bodies: Vec<Body>,
@@ -34,6 +36,7 @@ impl Projection {
         let mut complete = true;
         let mut computed = false;
         let mut bindings = Bindings::new();
+        let mut exits = Vec::new();
         let entry = instance.visit_synchronization_bindings(
             cohort,
             &adapters.descriptors,
@@ -42,6 +45,13 @@ impl Projection {
             &adapters.synchronous,
             |owner, row, fact, provider| {
                 let tag = row.tag();
+                if let terminal_codec::SynchronizationRow::ProcessExit(id) = row {
+                    let Some(required) = row.exit_requirement(instance.program().module()) else {
+                        complete = false;
+                        return;
+                    };
+                    exits.push((id.get(), required.get()));
+                }
                 if let Some(key) = row.boundary_slot() {
                     let value = (fact, provider.map_or(0, |machine| machine.get()));
                     if bindings.insert(key, value).is_some_and(|old| old != value) {
@@ -102,6 +112,7 @@ impl Projection {
         };
         complete.then_some(Self {
             bindings,
+            exits,
             catalog,
             entry: entry.get(),
             bodies,
@@ -126,6 +137,7 @@ impl Projection {
             .map(|row| (row.boundary.get(), row.candidate.get()))
             .collect();
         let mut used = std::collections::BTreeSet::new();
+        let mut exits = self.exits.iter();
         let mut expected = Vec::<Body>::new();
         let mut complete = true;
         terminal_codec::visit_synchronization_rows_at(
@@ -162,6 +174,18 @@ impl Projection {
                             return;
                         };
                         used.insert(key);
+                        if key.1 {
+                            let Some(required) = row.exit_requirement(module) else {
+                                complete = false;
+                                return;
+                            };
+                            if exits.next() != Some(&(key.0, required.get()))
+                                || (fact == 3 && required != boundary_id)
+                            {
+                                complete = false;
+                                return;
+                            }
+                        }
                         if (fact == 13) != module.activation_operation(boundary_id).is_some() {
                             complete = false;
                         }
@@ -201,7 +225,11 @@ impl Projection {
         } else {
             self.catalog.is_empty()
         };
-        complete && same_catalog && used.len() == self.bindings.len() && self.bodies == expected
+        complete
+            && exits.next().is_none()
+            && same_catalog
+            && used.len() == self.bindings.len()
+            && self.bodies == expected
     }
 
     fn check(&self) -> Result<(), TerminalRuntimeError> {
@@ -318,6 +346,11 @@ impl Projection {
         let mut sep = " bindings=";
         for (&(id, exit), &(fact, target)) in &self.bindings {
             write!(bindings, "{sep}{id}:{}:{fact}:{target}", u8::from(exit)).unwrap();
+            sep = ",";
+        }
+        let mut sep = " exits=";
+        for &(id, requirement) in &self.exits {
+            write!(bindings, "{sep}{id}:{requirement}").unwrap();
             sep = ",";
         }
         let mut catalog = String::new();
@@ -439,18 +472,21 @@ mod tests {
             assert_eq!(resolution(true, fact, u64::MAX), fact == 3);
         }
         let mut graph = sample();
+        graph.exits.extend([(11, 11), (12, 11), (12, 11)]);
         graph.bindings.insert((11, true), (3, 42));
+        graph.bindings.insert((12, true), (5, 0));
         graph.bindings.insert((7, false), (6, 0));
         assert!(
             graph
                 .report()
-                .contains(" bindings=7:0:6:0,11:1:3:42 pairs=")
+                .contains(" bindings=7:0:6:0,11:1:3:42,12:1:5:0 exits=11:11,12:11,12:11 pairs=")
         );
     }
 
     fn sample() -> Projection {
         Projection {
             bindings: Bindings::new(),
+            exits: vec![],
             entry: 42,
             catalog: vec![],
             bodies: vec![
