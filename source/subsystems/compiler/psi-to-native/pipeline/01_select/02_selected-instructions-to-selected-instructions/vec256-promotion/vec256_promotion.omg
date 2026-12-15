@@ -197,101 +197,19 @@ machine escape_vreg_slot(
     }
 }
 
+machine escape_slot_id(
+    slot_id: u32,
+    escaped_mask: u32
+) -> u32 {
+    match slot_id < MAX_VEC256_SLOTS {
+        true -> escaped_mask | bit_u32(slot_id),
+        false -> escaped_mask
+    }
+}
+
 data WideRelaxResult [copy] {
     tail: u64;
     escaped: u32;
-}
-
-machine propagate_inst_origins(
-    insts: @[InstOp],
-    idx: u64,
-    vreg_slot: @mutable [u32],
-    vreg_offset: @mutable [u32],
-    escaped_mask: u32
-) -> u32
-    requires idx <= insts.length
-    terminates by insts.length - idx
-{
-    transition (idx < insts.length) {
-        false -> escaped_mask,
-        true -> {
-            let op: InstOp = insts[idx];
-            mutable next_escaped: u32 = escaped_mask;
-            match op.kind == OP_LOCAL_ADDR {
-                true -> {
-                    match (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
-                        true -> {
-                            vreg_slot[op.dst as u64] = op.slot_id;
-                            vreg_offset[op.dst as u64] = op.offset;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {
-                    match op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET {
-                        true -> {
-                            match (op.src0 as u64) < vreg_slot.length && (op.src0 as u64) < vreg_offset.length
-                                    && (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
-                                true -> {
-                                    let s: u32 = vreg_slot[op.src0 as u64];
-                                    match s != NO_SLOT {
-                                        true -> {
-                                            let base_off: u32 = vreg_offset[op.src0 as u64];
-                                            let sum64: u64 = match op.kind == OP_ADDR_OFFSET {
-                                                true -> (base_off as u64) + (op.offset as u64),
-                                                false -> base_off as u64
-                                            };
-                                            match sum64 <= 4294967295u64 {
-                                                true -> {
-                                                    vreg_slot[op.dst as u64] = s;
-                                                    vreg_offset[op.dst as u64] = sum64 as u32;
-                                                },
-                                                false -> {
-                                                    match s < MAX_VEC256_SLOTS {
-                                                        true -> {
-                                                            next_escaped = next_escaped | bit_u32(s);
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                }
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {
-                            match op.kind == OP_ESCAPE_USE {
-                                true -> {
-                                    next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                },
-                                false -> {
-                                    // Storing a tracked pointer as the stored value escapes its slot.
-                                    match op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256 {
-                                        true -> {
-                                            next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
-                                        },
-                                        false -> {
-                                            match op.kind > OP_SCALAR_CLOBBER {
-                                                true -> {
-                                                    next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                                    next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
-                                                },
-                                                false -> {}
-                                            };
-                                        }
-                                    };
-                                }
-                            };
-                        }
-                    };
-                }
-            };
-            propagate_inst_origins(insts, idx + 1u64, vreg_slot, vreg_offset, next_escaped)
-        }
-    }
 }
 
 machine collect_block_escapes(
@@ -371,12 +289,19 @@ machine collect_escape_uses(
                             next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
                         },
                         false -> {
-                            match op.kind > OP_SCALAR_CLOBBER {
+                            match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && (op.dst as u64) >= vreg_slot.length {
                                 true -> {
                                     next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                    next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
                                 },
-                                false -> {}
+                                false -> {
+                                    match op.kind > OP_SCALAR_CLOBBER {
+                                        true -> {
+                                            next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
+                                            next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         }
                     };
@@ -431,23 +356,36 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
 ) -> u32 {
     let vreg_limit: u64 = min_u64(vreg_slot.length, vreg_offset.length);
     let edge_cap: u64 = min_u64(edge_dsts.length, edge_deltas.length);
-    let scratch_ok: bool = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length
-        && vreg_limit <= write_cursors.length && insts.length <= edge_cap;
+    let scratch_ok: bool = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length && vreg_limit <= write_cursors.length
+        && insts.length <= edge_cap;
     match scratch_ok {
         false -> 4294967295u32,
         true -> {
-            let root_count: u64 = seed_wide_roots(insts, 0u64, vreg_limit, vreg_slot, vreg_offset, worklist, 0u64);
-            let overflow_escapes: u32 = match root_count > 0u64 {
-                false -> 0u32,
+            let seeded: WideRelaxResult = seed_wide_roots(insts, 0u64, vreg_limit, vreg_slot, vreg_offset, worklist, 0u64, 0u32);
+            let bfs_escapes: u32 = match seeded.tail > 0u64 {
+                false -> seeded.escaped,
                 true -> {
                     clear_u64_prefix(edge_counts, 0u64, vreg_limit);
                     count_wide_edges(insts, 0u64, vreg_limit, edge_cap, edge_counts);
                     prefix_sum_wide_edges(edge_counts, vreg_limit, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
                     fill_wide_edges(insts, 0u64, vreg_limit, edge_cap, write_cursors, edge_dsts, edge_deltas);
-                    bfs_wide_edges(edge_offsets, edge_dsts, edge_deltas, vreg_limit, edge_cap, vreg_slot, vreg_offset, worklist, 0u64, root_count, vreg_limit, 0u32)
+                    bfs_wide_edges(
+                        edge_offsets,
+                        edge_dsts,
+                        edge_deltas,
+                        vreg_limit,
+                        edge_cap,
+                        vreg_slot,
+                        vreg_offset,
+                        worklist,
+                        0u64,
+                        seeded.tail,
+                        vreg_limit,
+                        seeded.escaped
+                    )
                 }
             };
-            overflow_escapes | collect_escape_uses(insts, 0u64, @vreg_slot[..], 0u32)
+            bfs_escapes | collect_escape_uses(insts, 0u64, @vreg_slot[..], 0u32)
         }
     }
 
@@ -458,31 +396,54 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
         slots: @mutable [u32],
         offs: @mutable [u32],
         wl: @mutable [u64],
-        root_count: u64
-    ) -> u64
+        root_count: u64,
+        escaped_mask: u32
+    ) -> WideRelaxResult
         requires idx <= rows.length && vreg_limit <= slots.length && vreg_limit <= offs.length && vreg_limit <= wl.length && root_count <= wl.length
-        ensures result <= wl.length
+        ensures result.tail <= wl.length
         terminates by rows.length - idx
     {
         transition idx < rows.length {
-            false -> root_count,
+            false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
             true -> {
                 let op: InstOp = rows[idx];
                 let dst_idx: u64 = op.dst as u64;
-                let next_roots: u64 = match op.kind == OP_LOCAL_ADDR && dst_idx < vreg_limit {
-                    false -> root_count,
+                let step: WideRelaxResult = match op.kind == OP_LOCAL_ADDR {
+                    false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
                     true ->
-                        match slots[dst_idx] == NO_SLOT && root_count < wl.length {
-                            true -> {
-                                slots[dst_idx] = op.slot_id;
-                                offs[dst_idx] = op.offset;
-                                wl[root_count] = dst_idx;
-                                root_count + 1u64
-                            },
-                            false -> root_count
+                        match dst_idx < vreg_limit {
+                            false -> WideRelaxResult {
+                                    tail: root_count,
+                                    escaped: escape_slot_id(op.slot_id, escaped_mask)
+                                },
+                            true ->
+                                match slots[dst_idx] == NO_SLOT {
+                                    true ->
+                                        match root_count < wl.length {
+                                            true -> {
+                                                slots[dst_idx] = op.slot_id;
+                                                offs[dst_idx] = op.offset;
+                                                wl[root_count] = dst_idx;
+                                                WideRelaxResult { tail: root_count + 1u64, escaped: escaped_mask }
+                                            },
+                                            false -> WideRelaxResult {
+                                                    tail: root_count,
+                                                    escaped: escape_slot_id(op.slot_id, escaped_mask)
+                                                }
+                                        },
+                                    false ->
+                                        match slots[dst_idx] == op.slot_id && offs[dst_idx] == op.offset {
+                                            true -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
+                                            false -> {
+                                                let e1: u32 = escape_slot_id(slots[dst_idx], escaped_mask);
+                                                let e2: u32 = escape_slot_id(op.slot_id, e1);
+                                                WideRelaxResult { tail: root_count, escaped: e2 }
+                                            }
+                                        }
+                                }
                         }
                 };
-                seed_wide_roots(rows, idx + 1u64, vreg_limit, slots, offs, wl, next_roots)
+                seed_wide_roots(rows, idx + 1u64, vreg_limit, slots, offs, wl, step.tail, step.escaped)
             }
         }
     }
@@ -613,26 +574,34 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
                 let dst_idx: u64 = dsts[edge_index];
                 let delta: u32 = deltas[edge_index];
                 let sum64: u64 = (base_off as u64) + (delta as u64);
-                let step: WideRelaxResult = match dst_idx < slots.length && dst_idx < offs.length && tail_index < wl.length {
-                    false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
+                let step: WideRelaxResult = match dst_idx < slots.length && dst_idx < offs.length {
+                    false -> WideRelaxResult {
+                            tail: tail_index,
+                            escaped: escape_slot_id(base_slot, escaped_mask)
+                        },
                     true ->
                         match slots[dst_idx] == NO_SLOT {
-                            false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
+                            false ->
+                                match sum64 <= 4294967295u64 && slots[dst_idx] == base_slot && offs[dst_idx] == (sum64 as u32) {
+                                    true -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
+                                    false -> {
+                                        let e1: u32 = escape_slot_id(base_slot, escaped_mask);
+                                        let e2: u32 = escape_slot_id(slots[dst_idx], e1);
+                                        WideRelaxResult { tail: tail_index, escaped: e2 }
+                                    }
+                                },
                             true ->
-                                match sum64 <= 4294967295u64 {
+                                match sum64 <= 4294967295u64 && tail_index < wl.length {
                                     true -> {
                                         slots[dst_idx] = base_slot;
                                         offs[dst_idx] = sum64 as u32;
                                         wl[tail_index] = dst_idx;
                                         WideRelaxResult { tail: tail_index + 1u64, escaped: escaped_mask }
                                     },
-                                    false -> {
-                                        let next_esc: u32 = match base_slot < MAX_VEC256_SLOTS {
-                                            true -> escaped_mask | bit_u32(base_slot),
-                                            false -> escaped_mask
-                                        };
-                                        WideRelaxResult { tail: tail_index, escaped: next_esc }
-                                    }
+                                    false -> WideRelaxResult {
+                                            tail: tail_index,
+                                            escaped: escape_slot_id(base_slot, escaped_mask)
+                                        }
                                 }
                         }
                 };
@@ -660,36 +629,54 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
         requires head_index <= wl.length && tail_index <= wl.length
         terminates by remaining_steps
     {
-        transition remaining_steps > 0u64 && head_index < tail_index && head_index < wl.length {
+        transition head_index < tail_index {
             false -> escaped_mask,
             true -> {
-                let src_idx: u64 = wl[head_index];
-                let step: WideRelaxResult = match src_idx < vreg_limit {
-                    false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
+                transition remaining_steps > 0u64 && head_index < wl.length {
+                    false -> 4294967295u32,
                     true -> {
-                        let base_slot: u32 = slots[src_idx];
-                        let edge_start: u64 = eo[src_idx];
-                        let edge_end: u64 = eo[src_idx + 1u64];
-                        match base_slot != NO_SLOT && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= dsts.length && edge_end <= deltas.length {
-                            true ->
-                                relax_wide_edges(
-                                    dsts,
-                                    deltas,
-                                    edge_start,
-                                    edge_end,
-                                    base_slot,
-                                    offs[src_idx],
-                                    slots,
-                                    offs,
-                                    wl,
-                                    tail_index,
-                                    escaped_mask
-                                ),
-                            false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask }
-                        }
+                        let src_idx: u64 = wl[head_index];
+                        let step: WideRelaxResult = match src_idx < vreg_limit {
+                            false -> WideRelaxResult { tail: tail_index, escaped: 4294967295u32 },
+                            true -> {
+                                let base_slot: u32 = slots[src_idx];
+                                let edge_start: u64 = eo[src_idx];
+                                let edge_end: u64 = eo[src_idx + 1u64];
+                                match base_slot != NO_SLOT && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= dsts.length && edge_end <= deltas.length {
+                                    true ->
+                                        relax_wide_edges(
+                                            dsts,
+                                            deltas,
+                                            edge_start,
+                                            edge_end,
+                                            base_slot,
+                                            offs[src_idx],
+                                            slots,
+                                            offs,
+                                            wl,
+                                            tail_index,
+                                            escaped_mask
+                                        ),
+                                    false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask }
+                                }
+                            }
+                        };
+                        bfs_wide_edges(
+                            eo,
+                            dsts,
+                            deltas,
+                            vreg_limit,
+                            edge_cap,
+                            slots,
+                            offs,
+                            wl,
+                            head_index + 1u64,
+                            step.tail,
+                            remaining_steps - 1u64,
+                            step.escaped
+                        )
                     }
-                };
-                bfs_wide_edges(eo, dsts, deltas, vreg_limit, edge_cap, slots, offs, wl, head_index + 1u64, step.tail, remaining_steps - 1u64, step.escaped)
+                }
             }
         }
     }
@@ -763,7 +750,7 @@ public machine analyze_vec256_slots(
                 @mutable edge_deltas[..]
             )
         },
-        false -> propagate_inst_origins(insts, 0u64, vreg_slot_scratch, vreg_offset_scratch, 0u32)
+        false -> 4294967295u32
     };
     let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
     let escaped: u32 = block_escapes & eligible;
@@ -928,7 +915,8 @@ machine count_predecessor_in_degrees(
     block_index: u64,
     pred_counts: @mutable [u64]
 )
-    requires block_count <= blocks.length && block_count <= pred_counts.length && block_index <= block_count
+    requires block_count <=
+    blocks.length && block_count <= pred_counts.length && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -1012,7 +1000,8 @@ machine fill_predecessor_targets(
     write_cursors: @mutable [u64],
     pred_targets: @mutable [u64]
 )
-    requires block_count <= blocks.length && block_count <= write_cursors.length && edge_cap <= pred_targets.length && block_index <= block_count
+    requires block_count <=
+    blocks.length && block_count <= write_cursors.length && edge_cap <= pred_targets.length && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -1115,6 +1104,29 @@ machine enqueue_csr_predecessors(
     }
 }
 
+machine cfg_blocks_valid_loop(
+    blocks: @[BlockSpan],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires block_count <=
+    blocks.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> true,
+        true -> {
+            let b: BlockSpan = blocks[idx];
+            let ok0: bool = b.succ_count == 0u32 || (b.succ0 as u64) < block_count;
+            let ok1: bool = b.succ_count < 2u32 || (b.succ1 as u64) < block_count;
+            match b.succ_count <= 2u32 && ok0 && ok1 {
+                true -> cfg_blocks_valid_loop(blocks, block_count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 machine drain_vec256_liveness_worklist(
     blocks: @[BlockSpan],
     use_masks: @[u64],
@@ -1127,75 +1139,83 @@ machine drain_vec256_liveness_worklist(
     worklist_len: u64,
     remaining_steps: u64,
     live_in: @mutable [u64]
-)
-    requires block_count <= blocks.length && block_count < pred_offsets.length
+) -> bool
+    requires block_count <=
+    blocks.length && block_count < pred_offsets.length
     requires block_count <= in_worklist.length && worklist_len <= worklist.length
     terminates by remaining_steps
 {
-    transition remaining_steps > 0u64 && worklist_len > 0u64 {
-        false -> {},
-        true -> {
-            let popped_len: u64 = worklist_len - 1u64;
-            let block_index: u64 = worklist[popped_len];
-            let next_len: u64 = match block_index < block_count && block_index < in_worklist.length && block_index < blocks.length {
-                false -> popped_len,
+    transition worklist_len == 0u64 {
+        true -> true,
+        false -> {
+            transition remaining_steps > 0u64 {
+                false -> false,
                 true -> {
-                    in_worklist[block_index] = false;
-                    let block: BlockSpan = blocks[block_index];
-                    mutable out_mask: u64 = 0u64;
-                    match block.succ_count >= 1u32 && (block.succ0 as u64) < live_in.length {
-                        true -> {
-                            out_mask = out_mask | live_in[block.succ0 as u64];
-                        },
-                        false -> {}
-                    };
-                    match block.succ_count >= 2u32 && (block.succ1 as u64) < live_in.length {
-                        true -> {
-                            out_mask = out_mask | live_in[block.succ1 as u64];
-                        },
-                        false -> {}
-                    };
-                    match block_index < use_masks.length && block_index < kill_masks.length && block_index < live_in.length && block_index + 1u64 < pred_offsets.length {
+                    let popped_len: u64 = worklist_len - 1u64;
+                    let block_index: u64 = worklist[popped_len];
+                    let next_len: u64 = match block_index < block_count && block_index < in_worklist.length && block_index < blocks.length {
                         false -> popped_len,
                         true -> {
-                            let use_mask: u64 = use_masks[block_index];
-                            let kill_mask: u64 = kill_masks[block_index];
-                            let new_in: u64 = use_mask | (out_mask & (18446744073709551615u64 ^ kill_mask));
-                            match new_in != live_in[block_index] {
+                            in_worklist[block_index] = false;
+                            let block: BlockSpan = blocks[block_index];
+                            mutable out_mask: u64 = 0u64;
+                            match block.succ_count >= 1u32 && (block.succ0 as u64) < live_in.length {
+                                true -> {
+                                    out_mask = out_mask | live_in[block.succ0 as u64];
+                                },
+                                false -> {}
+                            };
+                            match block.succ_count >= 2u32 && (block.succ1 as u64) < live_in.length {
+                                true -> {
+                                    out_mask = out_mask | live_in[block.succ1 as u64];
+                                },
+                                false -> {}
+                            };
+                            match block_index < use_masks.length && block_index < kill_masks.length && block_index < live_in.length && block_index + 1u64 < pred_offsets.length {
                                 false -> popped_len,
                                 true -> {
-                                    live_in[block_index] = new_in;
-                                    let edge_start: u64 = pred_offsets[block_index];
-                                    let edge_end: u64 = pred_offsets[block_index + 1u64];
-                                    match edge_start <= edge_end && edge_end <= pred_targets.length {
-                                        true -> enqueue_csr_predecessors(pred_targets, edge_start, edge_end, block_count, worklist, in_worklist, popped_len),
-                                        false -> popped_len
+                                    let use_mask: u64 = use_masks[block_index];
+                                    let kill_mask: u64 = kill_masks[block_index];
+                                    let new_in: u64 = use_mask | (out_mask & (18446744073709551615u64 ^ kill_mask));
+                                    match new_in != live_in[block_index] {
+                                        false -> popped_len,
+                                        true -> {
+                                            live_in[block_index] = new_in;
+                                            let edge_start: u64 = pred_offsets[block_index];
+                                            let edge_end: u64 = pred_offsets[block_index + 1u64];
+                                            match edge_start <= edge_end && edge_end <= pred_targets.length {
+                                                true ->
+                                                    enqueue_csr_predecessors(pred_targets, edge_start, edge_end, block_count, worklist, in_worklist, popped_len),
+                                                false -> popped_len
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
+                    };
+                    drain_vec256_liveness_worklist(
+                        blocks,
+                        use_masks,
+                        kill_masks,
+                        pred_offsets,
+                        pred_targets,
+                        block_count,
+                        worklist,
+                        in_worklist,
+                        next_len,
+                        remaining_steps - 1u64,
+                        live_in
+                    )
                 }
-            };
-            drain_vec256_liveness_worklist(
-                blocks,
-                use_masks,
-                kill_masks,
-                pred_offsets,
-                pred_targets,
-                block_count,
-                worklist,
-                in_worklist,
-                next_len,
-                remaining_steps - 1u64,
-                live_in
-            )
+            }
         }
     }
 }
 
 // 1:1 port of `vec256_promotion.rs::solve_wide_chunk_liveness_worklist` over caller scratch slices.
-// Fails closed (marks all chunks live-in with `u64::MAX` and returns `false`) if scratch slices are undersized.
+// Fails closed (marks all chunks live-in with `u64::MAX` and returns `false`) if scratch slices are undersized,
+// CFG successor descriptors are malformed, or the worklist does not converge within the step budget.
 public machine solve_vec256_chunk_liveness_worklist_with_scratch(
     blocks: @[BlockSpan],
     use_masks: @[u64],
@@ -1210,8 +1230,9 @@ public machine solve_vec256_chunk_liveness_worklist_with_scratch(
 ) -> bool {
     let block_count: u64 = blocks.length;
     let edges_needed_ok: bool = block_count <= 9223372036854775807u64 && block_count * 2u64 <= pred_targets.length;
-    let scratch_ok: bool = block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= write_cursors.length
-        && block_count <= worklist.length && block_count <= in_worklist.length && edges_needed_ok;
+    let scratch_ok: bool = block_count <= use_masks.length && block_count <= kill_masks.length && block_count <= live_in.length && block_count <= pred_counts.length
+        && block_count < pred_offsets.length && block_count <= write_cursors.length && block_count <= worklist.length && block_count <= in_worklist.length
+        && edges_needed_ok && cfg_blocks_valid_loop(blocks, block_count, 0u64);
     match scratch_ok {
         false -> {
             init_u64_slice(live_in, 0u64, 18446744073709551615u64);
@@ -1229,7 +1250,7 @@ public machine solve_vec256_chunk_liveness_worklist_with_scratch(
                 true -> block_count * 65u64,
                 false -> 18446744073709551615u64
             };
-            drain_vec256_liveness_worklist(
+            let converged: bool = drain_vec256_liveness_worklist(
                 blocks,
                 use_masks,
                 kill_masks,
@@ -1242,7 +1263,13 @@ public machine solve_vec256_chunk_liveness_worklist_with_scratch(
                 step_budget,
                 live_in
             );
-            true
+            match converged {
+                true -> true,
+                false -> {
+                    init_u64_slice(live_in, 0u64, 18446744073709551615u64);
+                    false
+                }
+            }
         }
     }
 }

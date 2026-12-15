@@ -1040,21 +1040,8 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
 {
     // 1. analyze_vec256_slots_with_scratch tracks pointer escapes through vregs >= 64
     //    even out of order and with dirty edge_counts scratch.
-    let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec {
-        slot_id: 0u32,
-        size_bytes: 64u32,
-        is_foreign_result_home: false,
-        is_dedicated_local: false
-    }];
-    let empty_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan {
-        inst_start: 0u32,
-        inst_count: 3u32,
-        succ0: 0u32,
-        succ1: 0u32,
-        succ_count: 0u32,
-        edge_read_mask: 0u64,
-        escape_mask: 0u32
-    }];
+    let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec { slot_id: 0u32, size_bytes: 64u32, is_foreign_result_home: false, is_dedicated_local: false }];
+    let empty_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 3u32, succ0: 0u32, succ1: 0u32, succ_count: 0u32, edge_read_mask: 0u64, escape_mask: 0u32 }];
     let wide_insts: [|vp|::InstOp; 3] = [
         // Out-of-order copy: v70 -> v68 before v70 is defined!
         |vp|::InstOp {
@@ -1170,27 +1157,158 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
             false -> {},
             true -> {
                 bs[i] = match i + 1u64 < bs.length {
-                    true -> |vp|::BlockSpan {
-                        inst_start: 0u32,
-                        inst_count: 0u32,
-                        succ0: (i + 1u64) as u32,
-                        succ1: 0u32,
-                        succ_count: 1u32,
-                        edge_read_mask: 0u64,
-                        escape_mask: 0u32
-                    },
-                    false -> |vp|::BlockSpan {
-                        inst_start: 0u32,
-                        inst_count: 0u32,
-                        succ0: 0u32,
-                        succ1: 0u32,
-                        succ_count: 0u32,
-                        edge_read_mask: 0u64,
-                        escape_mask: 0u32
-                    }
+                    true ->
+                        |vp|::BlockSpan {
+                            inst_start: 0u32,
+                            inst_count: 0u32,
+                            succ0: (i + 1u64) as u32,
+                            succ1: 0u32,
+                            succ_count: 1u32,
+                            edge_read_mask: 0u64,
+                            escape_mask: 0u32
+                        },
+                    false ->
+                        |vp|::BlockSpan {
+                            inst_start: 0u32,
+                            inst_count: 0u32,
+                            succ0: 0u32,
+                            succ1: 0u32,
+                            succ_count: 0u32,
+                            edge_read_mask: 0u64,
+                            escape_mask: 0u32
+                        }
                 };
                 fill_liveness_chain(bs, i + 1u64)
             }
         }
     }
+}
+
+public machine test_vec256_promotion_fail_closed()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let slots: [|vp|::SlotSpec; 2] = [
+        |vp|::SlotSpec {
+            slot_id: 0u32,
+            size_bytes: 32u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        },
+        |vp|::SlotSpec {
+            slot_id: 1u32,
+            size_bytes: 32u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        }
+    ];
+    let empty_blocks: [|vp|::BlockSpan; 0] = [];
+    mutable vreg_slot: [u32; 4];
+    mutable vreg_off: [u32; 4];
+
+    // 1. OP_LOCAL_ADDR targeting out-of-bounds dst vreg must conservatively escape slot 0.
+    let oob_root: [|vp|::InstOp; 1] = [|vp|::InstOp { kind: |vp|::OP_LOCAL_ADDR, dst: 9u32, src0: 0u32, src1: 0u32, slot_id: 0u32, offset: 0u32, access_bytes: 0u32 }];
+    let r_oob_root: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @empty_blocks[..], @oob_root[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
+    require_true(r_oob_root.escaped_mask == 1u32 && r_oob_root.promotable_mask == 2u32);
+
+    // 2. OP_COPY from tracked vreg into out-of-bounds dst vreg must escape slot 0.
+    let oob_copy: [|vp|::InstOp; 2] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 1u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_COPY,
+            dst: 9u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        }
+    ];
+    let r_oob_copy: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @empty_blocks[..], @oob_copy[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
+    require_true(r_oob_copy.escaped_mask == 1u32 && r_oob_copy.promotable_mask == 2u32);
+
+    // 3. Conflicting origins merging into the same vreg must conservatively escape both slots.
+    let conflict_insts: [|vp|::InstOp; 3] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 1u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 2u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_COPY,
+            dst: 2u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        }
+    ];
+    let r_conflict: |vp|::EscapeResult = |vp|::analyze_vec256_slots(
+        @slots[..],
+        @empty_blocks[..],
+        @conflict_insts[..],
+        @mutable vreg_slot[..],
+        @mutable vreg_off[..]
+    );
+    require_true(r_conflict.escaped_mask == 3u32 && r_conflict.promotable_mask == 0u32);
+
+    // 4. analyze_vec256_slots wrapper fails closed when vreg scratch exceeds 64.
+    mutable big_vreg_slot: [u32; 70];
+    mutable big_vreg_off: [u32; 70];
+    let clean_inst: [|vp|::InstOp; 1] = [|vp|::InstOp { kind: |vp|::OP_LOCAL_ADDR, dst: 0u32, src0: 0u32, src1: 0u32, slot_id: 0u32, offset: 0u32, access_bytes: 0u32 }];
+    let r_big: |vp|::EscapeResult = |vp|::analyze_vec256_slots(
+        @slots[..],
+        @empty_blocks[..],
+        @clean_inst[..],
+        @mutable big_vreg_slot[..],
+        @mutable big_vreg_off[..]
+    );
+    require_true(r_big.escaped_mask == 3u32 && r_big.promotable_mask == 0u32);
+
+    // 5. Malformed CFG successor (succ_count > 2 or out-of-bounds succ0) fails closed in chunk liveness.
+    let bad_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 0u32, succ0: 5u32, succ1: 0u32, succ_count: 1u32, edge_read_mask: 0u64, escape_mask: 0u32 }];
+    let uses: [u64; 1] = [0u64];
+    let kills: [u64; 1] = [0u64];
+    mutable live_in: [u64; 1] = [0u64];
+    mutable pc: [u64; 1];
+    mutable po: [u64; 2];
+    mutable wc: [u64; 1];
+    mutable pt: [u64; 2];
+    mutable wl: [u64; 1];
+    mutable in_wl: [bool; 1];
+    require_true(!|vp|::solve_vec256_chunk_liveness_worklist_with_scratch(
+        @bad_blocks[..],
+        @uses[..],
+        @kills[..],
+        @mutable live_in[..],
+        @mutable pc[..],
+        @mutable po[..],
+        @mutable wc[..],
+        @mutable pt[..],
+        @mutable wl[..],
+        @mutable in_wl[..]
+    ));
+    require_true(live_in[0u64] == 18446744073709551615u64);
 }
