@@ -298,3 +298,90 @@ public machine test_additive_automaton_wrapping_implications()
     );
     require_true(!res_oob_cmp.ok && !res_oob_cmp.holds);
 }
+
+public machine test_wide_additive_implications_keep_carries_and_the_sign_bit()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    // Each row holds one word of both literals, least significant first.
+    // x <= MAX - 1 implies x < x +% 1. Allowing MAX admits a counterexample.
+    let full: u64 = 0xffffffffffffffffu64;
+    let unsigned_guard: [u64; 4] = [1u64, full - 1u64, 0u64, 1u64];
+    let unsigned_limit: [u64; 4] = [1u64, full, 0u64, 1u64];
+    let signed_guard: [u64; 4] = [1u64, full - 1u64, 0u64, 0u64];
+    let signed_limit: [u64; 4] = [1u64, full, 0u64, 0u64];
+    let unsigned: |aa|::AdditiveResult = increment_under_guard(@unsigned_guard[..], 65u8, false);
+    let unsigned_wrap: |aa|::AdditiveResult = increment_under_guard(@unsigned_limit[..], 65u8, false);
+    let signed: |aa|::AdditiveResult = increment_under_guard(@signed_guard[..], 65u8, true);
+    let signed_wrap: |aa|::AdditiveResult = increment_under_guard(@signed_limit[..], 65u8, true);
+    require_true(unsigned.ok && unsigned.holds);
+    require_true(unsigned_wrap.ok && !unsigned_wrap.holds);
+    require_true(signed.ok && signed.holds);
+    require_true(signed_wrap.ok && !signed_wrap.holds);
+}
+
+machine increment_under_guard(
+    literals: @[u64],
+    width: u8,
+    signed: bool
+) -> |aa|::AdditiveResult {
+    let terms: [|aa|::AddTerm; 4] = [
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Atom,
+            arg_a: 1u64,
+            arg_b: 0u64,
+            carry_bit: 0u16
+        },
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Literal,
+            arg_a: 0u64,
+            arg_b: 0u64,
+            carry_bit: 0u16
+        },
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Add,
+            arg_a: 0u64,
+            arg_b: 1u64,
+            carry_bit: 1u16
+        },
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Literal,
+            arg_a: 1u64,
+            arg_b: 0u64,
+            carry_bit: 0u16
+        }
+    ];
+    let comparisons: [|aa|::AddComparison; 2] = [
+        |aa|::AddComparison {
+            left: 0u64,
+            right: 2u64,
+            bit: 2u16,
+            test: |aa|::OrderTest::Strict
+        },
+        |aa|::AddComparison {
+            left: 0u64,
+            right: 3u64,
+            bit: 4u16,
+            test: |aa|::OrderTest::NonStrict
+        }
+    ];
+    mutable values: [bool; 4];
+    mutable seen: [u64; 16];
+    mutable current: [u16; 8];
+    mutable next: [u16; 8];
+    |aa|::decide_additive_implication(
+        @terms[..],
+        @comparisons[..],
+        literals,
+        1u8,
+        width,
+        signed,
+        4u16,
+        4u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable current[..],
+        @mutable next[..]
+    )
+}

@@ -144,3 +144,32 @@ fn unsupported_carriers_and_resource_limits_establish_nothing() {
         None
     );
 }
+
+#[test]
+fn wide_guarded_increment_keeps_the_high_word_and_sign_bit() {
+    use bignum::BigInt;
+
+    for width in [65, 129, 4096] {
+        for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+            let carrier = IntegerType::new(sign, width).unwrap();
+            let input = variable(carrier, 1);
+            let literal = |value| ScalarTerm::integer_literal(carrier, value).unwrap();
+            let one = BigInt::from_u64(1);
+            let maximum = carrier.maximum_big().unwrap();
+            let incremented =
+                ScalarTerm::wrapping_integer_add(carrier, input.clone(), literal(one.clone()))
+                    .unwrap();
+            for (limit, expected) in [(maximum.sub(&one), true), (maximum, false)] {
+                let claim = Proposition::Implication {
+                    premise: Box::new(Proposition::LessOrEqual(input.clone(), literal(limit))),
+                    conclusion: Box::new(Proposition::LessThan(input.clone(), incremented.clone())),
+                };
+                assert_eq!(
+                    establishes(&claim),
+                    Some(expected),
+                    "{sign:?} width {width}"
+                );
+            }
+        }
+    }
+}
