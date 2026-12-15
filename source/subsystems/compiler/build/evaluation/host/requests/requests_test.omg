@@ -564,4 +564,185 @@ public machine test_workspace_catalogs_and_dependency_options()
         true -> {},
         false -> fail()
     };
+
+    // Unknown handle kind, zero activation, and cached structural_type/activation mismatch fail closed.
+    let act1: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 1u64 };
+    let act2: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 2u64 };
+    let act_zero: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 0u64 };
+    let bad_kind_mint: |ah|::MintedMarker = |ah|::mint_activation_handle(act2, 99u8, 0u64, 13u64);
+    let bad_kind_dec: |ah|::DecodedSlot = |ah|::decode_activation_slot(act2, 99u8, 0u64);
+    match bad_kind_mint.status == |ah|::HANDLE_ERR_FOREIGN_MARKER && !bad_kind_dec.found {
+        true -> {},
+        false -> fail()
+    };
+    mutable cached_issued: [|ah|::IssuedInputBinding; 4];
+    mutable cached_len: u64 = 0u64;
+    let first_bind: |ah|::MintedMarker = |ah|::select_input_binding(act2, 3u64, 1u64, 13u64, @mutable cached_issued[..], @mutable cached_len);
+    let zero_act_bind: |ah|::MintedMarker = |ah|::select_input_binding(act_zero, 3u64, 1u64, 13u64, @mutable cached_issued[..], @mutable cached_len);
+    let wrong_type_bind: |ah|::MintedMarker = |ah|::select_input_binding(act2, 3u64, 1u64, 99u64, @mutable cached_issued[..], @mutable cached_len);
+    let wrong_act_bind: |ah|::MintedMarker = |ah|::select_input_binding(act1, 3u64, 1u64, 13u64, @mutable cached_issued[..], @mutable cached_len);
+    match first_bind.status == |ah|::HANDLE_OK && zero_act_bind.status == |ah|::HANDLE_ERR_INVALID_ACTIVATION && wrong_type_bind.status == |ah|::HANDLE_ERR_FOREIGN_MARKER
+            && wrong_act_bind.status == |ah|::HANDLE_ERR_FOREIGN_MARKER {
+        true -> {},
+        false -> fail()
+    };
+
+    // Non-zero prior_identity below FIRST_SNAPSHOT is rejected as foreign rather than empty root,
+    // and failed resolve_workspace_paths leaves out_spans untouched.
+    let low_foreign_ext: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(
+        @mutable members[..],
+        @mutable member_count,
+        42u64,
+        7u64,
+        sp_tool.offset,
+        sp_tool.len,
+        7u64
+    );
+    match low_foreign_ext.status == |wc|::CATALOG_ERR_FOREIGN_PREFIX {
+        true -> {},
+        false -> fail()
+    };
+    mutable sentinel_paths: [|wc|::PathSpan; 8];
+    sentinel_paths[0u64] = |wc|::PathSpan { offset: 777u64, len: 5u64 };
+    let res_dup_atomic: |wc|::CatalogResolveResult = |wc|::resolve_workspace_paths(
+        @members[..],
+        member_count,
+        @pool[..],
+        c_dup.opaque_identity,
+        7u64,
+        @mutable sentinel_paths[..]
+    );
+    match res_dup_atomic.status == |wc|::CATALOG_ERR_DUPLICATE && sentinel_paths[0u64].offset == 777u64 && sentinel_paths[0u64].len == 5u64 {
+        true -> {},
+        false -> fail()
+    };
+
+    // Non-zero unissued prior_identity / marker_identity fail closed with OPT_ERR_INVALID_OPTION.
+    let bad_prog_prior: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, 42u64, 22u64, sp_app, 22u64);
+    let bad_rm_prior: |opts|::OptionIssueResult = |opts|::remap_directory_option(@mutable sets[..], @mutable set_count, 42u64, 22u64, sp_app, sp_tool, 22u64);
+    let bad_svc_prior: |opts|::OptionIssueResult = |opts|::extend_service_option(
+        @services[..],
+        3u64,
+        @issued_svcs[..],
+        issued_svc_count,
+        @deferred[..],
+        deferred_count,
+        @mutable sets[..],
+        @mutable set_count,
+        42u64,
+        22u64,
+        svc30.opaque_identity,
+        11u64,
+        22u64
+    );
+    let bad_marker_res: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        42u64,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match bad_prog_prior.status == |opts|::OPT_ERR_INVALID_OPTION && bad_rm_prior.status == |opts|::OPT_ERR_INVALID_OPTION && bad_svc_prior.status == |opts|::OPT_ERR_INVALID_OPTION
+            && bad_marker_res.status == |opts|::OPT_ERR_INVALID_OPTION {
+        true -> {},
+        false -> fail()
+    };
+
+    // Unsorted services and issued_svcs tables fail closed.
+    let unsorted_services: [|opts|::ServiceNode; 2] = [
+        |opts|::ServiceNode {
+            identity_index: 30u32,
+            parent_start: 0u64,
+            parent_count: 0u64
+        },
+        |opts|::ServiceNode {
+            identity_index: 10u32,
+            parent_start: 0u64,
+            parent_count: 0u64
+        }
+    ];
+    match |opts|::lookup_service_slot(@unsorted_services[..], 2u64, 10u32) == |opts|::NO_PRIOR_SET {
+        true -> {},
+        false -> fail()
+    };
+    mutable unsorted_issued: [|opts|::IssuedServiceRow; 4];
+    unsorted_issued[0u64] = |opts|::IssuedServiceRow {
+        identity_index: 30u32,
+        opaque_identity: |opts|::SERVICE_BASE + 30u64,
+        structural_type: 11u64
+    };
+    unsorted_issued[1u64] = |opts|::IssuedServiceRow {
+        identity_index: 10u32,
+        opaque_identity: |opts|::SERVICE_BASE + 10u64,
+        structural_type: 11u64
+    };
+    mutable unsorted_issued_count: u64 = 2u64;
+    let bad_issue_unsorted: |opts|::OptionIssueResult = |opts|::issue_reflected_service(
+        @mutable unsorted_issued[..],
+        @mutable unsorted_issued_count,
+        20u32,
+        11u64
+    );
+    let bad_ext_unsorted: |opts|::OptionIssueResult = |opts|::extend_service_option(
+        @services[..],
+        3u64,
+        @unsorted_issued[..],
+        2u64,
+        @deferred[..],
+        deferred_count,
+        @mutable sets[..],
+        @mutable set_count,
+        0u64,
+        22u64,
+        |opts|::SERVICE_BASE + 30u64,
+        11u64,
+        22u64
+    );
+    match bad_issue_unsorted.status == |opts|::OPT_ERR_INVALID_OPTION && bad_ext_unsorted.status == |opts|::OPT_ERR_UNISSUED_SERVICE {
+        true -> {},
+        false -> fail()
+    };
+
+    // Failed resolve_registration_options leaves all output slices untouched.
+    mutable atomic_svcs: [u32; 2];
+    atomic_svcs[0u64] = 888u32;
+    mutable atomic_def: [|wc|::PathSpan; 4];
+    atomic_def[0u64] = |wc|::PathSpan { offset: 111u64, len: 1u64 };
+    mutable atomic_progs: [|wc|::PathSpan; 8];
+    atomic_progs[0u64] = |wc|::PathSpan { offset: 222u64, len: 2u64 };
+    mutable atomic_remaps: [|opts|::DirectoryRemapSpan; 8];
+    atomic_remaps[0u64] = |opts|::DirectoryRemapSpan {
+        from_span: |wc|::PathSpan { offset: 333u64, len: 3u64 },
+        to_span: |wc|::PathSpan { offset: 444u64, len: 4u64 }
+    };
+    let atomic_fail: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        o_def.opaque_identity,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable atomic_svcs[..],
+        @mutable atomic_def[..],
+        @mutable atomic_progs[..],
+        @mutable atomic_remaps[..]
+    );
+    match atomic_fail.status == |opts|::OPT_ERR_CAPACITY && atomic_svcs[0u64] == 888u32 && atomic_def[0u64].offset == 111u64 && atomic_progs[0u64].offset == 222u64
+            && atomic_remaps[0u64].from_span.offset == 333u64 {
+        true -> {},
+        false -> fail()
+    };
 }

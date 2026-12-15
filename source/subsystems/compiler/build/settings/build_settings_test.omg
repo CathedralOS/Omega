@@ -163,6 +163,10 @@ machine test_normalized_settings_and_x86_claim(
     assert_true(combined_arm_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
     let bad_claim_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(@mutable bufs.enc, 99u8, true, |tp|::PROFILE_LINUX_X64);
     assert_true(bad_claim_admit.status == |ns|::X86_CLAIM_ADMIT_ERR);
+    let bad_profile_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(@mutable bufs.enc, |ns|::X86_CLAIM_AVX_FMA3, true, 99u8);
+    assert_true(bad_profile_admit.status == |ns|::X86_CLAIM_ADMIT_ERR && bad_profile_admit.error_code == |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE);
+    let zero_profile_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(@mutable bufs.enc, |ns|::X86_CLAIM_BASELINE, true, 0u8);
+    assert_true(zero_profile_admit.status == |ns|::X86_CLAIM_ADMIT_ERR && zero_profile_admit.error_code == |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE);
 }
 
 machine test_optimization_rollback_and_display(
@@ -213,6 +217,40 @@ machine test_optimization_rollback_and_display(
     let expected: @[u8] = "requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[SparseConditionalConstantPropagation]";
     assert_true(fmt.ok && fmt.len == expected.length);
     assert_true(fmt.len <= bufs.text_out.length && slice_eq(@bufs.text_out[0u64..fmt.len], expected));
+
+    // Undersized output buffer fails closed with len == 0 and leaves buffer untouched.
+    mutable tiny_out: [u8; 20] = [
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8,
+        0x5au8
+    ];
+    let tiny_fmt: |req|::DisplayFormatResult = |req|::rollback_receipt_format_display(settled.receipt, @mutable tiny_out[..]);
+    assert_true(!tiny_fmt.ok && tiny_fmt.len == 0u64 && tiny_out[0u64] == 0x5au8);
+
+    // Out-of-catalog mask bits are rejected by both consistency check and display formatter.
+    let bad_mask: u128 = 1u128 << 100u128;
+    let bad_sel: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: bad_mask };
+    let bad_receipt: |req|::OptimizationRollbackReceipt = |req|::rollback_receipt_new(bad_sel, |osel|::opt_selections_empty());
+    assert_true(!|req|::rollback_receipt_is_consistent(bad_receipt));
+    let bad_fmt: |req|::DisplayFormatResult = |req|::rollback_receipt_format_display(bad_receipt, @mutable tiny_out[..]);
+    assert_true(!bad_fmt.ok && bad_fmt.len == 0u64 && tiny_out[0u64] == 0x5au8);
 
     // Empty rollback is identity with no receipt.
     let id_settle: |req|::OptimizationRollbackSettlement = |req|::rollback_settle(|req|::rollback_empty(), build_selected);
