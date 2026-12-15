@@ -59,20 +59,35 @@ data GuardScanHit [copy] {
     position: u64;
 }
 
+machine find_unique_inst_pos_step(
+    insts: @[DescriptorBlockInst],
+    target_id: u32,
+    idx: u64,
+    hit: GuardScanHit
+) -> GuardScanHit
+    requires idx <= insts.length && hit.count <= idx
+    terminates by insts.length - idx
+{
+    transition idx < insts.length {
+        true ->
+            match insts[idx].instruction_id == target_id {
+                true -> find_unique_inst_pos_step(insts, target_id, idx + 1u64, GuardScanHit { count: hit.count + 1u64, position: idx }),
+                _ -> find_unique_inst_pos_step(insts, target_id, idx + 1u64, hit)
+            },
+        _ -> hit
+    }
+}
+
 machine find_inst_pos(
     insts: @[DescriptorBlockInst],
     target_id: u32,
     idx: u64
 ) -> u64
     requires idx <= insts.length
-    terminates by insts.length - idx
 {
-    transition idx < insts.length {
-        true ->
-            match insts[idx].instruction_id == target_id {
-                true -> idx,
-                _ -> find_inst_pos(insts, target_id, idx + 1u64)
-            },
+    let hit: GuardScanHit = find_unique_inst_pos_step(insts, target_id, idx, GuardScanHit { count: 0u64, position: 0u64 });
+    match hit.count == 1u64 {
+        true -> hit.position,
         _ -> insts.length
     }
 }

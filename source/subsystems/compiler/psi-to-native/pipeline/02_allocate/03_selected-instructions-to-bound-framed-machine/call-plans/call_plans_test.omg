@@ -1286,3 +1286,506 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
     ];
     assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block_mixed[..], 5u64, 4u64, 77u64, fl_rows).found);
 }
+
+public machine test_call_plans_fail_closed_guards()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    // 1. foreign_calls: derive_floating_control_plan enforces save_position < call_position < restore_position
+    //    and block_inst_ids[call_position] == call_inst_id.
+    let block_ids: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let fc_homes: [|fc|::BoundaryLocalSlot; 1] = [|fc|::BoundaryLocalSlot { is_boundary: true, operation: 7u64, byte_size: 8u64, alignment: 8u64 }];
+    let fc_places: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 7u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 16u64 }];
+    let fc_frame: |fc|::FrameGeometrySummary = |fc|::FrameGeometrySummary {
+        frame_size_bytes: 64u64,
+        outgoing_abi_area_bytes: 0u64,
+        red_zone_resident_bytes: 0u64
+    };
+    mutable spans: [|fc|::SpanObligationRecord; 2] = [|fc|::empty_span_obligation(), |fc|::empty_span_obligation()];
+    mutable seq: [u64; 4];
+
+    // save_position == call_position refused.
+    let bad_save: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+        operation: 7u64,
+        call_inst_id: 20u64,
+        call_position: 1u64,
+        restore_position: 3u64,
+        save_position: 1u64,
+        has_operation: true,
+        has_transport: true,
+        has_restore_position: true,
+        has_save_position: true
+    };
+    assert_true(|fc|::derive_floating_control_plan(
+        bad_save,
+        fc_frame,
+        @block_ids[..],
+        4u64,
+        @fc_homes[..],
+        1u64,
+        @fc_places[..],
+        1u64,
+        @mutable spans[..],
+        0u64,
+        @mutable seq[..],
+        0u64
+    ).error_code == |fc|::FC_ERR_INVALID_SAVE_ENVELOPE);
+
+    // restore_position == call_position refused.
+    let bad_restore: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+        operation: 7u64,
+        call_inst_id: 20u64,
+        call_position: 1u64,
+        restore_position: 1u64,
+        save_position: 0u64,
+        has_operation: true,
+        has_transport: true,
+        has_restore_position: true,
+        has_save_position: true
+    };
+    assert_true(|fc|::derive_floating_control_plan(
+        bad_restore,
+        fc_frame,
+        @block_ids[..],
+        4u64,
+        @fc_homes[..],
+        1u64,
+        @fc_places[..],
+        1u64,
+        @mutable spans[..],
+        0u64,
+        @mutable seq[..],
+        0u64
+    ).error_code == |fc|::FC_ERR_RESTORE_OUTSIDE_BLOCK);
+
+    // Mismatched call_inst_id at call_position refused.
+    let bad_call_id: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+        operation: 7u64,
+        call_inst_id: 999u64,
+        call_position: 1u64,
+        restore_position: 3u64,
+        save_position: 0u64,
+        has_operation: true,
+        has_transport: true,
+        has_restore_position: true,
+        has_save_position: true
+    };
+    assert_true(|fc|::derive_floating_control_plan(
+        bad_call_id,
+        fc_frame,
+        @block_ids[..],
+        4u64,
+        @fc_homes[..],
+        1u64,
+        @fc_places[..],
+        1u64,
+        @mutable spans[..],
+        0u64,
+        @mutable seq[..],
+        0u64
+    ).error_code == |fc|::FC_ERR_RESTORE_OUTSIDE_BLOCK);
+
+    // Zero-size LOC_STACK argument rejected.
+    let zero_stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+        invocation_site: 1u64,
+        parameter_index: 0u64,
+        source_value: 1u64,
+        location_kind: |fc|::LOC_STACK,
+        value_byte_offset: 0u64,
+        location_byte_size: 0u64,
+        shape_byte_size: 0u64,
+        stack_byte_offset: 0u64,
+        alignment: 0u64,
+        register_operand_index: 0u64
+    };
+    let dummy_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: false }];
+    let dummy_vregs: [|fc|::ArgVirtualRegMeta; 1] = [|fc|::ArgVirtualRegMeta { origin_kind: 0u64, origin_inst_id: 0u64, origin_source_value: 0u64 }];
+    let dummy_out: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 1u64, argument_index: 0u64, is_argument_role: true, abi_stack_byte_offset: 0u64, byte_size: 0u64, alignment: 0u64 }];
+    let dummy_insts: [|fc|::ArgBlockInst; 1] = [|fc|::ArgBlockInst { id: 1u64, kind: 0u64, outgoing_invocation_site: 0u64, outgoing_argument_index: 0u64, byte_offset: 0u64, byte_size: 0u64, single_prov_value: 0u64, op0_vreg: 0u64, op1_vreg: 0u64, outgoing_is_argument_role: false, invocation_prov_matches: false, single_prov_value_matches: false, has_op0: false, has_op1: false, rematerializes_expected_arg: false }];
+    mutable arg_ids: [u64; 2];
+    assert_true(!|fc|::derive_scalar_argument_span(
+        zero_stack_arg,
+        @dummy_ops[..],
+        1u64,
+        @dummy_vregs[..],
+        1u64,
+        @dummy_out[..],
+        1u64,
+        @dummy_insts[..],
+        1u64,
+        @mutable arg_ids[..]
+    ).valid);
+
+    // validate_save_position rejects call_position == block_len.
+    let save_only_block: [|fc|::TransportBlockInst; 1] = [|fc|::TransportBlockInst { id: 1u64, kind: |fc|::RT_KIND_SAVE_FLOAT_CTRL, constraint_key: 0u64, slot_spill_register: 0u64, slot_boundary_operation: 7u64, byte_offset: 0u64, writes_spill_slot: false, prov_op_count: 1u64, prov_first_op: 7u64, prov_edges_empty: true, prov_obligations_empty: true, prov_work_empty: true, prov_values_empty: true, implicit_uses_empty: true, implicit_uses_hash: 0u64, implicit_defs_empty: true, clobbers_empty: true, clobbers_hash: 0u64, has_memory_access: false, operand_count: 0u64, op0: |fc|::empty_transport_operand(), op1: |fc|::empty_transport_operand() }];
+    let empty_tv: [|fc|::TransportVReg; 1] = [|fc|::TransportVReg { id: 0u64, reg_class: 0u64, scalar_kind: 0u8, scalar_width_bits: 0u64, definition_site: 0u64, has_entry_fixed_view: false, origin_kind: 0u8, origin_inst_id: 0u64, origin_operand: 0u64, origin_source_value: 0u64, origin_place: 0u64, origin_byte_offset: 0u64 }];
+    let empty_ss: [|fc|::SpillSlotRecord; 1] = [|fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
+    let empty_rows: |fc|::SpillRows = |fc|::SpillRows {
+        word: |fc|::empty_spill_row_spec(),
+        float_load: |fc|::empty_spill_row_spec(),
+        float_store: |fc|::empty_spill_row_spec()
+    };
+    assert_true(!|fc|::validate_save_position(@empty_tv[..], 0u64, @empty_ss[..], 0u64, @save_only_block[..], 1u64, 1u64, 7u64, empty_rows).found);
+
+    // 2. internal_calls: unknown arg.access on path view, unknown origin_kind, and unknown param descriptor_access refused.
+    let bad_path_arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+        place: 1u64,
+        root_structural_type: 2u64,
+        structural_type: 2u64,
+        access: 99u64,
+        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        source_byte_offset: 0u64,
+        has_path: true,
+        path_segments_valid: true,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        referent_unchanged: true
+    };
+    let ok_path_arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+        place: 1u64,
+        root_structural_type: 2u64,
+        structural_type: 2u64,
+        access: |ic|::ACCESS_SHARED_BORROW,
+        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        source_byte_offset: 0u64,
+        has_path: true,
+        path_segments_valid: true,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        referent_unchanged: true
+    };
+    let lv_slots: [|ic|::LocalViewSlotMeta; 1] = [|ic|::LocalViewSlotMeta { slot_id: 5u64, byte_size: 16u64, alignment: 8u64 }];
+    let fv_slots: [|ic|::LocalViewFrameSlot; 1] = [|ic|::LocalViewFrameSlot { slot_id: 5u64, size_bytes: 16u64, alignment_bytes: 8u64, frame_offset_bytes: 0u64 }];
+    let bad_origin_acc: [|ic|::ViewMemoryAccessMeta; 1] = [|ic|::ViewMemoryAccessMeta { origin_kind: 99u64, origin_id: 1u64, place: 1u64, is_address_local: true, slot_id: 5u64, byte_offset: 0u64, byte_count: 16u64, instruction_id: 10u64 }];
+    let lv_insts: [|ic|::ViewFrameAddrInst; 1] = [|ic|::ViewFrameAddrInst { id: 10u64, slot_id: 5u64, byte_offset: 0u64, is_local_frame_address: true, last_prov_op_matches: true, prov_is_empty: true, belongs_to_owner_block: true }];
+    assert_true(|ic|::validate_local_view_location(
+        bad_path_arg,
+        5u64,
+        |ic|::ORIGIN_BLOCK,
+        1u64,
+        64u64,
+        0u64,
+        @lv_slots[..],
+        1u64,
+        @fv_slots[..],
+        1u64,
+        @bad_origin_acc[..],
+        1u64,
+        @lv_insts[..],
+        1u64
+    ).error_code == |ic|::IC_ERR_LOCAL_VIEW_CARRIER);
+    assert_true(|ic|::validate_local_view_location(
+        ok_path_arg,
+        5u64,
+        99u64,
+        1u64,
+        64u64,
+        0u64,
+        @lv_slots[..],
+        1u64,
+        @fv_slots[..],
+        1u64,
+        @bad_origin_acc[..],
+        1u64,
+        @lv_insts[..],
+        1u64
+    ).error_code == |ic|::IC_ERR_LOCAL_VIEW_INST);
+    let owned_arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+        place: 1u64,
+        root_structural_type: 2u64,
+        structural_type: 2u64,
+        access: |ic|::ACCESS_OWNED,
+        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        source_byte_offset: 0u64,
+        has_path: false,
+        path_segments_valid: false,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        referent_unchanged: true
+    };
+    let bad_param_desc: |ic|::BlockParamViewSpec = |ic|::BlockParamViewSpec {
+        place: 1u64,
+        structural_type: 2u64,
+        param_access: |ic|::ACCESS_OWNED,
+        descriptor_access: 99u64,
+        owned_transfer_matches: true,
+        qualifications_empty: true
+    };
+    assert_true(|ic|::validate_block_view_parameter(bad_param_desc, owned_arg) == |ic|::IC_ERR_BLOCK_VIEW_MISMATCH);
+
+    // 3. primitive_locals: duplicate place_id/type_id/inst_id/vreg_id and non-power-of-two size (3u8) refused.
+    let pl_spec: |pl|::EstablishmentSpec = |pl|::EstablishmentSpec {
+        operation: 10u64,
+        place_id: 20u64,
+        structural_type: 30u64,
+        multiplicity: |pl|::MULT_UNRESTRICTED,
+        has_projected_quals: false,
+        has_qual_establishments: false,
+        has_claims: false,
+        scalar_kind: |pl|::SCALAR_KIND_INTEGER,
+        integer_bits: 32u16,
+        scalar_tag: 40u64,
+        source_value: 50u64
+    };
+    let dup_places: [|pl|::StructuralPlaceRow; 2] = [
+        |pl|::StructuralPlaceRow {
+            place_id: 20u64,
+            is_op_result: true,
+            producer_op: 10u64,
+            structural_type: 30u64
+        },
+        |pl|::StructuralPlaceRow {
+            place_id: 20u64,
+            is_op_result: false,
+            producer_op: 99u64,
+            structural_type: 99u64
+        }
+    ];
+    let ok_places: [|pl|::StructuralPlaceRow; 1] = [dup_places[0u64]];
+    let dup_types: [|pl|::StructuralTypeRow; 2] = [
+        |pl|::StructuralTypeRow { type_id: 30u64, is_primitive_scalar: true, scalar_tag: 40u64 },
+        |pl|::StructuralTypeRow {
+            type_id: 30u64,
+            is_primitive_scalar: false,
+            scalar_tag: 99u64
+        }
+    ];
+    let ok_types: [|pl|::StructuralTypeRow; 1] = [dup_types[0u64]];
+    let pl_slots: [|pl|::LocalSlotRow; 1] = [|pl|::LocalSlotRow { operation: 10u64, place_id: 20u64, byte_size: 4u32, alignment: 4u16, is_structural: true }];
+    let pl_accs: [|pl|::MemoryAccessRow; 2] = [
+        |pl|::MemoryAccessRow {
+            operation: 10u64,
+            place_id: 20u64,
+            slot_operation: 10u64,
+            slot_place: 20u64,
+            byte_offset: 0u32,
+            byte_count: 4u32,
+            instruction_id: 1u32,
+            is_op_origin: true,
+            role: |pl|::ROLE_ADDRESS_LOCAL
+        },
+        |pl|::MemoryAccessRow {
+            operation: 10u64,
+            place_id: 20u64,
+            slot_operation: 0u64,
+            slot_place: 0u64,
+            byte_offset: 0u32,
+            byte_count: 4u32,
+            instruction_id: 2u32,
+            is_op_origin: true,
+            role: |pl|::ROLE_WRITE_PLACE
+        }
+    ];
+    let dup_pl_insts: [|pl|::BlockInstRow; 3] = [
+        |pl|::BlockInstRow {
+            slot_operation: 10u64,
+            slot_place: 20u64,
+            last_op: 10u64,
+            instruction_id: 1u32,
+            byte_offset: 0u32,
+            op0_vreg: 100u32,
+            op1_vreg: 0u32,
+            kind: |pl|::INST_KIND_FRAME_ADDRESS,
+            byte_size: 0u8,
+            operand_count: 1u8,
+            has_last_op: true,
+            contains_source_value: false
+        },
+        |pl|::BlockInstRow {
+            slot_operation: 0u64,
+            slot_place: 0u64,
+            last_op: 10u64,
+            instruction_id: 2u32,
+            byte_offset: 0u32,
+            op0_vreg: 100u32,
+            op1_vreg: 101u32,
+            kind: |pl|::INST_KIND_STORE,
+            byte_size: 4u8,
+            operand_count: 2u8,
+            has_last_op: true,
+            contains_source_value: true
+        },
+        |pl|::BlockInstRow {
+            slot_operation: 10u64,
+            slot_place: 20u64,
+            last_op: 10u64,
+            instruction_id: 1u32,
+            byte_offset: 0u32,
+            op0_vreg: 100u32,
+            op1_vreg: 0u32,
+            kind: |pl|::INST_KIND_FRAME_ADDRESS,
+            byte_size: 0u8,
+            operand_count: 1u8,
+            has_last_op: true,
+            contains_source_value: false
+        }
+    ];
+    let ok_pl_insts: [|pl|::BlockInstRow; 2] = [dup_pl_insts[0u64], dup_pl_insts[1u64]];
+    let dup_pl_vregs: [|pl|::VregRow; 3] = [
+        |pl|::VregRow {
+            scalar_tag: 0u64,
+            source_value: 0u64,
+            abi_place: 20u64,
+            vreg_id: 100u32,
+            abi_instruction_id: 1u32,
+            abi_byte_offset: 0u32,
+            origin_kind: |pl|::VREG_ORIGIN_ABI_TRANSPORT
+        },
+        |pl|::VregRow {
+            scalar_tag: 40u64,
+            source_value: 50u64,
+            abi_place: 0u64,
+            vreg_id: 101u32,
+            abi_instruction_id: 0u32,
+            abi_byte_offset: 0u32,
+            origin_kind: |pl|::VREG_ORIGIN_VALUE_PRODUCER
+        },
+        |pl|::VregRow {
+            scalar_tag: 0u64,
+            source_value: 0u64,
+            abi_place: 20u64,
+            vreg_id: 101u32,
+            abi_instruction_id: 0u32,
+            abi_byte_offset: 0u32,
+            origin_kind: |pl|::VREG_ORIGIN_OTHER
+        }
+    ];
+    assert_true(|pl|::validate_primitive_local_establishment(
+        pl_spec,
+        @dup_places[..],
+        @ok_types[..],
+        @pl_slots[..],
+        @pl_accs[..],
+        @ok_pl_insts[..],
+        @dup_pl_vregs[0u64..2u64]
+    ).error == |pl|::PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE);
+    assert_true(|pl|::validate_primitive_local_establishment(
+        pl_spec,
+        @ok_places[..],
+        @dup_types[..],
+        @pl_slots[..],
+        @pl_accs[..],
+        @ok_pl_insts[..],
+        @dup_pl_vregs[0u64..2u64]
+    ).error == |pl|::PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE);
+    assert_true(|pl|::validate_primitive_local_establishment(
+        pl_spec,
+        @ok_places[..],
+        @ok_types[..],
+        @pl_slots[..],
+        @pl_accs[..],
+        @dup_pl_insts[..],
+        @dup_pl_vregs[0u64..2u64]
+    ).error == |pl|::PL_ERR_INSTRUCTION_PAIR_INVALID);
+    assert_true(|pl|::validate_primitive_local_establishment(
+        pl_spec,
+        @ok_places[..],
+        @ok_types[..],
+        @pl_slots[..],
+        @pl_accs[..],
+        @ok_pl_insts[..],
+        @dup_pl_vregs[..]
+    ).error == |pl|::PL_ERR_INSTRUCTION_PAIR_INVALID);
+    let bad_size_homes: [|pl|::FrameSlotRow; 1] = [|pl|::FrameSlotRow { operation: 10u64, place_id: 20u64, frame_offset_bytes: 0u64, size_bytes: 3u32, alignment_bytes: 3u16, is_structural: true }];
+    assert_true(|pl|::validate_primitive_local_frame_location(@bad_size_homes[..], 64u64, 0u64, 10u64, 20u64, 3u8).error == |pl|::PL_ERR_FRAME_SLOT_INVALID);
+
+    // 4. descriptor_input: duplicate call_instruction_id and duplicate materialize instruction_id refused.
+    let di_spec: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
+        operation: 5u64,
+        count_arg_index: 0u64,
+        count_type_tag: 64u64,
+        max_bytes: 128u64,
+        call_instruction_id: 30u32,
+        has_guard: true,
+        has_operation: true
+    };
+    let di_args: [u64; 1] = [77u64];
+    let di_vregs: [|di|::DescriptorVreg; 4] = [
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            source_value: 0u64,
+            scratch_instruction_id: 10u32,
+            scratch_operand: 0u16,
+            origin_kind: |di|::DI_VREG_INST_SCRATCH
+        },
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            source_value: 77u64,
+            scratch_instruction_id: 0u32,
+            scratch_operand: 0u16,
+            origin_kind: |di|::DI_VREG_VALUE_PRODUCER
+        },
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            source_value: 0u64,
+            scratch_instruction_id: 20u32,
+            scratch_operand: 2u16,
+            origin_kind: |di|::DI_VREG_INST_SCRATCH
+        },
+        |di|::DescriptorVreg {
+            scalar_type_tag: 64u64,
+            source_value: 0u64,
+            scratch_instruction_id: 20u32,
+            scratch_operand: 3u16,
+            origin_kind: |di|::DI_VREG_INST_SCRATCH
+        }
+    ];
+    let di_mat: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+        carrier_type_tag: 0u64,
+        materialize_value: 128u64,
+        op_id: 5u64,
+        value_id: 77u64,
+        instruction_id: 10u32,
+        op0_vreg: 0u32,
+        op1_vreg: 0u32,
+        op2_vreg: 0u32,
+        op3_vreg: 0u32,
+        kind: |di|::DI_INST_MATERIALIZE_U64,
+        single_op: true,
+        single_value: true,
+        has_work: false,
+        operand_count: 1u8
+    };
+    let di_guard: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+        carrier_type_tag: 64u64,
+        materialize_value: 0u64,
+        op_id: 5u64,
+        value_id: 77u64,
+        instruction_id: 20u32,
+        op0_vreg: 0u32,
+        op1_vreg: 1u32,
+        op2_vreg: 2u32,
+        op3_vreg: 3u32,
+        kind: |di|::DI_INST_TRAPPING_SUB,
+        single_op: true,
+        single_value: true,
+        has_work: false,
+        operand_count: 4u8
+    };
+    let di_call: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+        carrier_type_tag: 0u64,
+        materialize_value: 0u64,
+        op_id: 5u64,
+        value_id: 0u64,
+        instruction_id: 30u32,
+        op0_vreg: 0u32,
+        op1_vreg: 0u32,
+        op2_vreg: 0u32,
+        op3_vreg: 0u32,
+        kind: |di|::DI_INST_OTHER,
+        single_op: false,
+        single_value: false,
+        has_work: false,
+        operand_count: 0u8
+    };
+    let dup_call_block: [|di|::DescriptorBlockInst; 4] = [di_mat, di_guard, di_call, di_call];
+    assert_true(|di|::validate_descriptor_input_guard(di_spec, @di_args[..], @dup_call_block[..], @di_vregs[..]) == |di|::DI_ERR_NO_CALL_POS);
+    let dup_mat_block: [|di|::DescriptorBlockInst; 4] = [di_mat, di_mat, di_guard, di_call];
+    assert_true(|di|::validate_descriptor_input_guard(di_spec, @di_args[..], @dup_mat_block[..], @di_vregs[..]) == |di|::DI_ERR_BAD_BOUND_OR_MAT);
+}

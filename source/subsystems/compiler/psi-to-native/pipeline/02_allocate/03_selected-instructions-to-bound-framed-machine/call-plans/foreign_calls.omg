@@ -233,10 +233,10 @@ public machine derive_floating_control_plan(
                     match req.has_restore_position {
                         false -> err_fc(FC_ERR_NO_RESTORE),
                         true ->
-                            match req.has_save_position && req.save_position < block_len {
+                            match req.has_save_position && req.call_position < block_len && req.save_position < req.call_position {
                                 false -> err_fc(FC_ERR_INVALID_SAVE_ENVELOPE),
                                 true ->
-                                    match req.restore_position < block_len && req.call_position <= req.restore_position {
+                                    match req.restore_position < block_len && req.call_position < req.restore_position && block_inst_ids[req.call_position] == req.call_inst_id {
                                         false -> err_fc(FC_ERR_RESTORE_OUTSIDE_BLOCK),
                                         true -> {
                                             let save_id: u64 = block_inst_ids[req.save_position];
@@ -517,7 +517,7 @@ public machine derive_scalar_argument_span(
                         }
                     },
                 false ->
-                    match arg.location_kind == LOC_STACK && arg.location_byte_size <= 255u64 {
+                    match arg.location_kind == LOC_STACK && arg.location_byte_size > 0u64 && arg.location_byte_size <= 255u64 && arg.alignment > 0u64 {
                         false -> ArgSpanResult { valid: false, span_len: 0u64 },
                         true -> {
                             let slot_hit: UniqueSlotHit = find_unique_outgoing_slot(
@@ -1283,7 +1283,7 @@ public machine validate_save_position(
 ) -> SavePositionResult
     requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length
 {
-    match call_position <= block_len {
+    match call_position < block_len {
         false -> SavePositionResult { found: false, position: 0u64 },
         true -> {
             let save_pos: u64 = find_save_ctrl_position_loop(block_insts, operation, call_position, call_position);
@@ -1385,7 +1385,8 @@ public machine derive_scalar_argument_span_with_reloads(
     requires block_len <= block_insts.length && block_len <= transport_insts.length
     requires transport_vreg_count <= transport_vregs.length && spill_slot_count <= spill_slots.length
 {
-    match arg.location_kind == LOC_STACK && arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size && arg.location_byte_size <= 255u64 {
+    match arg.location_kind == LOC_STACK && arg.value_byte_offset == 0u64 && arg.location_byte_size > 0u64 && arg.location_byte_size == arg.shape_byte_size
+            && arg.location_byte_size <= 255u64 && arg.alignment > 0u64 {
         false ->
             derive_scalar_argument_span(
                 arg,

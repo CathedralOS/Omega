@@ -194,52 +194,61 @@ public machine primitive_size(
     }
 }
 
-machine count_matching_places(
+data UniqueMatchHit [copy] {
+    id_count: u64;
+    matches: bool;
+}
+
+machine find_unique_place_step(
     places: @[StructuralPlaceRow],
     place_id: u64,
     operation: u64,
     structural_type: u64,
     idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= places.length && acc <= idx
+    id_count: u64,
+    matched: bool
+) -> UniqueMatchHit
+    requires idx <= places.length && id_count <= idx
     terminates by places.length - idx
 {
     transition idx < places.length {
         true -> {
             let p: StructuralPlaceRow = places[idx];
-            let hit: bool = p.place_id == place_id && p.is_op_result && p.producer_op == operation && p.structural_type == structural_type;
-            let next_acc: u64 = match hit {
-                true -> acc + 1u64,
-                _ -> acc
-            };
-            count_matching_places(places, place_id, operation, structural_type, idx + 1u64, next_acc)
+            match p.place_id == place_id {
+                true -> {
+                    let row_ok: bool = p.is_op_result && p.producer_op == operation && p.structural_type == structural_type;
+                    find_unique_place_step(places, place_id, operation, structural_type, idx + 1u64, id_count + 1u64, row_ok)
+                },
+                _ -> find_unique_place_step(places, place_id, operation, structural_type, idx + 1u64, id_count, matched)
+            }
         },
-        _ -> acc
+        _ -> UniqueMatchHit { id_count: id_count, matches: id_count == 1u64 && matched }
     }
 }
 
-machine count_matching_types(
+machine find_unique_type_step(
     types: @[StructuralTypeRow],
     type_id: u64,
     scalar_tag: u64,
     idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= types.length && acc <= idx
+    id_count: u64,
+    matched: bool
+) -> UniqueMatchHit
+    requires idx <= types.length && id_count <= idx
     terminates by types.length - idx
 {
     transition idx < types.length {
         true -> {
             let t: StructuralTypeRow = types[idx];
-            let hit: bool = t.type_id == type_id && t.is_primitive_scalar && t.scalar_tag == scalar_tag;
-            let next_acc: u64 = match hit {
-                true -> acc + 1u64,
-                _ -> acc
-            };
-            count_matching_types(types, type_id, scalar_tag, idx + 1u64, next_acc)
+            match t.type_id == type_id {
+                true -> {
+                    let row_ok: bool = t.is_primitive_scalar && t.scalar_tag == scalar_tag;
+                    find_unique_type_step(types, type_id, scalar_tag, idx + 1u64, id_count + 1u64, row_ok)
+                },
+                _ -> find_unique_type_step(types, type_id, scalar_tag, idx + 1u64, id_count, matched)
+            }
         },
-        _ -> acc
+        _ -> UniqueMatchHit { id_count: id_count, matches: id_count == 1u64 && matched }
     }
 }
 
@@ -304,38 +313,62 @@ machine find_exact_two_accesses(
     }
 }
 
-machine find_inst_position(
+machine find_unique_inst_position_step(
     block_insts: @[BlockInstRow],
     inst_id: u32,
-    idx: u64
-) -> u64
-    requires idx <= block_insts.length
+    idx: u64,
+    hit: UniqueSlotHit
+) -> UniqueSlotHit
+    requires idx <= block_insts.length && hit.count <= idx
     terminates by block_insts.length - idx
 {
     transition idx < block_insts.length {
         true ->
             match block_insts[idx].instruction_id == inst_id {
-                true -> idx,
-                _ -> find_inst_position(block_insts, inst_id, idx + 1u64)
+                true -> find_unique_inst_position_step(block_insts, inst_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
+                _ -> find_unique_inst_position_step(block_insts, inst_id, idx + 1u64, hit)
             },
+        _ -> hit
+    }
+}
+
+machine find_unique_inst_position(
+    block_insts: @[BlockInstRow],
+    inst_id: u32
+) -> u64 {
+    let hit: UniqueSlotHit = find_unique_inst_position_step(block_insts, inst_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
+    match hit.count == 1u64 {
+        true -> hit.idx,
         _ -> block_insts.length
     }
 }
 
-machine find_vreg_index(
+machine find_unique_vreg_index_step(
     vregs: @[VregRow],
     vreg_id: u32,
-    idx: u64
-) -> u64
-    requires idx <= vregs.length
+    idx: u64,
+    hit: UniqueSlotHit
+) -> UniqueSlotHit
+    requires idx <= vregs.length && hit.count <= idx
     terminates by vregs.length - idx
 {
     transition idx < vregs.length {
         true ->
             match vregs[idx].vreg_id == vreg_id {
-                true -> idx,
-                _ -> find_vreg_index(vregs, vreg_id, idx + 1u64)
+                true -> find_unique_vreg_index_step(vregs, vreg_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
+                _ -> find_unique_vreg_index_step(vregs, vreg_id, idx + 1u64, hit)
             },
+        _ -> hit
+    }
+}
+
+machine find_unique_vreg_index(
+    vregs: @[VregRow],
+    vreg_id: u32
+) -> u64 {
+    let hit: UniqueSlotHit = find_unique_vreg_index_step(vregs, vreg_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
+    match hit.count == 1u64 {
+        true -> hit.idx,
         _ -> vregs.length
     }
 }
@@ -365,9 +398,9 @@ public machine validate_primitive_local_establishment(
                         size_bytes: 0u8
                     },
                 _ -> {
-                    let place_hits: u64 = count_matching_places(places, spec.place_id, spec.operation, spec.structural_type, 0u64, 0u64);
-                    let type_hits: u64 = count_matching_types(types, spec.structural_type, spec.scalar_tag, 0u64, 0u64);
-                    match place_hits != 1u64 || type_hits != 1u64 {
+                    let place_hit: UniqueMatchHit = find_unique_place_step(places, spec.place_id, spec.operation, spec.structural_type, 0u64, 0u64, false);
+                    let type_hit: UniqueMatchHit = find_unique_type_step(types, spec.structural_type, spec.scalar_tag, 0u64, 0u64, false);
+                    match !place_hit.matches || !type_hit.matches {
                         true -> EstablishmentResult {
                                 error: PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE,
                                 operation: 0u64,
@@ -414,8 +447,8 @@ public machine validate_primitive_local_establishment(
                                                                 size_bytes: 0u8
                                                             },
                                                         _ -> {
-                                                            let addr_pos: u64 = find_inst_position(block_insts, addr_acc.instruction_id, 0u64);
-                                                            let store_pos: u64 = find_inst_position(block_insts, store_acc.instruction_id, 0u64);
+                                                            let addr_pos: u64 = find_unique_inst_position(block_insts, addr_acc.instruction_id);
+                                                            let store_pos: u64 = find_unique_inst_position(block_insts, store_acc.instruction_id);
                                                             transition addr_pos < block_insts.length && store_pos < block_insts.length && addr_pos < store_pos {
                                                                 true -> {
                                                                     let addr_inst: BlockInstRow = block_insts[addr_pos];
@@ -435,8 +468,8 @@ public machine validate_primitive_local_establishment(
                                                                                 size_bytes: 0u8
                                                                             },
                                                                         _ -> {
-                                                                            let val_idx: u64 = find_vreg_index(vregs, store_inst.op1_vreg, 0u64);
-                                                                            let ptr_idx: u64 = find_vreg_index(vregs, pointer, 0u64);
+                                                                            let val_idx: u64 = find_unique_vreg_index(vregs, store_inst.op1_vreg);
+                                                                            let ptr_idx: u64 = find_unique_vreg_index(vregs, pointer);
                                                                             transition val_idx < vregs.length && ptr_idx < vregs.length {
                                                                                 true -> {
                                                                                     let val_reg: VregRow = vregs[val_idx];
@@ -537,7 +570,7 @@ public machine validate_primitive_local_frame_location(
     match red_zone_resident_bytes != 0u64 {
         true -> FrameLocationResult { error: PL_ERR_RED_ZONE_NONZERO, byte_offset: 0u32 },
         _ ->
-            match size == 0u8 {
+            match size != 1u8 && size != 2u8 && size != 4u8 && size != 8u8 {
                 true -> FrameLocationResult { error: PL_ERR_FRAME_SLOT_INVALID, byte_offset: 0u32 },
                 _ -> {
                     let hit: UniqueSlotHit = find_unique_frame_slot(homes, operation, place_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
