@@ -40,6 +40,7 @@ mod byte_report;
 mod byte_site_replay;
 #[cfg(feature = "dag-bytes")]
 pub(crate) mod byte_sites;
+mod copy_validation;
 #[cfg(test)]
 pub(crate) mod cost_calibrator;
 #[cfg(any(test, feature = "dag-profile"))]
@@ -1704,6 +1705,7 @@ fn optimize_pure_region(
             {
                 return None;
             }
+            copy_validation::check(region, &[], total_uses, known_consts, emit_rows)?;
             return Some((Vec::new(), 0));
         }
         return None;
@@ -2856,6 +2858,7 @@ fn optimize_pure_region(
     if !improved {
         return None;
     }
+    copy_validation::check(region, &emitted, total_uses, known_consts, emit_rows)?;
     *next_inst_id = proposed_instruction;
     *next_vreg_id = proposed_register;
     new_scratch_vregs.extend(proposed_registers);

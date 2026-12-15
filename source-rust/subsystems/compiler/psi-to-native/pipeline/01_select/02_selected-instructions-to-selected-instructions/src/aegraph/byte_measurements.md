@@ -416,6 +416,36 @@ It assumes the captured execution facts and provider declarations. It
 cannot prove external behavior, physical register allocation, structural
 argument contents or the provenance of the capture itself.
 
+### Checking copy rewrites before installation
+
+A cheaper schedule can still read the wrong input or drop a live result.
+The Rust compiler [checks each proposed copy rewrite](copy_validation.rs)
+before committing IDs, including deletion and combined lookback proposals.
+The original region must consist entirely of `CopyI64` and `MaterializeI64`.
+Mixed regions follow their existing rules.
+
+The check subtracts internal reads from the original function use census.
+It evaluates both programs in order using input register identities and
+64-bit literals. A live destination must receive exactly one matching
+write. A reaching constant from a single definition can justify replacing
+a read by that literal. The check refuses additional writes, effects and
+reads of a local destination before its definition. On refusal the
+optimizer discards the candidate. The index uses space proportional to
+the original region and binary search per register access.
+
+With Lean 4.36 on PATH, run the optimizer on selected x86-64 and Arm64
+rows and check the actual results and alternative decisions independently.
+
+```sh
+OMEGA_DAG_REQUIRE_LEAN=copies timeout 360 mbx test -p selected-instructions-to-selected-instructions --lib aegraph::copy_validation < /dev/null
+```
+
+The compiler runs the Rust check without invoking Lean. The Lean theorems
+cover register effects given accurate liveness and reaching facts. The
+tests connect specific typed rows to that model. They do not prove the Rust
+implementation, the census, target encoding or the Omega-written compiler.
+Minimum writes in this model do not establish minimum bytes.
+
 ### Lean validation of scalar regions
 
 An operand label cannot prove a rewrite reads the right value. The trace
