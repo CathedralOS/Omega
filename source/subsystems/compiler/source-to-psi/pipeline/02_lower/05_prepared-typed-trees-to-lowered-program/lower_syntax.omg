@@ -46,6 +46,9 @@ const WORK_MATCH_END_ARM: u8 = 9u8;
 const WORK_MATCH_JOIN: u8 = 10u8;
 const WORK_TRANSITION_BRANCH: u8 = 11u8;
 const WORK_TRANSITION_BODY: u8 = 12u8;
+const WORK_MEMBERSHIP: u8 = 13u8;
+const WORK_DOMAIN_FOLD: u8 = 14u8;
+const WORK_DOMAIN_RETURN: u8 = 15u8;
 
 data LowerWorkItem [copy] {
     kind: u8;
@@ -62,6 +65,9 @@ data LowerWorkStack {
 }
 
 data ExprValueMap {
+    subject_symbol: u32;
+    subject_value: u32;
+    fact_result: u32;
     values: [u32; 2048];
 }
 
@@ -1104,6 +1110,7 @@ machine finish_lower_expr(
                                     let sym_const: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
                                     let next_arg: u32 = program.arg_count;
                                     match {
+                                        sym != 0 && sym == val_map.subject_symbol -> val_map.subject_value,
                                         |tside|::is_variant(typed, sym) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, sym as u64),
                                         sym_const.kind != |pside|::CONST_NONE -> emit_const_value(program, block_id, expr_ty, sym_const),
@@ -1198,21 +1205,6 @@ machine finish_lower_expr(
                                             };
                                             |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, suffix)
                                         }
-                                    }
-                                },
-                                |exprs|::ExpressionNode::Membership { expression } -> {
-                                    let variant: u32 = resolved.expr_syms[slot];
-                                    let subject: u32 = get_expr_val(val_map, expression.value);
-                                    match {
-                                        !|tside|::is_variant(typed, variant) || expression.domain_arguments.count != 0 -> {
-                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, variant);
-                                            |lpir|::VALUE_NONE
-                                        },
-                                        subject == |lpir|::VALUE_NONE -> {
-                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, variant);
-                                            |lpir|::VALUE_NONE
-                                        },
-                                        _ -> |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_TEST, expr_ty, subject, 0, variant as u64)
                                     }
                                 },
                                 |exprs|::ExpressionNode::Cast { expression } -> {
@@ -1596,6 +1588,173 @@ machine emit_assign_store(
     };
 }
 
+// Each predicate consumes the SSA value already computed for its operand.
+// A nested membership saves the outer binding on the normal expression stack.
+machine begin_membership(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    block: u32,
+    work: LowerWorkItem,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let target: u32 = work.local_id;
+    let operand: u32 = get_expr_val(values, work.handle);
+    transition {
+        operand == 0 || target == 0 || (target as u64) > typed.domain_predicates.length ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
+        |tside|::is_variant(typed, target) -> {
+            let tag: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CASE_TEST, |tside|::TYPE_BOOL, operand, 0, target as u64);
+            publish_membership(work.aux_handle, tag, values, program);
+        },
+        _ -> {
+            let slot: u64 = (target -1) as u64;
+            let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
+            let carrier: u32 = get_sym_type(typed, target);
+            transition {
+                predicate.subject == 0 || carrier == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
+                typed.domain_index_arity[slot] != 0 || |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, target),
+                _ -> {
+                    let actual: u32 = land_integer_destination(tables, typed, prepared, work.handle, operand, carrier, program);
+                    transition predicate.facts.count == 0 {
+                        true -> {
+                            let accepted: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
+                            publish_membership(work.aux_handle, accepted, values, program);
+                        },
+                        false -> {
+                            push_work_ext(
+                                stack,
+                                WORK_DOMAIN_RETURN,
+                                work.aux_handle,
+                                |rel|::PageHandle { .. },
+                                values.subject_symbol,
+                                values.subject_value,
+                                program
+                            );
+                            values.subject_symbol = predicate.subject;
+                            values.subject_value = read_subject(typed, block, actual, operand, |tside|::MAX_TYPES, program);
+                            schedule_fact(typed, predicate.facts.start, predicate.facts.count, 0, 0, stack, program);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_subject(
+    typed: @|tside|::TypedSyntaxSideTable,
+    block: u32,
+    type_id: u32,
+    operand: u32,
+    fuel: u64,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32
+    terminates by fuel
+{
+    transition {
+        |tside|::type_kind(@typed.pool, type_id) != |tside|::TY_KIND_REFERENCE -> operand,
+        fuel == 0 || !|lpir|::is_ok(program) -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, type_id);
+            0u32
+        },
+        _ -> {
+            let inner: u32 = |tside|::type_data_a(@typed.pool, type_id);
+            let read: u32 = |lpir|::append_inst(program, block, |lpir|::OP_DEREF, inner, operand, 0, 0);
+            read_subject(typed, block, inner, read, fuel - 1, program)
+        }
+    }
+}
+
+// A direct membership fact has no expression slot. Its result goes straight
+// to the pending fold, leaving the shared subject of 'x in A & B' intact.
+machine publish_membership(
+    destination: |rel|::PageHandle,
+    result: u32,
+    values: @mutable ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let index: u64 = destination.arena_index as u64;
+    transition {
+        index == 0 -> {
+            values.fact_result = result;
+        },
+        index <= values.values.length -> {
+            values.values[index - 1] = result;
+        },
+        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+    }
+}
+
+// Schedule one term at a time so the stack grows with nesting, not clause count.
+machine schedule_fact(
+    typed: @|tside|::TypedSyntaxSideTable,
+    row: |rel|::PageHandle,
+    remaining: u32,
+    combined: u32,
+    previous: u32,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let index: u64 = row.arena_index as u64;
+    transition index > 0 && index <= typed.fact_values.length && index <= typed.fact_targets.length {
+        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true -> {
+            let value: |rel|::PageHandle = typed.fact_values[index - 1];
+            let target: u32 = typed.fact_targets[index - 1];
+            push_work_ext(stack, WORK_DOMAIN_FOLD, row, value, remaining, combined, program);
+            match target != 0 {
+                true -> push_work(stack, WORK_MEMBERSHIP, value, target, program),
+                false -> {}
+            };
+            match value.arena_index != previous {
+                true -> push_work(stack, WORK_EXPR_EXPAND, value, 0, program),
+                false -> {}
+            };
+        }
+    }
+}
+
+machine fold_fact(
+    typed: @|tside|::TypedSyntaxSideTable,
+    block: u32,
+    work: LowerWorkItem,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let row: |rel|::PageHandle = work.handle;
+    let index: u64 = row.arena_index as u64;
+    let remaining: u32 = work.local_id;
+    transition index > 0 && index <= typed.fact_targets.length && remaining > 0 {
+        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true -> {
+            let term: u32 = match typed.fact_targets[index - 1] == 0 {
+                true -> get_expr_val(values, work.aux_handle),
+                false -> values.fact_result
+            };
+            let prior: u32 = work.aux_u32;
+            let combined: u32 = match prior == 0 {
+                true -> term,
+                false -> |lpir|::append_inst(program, block, |lpir|::OP_LOG_AND, |tside|::TYPE_BOOL, prior, term, 0)
+            };
+            transition {
+                term == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                remaining == 1 -> {
+                    values.fact_result = combined;
+                },
+                _ -> {
+                    let next: |rel|::PageHandle = |rel|::PageHandle { arena_index: row.arena_index + 1, generation: row.generation };
+                    schedule_fact(typed, next, remaining - 1, combined, work.aux_handle.arena_index, stack, program)
+                }
+            }
+        }
+    }
+}
+
 machine drain_lower_worklist(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1640,18 +1799,34 @@ machine drain_lower_worklist(
                                         true -> {
                                             let folded: |pside|::ConstValue = prepared.expr_const[slot];
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
-                                            let is_match: bool = match node {
-                                                |exprs|::ExpressionNode::Match { .. } -> true,
-                                                _ -> false
-                                            };
-                                            match is_match && folded.kind == |pside|::CONST_NONE {
-                                                true ->
-                                                    match node {
-                                                        |exprs|::ExpressionNode::Match { value } ->
-                                                            expand_match_expr(tables, typed, work.handle, slot, value, stack, program),
-                                                        _ -> {}
+                                            match node {
+                                                |exprs|::ExpressionNode::Membership { expression } -> {
+                                                    let domain: u32 = typed.membership_domains[slot];
+                                                    let target: u32 = match domain != 0 {
+                                                        true -> domain,
+                                                        false -> resolved.expr_syms[slot]
+                                                    };
+                                                    match expression.domain_arguments.count == 0 && (domain != 0 || |tside|::is_variant(typed, target)) {
+                                                        true -> {
+                                                            push_work_ext(stack, WORK_MEMBERSHIP, expression.value, work.handle, target, 0, program);
+                                                            push_work(stack, WORK_EXPR_EXPAND, expression.value, 0, program);
+                                                        },
+                                                        false ->
+                                                            |lpir|::record_refusal(
+                                                                program,
+                                                                |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                                tables.expressions.spans[slot].span.start,
+                                                                tables.expressions.spans[slot].span.end,
+                                                                target
+                                                            )
+                                                    };
+                                                },
+                                                |exprs|::ExpressionNode::Match { value } ->
+                                                    match folded.kind == |pside|::CONST_NONE {
+                                                        true -> expand_match_expr(tables, typed, work.handle, slot, value, stack, program),
+                                                        false -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                                     },
-                                                false -> {
+                                                _ -> {
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, program);
                                                     match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
                                                         true -> {},
@@ -1665,8 +1840,6 @@ machine drain_lower_worklist(
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, program);
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, program);
                                                                 },
-                                                                |exprs|::ExpressionNode::Membership { expression } ->
-                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
                                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
                                                                 |exprs|::ExpressionNode::Call { value } ->
@@ -1700,6 +1873,21 @@ machine drain_lower_worklist(
                                     };
                                 }
                             };
+                            block_id
+                        },
+                        work.kind == WORK_MEMBERSHIP -> {
+                            begin_membership(tables, typed, prepared, block_id, work, stack, val_map, program);
+                            block_id
+                        },
+                        work.kind == WORK_DOMAIN_FOLD -> {
+                            fold_fact(typed, block_id, work, stack, val_map, program);
+                            block_id
+                        },
+                        work.kind == WORK_DOMAIN_RETURN -> {
+                            val_map.subject_symbol = work.local_id;
+                            val_map.subject_value = work.aux_u32;
+                            let result: u32 = val_map.fact_result;
+                            publish_membership(work.handle, result, val_map, program);
                             block_id
                         },
                         work.kind == WORK_EXPR_FINISH -> {
@@ -2114,6 +2302,9 @@ machine lower_single_machine(
 
                     // Lower statements into flat SSA instructions.
                     mutable val_map: ExprValueMap;
+                    val_map.subject_symbol = 0;
+                    val_map.subject_value = 0;
+                    val_map.fact_result = 0;
                     zero_expr_values(@mutable val_map, 0u64);
                     mutable stack: LowerWorkStack;
                     stack.len = 0u64;

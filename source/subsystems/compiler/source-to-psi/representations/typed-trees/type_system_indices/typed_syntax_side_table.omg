@@ -5,6 +5,7 @@
 // pipeline stages never import each other (`check-boundary`).
 
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
 
@@ -119,6 +120,11 @@ public data TypedMetrics [copy] {
     borrow_checks: u32;
 }
 
+public data DomainPredicate [copy] {
+    subject: u32;
+    facts: |rel|::PageHandleSpan;
+}
+
 public data TypedSyntaxSideTable {
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
@@ -128,6 +134,9 @@ public data TypedSyntaxSideTable {
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Domain symbols carry their declared subject type in sym_types.
     domain_index_arity: [u32; MAX_TYPED_SYMBOLS];
+    // Retain page coordinates so lowering can replay the checked facts without copying syntax.
+    domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
+    fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
     // Includes late selections. The frozen Stage 02 expression stays unchanged.
     membership_domains: [u32; MAX_EXPR_TYPES];
     // A single subject expression can serve several membership facts.
@@ -217,6 +226,21 @@ public machine record_refusal(
                 expected_type: expected_type,
                 found_type: found_type
             };
+        },
+        false -> {}
+    }
+}
+
+machine clear_predicates(
+    typed: @mutable TypedSyntaxSideTable,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= typed.domain_predicates.length {
+        true -> {
+            typed.domain_predicates[remaining - 1] = DomainPredicate { .. };
+            clear_predicates(typed, remaining - 1)
         },
         false -> {}
     }
@@ -570,6 +594,8 @@ public machine init_typed_side_table(
     clear_types(@mutable typed.variant_owner[..], 0u64);
     clear_types(@mutable typed.variant_arity[..], 0u64);
     clear_types(@mutable typed.domain_index_arity[..], 0u64);
+    // Only rows covered by a current declaration's span are reachable.
+    clear_predicates(typed, MAX_TYPED_SYMBOLS);
     clear_types(@mutable typed.membership_domains[..], 0u64);
     clear_types(@mutable typed.fact_targets[..], 0u64);
     clear_types(@mutable typed.type_ref_types[..], 0u64);

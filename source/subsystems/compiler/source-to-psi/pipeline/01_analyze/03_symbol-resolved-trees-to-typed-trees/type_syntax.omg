@@ -958,6 +958,7 @@ public machine type_domain_declaration(
             let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
             set_sym_type(typed, subject, target);
             typed.domain_index_arity[(symbol - 1) as u64] = declaration.index_arguments.count;
+            typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate { subject: subject, facts: declaration.requires_facts };
         }
     }
 }
@@ -3253,6 +3254,7 @@ machine type_domain_facts(
                         },
                         |machines|::ProofFact::Membership { test } -> test.value
                     };
+                    typed.fact_values[slot] = value;
                     match value.arena_index != previous {
                         true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
                         false -> {}
