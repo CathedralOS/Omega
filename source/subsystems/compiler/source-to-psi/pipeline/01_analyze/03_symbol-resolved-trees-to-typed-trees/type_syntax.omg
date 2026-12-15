@@ -735,7 +735,7 @@ machine push_expr_handle_span(
         false -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
-            transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
+            transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base && base + count <= (tables.expressions.handle_count as u64) {
                 true -> loop (tables, base, 0u64, count, stack, typed),
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
@@ -1596,67 +1596,68 @@ machine direct_signature(
 machine check_call_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    args_span: |rel|::PageHandleSpan,
-    param_start: u32,
-    param_count: u32,
+    arguments: |rel|::PageHandleSpan,
+    parameter_start: u32,
+    parameter_count: u32,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition args_span.count != param_count {
-        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span_start, span_end, param_count, args_span.count),
-        false -> {
-            transition args_span.count == 0u32 || args_span.start.arena_index == 0u32 {
-                true -> {},
-                false -> {
-                    let arg_base: u64 = (args_span.start.arena_index - 1u32) as u64;
-                    let count: u64 = args_span.count as u64;
-                    let p_base: u64 = param_start as u64;
-                    transition arg_base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - arg_base
-                            && p_base <= |tside|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS - p_base {
-                        true -> loop_args(tables, resolved, arg_base, p_base, 0u64, count, typed),
-                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32, 0u32)
-                    }
-                }
+    let first: u64 = arguments.start.arena_index as u64;
+    let count: u64 = arguments.count as u64;
+    let parameter_base: u64 = parameter_start as u64;
+    transition {
+        arguments.count != parameter_count ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span_start, span_end, parameter_count, arguments.count),
+        count == 0 -> {},
+        first == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0),
+        _ -> {
+            let argument_base: u64 = first - 1;
+            let argument_end: u64 = argument_base + count;
+            let parameter_end: u64 = parameter_base + count;
+            transition argument_end <= (tables.expressions.handle_count as u64) && parameter_end <= (typed.pool.args_count as u64) && argument_base <= tables.expressions.expression_handles.length
+                    && count <= tables.expressions.expression_handles.length - argument_base && parameter_base <= |tside|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS - parameter_base {
+                true -> check_arguments(tables, resolved, argument_base, parameter_base, 0, count, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
             }
         }
     }
 
-    machine loop_args(
+    machine check_arguments(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        arg_base: u64,
-        p_base: u64,
+        argument_base: u64,
+        parameter_base: u64,
         offset: u64,
         count: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count
-            && arg_base <= tables.expressions.expression_handles.length
-            && count <= tables.expressions.expression_handles.length - arg_base
-            && p_base <= |tside|::MAX_TYPE_ARGS
-            && count <= |tside|::MAX_TYPE_ARGS - p_base
+            && argument_base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - argument_base
+            && parameter_base <= |tside|::MAX_TYPE_ARGS
+            && count <= |tside|::MAX_TYPE_ARGS - parameter_base
         terminates by count - offset
     {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
-                let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[arg_base + offset];
-                let expected_ty: u32 = typed.pool.args[p_base + offset];
+                let argument: |rel|::PageHandle = tables.expressions.expression_handles[argument_base + offset];
+                let expected_type: u32 = typed.pool.args[parameter_base + offset];
                 // construction_destinations pairs each argument with its selected formal.
-                let arg_ty: u32 = case_destination_type(tables, resolved, arg_handle, expected_ty, typed);
-                match |tside|::accepts_call_argument(@typed.pool, expected_ty, arg_ty) {
+                let argument_type: u32 = destination_type(tables, resolved, argument, expected_type, typed);
+                match |tside|::accepts_call_argument(@typed.pool, expected_type, argument_type) {
                     true -> {},
                     false ->
                         |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                            expr_span_start(tables, arg_handle),
-                            expr_span_end(tables, arg_handle),
-                            expected_ty,
-                            arg_ty
+                            expr_span_start(tables, argument),
+                            expr_span_end(tables, argument),
+                            expected_type,
+                            argument_type
                         )
                 };
-                loop_args(tables, resolved, arg_base, p_base, offset + 1u64, count, typed)
+                check_arguments(tables, resolved, argument_base, parameter_base, offset + 1u64, count, typed)
             },
             false -> {}
         }
@@ -3112,11 +3113,20 @@ machine finish_expression_type(
                                                 span_end,
                                                 typed
                                             );
-                                            let param_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
-                                            let param_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
-                                            let return_ty: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
-                                            check_call_arguments(tables, resolved, value.arguments, param_start, param_count, span_start, span_end, typed);
-                                            return_ty
+                                            let parameter_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
+                                            let parameter_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
+                                            let return_type: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
+                                            check_call_arguments(
+                                                tables,
+                                                resolved,
+                                                value.arguments,
+                                                parameter_start,
+                                                parameter_count,
+                                                span_start,
+                                                span_end,
+                                                typed
+                                            );
+                                            return_type
                                         }
                                     }
                                 }

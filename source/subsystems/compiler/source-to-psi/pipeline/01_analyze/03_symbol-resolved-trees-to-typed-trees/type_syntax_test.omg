@@ -360,6 +360,71 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_call_arguments_use_their_parameter_destinations()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "accept");
+    let callee: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 6);
+    resolved.expr_syms[2] = callee;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::String { byte_start: 14, byte_end: 17 };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target: make_ident(0, 6), arguments: make_span(1, 2), .. }
+    };
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[1] = make_handle(0);
+    tables.expressions.expression_handles[2] = make_handle(1);
+    tables.expressions.handle_count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let bytes: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 3 });
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let first_parameter: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_BOOL));
+    let boolean_end: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, bytes));
+    let parameters_end: u32 = typed.pool.args_count;
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, first_parameter, 2, |tside|::TYPE_BOOL);
+    |type_declarations|::set_sym_type(@mutable typed, callee, signature);
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_types[1] == bytes);
+    require_ok(typed.expr_types[2] == |tside|::TYPE_BOOL);
+
+    // Keep the backing rows intact while shortening each live span in turn.
+    typed.pool.args_count = boolean_end;
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    typed.pool.args_count = parameters_end;
+    tables.expressions.handle_count = 2;
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    tables.expressions.handle_count = 3;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target: make_ident(0, 6),
+            arguments: |rel|::PageHandleSpan { count: 2, .. },
+            ..
+        }
+    };
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
 public machine test_type_alias_cycle_refusal()
     satisfies TypeSyntaxTests::run
     crashes? Trap
