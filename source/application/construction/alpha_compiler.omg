@@ -826,7 +826,7 @@ machine emit_const_val(
 {
     let cv: u64 = st.c_val[ci];
     |acor|::emit_imm(st, 0, cv);
-    st.last_expr_kind = st.c_kind[ci] as u64;
+    st.last_expr_kind = |acor|::constant_read_kind(st.c_kind[ci], cv);
 }
 
 // Keep the record declaration only while the result is the reference

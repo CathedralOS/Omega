@@ -356,6 +356,8 @@ def verify_arithmetic_carriers(binary: Path, gen2: Path) -> None:
     # Comparing the result avoids relying on the binding or return type
     # to catch an incompatible operand. Test both declaration orders.
     helpers = """
+const PAIR: u8 = 2;
+machine take_byte(value: u8) -> u8 { value }
 machine byte_value() -> u8 { 42 }
 machine word_value() -> u32 { 42 }
 machine predicate() -> bool { true }
@@ -366,18 +368,24 @@ machine action() {}
         entry = f"""
 machine main() -> u8 {{
     let small: u8 = 42;
+    let alias: u8 = PAIR;
+    mutable changing: u8 = 0;
+    changing = 42;
     let signed: i32 = 42;
     let large: u32 = 42;
     let wide: u64 = 42;
     transition ({expression}) == {expected if expected is not None else 0} {{ true -> 42, _ -> 7 }}
 }}
 """
-        source = (entry + helpers if forward else helpers + entry).encode()
+        check_program(entry + helpers if forward else helpers + entry, expected is not None)
+
+    def check_program(program, accepted=False):
+        source = program.encode()
         packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
         tapes = []
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
-            if expected is None:
+            if not accepted:
                 assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), (compiler, source)
             else:
                 assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, source)
@@ -393,6 +401,60 @@ machine main() -> u8 {{
         check(f"1 * {name}", 42)
     check("(small as u32) - large", 0)
     check("(large as u64) + (wide * 0)", 42)
+    # A byte operation must fit at the point where it is evaluated.
+    # Check the full word by comparison before a process exit can mask it.
+    for pair in ("PAIR", "alias", "(2 as u8)", "(small - 40)"):
+        check(f"{pair} + 253", 255)
+        check(f"253 + {pair}", 255)
+        check(f"{pair} - 2", 0)
+        check(f"{pair} * 127", 254)
+        check(f"127 * {pair}", 254)
+        check(f"{pair} + 254")
+        check(f"254 + {pair}")
+        check(f"{pair} - 3")
+        check(f"1 - {pair}")
+        check(f"{pair} * 128")
+        check(f"128 * {pair}")
+        check(f"({pair} + 254) - 1")
+        check(f"({pair} * 128) / 2")
+        check(f"({pair} - 3) * 0")
+    # A wider type can negate even a known zero byte. Unsigned
+    # negation itself still needs a directly written zero.
+    check("-((small - small) as i32)", 0)
+    check("-(small - small)")
+    # Computed integer expressions can reach byte slots without a
+    # typed operand. Exercise both call orders and explicit casts.
+    for forward in (False, True):
+        check("take_byte(255 / 5)", 51, forward=forward)
+        check("take_byte(42 % 4)", 2, forward=forward)
+        for expr in ("0 - 1", "255 + 1 + 0", "600 / 2"):
+            check(f"take_byte({expr})", forward=forward)
+            check(f"({expr}) as u8", forward=forward)
+    for expr in ("0 - 1", "255 + 1 + 0", "600 / 2"):
+        check_program(f"machine main() -> u8 {{ {expr} }}")
+        check_program(f"machine main() -> u8 {{ let b: u8 = {expr}; 42 }}")
+    check_program("machine main() -> u8 { let z: u8 = 0; let i: i32 = z as i32; let n: i32 = -i; 42 }", accepted=True)
+    check("small + (212 + 1)", 255)
+    check("small + (213 + 1)")
+    check("small + (255 + 1)")
+    check("(small + 213) - (small * 6)", 3)
+    check("(small as u32) + 214", 256)
+    check("small + 214")
+    check("255 * (1 as u8)", 255)
+    check("255 * (255 as u8)")
+    # Calls and mutable locals can hold any byte. Do not assume that
+    # their initializer or the callee's spelling describes their value.
+    for unknown in ("changing", "byte_value()"):
+        check(f"255 - {unknown}", 213)
+        check(f"{unknown} * 0 + 255", 255)
+        check(f"0 + {unknown}", 42)
+        check(f"{unknown} - 0", 42)
+        check(f"{unknown} * 1", 42)
+        check(f"{unknown} + 1")
+        check(f"{unknown} - 1")
+        check(f"254 - {unknown}")
+        check(f"2 * {unknown}")
+        check(f"{unknown} + {unknown}")
     for operation in ("+", "-", "*"):
         for left, right in (
             ("small", "true"), ("false", "true"), ("small", "256"),
@@ -964,7 +1026,7 @@ def verify_constant_limits(native: Path, rebuilt: Path) -> None:
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
     unit_limit = 192 * 1024
-    retained_limit = 256 * 1024
+    retained_limit = 320 * 1024
     helper = b"public machine helper() -> u8 { 1 }\n"
     main = b"public machine main() -> u8 { 42 }\n"
 
@@ -1106,7 +1168,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
     from independent import construct as construct_mod  # noqa: E402
 
     prod_pkt, _ = construct_mod.compiler_input(with_build_sources=True)
-    assert len(prod_pkt) > 256 * 1024
+    assert struct.unpack_from("<I", prod_pkt, 32)[0] > 320 * 1024
     p1 = subprocess.run([str(binary)], input=prod_pkt, capture_output=True)
     assert p1.returncode == 0 and len(p1.stdout) > 0 and p1.stderr == b"", (
         f"ProductGen1 failed: exit={p1.returncode}, out={len(p1.stdout)}B"

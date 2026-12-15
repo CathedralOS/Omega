@@ -3,7 +3,9 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Allow multiple units and their package paths to share a larger arena
 // without increasing the maximum source handled by one lexer pass.
-public const PKT_CAP: u64 = 262144;
+public const PKT_CAP: u64 = 327680;
+// Last complete four-byte word in PKT_CAP. The bootstrap subset needs a named bound here.
+const LAST_PACKET_WORD: u64 = 327676;
 public const MAX_UNIT_BYTES: u64 = 196608;
 public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 224;
@@ -39,7 +41,6 @@ public const EXPR_IMPLICIT_RECORD: u64 = 5;
 public const EXPR_CALL: u64 = 6;
 // Keep the literal boundary until a preceding minus has been reduced.
 // A typed constant also keeps its exact type when it cannot fit a byte.
-const EXPR_LITERAL_ZERO: u64 = 7;
 const EXPR_I32_BOUNDARY: u64 = 8;
 const EXPR_U64_ONLY: u64 = 9;
 const NEGATED_I32: u64 = 10;
@@ -85,13 +86,19 @@ const POSITIVE_BYTE_U8: u64 = 39;
 const POSITIVE_BYTE_I32: u64 = 40;
 const POSITIVE_BYTE_U32: u64 = 41;
 const POSITIVE_BYTE_U64: u64 = 42;
-// Minus consumes the literal privilege even when the value stays zero.
-const NEGATED_ZERO: u64 = 43;
+// Only a directly written zero can take a minus without becoming signed.
+const NON_LITERAL_ZERO: u64 = 43;
+// Untyped quotient or remainder in [0,255], without an exact value.
+const BOUNDED_BYTE: u64 = 44;
 // A negative divisor below -1 is safe even for the signed minimum.
 // NEGATED_I32 alone says nothing about the sign or absence of zero.
-const LITERAL_ONE: u64 = 44;
 const NEGATIVE_I32: u64 = 45;
 const BELOW_MINUS_ONE_I32: u64 = 46;
+// Preserve a byte's value in the existing expression and immutable slot
+// tags. Literal bytes may still bind to wider types. Typed bytes may not.
+const LITERAL_BYTE: u64 = 64;
+const TYPED_BYTE: u64 = 320;
+const UNKNOWN_BYTE: u64 = 256;
 const MAX_RECORD_BYTES: u64 = 999992;
 
 // Token kinds.
@@ -191,7 +198,7 @@ public const REG_WORD: u8 = 252;
 const LAST_OFFSET: u64 = 128;
 
 public data CompilerState {
-    pkt: [u8; 262144];
+    pkt: [u8; 327680];
     pkt_len: u64;
     src_start: u64;
     src_end: u64;
@@ -216,7 +223,7 @@ public data CompilerState {
     tok_len: u64;
     tok_val: u64;
     // Pack the identifier start and length into one word. Both are
-    // below PKT_CAP, so their combined value uses at most 36 bits.
+    // below PKT_CAP, so their combined value uses at most 37 bits.
     c_span: [u64; 224];
     c_val: [u64; 224];
     c_kind: [u8; 224];
@@ -357,7 +364,7 @@ public machine pkt_u32(
     st: @CompilerState,
     off: u64
 ) -> u64 {
-    transition off <= 229372 && off + 4 <= st.pkt_len {
+    transition off <= LAST_PACKET_WORD && off + 4 <= st.pkt_len {
         true -> pkt_u32_ok(st, off),
         _ -> 0
     }
@@ -367,7 +374,7 @@ machine pkt_u32_ok(
     st: @CompilerState,
     off: u64
 ) -> u64
-    requires off <= 229372
+    requires off <= LAST_PACKET_WORD
 {
     let b0: u64 = st.pkt[off] as u64;
     let b1: u64 = st.pkt[off + 1] as u64;
@@ -1110,26 +1117,41 @@ public machine integer_kind(
     // Alpha compares signed words. Rule out a high limb before
     // comparing the low limb with the positive i32 and u8 limits.
     transition {
-        value == 0 -> EXPR_LITERAL_ZERO,
-        value == 1 -> LITERAL_ONE,
         value != normalized_limb(value) -> EXPR_U64_ONLY,
         value > 2147483648 -> UNSIGNED_WIDE,
         value == 2147483648 -> EXPR_I32_BOUNDARY,
-        value > 255 -> WIDE_LITERAL,
-        _ -> EXPR_INTEGER
+        value < 256 -> LITERAL_BYTE + value,
+        _ -> WIDE_LITERAL
     }
 }
 
 machine small_literal(
     kind: u64
 ) -> bool {
-    kind == EXPR_LITERAL_ZERO || kind == NEGATED_ZERO || kind == LITERAL_ONE || kind == EXPR_INTEGER
+    kind == NON_LITERAL_ZERO || (kind >= LITERAL_BYTE && kind < TYPED_BYTE)
+}
+
+machine typed_byte(
+    kind: u64
+) -> bool {
+    kind >= TYPED_BYTE && kind < TYPED_BYTE + 256
+}
+
+machine byte_value(
+    kind: u64
+) -> u64 {
+    transition {
+        kind == NON_LITERAL_ZERO -> 0,
+        kind >= LITERAL_BYTE && kind < TYPED_BYTE -> kind - LITERAL_BYTE,
+        kind >= TYPED_BYTE && kind < TYPED_BYTE + 256 -> kind - TYPED_BYTE,
+        _ -> UNKNOWN_BYTE
+    }
 }
 
 machine positive_byte(
     kind: u64
 ) -> bool {
-    kind == LITERAL_ONE || kind == EXPR_INTEGER || (kind >= POSITIVE_BYTE_U8 && kind <= POSITIVE_BYTE_U64)
+    (kind > LITERAL_BYTE && kind < TYPED_BYTE) || (kind > TYPED_BYTE && typed_byte(kind)) || (kind >= POSITIVE_BYTE_U8 && kind <= POSITIVE_BYTE_U64)
 }
 
 machine negative_i32(
@@ -1141,18 +1163,18 @@ machine negative_i32(
 machine can_negate(
     kind: u64
 ) -> bool {
-    small_literal(kind) || kind == WIDE_LITERAL || kind == BOUNDED_INTEGER || kind == NEGATABLE_I32 || kind == NEGATED_I32 || kind == ABOVE_BYTE_I32
-        || kind == POSITIVE_BYTE_I32 || kind == NEGATIVE_I32 || kind == BELOW_MINUS_ONE_I32
+    small_literal(kind) || kind == BOUNDED_BYTE || kind == WIDE_LITERAL || kind == BOUNDED_INTEGER || kind == NEGATABLE_I32 || kind == NEGATED_I32
+        || kind == ABOVE_BYTE_I32 || kind == POSITIVE_BYTE_I32 || kind == NEGATIVE_I32 || kind == BELOW_MINUS_ONE_I32
 }
 
 public machine negated_kind(
     kind: u64
 ) -> u64 {
     transition {
-        kind == EXPR_LITERAL_ZERO -> NEGATED_ZERO,
+        kind == LITERAL_BYTE -> NON_LITERAL_ZERO,
         kind == EXPR_I32_BOUNDARY -> MINIMUM_I32,
-        kind == EXPR_INTEGER || kind == WIDE_LITERAL || kind == ABOVE_BYTE_I32 -> BELOW_MINUS_ONE_I32,
-        kind == LITERAL_ONE || kind == POSITIVE_BYTE_I32 -> NEGATIVE_I32,
+        (kind > LITERAL_BYTE + 1 && kind < TYPED_BYTE) || kind == WIDE_LITERAL || kind == ABOVE_BYTE_I32 -> BELOW_MINUS_ONE_I32,
+        kind == LITERAL_BYTE + 1 || kind == POSITIVE_BYTE_I32 -> NEGATIVE_I32,
         can_negate(kind) -> NEGATED_I32,
         _ -> 0
     }
@@ -1927,10 +1949,12 @@ public machine scalar_shape(
     kind: u64
 ) -> u64 {
     transition {
-        small_literal(kind) || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
-        kind == WIDE_LITERAL -> WIDE_INTEGER,
+        small_literal(kind) || kind == BOUNDED_BYTE -> EXPR_INTEGER,
+        // A signed negation bound does not prove that an untyped result
+        // fits a byte. Require the same evidence at calls and bindings.
+        kind == WIDE_LITERAL || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> WIDE_INTEGER,
         kind == EXPR_I32_BOUNDARY -> UNSIGNED_WIDE,
-        kind == POSITIVE_BYTE_U8 -> SCALAR_U8,
+        kind == POSITIVE_BYTE_U8 || typed_byte(kind) -> SCALAR_U8,
         kind == POSITIVE_BYTE_I32 || kind == NEGATED_I32 || negative_i32(kind) || kind == NEGATABLE_I32 || kind == ABOVE_BYTE_I32 -> SCALAR_I32,
         kind == POSITIVE_BYTE_U32 || kind == ABOVE_BYTE_U32 || kind == ABOVE_I32_U32 -> SCALAR_U32,
         kind == POSITIVE_BYTE_U64 || kind == ABOVE_BYTE_U64 || kind == ABOVE_I32_U64 || kind == ABOVE_U32_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
@@ -2796,6 +2820,59 @@ machine apply_top_op_ok(
     };
 }
 
+machine byte_result(
+    k: u64,
+    x: u64,
+    y: u64
+) -> u64
+    requires x < 256, y < 256
+{
+    transition {
+        k == OPK_ADD -> x + y,
+        k == OPK_SUB && x >= y -> x - y,
+        k == OPK_MUL -> x * y,
+        _ -> UNKNOWN_BYTE
+    }
+}
+
+// Compute the bound before emitting the operation, even if the parent
+// would bring an out-of-range intermediate back into the byte range.
+machine byte_arithmetic(
+    k: u64,
+    left: u64,
+    right: u64,
+    typed: bool
+) -> u64 {
+    let x: u64 = byte_value(left);
+    let y: u64 = byte_value(right);
+    transition {
+        // A computed integer without a known range cannot bind to u8.
+        x == UNKNOWN_BYTE && scalar_shape(left) != SCALAR_U8 -> 0,
+        y == UNKNOWN_BYTE && scalar_shape(right) != SCALAR_U8 -> 0,
+        // Division has its own nonzero proof. Neither operation can
+        // increase a nonnegative byte dividend.
+        (k == OPK_DIV || k == OPK_MOD) && typed -> SCALAR_U8,
+        k == OPK_DIV || k == OPK_MOD -> BOUNDED_BYTE,
+        x < 256 && y < 256 -> {
+            let result: u64 = byte_result(k, x, y);
+            transition {
+                result < 256 && typed -> TYPED_BYTE + result,
+                result == 0 -> NON_LITERAL_ZERO,
+                result < 256 -> LITERAL_BYTE + result,
+                typed -> 0,
+                k == OPK_SUB -> BOUNDED_INTEGER,
+                _ -> WIDE_LITERAL
+            }
+        },
+        // With only the carrier known, prove the full interval [0,255].
+        k == OPK_ADD && (x == 0 || y == 0) -> SCALAR_U8,
+        k == OPK_SUB && (y == 0 || x == 255) -> SCALAR_U8,
+        k == OPK_MUL && (x == 0 || y == 0) -> TYPED_BYTE,
+        k == OPK_MUL && (x == 1 || y == 1) -> SCALAR_U8,
+        _ -> 0
+    }
+}
+
 // The difference of two nonnegative i32 literals cannot reach the
 // signed minimum. Even the product of two byte-sized literals fits.
 // Do not transfer either operand's bound to an arbitrary result.
@@ -2816,9 +2893,10 @@ machine arithmetic_kind(
     let small_right: bool = small_literal(right);
     transition {
         lhs < EXPR_INTEGER || rhs < EXPR_INTEGER || lhs == SCALAR_BOOL || rhs == SCALAR_BOOL || !compatible -> 0,
+        lhs == SCALAR_U8 || rhs == SCALAR_U8 -> byte_arithmetic(k, left, right, true),
+        small_left && small_right -> byte_arithmetic(k, left, right, false),
         lhs >= SCALAR_U8 && lhs <= SCALAR_U64 -> lhs,
         rhs >= SCALAR_U8 && rhs <= SCALAR_U64 -> rhs,
-        small_left && small_right -> BOUNDED_INTEGER,
         k == OPK_SUB && (small_left || left == WIDE_LITERAL) && (small_right || right == WIDE_LITERAL) -> BOUNDED_INTEGER,
         _ -> COMPUTED_INTEGER
     }
@@ -3235,7 +3313,9 @@ machine cast_kind(
         target == SCALAR_BOOL -> SCALAR_BOOL,
         signed && target != SCALAR_I32 -> 0,
         signed -> source,
-        target < minimum || (target == SCALAR_U8 && source == WIDE_INTEGER) -> 0,
+        target < minimum || (target == SCALAR_U8 && scalar_shape(source) == WIDE_INTEGER) -> 0,
+        target == SCALAR_U8 && typed_byte(source) -> source,
+        target == SCALAR_U8 && small_literal(source) -> typed_literal(source),
         target == SCALAR_U8 && positive -> POSITIVE_BYTE_U8,
         target == SCALAR_I32 && positive -> POSITIVE_BYTE_I32,
         target == SCALAR_U32 && positive -> POSITIVE_BYTE_U32,
@@ -3246,8 +3326,30 @@ machine cast_kind(
         minimum == SCALAR_I32 && target == SCALAR_I32 -> ABOVE_BYTE_I32,
         minimum == SCALAR_I32 && target == SCALAR_U32 -> ABOVE_BYTE_U32,
         minimum == SCALAR_I32 -> ABOVE_BYTE_U64,
-        target == SCALAR_I32 && (can_negate(source) || source == SCALAR_U8 || source == SCALAR_BOOL) -> NEGATABLE_I32,
+        target == SCALAR_I32 && (can_negate(source) || scalar_shape(source) == SCALAR_U8 || source == SCALAR_BOOL) -> NEGATABLE_I32,
         _ -> target
+    }
+}
+
+machine typed_literal(
+    source: u64
+) -> u64 {
+    let value: u64 = byte_value(source);
+    transition value < 256 {
+        true -> TYPED_BYTE + value,
+        _ -> 0
+    }
+}
+
+// Constants already store their payload separately. Keep the compact
+// declaration tag and recover the precise byte when reading the value.
+public machine constant_read_kind(
+    kind: u8,
+    value: u64
+) -> u64 {
+    transition kind as u64 == SCALAR_U8 && value < 256 {
+        true -> TYPED_BYTE + value,
+        _ -> kind as u64
     }
 }
 
@@ -3256,8 +3358,9 @@ public machine positive_constant_kind(
     magnitude: u64
 ) -> u8 {
     let kind: u64 = cast_kind(target, integer_kind(magnitude));
-    transition kind <= 255 {
-        true -> kind as u8,
+    transition {
+        typed_byte(kind) -> SCALAR_U8 as u8,
+        kind <= 255 -> kind as u8,
         _ -> 0
     }
 }
