@@ -2330,14 +2330,15 @@ machine type_build_selection(
                 false -> site.receiver
             };
             let builder: u32 = get_expr_type(typed, operand);
+            let argument_end: u64 = (at -| 1) + (args.count as u64);
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
                 index >= typed.selections.length || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                 !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
-                arity == 0 || (!facet && arity > args.count) || (at -| 1) + (args.count as u64) > 4294967295 ->
+                arity == 0 || (!facet && arity > args.count) || argument_end > 4294967295 ->
                     refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
                 _ -> {
-                    let limit: u32 = ((at -| 1) + (args.count as u64)) as u32;
+                    let limit: u32 = clamp_u64_to_u32(argument_end);
                     let first_value: u32 = limit -| (arity - 1);
                     let preparation: u32 = |tside|::retain_boundary_application(typed, prepare, 0, 0, setup, start, end);
                     let member: u64 = commit as u64;

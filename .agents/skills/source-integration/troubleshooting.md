@@ -291,3 +291,13 @@ Then hold the returned value fixed and change only the promised limit at
 a caller that subtracts the result from 68. Run
 `--group source-syntax::ParameterBoundsTests::run` and give separate
 failure cases distinct test names so a trap identifies the failing program.
+
+## Exact casts in large functions
+
+On alpha.5, the u32 argument limit in `type_build_selection` failed even
+after naming the u64 sum and guarding it against 4294967295. The same
+guard and local cast passed in a small function and removing the guard
+made that function fail. Check both cases before changing arithmetic.
+Keep the original overflow refusal and use a helper that checks the
+same immutable value immediately before its exact cast. A clamped value
+must never admit an invalid range. Recheck the full caller as well.
