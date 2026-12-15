@@ -743,6 +743,14 @@ fn compare_production_traces() {
             .join("tests/fixtures/byte_oracle/positive/dot_product/selection.trace")
             .into_os_string()
     });
+    let proof_scope = std::env::var_os("OMEGA_DAG_REQUIRE_LEAN");
+    let mut copies = proof_scope.as_ref().map(|scope| {
+        assert!(
+            scope == "copies" || scope == "all",
+            "expected Lean scope copies or all"
+        );
+        correspondence::copy_kernel::Batch::default()
+    });
     let mut x86 = Corpus::default();
     let mut arm = Corpus::default();
     let mut correspondence = [0usize; 3];
@@ -787,6 +795,12 @@ fn compare_production_traces() {
             let Some((arch, region, verdict)) = coverage.audit(&line) else {
                 continue;
             };
+            if let Some(copies) = &mut copies {
+                copies.observe(
+                    &line,
+                    proof_scope.as_ref().is_some_and(|scope| scope == "all"),
+                );
+            }
             if report_evidence {
                 let line_number = offset + 1;
                 match &verdict {
@@ -904,6 +918,10 @@ fn compare_production_traces() {
     if require_lineage {
         assert_eq!(legacy_regions, 0, "missing producer proof lineage");
         assert!(indexed_transports > 0, "no checked exact transports");
+    }
+    if let Some(copies) = copies {
+        assert_eq!(checked, regions, "incomplete source correspondence");
+        copies.finish(regions, proof_scope.is_some_and(|scope| scope == "all"));
     }
     let require_exact = require_lineage || require_exact;
     if require_exact {
