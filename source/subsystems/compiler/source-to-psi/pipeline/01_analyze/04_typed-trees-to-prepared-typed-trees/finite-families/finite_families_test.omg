@@ -446,49 +446,76 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let fam_syms: [u32; 2] = [100u32, 101u32];
-    let fam_types: [u32; 2] = [200u32, 201u32];
-    let idx_syms: [u32; 2] = [301u32, 302u32];
-    let orig_syms: [u32; 1] = [110u32];
-    let sub_orig_types: [u32; 1] = [210u32];
-    let new_orig_syms: [u32; 1] = [310u32];
-    let free_lts: [u32; 2] = [7u32, 9u32];
-    let decl_lts: [u32; 2] = [9u32, 12u32];
+    let family_symbols: [u32; 2] = [100u32, 101u32];
+    let family_types: [u32; 2] = [200u32, 201u32];
+    let index_symbols: [u32; 2] = [301u32, 302u32];
+    let ordinary_symbols: [u32; 1] = [110u32];
+    let substituted_types: [u32; 1] = [210u32];
+    let new_ordinary_symbols: [u32; 1] = [310u32];
+    let free_lifetimes: [u32; 2] = [7u32, 9u32];
+    let declared_lifetimes: [u32; 3] = [9u32, 12u32, 12u32];
     let multi_contracts: [u32; 3] = [600u32, 601u32, 602u32];
     let multi_fields: [u32; 3] = [500u32, 501u32, 502u32];
 
-    mutable params_out: [|dl|::DispatchParamSlot; 6];
+    mutable parameters_out: [|dl|::DispatchParamSlot; 6];
     mutable remaps_out: [|dl|::SymbolRemapPair; 6];
     mutable lifetimes_out: [u32; 6];
     mutable arms_out: [|dl|::DispatchArmPlan; 4];
 
-    // 1. Multi-row family produces `$callee` + 2 idx + 1 orig param, 3 deduped lifetimes,
-    //    and 3 match arms with the last arm as wildcard fallback.
+    // One lifetime short must leave every output untouched.
+    lifetimes_out[0] = 91u32;
+    lifetimes_out[1] = 92u32;
+    let short_output: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        300u32,
+        400u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
+        @multi_contracts[..],
+        @multi_fields[..],
+        @mutable parameters_out[..],
+        @mutable remaps_out[..],
+        @mutable lifetimes_out[..2],
+        @mutable arms_out[..]
+    );
+    assert_true(!short_output.ok && short_output.lifetime_count == 0u64 && short_output.param_count == 0u64 && short_output.remap_count == 0u64
+        && short_output.arm_count == 0u64);
+    assert_true(lifetimes_out[0] == 91u32 && lifetimes_out[1] == 92u32);
+    assert_true(parameters_out[0].param_symbol == 0u32 && remaps_out[0].from_symbol == 0u32 && arms_out[0].row_contract == 0u32);
+
+    // The shared lifetime occupies one slot, so three slots suffice.
     let multi: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
         10u32,
         20u32,
         300u32,
         400u32,
-        @fam_syms[..],
-        @fam_types[..],
-        @idx_syms[..],
-        @orig_syms[..],
-        @sub_orig_types[..],
-        @new_orig_syms[..],
-        @free_lts[..],
-        @decl_lts[..],
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
         @multi_contracts[..],
         @multi_fields[..],
-        @mutable params_out[..],
+        @mutable parameters_out[..],
         @mutable remaps_out[..],
-        @mutable lifetimes_out[..],
+        @mutable lifetimes_out[..3],
         @mutable arms_out[..]
     );
     assert_true(multi.ok && multi.param_count == 4u64 && multi.remap_count == 4u64);
     assert_true(multi.lifetime_count == 3u64 && lifetimes_out[0] == 7u32 && lifetimes_out[1] == 9u32 && lifetimes_out[2] == 12u32);
-    assert_true(params_out[0].kind == |dl|::PARAM_KIND_CALLEE && params_out[0].param_symbol == 300u32 && params_out[0].type_ref == 400u32);
-    assert_true(params_out[1].kind == |dl|::PARAM_KIND_INDEX && params_out[1].param_symbol == 301u32 && params_out[1].type_ref == 200u32);
-    assert_true(params_out[3].kind == |dl|::PARAM_KIND_ORIG && params_out[3].param_symbol == 310u32 && params_out[3].type_ref == 210u32);
+    assert_true(parameters_out[0].kind == |dl|::PARAM_KIND_CALLEE && parameters_out[0].param_symbol == 300u32 && parameters_out[0].type_ref == 400u32);
+    assert_true(parameters_out[1].kind == |dl|::PARAM_KIND_INDEX && parameters_out[1].param_symbol == 301u32 && parameters_out[1].type_ref == 200u32);
+    assert_true(parameters_out[3].kind == |dl|::PARAM_KIND_ORIG && parameters_out[3].param_symbol == 310u32 && parameters_out[3].type_ref == 210u32);
     assert_true(remaps_out[0].from_symbol == 10u32 && remaps_out[0].to_symbol == 20u32);
     assert_true(remaps_out[2].from_symbol == 101u32 && remaps_out[2].to_symbol == 302u32);
     assert_true(remaps_out[3].from_symbol == 110u32 && remaps_out[3].to_symbol == 310u32);
@@ -504,22 +531,23 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
         20u32,
         300u32,
         400u32,
-        @fam_syms[..],
-        @fam_types[..],
-        @idx_syms[..],
-        @orig_syms[..],
-        @sub_orig_types[..],
-        @new_orig_syms[..],
-        @free_lts[..],
-        @decl_lts[..],
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..0],
+        @declared_lifetimes[..],
         @single_contracts[..],
         @single_fields[..],
-        @mutable params_out[..],
+        @mutable parameters_out[..],
         @mutable remaps_out[..],
         @mutable lifetimes_out[..],
         @mutable arms_out[..]
     );
     assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 1u64);
+    assert_true(single.lifetime_count == 3u64 && lifetimes_out[0] == 9u32 && lifetimes_out[1] == 12u32 && lifetimes_out[2] == 12u32);
     assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
 }
 
