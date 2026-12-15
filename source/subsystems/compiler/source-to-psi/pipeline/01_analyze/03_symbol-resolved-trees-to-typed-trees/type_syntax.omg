@@ -684,7 +684,14 @@ public machine type_data_definition(
                     |decl|::DataMember::Variant { payload,.. } -> {
                         let variant_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_VARIANT);
                         set_sym_type(typed, variant_sym, data_ty);
-                        type_variant_fields(tables, resolved, variant_sym, payload, typed);
+                        match variant_sym > 0 && (variant_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS {
+                            true -> {
+                                typed.variant_owner[(variant_sym - 1) as u64] = data_sym;
+                                typed.variant_arity[(variant_sym - 1) as u64] = payload.count;
+                                type_variant_fields(tables, resolved, variant_sym, payload, typed);
+                            },
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
+                        };
                     }
                 };
                 loop_members(tables, resolved, data_sym, data_ty, base, offset + 1u64, count, typed)
@@ -729,7 +736,10 @@ public machine type_data_definition(
                     let field_slot: u64 = base + offset;
                     let field_ty: u32 = lower_type_reference(tables, resolved, tables.payload_fields[field_slot].type_reference, typed);
                     let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, variant_sym, field_slot as u32, |rside|::KIND_FIELD);
-                    set_sym_type(typed, field_sym, field_ty);
+                    match field_sym > variant_sym && ((field_sym - variant_sym) as u64) == offset + 1 {
+                        true -> set_sym_type(typed, field_sym, field_ty),
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                    };
                     field_loop(tables, resolved, variant_sym, base, offset + 1u64, count, typed)
                 },
                 false -> {}
@@ -1274,11 +1284,31 @@ machine check_call_arguments(
     }
 }
 
+machine check_case_arity(
+    variant: u32,
+    supplied: u32,
+    zero_omitted: bool,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition variant > 0 && (variant as u64) <= |tside|::MAX_TYPED_SYMBOLS {
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        true -> {
+            let arity: u32 = typed.variant_arity[(variant - 1) as u64];
+            match supplied > arity || (!zero_omitted && supplied != arity) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, arity, supplied),
+                false -> {}
+            };
+        }
+    }
+}
+
 machine check_struct_literal_fields(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    data_sym: u32,
+    owner: u32,
     fields_span: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -1288,7 +1318,10 @@ machine check_struct_literal_fields(
             let base: u64 = (fields_span.start.arena_index - 1u32) as u64;
             let count: u64 = fields_span.count as u64;
             transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-                true -> loop_fields(source, tables, resolved, data_sym, base, 0u64, count, typed),
+                true -> {
+                    mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
+                    loop_fields(source, tables, resolved, owner, base, 0u64, count, @mutable seen[..], typed)
+                },
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         }
@@ -1298,10 +1331,11 @@ machine check_struct_literal_fields(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        data_sym: u32,
+        owner: u32,
         base: u64,
         offset: u64,
         count: u64,
+        seen: @mutable [bool],
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
@@ -1311,8 +1345,10 @@ machine check_struct_literal_fields(
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let fname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, field_init.name);
-                let field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, fname_id, |rside|::KIND_FIELD);
-                match field_sym == |rside|::SYMBOL_NONE {
+                let field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_FIELD);
+                let field_slot: u64 = field_sym as u64;
+                match field_slot == 0 || field_slot > seen.length || seen[field_slot - 1] || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
+                        && |tside|::is_variant(typed, owner)) {
                     true ->
                         |tside|::record_refusal(
                             typed,
@@ -1323,6 +1359,12 @@ machine check_struct_literal_fields(
                             0u32
                         ),
                     false -> {
+                        match field_slot > 0 && field_slot <= seen.length {
+                            true -> {
+                                seen[field_slot - 1] = true;
+                            },
+                            false -> {}
+                        };
                         let expected_ty: u32 = get_sym_type(typed, field_sym);
                         let actual_ty: u32 = get_expr_type(typed, field_init.value);
                         match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {
@@ -1339,7 +1381,7 @@ machine check_struct_literal_fields(
                         };
                     }
                 };
-                loop_fields(source, tables, resolved, data_sym, base, offset + 1u64, count, typed)
+                loop_fields(source, tables, resolved, owner, base, offset + 1u64, count, seen, typed)
             },
             false -> {}
         }
@@ -1504,7 +1546,13 @@ machine finish_expression_type(
                                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, 0u32);
                                     |tside|::TYPE_NONE
                                 },
-                                false -> sym_ty
+                                false -> {
+                                    match |tside|::is_variant(typed, sym) {
+                                        true -> check_case_arity(sym, 0, false, span_start, span_end, typed),
+                                        false -> {}
+                                    };
+                                    sym_ty
+                                }
                             }
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
@@ -1759,7 +1807,14 @@ machine finish_expression_type(
                             match |tside|::type_kind(@typed.pool, ctor_ty) == |tside|::TY_KIND_DATA {
                                 true -> {
                                     let data_sym: u32 = |tside|::type_data_a(@typed.pool, ctor_ty);
-                                    check_struct_literal_fields(source, tables, resolved, data_sym, value.fields, typed);
+                                    let owner: u32 = match |tside|::is_variant(typed, ctor_sym) {
+                                        true -> {
+                                            check_case_arity(ctor_sym, value.fields.count, value.zero_omitted_fields, span_start, span_end, typed);
+                                            ctor_sym
+                                        },
+                                        false -> data_sym
+                                    };
+                                    check_struct_literal_fields(source, tables, resolved, owner, value.fields, typed);
                                     ctor_ty
                                 },
                                 false -> {

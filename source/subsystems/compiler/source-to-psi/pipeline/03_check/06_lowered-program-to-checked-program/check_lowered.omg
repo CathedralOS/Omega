@@ -954,6 +954,51 @@ machine check_index_bounds(
     };
 }
 
+machine valid_case_init(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let variant: u64 = inst.imm_u64;
+    let base: u64 = inst.arg_a as u64;
+    let count: u64 = inst.arg_b as u64;
+    let limit: u64 = program.arg_count as u64;
+    transition {
+        variant == 0 || variant > |tside|::MAX_TYPED_SYMBOLS || count > |tside|::MAX_TYPED_SYMBOLS - variant -> false,
+        limit > |lpir|::MAX_LOWERED_ARGS || base > |lpir|::MAX_LOWERED_ARGS || count > |lpir|::MAX_LOWERED_ARGS - base || base + count > limit -> false,
+        !|tside|::is_variant(typed, variant as u32) || inst.arg_b != typed.variant_arity[variant - 1] -> false,
+        inst.type_id != typed.sym_types[variant - 1] || |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_DATA -> false,
+        typed.variant_owner[variant - 1] != |tside|::type_data_a(@typed.pool, inst.type_id) -> false,
+        _ -> fields_match(program, typed, base, variant, 0, count)
+    }
+
+    machine fields_match(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        arg: u64,
+        field: u64,
+        offset: u64,
+        count: u64
+    ) -> bool
+        requires offset <= count
+        requires arg <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - arg
+        requires field <= |tside|::MAX_TYPED_SYMBOLS && count <= |tside|::MAX_TYPED_SYMBOLS - field
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let id: u64 = program.args[arg + offset] as u64;
+                transition {
+                    id == 0 || id - 1 >= program.insts.length || id >(program.inst_count as u64) -> false,
+                    !|tside|::types_compatible(@typed.pool, typed.sym_types[field + offset], program.insts[id - 1].type_id) -> false,
+                    _ -> fields_match(program, typed, arg, field, offset + 1, count)
+                }
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1386,6 +1431,12 @@ machine check_instruction(
                     };
                 },
                 false -> {}
+            };
+        },
+        op == |lpir|::OP_CASE_INIT -> {
+            match valid_case_init(program, typed, inst) {
+                true -> check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
         op == |lpir|::OP_STRUCT_INIT -> {
