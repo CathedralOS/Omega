@@ -205,8 +205,7 @@ machine verify_all_tags(
             require_true(out.bytes[0] == tag);
             verify_all_tags(out, tag + 1u8)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -234,6 +233,55 @@ public machine test_all_39_memory_effect_tags_and_lengths(
             atomic_ordinal: 0u8
         }
     );
-    require_true(bufs.out.len == 13u64);
+    require_true(bufs.out.len == 13u64 && !bufs.out.failed);
     require_true(bufs.out.bytes[0] == 22u8 && bufs.out.bytes[1] == 1u8 && bufs.out.bytes[2] == 2u8 && bufs.out.bytes[11] == 11u8 && bufs.out.bytes[12] == 12u8);
+}
+
+public machine test_fail_closed_invalid_tags_oversized_lists_and_overflow(
+    bufs: @mutable EncodedEffectsTestBufs
+)
+    satisfies EncodedEffectsTests::run
+    crashes? Trap
+{
+    // Oversized operand list count must fail closed instead of clamping to 16.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.read_count = 17u64;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
+    // Unknown memory tag (>= 39) must fail closed.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.memory.tag = 39u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
+    // Unknown stack tag (> 3) must fail closed.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.stack.tag = 4u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
+    // Unused trap tag (4) and unknown trap tag (> 6) must fail closed.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.trap = 4u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    bufs.effects.trap = 7u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
+    // Unused control tag (8) and unknown control tag (> 17) must fail closed.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.control.tag = 8u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    bufs.effects.control.tag = 18u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
+    // Buffer overflow must fail closed and reset len to 0.
+    bufs.out.failed = false;
+    bufs.out.len = |eff|::EFFECTS_MAX_BYTES;
+    |eff|::encode_control_effect(@mutable bufs.out, |eff|::EncodedControlEffect { tag: |eff|::CTRL_FALL_THROUGH, target_view: 0u16 });
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
 }

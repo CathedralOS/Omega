@@ -121,20 +121,33 @@ public data EncodedEffects {
 
 public data EncodedEffectBytes {
     len: u64;
+    failed: bool;
     bytes: [u8; 256];
+}
+
+machine mark_failed(
+    out: @mutable EncodedEffectBytes
+) {
+    out.failed = true;
+    out.len = 0u64;
 }
 
 machine push_u8(
     out: @mutable EncodedEffectBytes,
     b: u8
 ) {
-    let n: u64 = out.len;
-    match n < EFFECTS_MAX_BYTES {
-        true -> {
-            out.bytes[n] = b;
-            out.len = n + 1u64;
-        },
-        _ -> {}
+    match out.failed {
+        true -> {},
+        false -> {
+            let n: u64 = out.len;
+            match n < EFFECTS_MAX_BYTES {
+                true -> {
+                    out.bytes[n] = b;
+                    out.len = n + 1u64;
+                },
+                _ -> mark_failed(out)
+            }
+        }
     }
 }
 
@@ -175,12 +188,13 @@ machine encode_u16_list(
     buf: @[u16; 16],
     count: u64
 ) {
-    let n: u64 = match count <= EFFECTS_MAX_LIST {
-        true -> count,
-        _ -> EFFECTS_MAX_LIST
-    };
-    push_u64_le(out, n);
-    emit(out, buf, 0u64, n);
+    match count > EFFECTS_MAX_LIST {
+        true -> mark_failed(out),
+        false -> {
+            push_u64_le(out, count);
+            emit(out, buf, 0u64, count);
+        }
+    }
 
     machine emit(
         out: @mutable EncodedEffectBytes,
@@ -205,163 +219,168 @@ public machine encode_memory_effect(
     out: @mutable EncodedEffectBytes,
     m: EncodedMemoryEffect
 ) {
-    push_u8(out, m.tag);
-    match m.tag {
-        0u8 -> {},
-        18u8 -> {},
-        20u8 -> {},
-        28u8 -> {},
-        6u8 -> push_u16_le(out, m.u16_0),
-        7u8 -> push_u16_le(out, m.u16_0),
-        8u8 -> push_u16_le(out, m.u16_0),
-        11u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u8(out, m.atomic_ordinal);
-        },
-        19u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u32_le(out, m.u32_0);
-        },
-        1u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        2u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        3u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        4u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        10u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        12u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        13u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        15u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        16u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        17u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        21u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        24u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        27u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        31u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        32u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        33u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        34u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        35u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        36u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        37u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-        },
-        5u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-        },
-        9u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-        },
-        29u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-        },
-        30u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-        },
-        14u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-            push_u16_le(out, m.u16_3);
-        },
-        25u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-            push_u16_le(out, m.u16_3);
-        },
-        26u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-            push_u16_le(out, m.u16_3);
-        },
-        38u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-            push_u16_le(out, m.u16_3);
-        },
-        23u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-            push_u16_le(out, m.u16_3);
-            push_u16_le(out, m.u16_4);
-        },
-        22u8 -> {
-            push_u16_le(out, m.u16_0);
-            push_u16_le(out, m.u16_1);
-            push_u16_le(out, m.u16_2);
-            push_u16_le(out, m.u16_3);
-            push_u16_le(out, m.u16_4);
-            push_u16_le(out, m.u16_5);
-        },
-        _ -> {}
+    match m.tag >= 39u8 {
+        true -> mark_failed(out),
+        false -> {
+            push_u8(out, m.tag);
+            match m.tag {
+                0u8 -> {},
+                18u8 -> {},
+                20u8 -> {},
+                28u8 -> {},
+                6u8 -> push_u16_le(out, m.u16_0),
+                7u8 -> push_u16_le(out, m.u16_0),
+                8u8 -> push_u16_le(out, m.u16_0),
+                11u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u8(out, m.atomic_ordinal);
+                },
+                19u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u32_le(out, m.u32_0);
+                },
+                1u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                2u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                3u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                4u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                10u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                12u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                13u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                15u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                16u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                17u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                21u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                24u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                27u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                31u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                32u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                33u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                34u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                35u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                36u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                37u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                },
+                5u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                },
+                9u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                },
+                29u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                },
+                30u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                },
+                14u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                    push_u16_le(out, m.u16_3);
+                },
+                25u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                    push_u16_le(out, m.u16_3);
+                },
+                26u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                    push_u16_le(out, m.u16_3);
+                },
+                38u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                    push_u16_le(out, m.u16_3);
+                },
+                23u8 -> {
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                    push_u16_le(out, m.u16_3);
+                    push_u16_le(out, m.u16_4);
+                },
+                _ -> {
+                    // Tag 22u8 (`MEM_TASK_REGISTER_ACTIVATE`), the sole remaining tag < 39u8.
+                    push_u16_le(out, m.u16_0);
+                    push_u16_le(out, m.u16_1);
+                    push_u16_le(out, m.u16_2);
+                    push_u16_le(out, m.u16_3);
+                    push_u16_le(out, m.u16_4);
+                    push_u16_le(out, m.u16_5);
+                }
+            }
+        }
     }
 }
 
@@ -369,12 +388,17 @@ public machine encode_stack_effect(
     out: @mutable EncodedEffectBytes,
     s: EncodedStackEffect
 ) {
-    push_u8(out, s.tag);
-    match s.tag == STACK_UNCHANGED {
-        true -> {},
-        _ -> {
-            push_u16_le(out, s.stack_pointer);
-            push_u16_le(out, s.byte_count);
+    match s.tag > STACK_TEMPORARY_BYTES {
+        true -> mark_failed(out),
+        false -> {
+            push_u8(out, s.tag);
+            match s.tag == STACK_UNCHANGED {
+                true -> {},
+                _ -> {
+                    push_u16_le(out, s.stack_pointer);
+                    push_u16_le(out, s.byte_count);
+                }
+            }
         }
     }
 }
@@ -383,10 +407,15 @@ public machine encode_control_effect(
     out: @mutable EncodedEffectBytes,
     c: EncodedControlEffect
 ) {
-    push_u8(out, c.tag);
-    match c.tag == CTRL_RETURN_INDIRECT_REGISTER {
-        true -> push_u16_le(out, c.target_view),
-        _ -> {}
+    match c.tag == 8u8 || c.tag > CTRL_DIRECT_RELATIVE_TAIL_CALL {
+        true -> mark_failed(out),
+        false -> {
+            push_u8(out, c.tag);
+            match c.tag == CTRL_RETURN_INDIRECT_REGISTER {
+                true -> push_u16_le(out, c.target_view),
+                _ -> {}
+            }
+        }
     }
 }
 
@@ -395,6 +424,7 @@ public machine encode_machine_encoded_effects_identity(
     out: @mutable EncodedEffectBytes
 ) {
     out.len = 0u64;
+    out.failed = false;
     encode_u16_list(out, @effects.external_operand_reads, effects.read_count);
     encode_u16_list(out, @effects.external_operand_writes, effects.write_count);
     encode_u16_list(out, @effects.implicit_unit_uses, effects.use_unit_count);
@@ -402,6 +432,9 @@ public machine encode_machine_encoded_effects_identity(
     encode_u16_list(out, @effects.implicit_unit_clobbers, effects.clobber_unit_count);
     encode_memory_effect(out, effects.memory);
     encode_stack_effect(out, effects.stack);
-    push_u8(out, effects.trap);
+    match effects.trap == 4u8 || effects.trap > TRAP_TRAPPING_INTEGER {
+        true -> mark_failed(out),
+        false -> push_u8(out, effects.trap)
+    };
     encode_control_effect(out, effects.control);
 }
