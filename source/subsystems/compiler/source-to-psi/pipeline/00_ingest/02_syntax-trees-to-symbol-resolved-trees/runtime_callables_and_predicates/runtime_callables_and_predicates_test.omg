@@ -325,4 +325,24 @@ public machine test_mixed_type_value_equality_refusal_and_builtin_shadowing()
     assert_equal_u32(result.status, |type_predicates|::PREDICATE_RETAIN_BUILTIN_SHADOWED_BY_VALUE);
     assert_equal_u32(result.failing_expression_index, 2u32);
     assert_equal_u32(result.shadowed_value_symbol_kind, |type_predicates|::PREDICATE_SYMBOL_PARAMETER);
+
+    // Undersized type-parameter bitmap must fail closed instead of treating type parameter `T` as a value.
+    let bitmap_oob: |type_predicates|::TypePredicateRetainResult = |type_predicates|::retain_type_predicate_operands(
+        @mutable expressions[..],
+        @candidates[..],
+        @type_parameter_bitmap[0u64..0u64]
+    );
+    assert_equal_u32(bitmap_oob.status, |type_predicates|::PREDICATE_RETAIN_CAPACITY_EXCEEDED);
+    assert_equal_u32(bitmap_oob.failing_expression_index, 2u32);
+
+    // Out-of-bounds candidate expression index must fail closed.
+    mutable bad_candidates: [u32; 1];
+    bad_candidates[0u64] = 99u32;
+    let cand_oob: |type_predicates|::TypePredicateRetainResult = |type_predicates|::retain_type_predicate_operands(
+        @mutable expressions[..],
+        @bad_candidates[..],
+        @type_parameter_bitmap[..]
+    );
+    assert_equal_u32(cand_oob.status, |type_predicates|::PREDICATE_RETAIN_CAPACITY_EXCEEDED);
+    assert_equal_u32(cand_oob.failing_expression_index, 99u32);
 }

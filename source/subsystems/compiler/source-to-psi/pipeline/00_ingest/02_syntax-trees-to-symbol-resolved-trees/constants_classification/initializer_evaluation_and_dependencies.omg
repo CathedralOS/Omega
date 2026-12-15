@@ -121,6 +121,11 @@ public machine is_payloadless_case_literal_single_pass(
     }
 }
 
+data StackPushResult [copy] {
+    depth: u64;
+    overflow: bool;
+}
+
 // Decide whether a constant initializer requires build-time evaluation using an
 // explicit work stack over composite array/struct literal children.
 public machine requires_const_initializer_evaluation(
@@ -167,14 +172,19 @@ public machine requires_const_initializer_evaluation(
         child_remaining: u64,
         work_stack: @mutable [u32],
         stack_depth: u64
-    ) -> u64
+    ) -> StackPushResult
         terminates by child_remaining
     {
-        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
-            true -> stack_depth,
+        transition child_remaining == 0u64 {
+            true -> StackPushResult { depth: stack_depth, overflow: false },
             false -> {
-                work_stack[stack_depth] = child_indices[child_offset];
-                push_child_nodes(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
+                transition child_offset >= child_indices.length || stack_depth >= work_stack.length {
+                    true -> StackPushResult { depth: stack_depth, overflow: true },
+                    false -> {
+                        work_stack[stack_depth] = child_indices[child_offset];
+                        push_child_nodes(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
+                    }
+                }
             }
         }
     }
@@ -218,15 +228,16 @@ public machine requires_const_initializer_evaluation(
                                     1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
                                     2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
                                     3u32 -> {
-                                        let next_depth: u64 = push_child_nodes(
+                                        let push_res: StackPushResult = push_child_nodes(
                                             child_indices,
                                             node.child_start as u64,
                                             node.child_count as u64,
                                             work_stack,
                                             popped_depth
                                         );
-                                        transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
-                                            true -> drain_initializer_stack(expressions, child_indices, work_stack, next_depth, visited, rem_unvisited - 1u64),
+                                        transition !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
+                                            true ->
+                                                drain_initializer_stack(expressions, child_indices, work_stack, push_res.depth, visited, rem_unvisited - 1u64),
                                             false -> true
                                         }
                                     },
@@ -240,6 +251,15 @@ public machine requires_const_initializer_evaluation(
         }
     }
 }
+
+public data CallTargetSpanCollectionResult [copy] {
+    count: u32;
+    overflow: bool;
+}
+
+const BITMAP_ABSENT: u8 = 0u8;
+const BITMAP_PRESENT: u8 = 1u8;
+const BITMAP_OOB: u8 = 2u8;
 
 machine clear_bitmap(
     bitmap: @mutable [u64],
@@ -260,20 +280,20 @@ machine clear_bitmap(
 machine bitmap_test_and_set(
     bitmap: @mutable [u64],
     bit_index: u32
-) -> bool {
+) -> u8 {
     let word_index: u64 = (bit_index as u64) >> 6u64;
     let bit_offset: u64 = (bit_index as u64) & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;
     match word_index < bitmap.length {
-        false -> true,
+        false -> BITMAP_OOB,
         true -> {
             let word: u64 = bitmap[word_index];
             let already_seen: bool = (word & bit_mask) != 0u64;
             match already_seen {
-                true -> true,
+                true -> BITMAP_PRESENT,
                 false -> {
                     bitmap[word_index] = word | bit_mask;
-                    false
+                    BITMAP_ABSENT
                 }
             }
         }
@@ -301,6 +321,8 @@ machine span_hash_already_recorded(
 
 // Collect unique call-target span hashes reachable from `roots` using a dense
 // bitmap for visited expressions (avoiding hashing arena handles).
+// Fails closed with `overflow = true` if the visited bitmap, work stack, output
+// buffer, or any expression/child index exceeds capacity.
 public machine collect_unique_call_target_spans(
     roots: @[u32],
     nodes: @[DependencyExpressionNode],
@@ -308,27 +330,15 @@ public machine collect_unique_call_target_spans(
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     output_span_hashes: @mutable [u64]
-) -> u32 {
+) -> CallTargetSpanCollectionResult {
     clear_bitmap(visited_bitmap, 0u64);
     transition work_stack.length > 1048576u64 || nodes.length > 1048576u64 {
-        true -> 0u32,
+        true -> CallTargetSpanCollectionResult { count: 0u32, overflow: true },
         false -> {
-            let initial_depth: u64 = seed_roots(roots, work_stack, 0u64);
-            transition initial_depth <= work_stack.length {
-                true -> {
-                    let recorded_count: u64 = drain_dependency_stack(
-                        nodes,
-                        child_indices,
-                        visited_bitmap,
-                        work_stack,
-                        initial_depth,
-                        nodes.length,
-                        output_span_hashes,
-                        0u64
-                    );
-                    clamp_u64_to_u32(recorded_count)
-                },
-                false -> 0u32
+            let seeded: StackPushResult = seed_roots(roots, work_stack, 0u64);
+            transition seeded.overflow || seeded.depth > work_stack.length {
+                true -> CallTargetSpanCollectionResult { count: 0u32, overflow: true },
+                false -> drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, seeded.depth, nodes.length, output_span_hashes, 0u64)
             }
         }
     }
@@ -337,15 +347,20 @@ public machine collect_unique_call_target_spans(
         roots: @[u32],
         work_stack: @mutable [u32],
         root_index: u64
-    ) -> u64
+    ) -> StackPushResult
         requires root_index <= roots.length
         terminates by roots.length - root_index
     {
-        transition root_index >= roots.length || root_index >= work_stack.length {
-            true -> root_index,
+        transition root_index >= roots.length {
+            true -> StackPushResult { depth: root_index, overflow: false },
             false -> {
-                work_stack[root_index] = roots[root_index];
-                seed_roots(roots, work_stack, root_index + 1u64)
+                transition root_index >= work_stack.length {
+                    true -> StackPushResult { depth: root_index, overflow: true },
+                    false -> {
+                        work_stack[root_index] = roots[root_index];
+                        seed_roots(roots, work_stack, root_index + 1u64)
+                    }
+                }
             }
         }
     }
@@ -356,14 +371,19 @@ public machine collect_unique_call_target_spans(
         child_remaining: u64,
         work_stack: @mutable [u32],
         stack_depth: u64
-    ) -> u64
+    ) -> StackPushResult
         terminates by child_remaining
     {
-        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
-            true -> stack_depth,
+        transition child_remaining == 0u64 {
+            true -> StackPushResult { depth: stack_depth, overflow: false },
             false -> {
-                work_stack[stack_depth] = child_indices[child_offset];
-                push_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
+                transition child_offset >= child_indices.length || stack_depth >= work_stack.length {
+                    true -> StackPushResult { depth: stack_depth, overflow: true },
+                    false -> {
+                        work_stack[stack_depth] = child_indices[child_offset];
+                        push_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
+                    }
+                }
             }
         }
     }
@@ -377,33 +397,24 @@ public machine collect_unique_call_target_spans(
         rem_unvisited: u64,
         output_span_hashes: @mutable [u64],
         recorded_count: u64
-    ) -> u64
+    ) -> CallTargetSpanCollectionResult
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
         requires rem_unvisited <= 1048576u64
         terminates by 1048577u64 * rem_unvisited + stack_depth
     {
         transition stack_depth == 0u64 {
-            true -> recorded_count,
+            true -> CallTargetSpanCollectionResult { count: clamp_u64_to_u32(recorded_count), overflow: false },
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
                 let expression_index: u32 = work_stack[popped_depth];
                 transition (expression_index as u64) >= nodes.length {
-                    true ->
-                        drain_dependency_stack(
-                            nodes,
-                            child_indices,
-                            visited_bitmap,
-                            work_stack,
-                            popped_depth,
-                            rem_unvisited,
-                            output_span_hashes,
-                            recorded_count
-                        ),
+                    true -> CallTargetSpanCollectionResult { count: clamp_u64_to_u32(recorded_count), overflow: true },
                     false -> {
-                        let already_visited: bool = bitmap_test_and_set(visited_bitmap, expression_index);
-                        match already_visited {
-                            true ->
+                        let visit_state: u8 = bitmap_test_and_set(visited_bitmap, expression_index);
+                        match visit_state {
+                            2u8 -> CallTargetSpanCollectionResult { count: clamp_u64_to_u32(recorded_count), overflow: true },
+                            1u8 ->
                                 drain_dependency_stack(
                                     nodes,
                                     child_indices,
@@ -414,33 +425,46 @@ public machine collect_unique_call_target_spans(
                                     output_span_hashes,
                                     recorded_count
                                 ),
-                            false -> {
+                            _ -> {
                                 let node: DependencyExpressionNode = nodes[expression_index as u64];
-                                let next_recorded: u64 = match node.is_call && recorded_count < output_span_hashes.length {
-                                    false -> recorded_count,
-                                    true ->
-                                        match span_hash_already_recorded(@output_span_hashes[..], recorded_count, node.call_target_span_hash, 0u64) {
-                                            true -> recorded_count,
-                                            false -> {
+                                let need_record: bool = node.is_call && !span_hash_already_recorded(
+                                    @output_span_hashes[..],
+                                    recorded_count,
+                                    node.call_target_span_hash,
+                                    0u64
+                                );
+                                transition need_record && recorded_count >= output_span_hashes.length {
+                                    true -> CallTargetSpanCollectionResult { count: clamp_u64_to_u32(recorded_count), overflow: true },
+                                    false -> {
+                                        let next_recorded: u64 = match need_record && recorded_count < output_span_hashes.length {
+                                            true -> {
                                                 output_span_hashes[recorded_count] = node.call_target_span_hash;
                                                 recorded_count + 1u64
-                                            }
-                                        }
-                                };
-                                let next_depth: u64 = push_children(child_indices, node.child_start as u64, node.child_count as u64, work_stack, popped_depth);
-                                transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
-                                    true ->
-                                        drain_dependency_stack(
-                                            nodes,
+                                            },
+                                            false -> recorded_count
+                                        };
+                                        let push_res: StackPushResult = push_children(
                                             child_indices,
-                                            visited_bitmap,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
                                             work_stack,
-                                            next_depth,
-                                            rem_unvisited - 1u64,
-                                            output_span_hashes,
-                                            next_recorded
-                                        ),
-                                    false -> next_recorded
+                                            popped_depth
+                                        );
+                                        transition !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
+                                            true ->
+                                                drain_dependency_stack(
+                                                    nodes,
+                                                    child_indices,
+                                                    visited_bitmap,
+                                                    work_stack,
+                                                    push_res.depth,
+                                                    rem_unvisited - 1u64,
+                                                    output_span_hashes,
+                                                    next_recorded
+                                                ),
+                                            false -> CallTargetSpanCollectionResult { count: clamp_u64_to_u32(next_recorded), overflow: true }
+                                        }
+                                    }
                                 }
                             }
                         }

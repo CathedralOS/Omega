@@ -294,7 +294,7 @@ public machine test_call_target_span_collection_with_visited_bitmap()
     mutable work_stack: [u32; 8];
     mutable output_hashes: [u64; 8];
 
-    let count: u32 = |initializer_evaluation_and_dependencies|::collect_unique_call_target_spans(
+    let result: |initializer_evaluation_and_dependencies|::CallTargetSpanCollectionResult = |initializer_evaluation_and_dependencies|::collect_unique_call_target_spans(
         @roots[..],
         @nodes[..],
         @child_indices[..],
@@ -302,5 +302,121 @@ public machine test_call_target_span_collection_with_visited_bitmap()
         @mutable work_stack[..],
         @mutable output_hashes[..]
     );
-    assert_equal_u32(count, 3u32);
+    assert_equal_bool(result.overflow, false);
+    assert_equal_u32(result.count, 3u32);
+
+    // Undersized visited bitmap must fail closed instead of pretending nodes were visited.
+    let bitmap_oob: |initializer_evaluation_and_dependencies|::CallTargetSpanCollectionResult = |initializer_evaluation_and_dependencies|::collect_unique_call_target_spans(
+        @roots[..],
+        @nodes[..],
+        @child_indices[..],
+        @mutable visited[0u64..0u64],
+        @mutable work_stack[..],
+        @mutable output_hashes[..]
+    );
+    assert_equal_bool(bitmap_oob.overflow, true);
+
+    // Undersized work stack (1 slot for 2 children of root) must fail closed.
+    let stack_oob: |initializer_evaluation_and_dependencies|::CallTargetSpanCollectionResult = |initializer_evaluation_and_dependencies|::collect_unique_call_target_spans(
+        @roots[..],
+        @nodes[..],
+        @child_indices[..],
+        @mutable visited[..],
+        @mutable work_stack[0u64..1u64],
+        @mutable output_hashes[..]
+    );
+    assert_equal_bool(stack_oob.overflow, true);
+
+    // Undersized output buffer (2 slots for 3 unique span hashes) must fail closed.
+    let output_oob: |initializer_evaluation_and_dependencies|::CallTargetSpanCollectionResult = |initializer_evaluation_and_dependencies|::collect_unique_call_target_spans(
+        @roots[..],
+        @nodes[..],
+        @child_indices[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable output_hashes[0u64..2u64]
+    );
+    assert_equal_bool(output_oob.overflow, true);
+}
+
+// 5. Literal and initializer stack walkers fail closed when work stack cannot hold composite children.
+public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflow()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+{
+    mutable type_nodes: [|scalar_and_literal_classification|::ConstantTypeNode; 2];
+    type_nodes[0u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_NONE,
+        element_type_node: 1u32,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[1u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_NAMED,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER,
+        element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    mutable lit_exprs: [|scalar_and_literal_classification|::LiteralExpressionNode; 3];
+    lit_exprs[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_ARRAY,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    lit_exprs[1u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    lit_exprs[2u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_NON_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 2];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+    mutable tiny_stack: [u32; 1];
+
+    // 1-slot stack cannot hold both children of the array literal, so it must refuse (`false`) instead of skipping child 2.
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration(
+            @type_nodes[..],
+            0u32,
+            @lit_exprs[..],
+            @child_indices[..],
+            0u32,
+            @mutable tiny_stack[..]
+        ),
+        false
+    );
+
+    mutable init_exprs: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 3];
+    init_exprs[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_COMPOSITE_LITERAL,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    init_exprs[1u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_CLOSED_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    init_exprs[2u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_NEEDS_EVALUATION,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+
+    // 1-slot stack cannot hold both children, so it must conservatively require evaluation (`true`).
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
+            false,
+            0u32,
+            @init_exprs[..],
+            @child_indices[..],
+            @mutable tiny_stack[..]
+        ),
+        true
+    );
 }
