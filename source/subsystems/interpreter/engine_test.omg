@@ -409,12 +409,26 @@ machine run_module(
     terminates?
     crashes? Trap
 {
+    run_module_with_types(bufs, semantic_length, boundary_count, identity_count, 0u64)
+}
+
+machine run_module_with_types(
+    bufs: @mutable EngineTestBufs,
+    semantic_length: u64,
+    boundary_count: u64,
+    identity_count: u64,
+    structural_type_count: u64
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
     transition semantic_length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            let summary: |mi|::ModuleSummary = make_single_machine_summary(boundary_count, identity_count);
+            mutable summary: |mi|::ModuleSummary = make_single_machine_summary(boundary_count, identity_count);
+            summary.counts.structural_type_count = structural_type_count;
             let init_status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm);
             require_ok(init_status == |eng|::INIT_OK);
             drive_fixture(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm)
@@ -1938,27 +1952,6 @@ machine write_word_suffix(
     write_op_trailer(writer, buffer);
 }
 
-machine run_scalar_module(
-    bufs: @mutable EngineTestBufs,
-    length: u64
-) -> |eng|::RunEvent
-    terminates?
-    crashes? Trap
-{
-    transition length <= 4096u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
-            summary.counts.structural_type_count = 3u64;
-            let semantic: @[u8] = @bufs.semantic[0u64..length];
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm)
-        }
-    }
-}
-
 // Reinterpret [0x01234567, 0x89abcdef] or its second word. Install the
 // scalar declarations so the interpreter must derive both strides.
 machine run_scalar_representation(
@@ -2039,7 +2032,7 @@ machine run_scalar_representation(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 611u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_scalar_module(bufs, writer.offset)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3u64)
 }
 
 public machine test_scalar_representation_reads(

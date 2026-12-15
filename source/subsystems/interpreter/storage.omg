@@ -236,7 +236,7 @@ machine path_tag(
 ) -> u8
     requires index < MAX_PATH_DEPTH
 {
-    (|vals|::wshr64(tags, (index * 8u64) as u8) & 255u64) as u8
+    (|vals|::wshr64(tags, ((index * 8u64) & 63u64) as u8) & 255u64) as u8
 }
 
 public machine path_append(
@@ -249,7 +249,7 @@ public machine path_append(
         false -> base,
         true -> {
             mutable out: PathKey = base;
-            let shift: u8 = (idx * 8u64) as u8;
+            let shift: u8 = ((idx * 8u64) & 63u64) as u8;
             out.tags = (base.tags & ~|vals|::wshl64(255u64, shift)) | |vals|::wshl64(seg_tag as u64, shift);
             out.ids[idx] = seg_id;
             out.len = base.len + 1u8;
