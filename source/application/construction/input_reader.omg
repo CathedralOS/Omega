@@ -150,168 +150,41 @@ machine shift_all_offsets(
     let bc: u32 = input.build_unit_count;
     match pc <= 64 && ec <= 256 && uc <= 512 && bc <= 512 {
         true -> {
-            shift_pkgs(input, cut, delta, pc, ec, uc, bc, 0);
-            shift_edges(input, cut, delta, pc, ec, uc, bc, 0);
-            shift_units(input, cut, delta, pc, ec, uc, bc, 0);
-            shift_builds(input, cut, delta, pc, ec, uc, bc, 0);
+            let edges: u64 = pc as u64 * 3;
+            let units: u64 = edges + ec as u64 * 4;
+            let builds: u64 = units + uc as u64 * 5 + pc as u64 * 2;
+            shift_rows(input, cut, delta, 0, 3, pc);
+            shift_rows(input, cut, delta, edges + 2, 4, ec);
+            shift_rows(input, cut, delta, units + 1, 5, uc);
+            shift_rows(input, cut, delta, builds + 1, 5, bc);
         },
         _ -> {}
     };
 
-    machine shift_pkgs(
+    // Start at the first interval of each row. Only five-word rows
+    // hold a second interval. The last Build row starts its source
+    // at word 6460 and ends its path at word 6463.
+    machine shift_rows(
         input: @mutable |input_packet|::ConstructionInput,
         cut: u32,
         delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        p: u32
+        first: u64,
+        stride: u64,
+        remaining: u32
     )
-        requires p <= 64, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (64 - p) + 1
+        requires stride <= 5
+        terminates by remaining
     {
-        transition p < pc && p < 64 {
-            true -> shift_pkg_one(input, cut, delta, pc, ec, uc, bc, p),
+        transition remaining > 0 && first <= 6460 {
+            true -> {
+                shift_pair(input, first, cut, delta);
+                match stride == 5 {
+                    true -> shift_pair(input, first + 2, cut, delta),
+                    _ -> {}
+                };
+                shift_rows(input, cut, delta, first + stride, stride, remaining - 1)
+            },
             _ -> {}
-        }
-    }
-
-    machine shift_pkg_one(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        p: u32
-    )
-        requires p < 64, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (64 - p)
-    {
-        shift_pair(input, p as u64 * 3, cut, delta);
-        transition {
-            _ -> shift_pkgs(input, cut, delta, pc, ec, uc, bc, p + 1)
-        }
-    }
-
-    machine shift_edges(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        e: u32
-    )
-        requires e <= 256, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (256 - e) + 1
-    {
-        transition e < ec && e < 256 {
-            true -> shift_edge_one(input, cut, delta, pc, ec, uc, bc, e),
-            _ -> {}
-        }
-    }
-
-    machine shift_edge_one(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        e: u32
-    )
-        requires e < 256, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (256 - e)
-    {
-        let base: u64 = pc as u64 * 3 + e as u64 * 4 + 2;
-        shift_pair(input, base, cut, delta);
-        transition {
-            _ -> shift_edges(input, cut, delta, pc, ec, uc, bc, e + 1)
-        }
-    }
-
-    machine shift_units(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        u: u32
-    )
-        requires u <= 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (512 - u) + 1
-    {
-        transition u < uc && u < 512 {
-            true -> shift_unit_one(input, cut, delta, pc, ec, uc, bc, u),
-            _ -> {}
-        }
-    }
-
-    machine shift_unit_one(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        u: u32
-    )
-        requires u < 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (512 - u)
-    {
-        let base: u64 = pc as u64 * 3 + ec as u64 * 4 + u as u64 * 5;
-        shift_pair(input, base + 1, cut, delta);
-        shift_pair(input, base + 3, cut, delta);
-        transition {
-            _ -> shift_units(input, cut, delta, pc, ec, uc, bc, u + 1)
-        }
-    }
-
-    machine shift_builds(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        b: u32
-    )
-        requires b <= 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (512 - b) + 1
-    {
-        transition b < bc && b < 512 {
-            true -> shift_build_one(input, cut, delta, pc, ec, uc, bc, b),
-            _ -> {}
-        }
-    }
-
-    machine shift_build_one(
-        input: @mutable |input_packet|::ConstructionInput,
-        cut: u32,
-        delta: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        bc: u32,
-        b: u32
-    )
-        requires b < 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
-        terminates by 2 * (512 - b)
-    {
-        let base: u64 = pc as u64 * 5 + ec as u64 * 4 + uc as u64 * 5 + b as u64 * 5;
-        shift_pair(input, base + 1, cut, delta);
-        shift_pair(input, base + 3, cut, delta);
-        transition {
-            _ -> shift_builds(input, cut, delta, pc, ec, uc, bc, b + 1)
         }
     }
 }
