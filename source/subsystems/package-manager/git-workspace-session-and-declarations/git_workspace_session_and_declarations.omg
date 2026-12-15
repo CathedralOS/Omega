@@ -54,6 +54,7 @@ public data InventoryEntry [copy] {
 }
 
 public data InventorySummary [copy] {
+    valid: bool;
     kept_entries: u64;
     file_count: u64;
     byte_count: u64;
@@ -69,17 +70,6 @@ machine min_u64(
     transition (a <= b) {
         true -> a,
         false -> b
-    }
-}
-
-machine select_u64(
-    cond: bool,
-    when_true: u64,
-    when_false: u64
-) -> u64 {
-    transition (cond) {
-        true -> when_true,
-        false -> when_false
     }
 }
 
@@ -219,7 +209,7 @@ public machine validate_member_declarations(
             let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
             let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
             let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
-            transition (member_count > max_members) {
+            transition (member_count > max_members || member_count > 8u64) {
                 true ->
                     MemberBudgetOutcome {
                         status: ERR_TOO_MANY_FILES,
@@ -240,8 +230,7 @@ public machine validate_member_declarations(
                             },
                         false -> {
                             let remaining: u64 = max_total_bytes - root_bytes;
-                            let capped: u64 = min_u64(member_count, 8u64);
-                            let check: u64 = validate_members_loop(members, capped, 0u64, false, 0u64, true, max_decl_bytes, remaining);
+                            let check: u64 = validate_members_loop(members, member_count, 0u64, false, 0u64, true, max_decl_bytes, remaining);
                             transition (check != STATUS_OK) {
                                 true ->
                                     MemberBudgetOutcome {
@@ -257,7 +246,7 @@ public machine validate_member_declarations(
                                         effective_max_members: max_members,
                                         effective_max_decl_bytes: max_decl_bytes,
                                         remaining_total_bytes: remaining,
-                                        accepted_count: capped
+                                        accepted_count: member_count
                                     }
                             }
                         }
@@ -295,11 +284,15 @@ public machine verify_selected_member_in_roster(
     count: u64,
     selected_member: u64
 ) -> u64 {
-    let capped: u64 = min_u64(count, 8u64);
-    let present: bool = roster_contains_loop(roster, capped, 0u64, selected_member);
-    transition (present) {
-        true -> STATUS_OK,
-        false -> ERR_MEMBER_ABSENT
+    transition (count > 8u64) {
+        true -> ERR_MEMBER_ABSENT,
+        false -> {
+            let present: bool = roster_contains_loop(roster, count, 0u64, selected_member);
+            transition (present) {
+                true -> STATUS_OK,
+                false -> ERR_MEMBER_ABSENT
+            }
+        }
     }
 }
 
@@ -314,6 +307,38 @@ public machine entry_excluded_by_local_package_policy(
     root_excluded || nested_excluded
 }
 
+machine invalid_inventory_summary(
+) -> InventorySummary {
+    InventorySummary {
+        valid: false,
+        kept_entries: 0u64,
+        file_count: 0u64,
+        byte_count: 0u64,
+        has_symlink: false
+    }
+}
+
+machine inventory_entry_tags_valid(
+    entry: InventoryEntry
+) -> bool {
+    let kind_ok: bool = entry.kind == ENTRY_KIND_TREE || entry.kind == ENTRY_KIND_FILE || entry.kind == ENTRY_KIND_SYMLINK;
+    let segs_ok: bool = entry.root_seg <= SEG_BUILD_OUTPUT_OR_CONTROL && entry.child_seg <= SEG_BUILD_OUTPUT_OR_CONTROL && entry.leaf_seg <= SEG_BUILD_OUTPUT_OR_CONTROL;
+    kind_ok && segs_ok
+}
+
+machine increment_count_if(
+    base: u64,
+    cond: bool
+) -> u64
+    requires base <= 8u64
+    ensures result <= base + 1u64
+{
+    transition (cond) {
+        true -> base + 1u64,
+        false -> base
+    }
+}
+
 machine summarize_inventory_loop(
     entries: @[InventoryEntry; 8],
     count: u64,
@@ -325,10 +350,13 @@ machine summarize_inventory_loop(
 ) -> InventorySummary
     requires count <= 8u64
     requires idx <= count
+    requires kept <= idx
+    requires files <= idx
     terminates by count - idx
 {
     transition (idx >= count || idx >= 8u64) {
         true -> InventorySummary {
+                valid: true,
                 kept_entries: kept,
                 file_count: files,
                 byte_count: bytes,
@@ -336,17 +364,28 @@ machine summarize_inventory_loop(
             },
         false -> {
             let entry: InventoryEntry = entries[idx];
-            let excluded: bool = entry_excluded_by_local_package_policy(entry);
-            transition (excluded) {
-                true -> summarize_inventory_loop(entries, count, idx + 1u64, kept, files, bytes, has_symlink),
-                false -> {
-                    let is_file: bool = entry.kind == ENTRY_KIND_FILE;
-                    let is_symlink: bool = entry.kind == ENTRY_KIND_SYMLINK;
-                    let file_inc: u64 = select_u64(is_file || is_symlink, 1u64, 0u64) & 1u64;
-                    let next_files: u64 = (files & 15u64) + file_inc;
-                    let add_bytes: u64 = select_u64(is_file, entry.byte_len & 1048575u64, 0u64) & 1048575u64;
-                    let next_bytes: u64 = (bytes & 1073741823u64) + add_bytes;
-                    summarize_inventory_loop(entries, count, idx + 1u64, (kept & 15u64) + 1u64, next_files, next_bytes, has_symlink || is_symlink)
+            transition (inventory_entry_tags_valid(entry)) {
+                false -> invalid_inventory_summary(),
+                true -> {
+                    let excluded: bool = entry_excluded_by_local_package_policy(entry);
+                    transition (excluded) {
+                        true -> summarize_inventory_loop(entries, count, idx + 1u64, kept, files, bytes, has_symlink),
+                        false -> {
+                            let is_file: bool = entry.kind == ENTRY_KIND_FILE;
+                            let is_symlink: bool = entry.kind == ENTRY_KIND_SYMLINK;
+                            let next_files: u64 = increment_count_if(files, is_file || is_symlink);
+                            transition (is_file) {
+                                true -> {
+                                    transition (entry.byte_len > 18446744073709551615u64 - bytes) {
+                                        true -> invalid_inventory_summary(),
+                                        false ->
+                                            summarize_inventory_loop(entries, count, idx + 1u64, kept + 1u64, next_files, bytes + entry.byte_len, has_symlink)
+                                    }
+                                },
+                                false -> summarize_inventory_loop(entries, count, idx + 1u64, kept + 1u64, next_files, bytes, has_symlink || is_symlink)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -360,8 +399,10 @@ public machine summarize_catalog_inventory(
     entries: @[InventoryEntry; 8],
     count: u64
 ) -> InventorySummary {
-    let capped: u64 = min_u64(count, 8u64);
-    summarize_inventory_loop(entries, capped, 0u64, 0u64, 0u64, 0u64, false)
+    transition (count > 8u64) {
+        true -> invalid_inventory_summary(),
+        false -> summarize_inventory_loop(entries, count, 0u64, 0u64, 0u64, 0u64, false)
+    }
 }
 
 machine ascii_lowercase_byte(
