@@ -1,5 +1,7 @@
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
+use project_build/activation.omg;
+use {build_entry}/receiver_inputs.omg as initial;
 use project_build/host_target.omg as hosted;
 use {compiler_source_to_psi}/driver/source_batch/entry/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
@@ -45,6 +47,7 @@ public data SourceCheck [copy] {
 
 public data Project {
     loaded: bool;
+    execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
     workspace: |frontend|::Stage06Workspace;
@@ -466,17 +469,20 @@ public data BuildInputResult [copy] {
     case MissingBody;
     case Verification(location: BuildLocation, refusal: |verdict|::CheckRefusal);
     case ReceiverRefused(status: u64);
-    case Publication(result: |frontend|::BuildPublication);
+    case PublicationRefused(status: u8);
+    case Activation(result: |initial|::Invocation);
 }
 
-public machine prepare_build(
+public machine evaluate_build(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8]
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
+    terminates?
     crashes? Trap
 {
     transition |build_sources|::prepare(plan, logical_path, inputs) {
@@ -501,7 +507,7 @@ public machine prepare_build(
                     transition typed in |typing|::ModuleResult::Complete {
                         false -> BuildInputResult::Typing { result: typed },
                         true -> {
-                            prepare_selected(plan, inputs, frontend_workspace, publication, artifact)
+                            prepare_selected(plan, inputs, frontend_workspace, publication, artifact, runtime)
                         }
                     }
                 }
@@ -515,8 +521,10 @@ machine prepare_selected(
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8]
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
+    terminates?
     crashes? Trap
 {
     let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
@@ -556,7 +564,7 @@ machine prepare_selected(
                         @mutable frontend_workspace.lowered
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
-                        true -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                        true -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact, runtime),
                         false -> BuildInputResult::Lowering { result: lowered }
                     }
                 },
@@ -571,8 +579,10 @@ machine check_selected(
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8]
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
+    terminates?
     crashes? Trap
 {
     transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
@@ -605,7 +615,13 @@ machine check_selected(
                                         publication,
                                         artifact
                                     );
-                                    BuildInputResult::Publication { result: result }
+                                    match result {
+                                        |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
+                                        |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
+                                            BuildInputResult::Activation {
+                                                result: |activation|::start(artifact, written, fingerprint, machine_id, runtime)
+                                            }
+                                    }
                                 }
                             }
                         },
@@ -859,11 +875,8 @@ machine build_input_error(
                 _ -> "could not verify the selected Build program"
             },
         BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
-        BuildInputResult::Publication { result } ->
-            match result {
-                |frontend|::BuildPublication::Refused { status } -> |frontend|::build_publication_refusal(status),
-                |frontend|::BuildPublication::Published { .. } -> "execution of the selected Build machine is unavailable"
-            }
+        BuildInputResult::PublicationRefused { status } -> |frontend|::build_publication_refusal(status),
+        BuildInputResult::Activation { result } -> |activation|::diagnostic(result)
     }
 }
 
@@ -897,13 +910,14 @@ public machine plan_target(
             failure(|planner|::plan_status_message(plan.status))
         },
         plan.stage_selection.has_build_root -> {
-            let outcome: BuildInputResult = prepare_build(
+            let outcome: BuildInputResult = evaluate_build(
                 @plan,
                 logical_path,
                 @mutable project.build_inputs,
                 @mutable project.workspace,
                 @mutable project.emission.publication,
-                @mutable project.emission.artifact[..]
+                @mutable project.emission.artifact[..],
+                @mutable project.execution
             );
             report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs);
             false

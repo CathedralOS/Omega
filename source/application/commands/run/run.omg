@@ -1,5 +1,6 @@
 use arguments/build_inputs.omg as capture;
 use {application_source_to_native}/application_image.omg as executable;
+use project_build/activation.omg;
 use project_build/build_sources.omg;
 // Hosted console adapter for `omega run <source.omg|program.psi>`.
 // Source runs apply core's default Build binding and publish checked Psi in memory.
@@ -28,8 +29,6 @@ use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg as vmst;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {system}/arguments.omg as argv;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
@@ -50,11 +49,7 @@ public domain RunScratch::RunMemory;
 
 public data RunScratch {
     artifact_bytes: [u8; 8388608];
-    identities: [|prefix|::IdentitySlot; 16384];
-    metadata: |mi|::EntryMetadataBuffer;
-    tables: |catalog|::ModuleCatalogTables;
-    dec_scratch: [u8; 1048576];
-    vm: |vmst|::InterpreterState;
+    runtime: |activation|::InterpreterWorkspace;
 }
 
 machine write_work_count(
@@ -275,10 +270,10 @@ machine run_in_scratch(
                             match |mi|::read_for_execution(
                                     @scratch.artifact_bytes[0u64..length],
                                     limits,
-                                    @mutable scratch.identities[..],
-                                    @mutable scratch.dec_scratch[..],
-                                    @mutable scratch.metadata,
-                                    @mutable scratch.tables
+                                    @mutable scratch.runtime.identities[..],
+                                    @mutable scratch.runtime.dec_scratch[..],
+                                    @mutable scratch.runtime.metadata,
+                                    @mutable scratch.runtime.tables
                                 ) {
                                 |mi|::ModuleInspection::Module { summary } -> {
                                     let sem_start: u64 = summary.sections.semantic_start;
@@ -329,7 +324,7 @@ machine run_in_scratch(
                                                     transition target == |targets|::PROFILE_NONE {
                                                         true -> |run_policy|::compile_failure_exit_status(true, false),
                                                         false -> {
-                                                            scratch.vm.cpu_observations = cpu_observations(
+                                                            scratch.runtime.vm.cpu_observations = cpu_observations(
                                                                 target,
                                                                 saved_route in |run_policy|::SavedProgramRoute::Contained
                                                             );
@@ -339,11 +334,11 @@ machine run_in_scratch(
                                                                 @hex[..manifest_len],
                                                                 |targets|::profile_target_name(target),
                                                                 budget,
-                                                                @mutable scratch.identities[..],
-                                                                @mutable scratch.dec_scratch[..],
-                                                                @mutable scratch.metadata,
-                                                                @mutable scratch.tables,
-                                                                @mutable scratch.vm
+                                                                @mutable scratch.runtime.identities[..],
+                                                                @mutable scratch.runtime.dec_scratch[..],
+                                                                @mutable scratch.runtime.metadata,
+                                                                @mutable scratch.runtime.tables,
+                                                                @mutable scratch.runtime.vm
                                                             );
                                                             execution_result(event, target)
                                                         }
@@ -519,13 +514,14 @@ machine compile_and_run(
                         ) {
                         false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
-                            let outcome: |project|::BuildInputResult = |project|::prepare_build(
+                            let outcome: |project|::BuildInputResult = |project|::evaluate_build(
                                 @plan,
                                 logical_path,
                                 @mutable scratch.build_inputs,
                                 @mutable scratch.frontend_workspace,
                                 @mutable scratch.publication_workspace,
-                                @mutable scratch.execution.artifact_bytes[..]
+                                @mutable scratch.execution.artifact_bytes[..],
+                                @mutable scratch.execution.runtime
                             );
                             |project|::report_build_input_error(|project|::SourceCommand::Run, display_path, outcome, @scratch.build_inputs);
                             |run_policy|::compile_failure_exit_status(true, false)
@@ -559,17 +555,17 @@ machine compile_and_run(
                         !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
                             source_failure("could not compile the selected program entry to checked Psi"),
                         _ -> {
-                            scratch.execution.vm.cpu_observations = cpu_observations(target, false);
+                            scratch.execution.runtime.vm.cpu_observations = cpu_observations(target, false);
                             let event: |engine|::RunEvent = |engine|::execute_compilation(
                                 @scratch.execution.artifact_bytes[..published.written],
                                 published.fingerprint,
                                 published.entry_machine_id,
                                 budget,
-                                @mutable scratch.execution.identities[..],
-                                @mutable scratch.execution.dec_scratch[..],
-                                @mutable scratch.execution.metadata,
-                                @mutable scratch.execution.tables,
-                                @mutable scratch.execution.vm
+                                @mutable scratch.execution.runtime.identities[..],
+                                @mutable scratch.execution.runtime.dec_scratch[..],
+                                @mutable scratch.execution.runtime.metadata,
+                                @mutable scratch.execution.runtime.tables,
+                                @mutable scratch.execution.runtime.vm
                             );
                             execution_result(event, target)
                         }
