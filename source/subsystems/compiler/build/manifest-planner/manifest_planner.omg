@@ -22,6 +22,7 @@ use {build_inputs}/dependency_graph.omg as dep_graph;
 use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
 use {build_planning_product}/checked_product.omg as checked_prod;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as anon_owner;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {compiler_build_inputs_build_value}/configuration.omg as build_config;
 use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {compiler_build_model}/contracts.omg as model_contracts;
@@ -118,6 +119,7 @@ public data ParsedBuildManifest {
     text_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     text_len: u64;
     free_build_machine_count: u64;
+    authored_entry: |build_source|::BuildSourceSelection;
     free_main_machine_count: u64;
     product_count: u64;
     product_kind: u8;
@@ -181,6 +183,7 @@ public data ValidatedBuildPlan {
     package_root: ManifestTextSpan;
     has_package_root: bool;
     stage_selection: |build_decls|::StageSelectionOutcome;
+    authored_entry: |build_source|::BuildSourceSelection;
     selected_target_profile: u8;
     default_main_slot: |target_prof|::EntrySlotInfo;
     binding_indices: [u64; MAX_AUTHORED_BINDINGS];
@@ -278,6 +281,7 @@ public machine manifest_init(
 ) {
     manifest.text_len = 0u64;
     manifest.free_build_machine_count = 0u64;
+    manifest.authored_entry = |build_source|::BuildSourceSelection { .. };
     manifest.free_main_machine_count = 0u64;
     manifest.product_count = 0u64;
     manifest.product_kind = PRODUCT_KIND_NONE;
@@ -1676,6 +1680,7 @@ public machine plan_build_manifest(
     out_plan: @mutable ValidatedBuildPlan
 ) {
     out_plan.status = PLAN_OK;
+    out_plan.authored_entry = |build_source|::BuildSourceSelection { .. };
     out_plan.product_kind = PRODUCT_KIND_NONE;
     out_plan.declaration_kind = |build_decls|::BUILD_DECL_PACKAGE;
     out_plan.product_name = ManifestTextSpan { offset: 0u64, length: 0u64 };
@@ -2052,6 +2057,12 @@ public machine plan_build_manifest(
                                 transition !measurement_ok || scalar_status != |build_scalars|::SCALAR_OK {
                                     true -> fail_plan(out_plan, PLAN_ERR_MEASUREMENT_MISMATCH),
                                     false -> {
+                                        match out_plan.stage_selection.has_build_root {
+                                            true -> {
+                                                out_plan.authored_entry = manifest.authored_entry;
+                                            },
+                                            false -> {}
+                                        };
                                         out_plan.status = PLAN_OK;
                                     }
                                 }

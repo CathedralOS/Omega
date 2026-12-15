@@ -1,7 +1,7 @@
 // Canonical project-build, provider-admission, build-time evaluation,
 // test-group planning, and product publication orchestration driver.
 //
-// Composes 20 canonical `compiler/build` subpackages (plus `wire`,
+// Composes 21 canonical `compiler/build` subpackages (plus `wire`,
 // `backend_target`, and `compiler_foundation`):
 // 1. Settings resolution & conflict detection:
 //    - `compiler_build_settings` (`normalized_settings`, `optimization_requests`, `settings_extract`)
@@ -12,6 +12,7 @@
 //    - `build_provider_closure_recovery` (`closure_recovery`)
 // 3. Build-time evaluation admission, sponsor budgeting & capability/path guards:
 //    - `compiler_build_model` (`contracts`, `accounting`)
+//    - `compiler_build_inputs_anonymous_owner` (`canonical_fs`)
 //    - `build_inputs_build_execution_inputs` (`execution_and_snapshot`)
 //    - `build_time_evaluation` (`demand`, `scalars`, `scopes`)
 //    - `build_evaluation_admission` (`checking_and_admission`, `provider_execution`)
@@ -29,6 +30,7 @@
 // 5. Output-directory preparation & atomic product publication staging:
 //    - `product_publication` (`output`, `output_directory`, `publication`, `components_wasm`)
 
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use {wire}/digest_encoder.omg as digest_enc;
 use {backend_target}/target_profile.omg;
@@ -803,11 +805,7 @@ public data EvaluationPhaseRequest [copy] {
     has_packages_custody: bool;
     packages_root_id: u64;
     has_anonymous_source: bool;
-    has_entry_span: bool;
-    entry_span_start: u64;
-    entry_span_end: u64;
-    entry_span_source_id: u32;
-    selected_source_id: u32;
+    selected_source_id: u64;
     has_source_selections: bool;
     selections_admitted: bool;
     artifact_only: bool;
@@ -887,12 +885,13 @@ public machine admit_build_time_evaluation(
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
+    entry: |build_source|::BuildSourceSelection,
     build_machines: @[|execution_inputs|::TypedMachineCandidate],
     request: @EvaluationPhaseRequest
 ) -> EvaluationPhaseResult {
     let guard_status: u8 = |eval_checking|::validate_admit_build_program_guards(
-        request.has_entry_span,
-        request.entry_span_source_id,
+        entry.span_start < entry.span_end,
+        entry.source_id,
         request.selected_source_id,
         request.has_source_selections,
         request.selections_admitted,
@@ -906,9 +905,9 @@ public machine admit_build_time_evaluation(
             let selected: |execution_inputs|::BuildMachineSelectResult = |execution_inputs|::select_unique_build_machine(
                 build_machines,
                 build_machines.length,
-                request.entry_span_source_id as u64,
-                request.entry_span_start,
-                request.entry_span_end
+                entry.source_id,
+                entry.span_start,
+                entry.span_end
             );
             transition selected.status != |execution_inputs|::ADMIT_OK {
                 true -> refused_build_entry(DRIVER_ERR_BUILD_MACHINE, selected.status),
@@ -2116,6 +2115,7 @@ public machine execute_project_build_pipeline(
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
+    entry: |build_source|::BuildSourceSelection,
     build_machines: @[|execution_inputs|::TypedMachineCandidate],
     evaluation_request: @EvaluationPhaseRequest,
     test_group_tag: @[u8],
@@ -2162,6 +2162,7 @@ public machine execute_project_build_pipeline(
                         session_root_path,
                         candidate_staging_path,
                         tool_relative_path,
+                        entry,
                         build_machines,
                         evaluation_request
                     );

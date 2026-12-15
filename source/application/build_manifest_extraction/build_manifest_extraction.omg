@@ -4,6 +4,7 @@
 // `{compiler_build_manifest_planner}/manifest_planner.omg::ParsedBuildManifest`
 // and drive `{compiler_build_manifest_planner}/manifest_planner.omg::plan_build_manifest`.
 
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {backend_target}/target_profile.omg as target_prof;
 use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -1265,6 +1266,19 @@ public machine extract_root_machine_into_manifest(
                     };
                     match out_manifest.free_build_machine_count == 1u64 && !declaration.bodyless {
                         true -> {
+                            // Symbol spans identify the name, not the enclosing declaration.
+                            match name_ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                true -> {
+                                    out_manifest.authored_entry = |build_source|::build_source_authored(
+                                        name_ident.source_span.source_id,
+                                        name_ident.source_span.span.start,
+                                        name_ident.source_span.span.end
+                                    );
+                                },
+                                false -> {
+                                    out_manifest.has_malformed_statement = true;
+                                }
+                            };
                             let parameter_slot: u64 = declaration.parameters.start.arena_index as u64;
                             match declaration.parameters.count >= 1u32 && parameter_slot > 0u64 && parameter_slot <= parameters.items.length {
                                 true -> {
