@@ -29,6 +29,8 @@ public const ERR_MISSING_CALLBACK: u64 = 8;
 public const ERR_CALLBACK_IDENTITY_MISMATCH: u64 = 9;
 public const ERR_ANSWER_NOT_FOUND: u64 = 10;
 public const ERR_ANSWER_KIND_MISMATCH: u64 = 11;
+public const ERR_CAPACITY: u64 = 12;
+public const ERR_INVALID_INPUT: u64 = 13;
 
 public const ERR_CTX_PSI_MISMATCH: u64 = 20;
 public const ERR_CTX_PROFILE_MISMATCH: u64 = 21;
@@ -37,6 +39,7 @@ public const ERR_GRAPH_TARGET_MISMATCH: u64 = 23;
 public const ERR_GRAPH_INSTALL_MISMATCH: u64 = 24;
 public const ERR_GRAPH_TARGET_MEMBER_ABSENT: u64 = 25;
 public const ERR_GRAPH_CAPACITY: u64 = 26;
+public const ERR_GRAPH_INVALID_INPUT: u64 = 27;
 
 public data OperationSite [copy] {
     machine_id: u64;
@@ -97,6 +100,7 @@ public data HelperAnswer [copy] {
 }
 
 public data PreparedHelpers [copy] {
+    status: u64;
     psi: u64;
     cohort_psi: u64;
     answer_count: u64;
@@ -104,6 +108,7 @@ public data PreparedHelpers [copy] {
 }
 
 public data ReachedOperations [copy] {
+    status: u64;
     count: u64;
     sites: [OperationSite; 16];
 }
@@ -125,15 +130,57 @@ public data SyncCallGraphResult [copy] {
     calls: [BoundaryCallPair; 8];
 }
 
-machine clamp_u64(
-    v: u64,
-    lim: u64
-) -> u64
-    ensures result <= lim
+machine validate_ops_loop(
+    ops: @[ModuleOperation; 16],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_OPS && i <= n
+    terminates by n - i
 {
-    transition v > lim {
-        true -> lim,
-        _ -> v
+    transition i < n {
+        true ->
+            match ops[i].kind > OP_BOUNDARY_CALL {
+                true -> false,
+                _ -> validate_ops_loop(ops, n, i + 1)
+            },
+        _ -> true
+    }
+}
+
+machine validate_callbacks_loop(
+    cbs: @[InterruptCallback; 8],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_CALLBACKS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match cbs[i].entry_admitted > 1 {
+                true -> false,
+                _ -> validate_callbacks_loop(cbs, n, i + 1)
+            },
+        _ -> true
+    }
+}
+
+machine validate_helpers_loop(
+    helpers: @[CohortHelper; 8],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_HELPERS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match helpers[i].has_thunk_placement > 1 {
+                true -> false,
+                _ -> validate_helpers_loop(helpers, n, i + 1)
+            },
+        _ -> true
     }
 }
 
@@ -311,10 +358,10 @@ machine verify_single_helper(
                                                     match cb_idx < cb_count {
                                                         true -> {
                                                             let cb: InterruptCallback = cbs[cb_idx];
-                                                            match cb.entry_admitted == 0 || cb.registrar_machine != h.scope_machine || cb.registrar_op != h.scope_op
+                                                            match cb.entry_admitted != 1 || cb.registrar_machine != h.scope_machine || cb.registrar_op != h.scope_op
                                                                     || h.entry_static_ordinal != cb.static_machine_ordinal || h.entry_requirement != cb.requirement_id
                                                                     || h.entry_contract != cb.contract_commitment || h.entry_caller_psi != psi
-                                                                    || h.has_thunk_placement == 0 || h.entry_thunk_placement_index != h.entry_placement_index {
+                                                                    || h.has_thunk_placement != 1 || h.entry_thunk_placement_index != h.entry_placement_index {
                                                                 true -> ERR_CALLBACK_IDENTITY_MISMATCH,
                                                                 _ -> IIH_OK
                                                             }
@@ -366,8 +413,7 @@ machine prepare_helpers_loop(
             out.answer_count = idx + 1;
             prepare_helpers_loop(psi, helpers, helper_count, ops, op_count, regs, reg_count, cbs, cb_count, idx + 1, out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -386,16 +432,35 @@ public machine prepare_installed_interrupt_helpers(
     mutable out: PreparedHelpers;
     out.psi = psi;
     out.cohort_psi = cohort_psi;
-    let h_n: u64 = clamp_u64(helper_count, MAX_HELPERS);
-    match h_n == 0 || psi != cohort_psi {
-        true -> out,
-        _ -> {
-            let o_n: u64 = clamp_u64(op_count, MAX_OPS);
-            let r_n: u64 = clamp_u64(reg_count, MAX_REGS);
-            let c_n: u64 = clamp_u64(cb_count, MAX_CALLBACKS);
-            prepare_helpers_loop(psi, helpers, h_n, ops, o_n, regs, r_n, cbs, c_n, 0, @mutable out);
+    match helper_count > MAX_HELPERS || op_count > MAX_OPS || reg_count > MAX_REGS || cb_count > MAX_CALLBACKS {
+        true -> {
+            out.status = ERR_CAPACITY;
             out
-        }
+        },
+        _ ->
+            match psi != cohort_psi {
+                true -> {
+                    out.status = ERR_COHORT_PSI_MISMATCH;
+                    out
+                },
+                _ ->
+                    match !validate_ops_loop(ops, op_count, 0) || !validate_callbacks_loop(cbs, cb_count, 0) || !validate_helpers_loop(helpers, helper_count, 0) {
+                        true -> {
+                            out.status = ERR_INVALID_INPUT;
+                            out
+                        },
+                        _ -> {
+                            out.status = IIH_OK;
+                            match helper_count == 0 {
+                                true -> out,
+                                _ -> {
+                                    prepare_helpers_loop(psi, helpers, helper_count, ops, op_count, regs, reg_count, cbs, cb_count, 0, @mutable out);
+                                    out
+                                }
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -430,12 +495,17 @@ public machine verify_installed_interrupt_helper(
     op_id: u64,
     kind: u64
 ) -> u64 {
-    match prepared.psi != prepared.cohort_psi {
-        true -> ERR_COHORT_PSI_MISMATCH,
-        _ -> {
-            let n: u64 = clamp_u64(prepared.answer_count, MAX_HELPERS);
-            lookup_answer_loop(@prepared.answers, n, machine_id, op_id, kind, 0)
-        }
+    match prepared.status != IIH_OK {
+        true -> prepared.status,
+        _ ->
+            match prepared.psi != prepared.cohort_psi {
+                true -> ERR_COHORT_PSI_MISMATCH,
+                _ ->
+                    match prepared.answer_count > MAX_HELPERS {
+                        true -> ERR_CAPACITY,
+                        _ -> lookup_answer_loop(@prepared.answers, prepared.answer_count, machine_id, op_id, kind, 0)
+                    }
+            }
     }
 }
 
@@ -457,8 +527,7 @@ machine copy_sites_loop(
             dst[i] = src[i];
             copy_sites_loop(src, dst, n, i + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -519,8 +588,7 @@ machine insertion_sort_sites(
             shift_site_down(sites, i, item);
             insertion_sort_sites(sites, n, i + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -554,22 +622,29 @@ public machine collect_reached_operations(
     count: u64
 ) -> ReachedOperations {
     mutable out: ReachedOperations;
-    let n: u64 = clamp_u64(count, MAX_OPS);
-    copy_sites_loop(raw, @mutable out.sites, n, 0);
-    match n > 1 {
+    match count > MAX_OPS {
         true -> {
-            match !is_sites_sorted(@out.sites, n, 0) {
-                true -> insertion_sort_sites(@mutable out.sites, n, 1),
-                _ -> {
-                }
-            };
-            out.count = dedup_sites_loop(@mutable out.sites, n, 0, 0);
+            out.status = ERR_CAPACITY;
+            out
         },
         _ -> {
-            out.count = n;
+            copy_sites_loop(raw, @mutable out.sites, count, 0);
+            match count > 1 {
+                true -> {
+                    match !is_sites_sorted(@out.sites, count, 0) {
+                        true -> insertion_sort_sites(@mutable out.sites, count, 1),
+                        _ -> {}
+                    };
+                    out.count = dedup_sites_loop(@mutable out.sites, count, 0, 0);
+                },
+                _ -> {
+                    out.count = count;
+                }
+            };
+            out.status = IIH_OK;
+            out
         }
-    };
-    out
+    }
 }
 
 // =========================================================================
@@ -689,79 +764,91 @@ public machine build_synchronous_provider_calls(
     bridge: BoundaryCallPair
 ) -> SyncCallGraphResult {
     mutable out: SyncCallGraphResult;
-    match has_target_members == 1 && (target_members_psi != artifact_psi || target_members_profile != profile) {
+    match has_target_members > 1 || has_installation > 1 || has_bridge > 1 {
         true -> {
-            out.status = ERR_GRAPH_TARGET_MISMATCH;
+            out.status = ERR_GRAPH_INVALID_INPUT;
             out
         },
         _ ->
-            match has_installation == 1 && installation_psi != artifact_psi {
+            match target_machine_count > MAX_CALLS || installed_count > MAX_CALLS {
                 true -> {
-                    out.status = ERR_GRAPH_INSTALL_MISMATCH;
+                    out.status = ERR_GRAPH_CAPACITY;
                     out
                 },
-                _ -> {
-                    let inst_n: u64 = match has_installation == 1 {
-                        true -> clamp_u64(installed_count, MAX_CALLS),
-                        _ -> 0
-                    };
-                    let tm_n: u64 = clamp_u64(target_machine_count, MAX_CALLS);
-                    match inst_n == 0 {
+                _ ->
+                    match has_target_members == 1 && (target_members_psi != artifact_psi || target_members_profile != profile) {
                         true -> {
-                            match has_bridge == 1 {
-                                true -> {
-                                    out.calls[0] = bridge;
-                                    out.call_count = 1;
-                                },
-                                _ -> {
-                                }
-                            };
-                            out.status = IIH_OK;
+                            out.status = ERR_GRAPH_TARGET_MISMATCH;
                             out
                         },
-                        _ -> {
-                            let kept: u64 = check_members_and_filter_loop(
-                                installed,
-                                inst_n,
-                                has_target_members,
-                                target_machines,
-                                tm_n,
-                                has_bridge,
-                                bridge.boundary_id,
-                                0,
-                                @mutable out.calls,
-                                0
-                            );
-                            match kept > MAX_CALLS {
+                        _ ->
+                            match has_installation == 1 && installation_psi != artifact_psi {
                                 true -> {
-                                    out.status = ERR_GRAPH_TARGET_MEMBER_ABSENT;
+                                    out.status = ERR_GRAPH_INSTALL_MISMATCH;
                                     out
                                 },
-                                _ ->
-                                    match has_bridge == 1 {
-                                        true ->
-                                            match kept < MAX_CALLS {
+                                _ -> {
+                                    let inst_n: u64 = match has_installation == 1 {
+                                        true -> installed_count,
+                                        _ -> 0
+                                    };
+                                    match inst_n == 0 {
+                                        true -> {
+                                            match has_bridge == 1 {
                                                 true -> {
-                                                    out.calls[kept] = bridge;
-                                                    out.call_count = kept + 1;
-                                                    out.status = IIH_OK;
-                                                    out
+                                                    out.calls[0] = bridge;
+                                                    out.call_count = 1;
                                                 },
-                                                _ -> {
-                                                    out.status = ERR_GRAPH_CAPACITY;
-                                                    out
-                                                }
-                                            },
-                                        _ -> {
-                                            out.call_count = kept;
+                                                _ -> {}
+                                            };
                                             out.status = IIH_OK;
                                             out
+                                        },
+                                        _ -> {
+                                            let kept: u64 = check_members_and_filter_loop(
+                                                installed,
+                                                inst_n,
+                                                has_target_members,
+                                                target_machines,
+                                                target_machine_count,
+                                                has_bridge,
+                                                bridge.boundary_id,
+                                                0,
+                                                @mutable out.calls,
+                                                0
+                                            );
+                                            match kept > MAX_CALLS {
+                                                true -> {
+                                                    out.status = ERR_GRAPH_TARGET_MEMBER_ABSENT;
+                                                    out
+                                                },
+                                                _ ->
+                                                    match has_bridge == 1 {
+                                                        true ->
+                                                            match kept < MAX_CALLS {
+                                                                true -> {
+                                                                    out.calls[kept] = bridge;
+                                                                    out.call_count = kept + 1;
+                                                                    out.status = IIH_OK;
+                                                                    out
+                                                                },
+                                                                _ -> {
+                                                                    out.status = ERR_GRAPH_CAPACITY;
+                                                                    out
+                                                                }
+                                                            },
+                                                        _ -> {
+                                                            out.call_count = kept;
+                                                            out.status = IIH_OK;
+                                                            out
+                                                        }
+                                                    }
+                                            }
                                         }
                                     }
+                                }
                             }
-                        }
                     }
-                }
             }
     }
 }

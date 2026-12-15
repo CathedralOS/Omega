@@ -182,5 +182,32 @@ public machine test_supplied_rejoin()
     // 5. Missing demanded import in supplied roster refused
     mutable miss_sup: |seb|::PrepareInput = sup_ok;
     miss_sup.supplied_count = 1;
-    require_true(|seb|::prepare_source_evaluated_bindings(@miss_sup).status == |seb|::SEB_ERR_SUPPLIED_MISSING_DEMANDED);
+    let r_miss: |seb|::PrepareResult = |seb|::prepare_source_evaluated_bindings(@miss_sup);
+    require_true(r_miss.status == |seb|::SEB_ERR_SUPPLIED_MISSING_DEMANDED && r_miss.settlement_count == 0);
+
+    // 6. Over-capacity counts must fail closed instead of silently clamping
+    mutable over_dem: |seb|::PrepareInput = make_valid_input();
+    over_dem.demanded_count = 17;
+    require_true(|seb|::prepare_source_evaluated_bindings(@over_dem).status == |seb|::SEB_ERR_CAPACITY);
+
+    mutable over_rows: |seb|::PrepareInput = make_valid_input();
+    over_rows.plan_row_count = 17;
+    require_true(|seb|::prepare_source_evaluated_bindings(@over_rows).status == |seb|::SEB_ERR_CAPACITY);
+
+    mutable over_sup: |seb|::PrepareInput = make_valid_input();
+    over_sup.supplied_count = 17;
+    require_true(|seb|::prepare_source_evaluated_bindings(@over_sup).status == |seb|::SEB_ERR_CAPACITY);
+
+    mutable over_id: |seb|::PrepareInput = make_valid_input();
+    over_id.identity_count = 17;
+    require_true(|seb|::prepare_source_evaluated_bindings(@over_id).status == |seb|::SEB_ERR_CAPACITY);
+
+    // 7. Unknown PlanRow.binding_kind must fail closed
+    mutable bad_kind: |seb|::PrepareInput = make_valid_input();
+    bad_kind.plan_rows[0].binding_kind = 99;
+    require_true(|seb|::prepare_source_evaluated_bindings(@bad_kind).status == |seb|::SEB_ERR_INVALID_BINDING_KIND);
+
+    mutable bad_undemanded_kind: |seb|::PrepareInput = make_valid_input();
+    bad_undemanded_kind.plan_rows[3].binding_kind = 3;
+    require_true(|seb|::prepare_source_evaluated_bindings(@bad_undemanded_kind).status == |seb|::SEB_ERR_INVALID_BINDING_KIND);
 }
