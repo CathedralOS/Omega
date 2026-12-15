@@ -958,7 +958,7 @@ public machine test_realization_keeps_applied_trait_member_and_alias()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() satisfies |lib|::Trait<'a, Vec<T>, 3>::run as x reaches Log {} use lib.omg;";
+    let source: @[u8] = "machine decode() satisfies |codec|::Decoder<'source, Buffer<Packet>, 3>::decode as decode_packet reaches Log {} use codec.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.realization_count == 1 && file.roots.qualifiers.used == 1);
     match file.roots.items[0] {
@@ -971,23 +971,84 @@ public machine test_realization_keeps_applied_trait_member_and_alias()
         }
     };
     let binding: |declarations|::SatisfiesClause = file.roots.clauses.realizations[0];
-    check(binding.requirement.source_span.span.start == 51 && binding.alias.source_span.span.start == 58);
+    check(binding.requirement.source_span.span.start == 73 && binding.alias.source_span.span.start == 83);
     check(binding.trait_reference.arena_index == 4);
     match file.roots.tables.type_references.nodes[3] {
         |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
-            check(base_name.path.count == 1 && base_name.qualifier.source_span.span.start == 23);
+            check(base_name.path.count == 1 && base_name.qualifier.source_span.span.start == 28);
             check(lifetime_arguments.count == 1 && arguments.count == 2 && arguments.start.arena_index == 2);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(|syntax|::parse_text("machine outer() satisfies A::a { machine inner() satisfies B::b {} }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine outer() satisfies Outer::run { machine inner() satisfies Inner::run {} }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.realization_count == 2 && file.roots.tables.nested_machines.items[0].satisfies_clause.arena_index == 2);
     check(file.roots.clauses.realizations[1].alias.source_span.span.end == 0);
-    check(|syntax|::parse_text("boundary machine f() satisfies T::run;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine f() satisfies Slice<T>::run {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("boundary machine decode() satisfies Decoder::decode;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine decode() satisfies Slice<Packet>::run {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Generic);
+}
+
+public machine test_exact_requirement_application_preserves_nested_arguments_and_alias()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine decode() satisfies Codec<'input, 'output, Header, Pair<Key, Value>, Footer>::decode as decode_packet reaches Log {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.realization_count == 1 && file.roots.clauses.used == 1);
+    let binding: |declarations|::SatisfiesClause = file.roots.clauses.realizations[0];
+    check(binding.requirement.source_span.span.start == 85 && binding.alias.source_span.span.start == 95);
+    check(binding.trait_reference.arena_index == 6);
+    match file.roots.tables.type_references.nodes[5] {
+        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+            check(lifetime_arguments.count == 2 && arguments.count == 3 && arguments.start.arena_index == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.type_references.arguments[0].arena_index == 2 && file.roots.tables.type_references.arguments[1].arena_index == 3);
+    check(file.roots.tables.type_references.arguments[2].arena_index == 1 && file.roots.tables.type_references.arguments[3].arena_index == 4);
+    check(file.roots.tables.type_references.arguments[4].arena_index == 5 && file.roots.tables.type_references.arguments[5].arena_index == 7);
+    check(|syntax|::parse_text("machine borrow() satisfies Reader<'source, 'view>::read {}", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } ->
+            check(lifetime_arguments.count == 2 && arguments.count == 0 && arguments.start.arena_index == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_exact_requirement_application_rejects_invalid_suffixes_at_their_tokens()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check_parse_error(
+        @mutable file,
+        "machine decode() satisfies Codec<Packet, 'source>::decode {}",
+        41,
+        42,
+        "lifetime arguments precede type, const, and machine arguments"
+    );
+    check_parse_error(
+        @mutable file,
+        "machine decode() satisfies Codec::decode as decode_packet satisfies Reader::read {}",
+        58,
+        67,
+        "a machine can declare at most one requirement; bind multiple requirements with a selection row or `(machine satisfies Trait::member)`"
+    );
+    check_parse_error(
+        @mutable file,
+        "machine decode() satisfies Codec::decode as decode_packet via Native {}",
+        58,
+        61,
+        "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`"
+    );
+    check(file.roots.clauses.realization_count == 0 && file.roots.tables.type_references.argument_count == 0);
 }
 
 public machine test_realization_refusals_rewind_the_declaration()
@@ -995,14 +1056,14 @@ public machine test_realization_refusals_rewind_the_declaration()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f() satisfies T::run;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("boundary machine f() satisfies T::run reaches <= Log;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine + f() satisfies T::run {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() satisfies T::foo via X {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() satisfies T::foo, T::bar {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() satisfies T::foo reaches none satisfies T::bar {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() satisfies T::foo as {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() satisfies T::foo {} machine g() satisfies |lib|::T<U> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine decode() satisfies Decoder::decode;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine decode() satisfies Decoder::decode reaches <= Log;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine + decode() satisfies Decoder::decode {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine decode() satisfies Decoder::decode via Native {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine decode() satisfies Decoder::decode, Encoder::encode {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine decode() satisfies Decoder::decode reaches none satisfies Encoder::encode {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine decode() satisfies Decoder::decode as {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine decode() satisfies Decoder::decode {} machine encode() satisfies |codec|::Encoder<Packet> {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.clauses.realization_count == 0 && file.roots.tables.type_references.count == 0);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.qualifiers.used == 0);
 }

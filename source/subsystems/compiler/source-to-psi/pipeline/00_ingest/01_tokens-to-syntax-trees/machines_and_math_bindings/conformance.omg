@@ -3,34 +3,38 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/machine_declarations.omg as syntax;
-use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 
 public data Result [copy] {
     case Parsed(binding: |syntax|::SatisfiesClause, rest: |input|::ParserCursor);
     case Bare(head: |tokens|::TokenSpan, site: |input|::ParserCursor);
+    case RetiredVia(site: |input|::ParserCursor);
+    case MultipleRequirements(site: |input|::ParserCursor);
     case Identifier(refusal: |input|::ParseRefusal);
-    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
+    case Type(error: |references|::TypeError, site: |input|::ParserCursor);
     case Incomplete;
 }
 
-public machine parse(
+public machine parse_satisfies_traits(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result {
-    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::TraitApplication, table) {
-        |refs|::TypeResult::Incomplete -> Result::Incomplete,
-        |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
-        |refs|::TypeResult::Parsed { handle, rest } -> {
+    let trait_start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition |references|::parse_type_reference_handle(source, stream, trait_start, generation, |references|::TypePosition::TraitApplication, table) {
+        |references|::TypeResult::Incomplete -> Result::Incomplete,
+        |references|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
+        |references|::TypeResult::Parsed { handle, rest } -> {
             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
                 false -> {
-                    let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-                    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+                    let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, trait_start.pos);
+                    transition |input|::take_optional_file_qualifier(stream, trait_start, generation) {
                         |input|::FileQualifierResult::Taken { rest as name,.. } ->
                             Result::Bare {
                                 head: |tokens|::TokenSpan {
@@ -49,16 +53,16 @@ public machine parse(
                             mutable binding: |syntax|::SatisfiesClause = |syntax|::SatisfiesClause {
                                 trait_reference: handle,
                                 requirement: member,
-                                alias: |ids|::ident_missing()
+                                alias: |identifiers|::ident_missing()
                             };
                             transition |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_AS {
-                                false -> Result::Parsed { binding: binding, rest: after },
+                                false -> finish_requirement(source, stream, binding, after),
                                 true -> {
                                     transition |input|::take_identifier(stream, |input|::cursor_advance(stream, after), generation) {
                                         |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                                         |input|::IdentifierResult::Taken { member as alias, rest as next } -> {
                                             binding.alias = alias;
-                                            Result::Parsed { binding: binding, rest: next }
+                                            finish_requirement(source, stream, binding, next)
                                         }
                                     }
                                 }
@@ -68,5 +72,20 @@ public machine parse(
                 }
             }
         }
+    }
+}
+
+machine finish_requirement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    binding: |syntax|::SatisfiesClause,
+    rest: |input|::ParserCursor
+) -> Result {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+    transition {
+        |keywords|::lexeme_equals(word, "via") -> Result::RetiredVia { site: rest },
+        |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA || |keywords|::lexeme_equals(word, "satisfies") ->
+            Result::MultipleRequirements { site: rest },
+        _ -> Result::Parsed { binding: binding, rest: rest }
     }
 }

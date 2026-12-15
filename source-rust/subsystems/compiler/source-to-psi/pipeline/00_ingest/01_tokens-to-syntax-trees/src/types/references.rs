@@ -119,8 +119,12 @@ pub(crate) fn parse_domain_argument_handles<'tokens, 'source>(
     parse_type_list(syntax_trees, input, TypeList::DomainArguments)
 }
 
+const LATE_LIFETIME_ARGUMENT: &str =
+    "lifetime arguments precede type, const, and machine arguments";
+
 pub(crate) enum TypeList {
     TraitParents,
+    TraitArguments,
     DomainArguments,
 }
 
@@ -141,7 +145,12 @@ pub(crate) fn parse_type_list<'tokens, 'source>(
                 PunctuationKind::Plus,
                 "+",
             ),
-            TypeList::DomainArguments => (Step::StaticArg, PunctuationKind::Comma, ","),
+            TypeList::TraitArguments if input.at_punctuation(PunctuationKind::Apostrophe) => {
+                return Err(input.error_here(LATE_LIFETIME_ARGUMENT));
+            }
+            TypeList::TraitArguments | TypeList::DomainArguments => {
+                (Step::StaticArg, PunctuationKind::Comma, ",")
+            }
         };
         let (current, rest) = parse_reference(syntax_trees, input, entry, &mut parser)?;
         if rest.at_punctuation(separator) {
@@ -151,7 +160,9 @@ pub(crate) fn parse_type_list<'tokens, 'source>(
         }
         let rest = match list {
             TypeList::TraitParents => rest,
-            TypeList::DomainArguments => rest.take_punctuation(PunctuationKind::Greater, ">")?,
+            TypeList::TraitArguments | TypeList::DomainArguments => {
+                rest.take_punctuation(PunctuationKind::Greater, ">")?
+            }
         };
         let handles = syntax_trees
             .type_references
@@ -552,9 +563,7 @@ fn parse_reference<'tokens, 'source>(
             } => loop {
                 if input.at_punctuation(PunctuationKind::Apostrophe) {
                     if pending_arguments.len() != argument_start {
-                        return Err(input.error_here(
-                            "lifetime arguments precede type, const, and machine arguments",
-                        ));
+                        return Err(input.error_here(LATE_LIFETIME_ARGUMENT));
                     }
                     let input_after_tick =
                         input.take_punctuation(PunctuationKind::Apostrophe, "'")?;
