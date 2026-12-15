@@ -461,6 +461,53 @@ public machine test_last_field_and_selector_beyond_the_old_limits()
     };
 }
 
+public machine test_tuple_bindings_check_only_earlier_subjects_in_field_order()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "source payload timestamp payload source";
+    let packet: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 };
+    let metadata: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 };
+    let route: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 2u32 };
+    mutable entries: [|pr|::BindingSubjectEntry; 5] = [
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 0u32, end: 6u32 },
+            subject: packet,
+            ..
+        },
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 7u32, end: 14u32 },
+            subject: packet,
+            ..
+        },
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 15u32, end: 24u32 },
+            subject: metadata,
+            ..
+        },
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 25u32, end: 32u32 },
+            subject: metadata,
+            ..
+        },
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 33u32, end: 39u32 },
+            subject: route,
+            ..
+        }
+    ];
+    assert_true(|pr|::validate_tuple_destructure_bindings(source, @entries[..3]) in |pr|::BindingCheck::Valid);
+    match |pr|::validate_tuple_destructure_bindings(source, @entries[..]) {
+        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 25u32),
+        _ -> assert_true(false)
+    };
+    entries[3].name = |cm|::TokenSpan { start: 15u32, end: 19u32 };
+    match |pr|::validate_tuple_destructure_bindings(source, @entries[..]) {
+        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 33u32),
+        _ -> assert_true(false)
+    };
+}
+
 public machine test_tuple_destructure_cross_subject_validation()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
