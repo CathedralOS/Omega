@@ -1357,6 +1357,10 @@ impl<'a> Builder<'a> {
         }
     }
 
+    // Keep the arena borrow and cleanup for an unconsumed term in one place.
+    // Inlining this into every proof constructor duplicates both paths for
+    // each nested expression in the generated arithmetic definitions.
+    #[inline(never)]
     fn insert(&self, term: Term) -> TermHandle {
         self.arena.borrow_mut().insert(term)
     }
@@ -1447,16 +1451,28 @@ impl<'a> Builder<'a> {
         })
     }
 
+    // Only the expression inside a binder depends on the caller's closure.
+    // Share the scope mutation across the many nested proof constructors.
+    #[inline(never)]
+    fn enter_binder(&self, name: &'static str) {
+        self.scope.borrow_mut().push(name);
+    }
+
+    #[inline(never)]
+    fn finish_binder(&self, term: Term) -> TermHandle {
+        self.scope.borrow_mut().pop();
+        self.insert(term)
+    }
+
     pub(super) fn pi(
         &self,
         name: &'static str,
         domain: TermHandle,
         f: impl FnOnce(&Self) -> TermHandle,
     ) -> TermHandle {
-        self.scope.borrow_mut().push(name);
+        self.enter_binder(name);
         let codomain = f(self);
-        self.scope.borrow_mut().pop();
-        self.insert(Term::Pi { domain, codomain })
+        self.finish_binder(Term::Pi { domain, codomain })
     }
 
     pub(super) fn arrow(&self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
@@ -1473,10 +1489,9 @@ impl<'a> Builder<'a> {
         domain: TermHandle,
         f: impl FnOnce(&Self) -> TermHandle,
     ) -> TermHandle {
-        self.scope.borrow_mut().push(name);
+        self.enter_binder(name);
         let body = f(self);
-        self.scope.borrow_mut().pop();
-        self.insert(Term::Lambda { domain, body })
+        self.finish_binder(Term::Lambda { domain, body })
     }
 
     pub(super) fn sigma(
@@ -1485,10 +1500,9 @@ impl<'a> Builder<'a> {
         domain: TermHandle,
         f: impl FnOnce(&Self) -> TermHandle,
     ) -> TermHandle {
-        self.scope.borrow_mut().push(name);
+        self.enter_binder(name);
         let codomain = f(self);
-        self.scope.borrow_mut().pop();
-        self.insert(Term::Sigma { domain, codomain })
+        self.finish_binder(Term::Sigma { domain, codomain })
     }
 
     pub(super) fn pair(&self, first: TermHandle, second: TermHandle) -> TermHandle {
