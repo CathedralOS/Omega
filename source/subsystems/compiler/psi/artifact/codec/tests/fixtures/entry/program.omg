@@ -39,7 +39,18 @@ public machine add_calling(
 ) {
     add_policy(input, 0);
     match input.interfaces.schema_count == 2 {
-        true -> add_policy(input, 1),
+        true -> {
+            add_policy(input, 1);
+            // ABI rows are ordered by signature ID. Requests retain schema order.
+            match input.interfaces.calling.abis[0].id > input.interfaces.calling.abis[1].id {
+                true -> {
+                    let first: |policies|::Abi = input.interfaces.calling.abis[0];
+                    input.interfaces.calling.abis[0] = input.interfaces.calling.abis[1];
+                    input.interfaces.calling.abis[1] = first;
+                },
+                false -> {}
+            };
+        },
         false -> {}
     };
 }

@@ -110,9 +110,19 @@ and check which obligation fails. Keep an unguarded twin that must refuse.
 See the [hosted output path investigation](https://github.com/CathedralOS/Omega/pull/16895).
 
 At the first failure record the owning boundary, missing fact and a minimal
-control. At the third occurrence revisit the architecture before retrying.
+control. At the second occurrence investigate the cause and update this
+skill before retrying.
 Check whether the producer can express the required fact at all. Retain a
 regression test when resolved and update the inventory with the evidence.
+
+When a long application test traps on both engines, use one temporary Omega
+entry that logs each assertion before evaluating it. Keep the input and the
+original order. Stop at the first failed assertion and reduce its producer.
+Splitting a long shared prefix across registered tests repeats the expensive
+work. In the saved entry investigation eight prefixes exceeded 900 seconds
+without a result. `build --tests` can schedule both engines. Use a scoped
+`build --no-opt` executable for diagnosis and rerun the unchanged acceptance
+through `build --compare-tests` after the fix.
 
 For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check

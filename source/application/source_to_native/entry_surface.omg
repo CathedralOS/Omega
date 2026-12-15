@@ -20,7 +20,7 @@ public data Surface {
 
 data Method [copy] {
     requirement: u32;
-    parameters: [u32; 2];
+    parameters: [u32; |methods|::MAX_ENTRY_PARAMETERS];
     result: u32;
     ok: bool;
 }
@@ -44,18 +44,35 @@ machine collect(
 ) -> Method {
     mutable item: Method = Method { .. };
     item.requirement = intern(table, |text|::text(@row.requirement));
-    item.parameters[0] = intern(table, |text|::text(@row.parameters[0]));
-    match row.parameter_count == 2 {
-        true -> {
-            item.parameters[1] = intern(table, |text|::text(@row.parameters[1]));
-        },
-        false -> {}
-    };
+    let complete: bool = collect_parameters(table, row, @mutable item, 0);
     let result: @[u8] = |text|::text(@row.result);
     item.result = intern(table, result);
-    item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && item.parameters[0] != 0 && (row.parameter_count == 1
-        || (row.parameter_count == 2 && item.parameters[1] != 0)) && (result.length == 0 || item.result != 0);
+    item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && complete && (result.length == 0
+        || item.result != 0);
     item
+}
+
+machine collect_parameters(
+    table: @mutable |ids|::ProviderIdentityTable,
+    row: @|methods|::Method,
+    item: @mutable Method,
+    index: u64
+) -> bool
+    requires index <= |methods|::MAX_ENTRY_PARAMETERS
+    terminates by |methods|::MAX_ENTRY_PARAMETERS - index
+{
+    transition {
+        index == row.parameter_count -> true,
+        index >= |methods|::MAX_ENTRY_PARAMETERS -> false,
+        _ -> {
+            let parameter: u32 = intern(table, |text|::text(@row.parameters[index]));
+            item.parameters[index] = parameter;
+            transition parameter == 0 {
+                true -> false,
+                false -> collect_parameters(table, row, item, index + 1)
+            }
+        }
+    }
 }
 
 machine parent(

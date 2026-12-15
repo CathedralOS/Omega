@@ -18,6 +18,9 @@ use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {backend_target}/target_profile.omg as targets;
 
+// The largest hosted physical entry is argc, argv, envp and apple.
+public const MAX_ENTRY_PARAMETERS: u64 = 4;
+
 public data Method {
     closed: bool;
     terminates: bool;
@@ -26,7 +29,7 @@ public data Method {
     name: |text|::Text;
     requirement: |text|::Text;
     parameter_count: u64;
-    parameters: [|text|::Text; 2];
+    parameters: [|text|::Text; MAX_ENTRY_PARAMETERS];
     result: |text|::Text;
     declared_type_signature: [u8; 32];
 }
@@ -151,16 +154,17 @@ machine encode(
     method.closed = closed_entry(signature, generation, @roots.clauses);
     mutable declared: |text|::Text;
     mutable params: |text|::Text;
-    mutable spans: [|commitment|::TextSpan; 2];
+    mutable spans: [|commitment|::TextSpan; MAX_ENTRY_PARAMETERS];
     |text|::start(@mutable declared, "");
     |text|::start(@mutable params, "");
     |text|::start(@mutable method.result, "");
     transition {
         |typed|::type_kind(pool, machine_type) != |typed|::TY_KIND_MACHINE || count != |typed|::type_data_b(pool, machine_type) as u64 -> false,
-        count == 0 || count > 2 || start == 0 || signature.parameters.start.generation != generation -> false,
-        from_storage != (count == 2) || (from_storage && signature.return_type.arena_index != 0) -> false,
-        signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 -> false,
-        !parameters(source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans, 0, count) -> false,
+        count > MAX_ENTRY_PARAMETERS || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
+        from_storage && (count != 2 || signature.return_type.arena_index != 0) -> false,
+        signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 && result != |typed|::TYPE_U32 -> false,
+        count > 0 && !parameters(from_storage, source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans, 0, count) ->
+            false,
         _ -> {
             mutable output: |text|::Text;
             |text|::start(@mutable output, "");
@@ -205,6 +209,7 @@ machine encode(
 }
 
 machine parameters(
+    from_storage: bool,
     source: @[u8],
     generation: u32,
     roots: @|parser|::ParsedRootItems,
@@ -214,11 +219,11 @@ machine parameters(
     method: @mutable Method,
     params: @mutable |text|::Text,
     declared: @mutable |text|::Text,
-    spans: @mutable [|commitment|::TextSpan; 2],
+    spans: @mutable [|commitment|::TextSpan; MAX_ENTRY_PARAMETERS],
     index: u64,
     count: u64
 ) -> bool
-    requires index <= count && count <= 2
+    requires index <= count && count <= MAX_ENTRY_PARAMETERS
     terminates by count - index
 {
     let position: u64 = start +| index;
@@ -233,7 +238,7 @@ machine parameters(
             |text|::start(@mutable method.parameters[index], "");
             transition {
                 parameter.is_mutable || parameter.is_const || parameter.is_erased -> false,
-                (count == 2) != (|typed|::type_kind(pool, pool.args[argument_index]) == |typed|::TY_KIND_DATA) -> false,
+                from_storage != (|typed|::type_kind(pool, pool.args[argument_index]) == |typed|::TY_KIND_DATA) -> false,
                 !normalize(source, generation, @roots.tables.type_references, parameter.type_reference, pool, pool.args[argument_index], @mutable method.parameters[index], declared, 0) ->
                     false,
                 !method.parameters[index].writer.ok || !declared.writer.ok || offset >= declared.writer.length -> false,
@@ -246,7 +251,7 @@ machine parameters(
                     |text|::append(params, "parameter(mutable(no),const(no),");
                     |text|::append(params, |text|::text(@method.parameters[index]));
                     |text|::append(params, ")");
-                    parameters(source, generation, roots, pool, start, argument, method, params, declared, spans, index + 1, count)
+                    parameters(from_storage, source, generation, roots, pool, start, argument, method, params, declared, spans, index + 1, count)
                 }
             }
         }
@@ -278,6 +283,7 @@ machine normalize(
                         |typed|::TYPE_ADDRESS -> "address",
                         |typed|::TYPE_U64 -> "u64",
                         |typed|::TYPE_I32 -> "i32",
+                        |typed|::TYPE_U32 -> "u32",
                         |typed|::TYPE_U8 -> "u8",
                         _ -> ""
                     };
