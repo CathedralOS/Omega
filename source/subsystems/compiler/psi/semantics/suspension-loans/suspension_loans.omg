@@ -18,6 +18,7 @@ public const ACCESS_MUTABLE: u8 = 2u8;
 public const ORIGIN_DIRECT_OWNER: u8 = 0u8;
 public const ORIGIN_INCOMING_PARAM: u8 = 1u8;
 public const ORIGIN_CARRIER: u8 = 2u8;
+public const ORIGIN_INVALID: u8 = 255u8;
 
 public const PLACE_LOCAL: u8 = 0u8;
 public const PLACE_SIG_PARAM: u8 = 1u8;
@@ -40,6 +41,7 @@ public const RES_DESCRIPTOR_TRANSFER: u8 = 3u8;
 
 public const MAX_BIRTHS: u64 = 16u64;
 public const MAX_LOANS: u64 = 32u64;
+public const ROOT_CAPACITY_OVERFLOW: u64 = 18446744073709551615u64;
 
 public data ArgPathSeg [copy] {
     kind: u8;
@@ -87,6 +89,60 @@ public data EmitBirthOut [copy] {
     loan_count: u64;
 }
 
+machine path_kinds_valid(
+    path: @[ArgPathSeg],
+    idx: u64
+) -> bool
+    requires idx <= path.length
+    terminates by path.length - idx
+{
+    match idx >= path.length {
+        true -> true,
+        _ ->
+            match path[idx].kind > SEG_INDEX {
+                true -> false,
+                _ -> path_kinds_valid(path, idx + 1u64)
+            }
+    }
+}
+
+machine births_valid(
+    births: @[BirthNode],
+    idx: u64
+) -> bool
+    requires idx <= births.length
+    terminates by births.length - idx
+{
+    match idx >= births.length {
+        true -> true,
+        _ -> {
+            let b: BirthNode = births[idx];
+            match b.kind > BIRTH_CALL_OUTPUT || b.origin_kind > ORIGIN_CARRIER || b.access > ACCESS_MUTABLE {
+                true -> false,
+                _ -> births_valid(births, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine surviving_valid(
+    surviving: @[SurvivingEntry],
+    num_births: u64,
+    idx: u64
+) -> bool
+    requires idx <= surviving.length
+    terminates by surviving.length - idx
+{
+    match idx >= surviving.length {
+        true -> true,
+        _ ->
+            match surviving[idx].birth_idx >= num_births {
+                true -> false,
+                _ -> surviving_valid(surviving, num_births, idx + 1u64)
+            }
+    }
+}
+
 /// 1:1 port of `classify_argument`:
 /// 1) Explicit `SEG_REFERENT` crosses a reference descriptor (last occurrence).
 /// 2) Indexing a view descriptor reborrows that view (first occurrence).
@@ -102,65 +158,75 @@ public machine classify_argument_origin(
     tip_access: u8,
     path: @[ArgPathSeg]
 ) -> ArgOriginOut {
-    let last_ref: u64 = find_last_referent(path, path.length);
-    match last_ref < path.length {
+    match place_kind > PLACE_BLOCK_PARAM || place_access > ACCESS_MUTABLE || tip_access > ACCESS_MUTABLE || !path_kinds_valid(path, 0u64) {
         true -> ArgOriginOut {
-                kind: ORIGIN_CARRIER,
-                place_id: place_id,
-                prefix_len: last_ref,
-                access: tip_access
+                kind: ORIGIN_INVALID,
+                place_id: 0u64,
+                prefix_len: 0u64,
+                access: ACCESS_OWNED
             },
         _ -> {
-            let first_view: u64 = find_first_view_index(path, 0u64);
-            match first_view < path.length {
+            let last_ref: u64 = find_last_referent(path, path.length);
+            match last_ref < path.length {
                 true -> ArgOriginOut {
                         kind: ORIGIN_CARRIER,
                         place_id: place_id,
-                        prefix_len: first_view,
+                        prefix_len: last_ref,
                         access: tip_access
                     },
-                _ ->
-                    match tip_is_descriptor {
-                        true ->
-                            match path.length == 0u64 && is_byte_literal {
-                                true -> ArgOriginOut {
-                                        kind: ORIGIN_DIRECT_OWNER,
-                                        place_id: place_id,
-                                        prefix_len: 0u64,
-                                        access: ACCESS_OWNED
-                                    },
-                                _ -> ArgOriginOut {
-                                        kind: ORIGIN_CARRIER,
-                                        place_id: place_id,
-                                        prefix_len: path.length,
-                                        access: tip_access
-                                    }
+                _ -> {
+                    let first_view: u64 = find_first_view_index(path, 0u64);
+                    match first_view < path.length {
+                        true -> ArgOriginOut {
+                                kind: ORIGIN_CARRIER,
+                                place_id: place_id,
+                                prefix_len: first_view,
+                                access: tip_access
                             },
                         _ ->
-                            match place_kind == PLACE_LOCAL || place_access == ACCESS_OWNED {
-                                true -> ArgOriginOut {
-                                        kind: ORIGIN_DIRECT_OWNER,
-                                        place_id: place_id,
-                                        prefix_len: 0u64,
-                                        access: ACCESS_OWNED
-                                    },
-                                _ ->
-                                    match place_kind == PLACE_SIG_PARAM {
+                            match tip_is_descriptor {
+                                true ->
+                                    match path.length == 0u64 && is_byte_literal {
                                         true -> ArgOriginOut {
-                                                kind: ORIGIN_INCOMING_PARAM,
+                                                kind: ORIGIN_DIRECT_OWNER,
                                                 place_id: place_id,
                                                 prefix_len: 0u64,
-                                                access: place_access
+                                                access: ACCESS_OWNED
                                             },
                                         _ -> ArgOriginOut {
                                                 kind: ORIGIN_CARRIER,
                                                 place_id: place_id,
+                                                prefix_len: path.length,
+                                                access: tip_access
+                                            }
+                                    },
+                                _ ->
+                                    match place_kind == PLACE_LOCAL || place_access == ACCESS_OWNED {
+                                        true -> ArgOriginOut {
+                                                kind: ORIGIN_DIRECT_OWNER,
+                                                place_id: place_id,
                                                 prefix_len: 0u64,
-                                                access: place_access
+                                                access: ACCESS_OWNED
+                                            },
+                                        _ ->
+                                            match place_kind == PLACE_SIG_PARAM {
+                                                true -> ArgOriginOut {
+                                                        kind: ORIGIN_INCOMING_PARAM,
+                                                        place_id: place_id,
+                                                        prefix_len: 0u64,
+                                                        access: place_access
+                                                    },
+                                                _ -> ArgOriginOut {
+                                                        kind: ORIGIN_CARRIER,
+                                                        place_id: place_id,
+                                                        prefix_len: 0u64,
+                                                        access: place_access
+                                                    }
                                             }
                                     }
                             }
                     }
+                }
             }
         }
     }
@@ -169,6 +235,7 @@ public machine classify_argument_origin(
 /// 1:1 port of `LoanGraph::retain_backing_roots`: traverses the inverted
 /// `surviving` birth index starting from `(at_pos, query_loc)` using a dense
 /// `visited` bitset and writes all unique backing root `PlaceId`s into `out_roots`.
+/// Returns `ROOT_CAPACITY_OVERFLOW` on capacity overflow or invalid inputs.
 public machine retain_backing_roots(
     births: @[BirthNode],
     surviving: @[SurvivingEntry],
@@ -176,60 +243,64 @@ public machine retain_backing_roots(
     query_loc: u64,
     out_roots: @mutable [u64]
 ) -> u64 {
-    match births.length == 0u64 || births.length > MAX_BIRTHS {
+    match births.length == 0u64 {
         true -> 0u64,
-        _ -> {
-            mutable visited: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable stack: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let p0: PushSurvivingOutcome = push_surviving(
-                births.length,
-                surviving,
-                at_pos,
-                query_loc,
-                false,
-                0u64,
-                @mutable visited[..],
-                @mutable stack[..],
-                0u64,
-                births.length,
-                0u64
-            );
-            backing_dfs(births, surviving, @mutable visited[..], @mutable stack[..], p0.sp, p0.rem_unvisited, out_roots, 0u64)
-        }
+        _ ->
+            match births.length > MAX_BIRTHS || !births_valid(births, 0u64) || !surviving_valid(surviving, births.length, 0u64) {
+                true -> ROOT_CAPACITY_OVERFLOW,
+                _ -> {
+                    mutable visited: [bool; 16] = [
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false
+                    ];
+                    mutable stack: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let p0: PushSurvivingOutcome = push_surviving(
+                        births.length,
+                        surviving,
+                        at_pos,
+                        query_loc,
+                        false,
+                        0u64,
+                        @mutable visited[..],
+                        @mutable stack[..],
+                        0u64,
+                        births.length,
+                        0u64
+                    );
+                    backing_dfs(births, surviving, @mutable visited[..], @mutable stack[..], p0.sp, p0.rem_unvisited, out_roots, 0u64)
+                }
+            }
     }
 }
 
@@ -249,7 +320,7 @@ public machine compute_common_backing(
                 false -> unresolved,
                 _ -> {
                     let cand: BackingVal = loans[first_h].backing;
-                    match cand.kind == BACKING_UNRESOLVED {
+                    match cand.kind == BACKING_UNRESOLVED || cand.kind > BACKING_COMPLETED {
                         true -> unresolved,
                         _ ->
                             match all_same_backing(loans, handles, cand, 1u64) {
@@ -263,7 +334,18 @@ public machine compute_common_backing(
     }
 }
 
-/// 1:1 port of `LoanEmitter::emit_birth` (cycle-guarded iterative/bounded
+data PassOutcome [copy] {
+    loan_count: u64;
+    failed: bool;
+}
+
+data ParentScan [copy] {
+    emitted_count: u64;
+    unemitted_count: u64;
+    overflow: bool;
+}
+
+/// 1:1 port of `LoanEmitter::emit_birth` (cycle-guarded topological
 /// materialization of DirectRoot, IncomingReference, Reborrow, and
 /// multi-supplier DescriptorTransfer joins).
 public machine materialize_all_births(
@@ -274,14 +356,27 @@ public machine materialize_all_births(
     birth_emitted_out: @mutable [bool]
 ) -> u64 {
     let n: u64 = births.length;
-    match n == 0u64 || n > MAX_BIRTHS || birth_handle_out.length < n || birth_emitted_out.length < n {
+    match n == 0u64 || n > MAX_BIRTHS || birth_handle_out.length < n || birth_emitted_out.length < n || !births_valid(births, 0u64) || !surviving_valid(
+            surviving,
+            n,
+            0u64
+        ) {
         true -> 0u64,
         _ -> {
             _ = init_bools(birth_emitted_out, n, 0u64);
-            // Multi-pass topological materialization (up to `n` passes) mirrors
-            // cycle-guarded `emit_birth`: DirectRoot/Incoming emit immediately,
-            // Reborrow/Transfer emit once parents are emitted (breaking cycles).
-            materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, 0u64, n)
+            // Multi-pass topological materialization (up to `2 * n` passes):
+            // strict passes emit a derived birth only once ALL surviving parents
+            // are emitted so multi-supplier joins never drop later suppliers; if
+            // a strict pass stalls on a mutual cycle, a single-node cycle-break
+            // step emits one cyclic birth and resumes strict topological passes.
+            let res: PassOutcome = materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, 0u64, n * 2u64);
+            match res.failed {
+                true -> {
+                    _ = init_bools(birth_emitted_out, n, 0u64);
+                    0u64
+                },
+                _ -> res.loan_count
+            }
         }
     }
 }
@@ -294,7 +389,7 @@ machine materialize_passes(
     birth_emitted_out: @mutable [bool],
     loan_count: u64,
     rem_passes: u64
-) -> u64
+) -> PassOutcome
     requires births.length <= MAX_BIRTHS
         && birth_handle_out.length >= births.length
         && birth_emitted_out.length >= births.length
@@ -302,12 +397,45 @@ machine materialize_passes(
     terminates by rem_passes
 {
     match rem_passes == 0u64 {
-        true -> loan_count,
+        true -> PassOutcome { loan_count: loan_count, failed: false },
         _ -> {
-            let next_count: u64 = materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, 0u64, loan_count);
-            match next_count <= loans_out.length {
-                true -> materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, next_count, rem_passes - 1u64),
-                _ -> loan_count
+            let strict: PassOutcome = materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, 0u64, loan_count, false);
+            match strict.failed || strict.loan_count > loans_out.length {
+                true -> PassOutcome { loan_count: 0u64, failed: true },
+                _ ->
+                    match strict.loan_count > loan_count {
+                        true -> materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, strict.loan_count, rem_passes - 1u64),
+                        _ -> {
+                            // Strict pass stalled: break one mutual cycle edge if any birth has >= 1 emitted parent.
+                            let broken: PassOutcome = materialize_one_pass(
+                                births,
+                                surviving,
+                                loans_out,
+                                birth_handle_out,
+                                birth_emitted_out,
+                                0u64,
+                                loan_count,
+                                true
+                            );
+                            match broken.failed || broken.loan_count > loans_out.length {
+                                true -> PassOutcome { loan_count: 0u64, failed: true },
+                                _ ->
+                                    match broken.loan_count > loan_count {
+                                        true ->
+                                            materialize_passes(
+                                                births,
+                                                surviving,
+                                                loans_out,
+                                                birth_handle_out,
+                                                birth_emitted_out,
+                                                broken.loan_count,
+                                                rem_passes - 1u64
+                                            ),
+                                        _ -> PassOutcome { loan_count: loan_count, failed: false }
+                                    }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -320,8 +448,9 @@ machine materialize_one_pass(
     birth_handle_out: @mutable [u64],
     birth_emitted_out: @mutable [bool],
     idx: u64,
-    loan_count: u64
-) -> u64
+    loan_count: u64,
+    break_one_cycle: bool
+) -> PassOutcome
     requires births.length <= MAX_BIRTHS
         && idx <= births.length
         && birth_handle_out.length >= births.length
@@ -330,39 +459,65 @@ machine materialize_one_pass(
     terminates by births.length - idx
 {
     match idx >= births.length {
-        true -> loan_count,
+        true -> PassOutcome { loan_count: loan_count, failed: false },
         _ ->
-            match birth_emitted_out[idx] || loan_count >= loans_out.length {
-                true -> materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, idx + 1u64, loan_count),
+            match birth_emitted_out[idx] {
+                true -> materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, idx + 1u64, loan_count, break_one_cycle),
                 _ -> {
                     let b: BirthNode = births[idx];
                     match b.kind == BIRTH_INCOMING {
-                        true -> {
-                            loans_out[loan_count] = LoanRecord {
-                                resource: RES_INCOMING_REF,
-                                backing: BackingVal { kind: BACKING_INCOMING, id: b.owner_or_param },
-                                parent_loan: 0u64,
-                                supplier_count: 0u64,
-                                access: b.access
-                            };
-                            birth_handle_out[idx] = loan_count;
-                            birth_emitted_out[idx] = true;
-                            materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, idx + 1u64, loan_count + 1u64)
-                        },
-                        _ ->
-                            match b.origin_kind == ORIGIN_DIRECT_OWNER {
-                                true -> {
+                        true ->
+                            match loan_count >= loans_out.length {
+                                true -> PassOutcome { loan_count: 0u64, failed: true },
+                                _ -> {
                                     loans_out[loan_count] = LoanRecord {
-                                        resource: RES_DIRECT_ROOT,
-                                        backing: BackingVal { kind: BACKING_OWNER, id: b.owner_or_param },
+                                        resource: RES_INCOMING_REF,
+                                        backing: BackingVal { kind: BACKING_INCOMING, id: b.owner_or_param },
                                         parent_loan: 0u64,
                                         supplier_count: 0u64,
                                         access: b.access
                                     };
                                     birth_handle_out[idx] = loan_count;
                                     birth_emitted_out[idx] = true;
-                                    materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, idx + 1u64, loan_count + 1u64)
-                                },
+                                    materialize_one_pass(
+                                        births,
+                                        surviving,
+                                        loans_out,
+                                        birth_handle_out,
+                                        birth_emitted_out,
+                                        idx + 1u64,
+                                        loan_count + 1u64,
+                                        break_one_cycle
+                                    )
+                                }
+                            },
+                        _ ->
+                            match b.origin_kind == ORIGIN_DIRECT_OWNER {
+                                true ->
+                                    match loan_count >= loans_out.length {
+                                        true -> PassOutcome { loan_count: 0u64, failed: true },
+                                        _ -> {
+                                            loans_out[loan_count] = LoanRecord {
+                                                resource: RES_DIRECT_ROOT,
+                                                backing: BackingVal { kind: BACKING_OWNER, id: b.owner_or_param },
+                                                parent_loan: 0u64,
+                                                supplier_count: 0u64,
+                                                access: b.access
+                                            };
+                                            birth_handle_out[idx] = loan_count;
+                                            birth_emitted_out[idx] = true;
+                                            materialize_one_pass(
+                                                births,
+                                                surviving,
+                                                loans_out,
+                                                birth_handle_out,
+                                                birth_emitted_out,
+                                                idx + 1u64,
+                                                loan_count + 1u64,
+                                                break_one_cycle
+                                            )
+                                        }
+                                    },
                                 _ -> {
                                     mutable parent_handles: [u64; 16] = [
                                         0u64,
@@ -382,7 +537,7 @@ machine materialize_one_pass(
                                         0u64,
                                         0u64
                                     ];
-                                    let pcount: u64 = collect_emitted_parents(
+                                    let scan: ParentScan = collect_parent_status(
                                         births.length,
                                         surviving,
                                         b.at_pos,
@@ -392,27 +547,14 @@ machine materialize_one_pass(
                                         birth_handle_out,
                                         @mutable parent_handles[..],
                                         0u64,
+                                        0u64,
                                         0u64
                                     );
-                                    match pcount == 0u64 {
-                                        true -> materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, idx + 1u64, loan_count),
+                                    match scan.overflow {
+                                        true -> PassOutcome { loan_count: 0u64, failed: true },
                                         _ ->
-                                            match pcount == 1u64 {
-                                                true -> {
-                                                    let ph: u64 = parent_handles[0u64];
-                                                    let inh: BackingVal = match ph < loan_count {
-                                                        true -> loans_out[ph].backing,
-                                                        _ -> BackingVal { kind: BACKING_UNRESOLVED, id: 0u64 }
-                                                    };
-                                                    loans_out[loan_count] = LoanRecord {
-                                                        resource: RES_REBORROW,
-                                                        backing: inh,
-                                                        parent_loan: ph,
-                                                        supplier_count: 1u64,
-                                                        access: b.access
-                                                    };
-                                                    birth_handle_out[idx] = loan_count;
-                                                    birth_emitted_out[idx] = true;
+                                            match scan.emitted_count == 0u64 || (!break_one_cycle && scan.unemitted_count > 0u64) {
+                                                true ->
                                                     materialize_one_pass(
                                                         births,
                                                         surviving,
@@ -420,33 +562,62 @@ machine materialize_one_pass(
                                                         birth_handle_out,
                                                         birth_emitted_out,
                                                         idx + 1u64,
-                                                        loan_count + 1u64
-                                                    )
-                                                },
-                                                _ -> {
-                                                    let common: BackingVal = match pcount <= 16u64 {
-                                                        true -> compute_common_backing(loans_out[0u64..loan_count], parent_handles[0u64..pcount]),
-                                                        _ -> BackingVal { kind: BACKING_UNRESOLVED, id: 0u64 }
-                                                    };
-                                                    loans_out[loan_count] = LoanRecord {
-                                                        resource: RES_DESCRIPTOR_TRANSFER,
-                                                        backing: common,
-                                                        parent_loan: 0u64,
-                                                        supplier_count: pcount,
-                                                        access: b.access
-                                                    };
-                                                    birth_handle_out[idx] = loan_count;
-                                                    birth_emitted_out[idx] = true;
-                                                    materialize_one_pass(
-                                                        births,
-                                                        surviving,
-                                                        loans_out,
-                                                        birth_handle_out,
-                                                        birth_emitted_out,
-                                                        idx + 1u64,
-                                                        loan_count + 1u64
-                                                    )
-                                                }
+                                                        loan_count,
+                                                        break_one_cycle
+                                                    ),
+                                                _ ->
+                                                    match loan_count >= loans_out.length {
+                                                        true -> PassOutcome { loan_count: 0u64, failed: true },
+                                                        _ -> {
+                                                            let pcount: u64 = scan.emitted_count;
+                                                            match pcount == 1u64 {
+                                                                true -> {
+                                                                    let ph: u64 = parent_handles[0u64];
+                                                                    let inh: BackingVal = match ph < loan_count {
+                                                                        true -> loans_out[ph].backing,
+                                                                        _ -> BackingVal { kind: BACKING_UNRESOLVED, id: 0u64 }
+                                                                    };
+                                                                    loans_out[loan_count] = LoanRecord {
+                                                                        resource: RES_REBORROW,
+                                                                        backing: inh,
+                                                                        parent_loan: ph,
+                                                                        supplier_count: 1u64,
+                                                                        access: b.access
+                                                                    };
+                                                                },
+                                                                _ -> {
+                                                                    let common: BackingVal = match pcount <= 16u64 {
+                                                                        true ->
+                                                                            compute_common_backing(loans_out[0u64..loan_count], parent_handles[0u64..pcount]),
+                                                                        _ -> BackingVal { kind: BACKING_UNRESOLVED, id: 0u64 }
+                                                                    };
+                                                                    loans_out[loan_count] = LoanRecord {
+                                                                        resource: RES_DESCRIPTOR_TRANSFER,
+                                                                        backing: common,
+                                                                        parent_loan: 0u64,
+                                                                        supplier_count: pcount,
+                                                                        access: b.access
+                                                                    };
+                                                                }
+                                                            };
+                                                            birth_handle_out[idx] = loan_count;
+                                                            birth_emitted_out[idx] = true;
+                                                            match break_one_cycle {
+                                                                true -> PassOutcome { loan_count: loan_count + 1u64, failed: false },
+                                                                _ ->
+                                                                    materialize_one_pass(
+                                                                        births,
+                                                                        surviving,
+                                                                        loans_out,
+                                                                        birth_handle_out,
+                                                                        birth_emitted_out,
+                                                                        idx + 1u64,
+                                                                        loan_count + 1u64,
+                                                                        false
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
                                             }
                                     }
                                 }
@@ -457,7 +628,7 @@ machine materialize_one_pass(
     }
 }
 
-machine collect_emitted_parents(
+machine collect_parent_status(
     num_births: u64,
     surviving: @[SurvivingEntry],
     at_pos: u64,
@@ -467,25 +638,82 @@ machine collect_emitted_parents(
     handles: @[u64],
     out: @mutable [u64],
     s_idx: u64,
-    count: u64
-) -> u64
-    requires s_idx <= surviving.length && count <= out.length
+    count: u64,
+    unemitted: u64
+) -> ParentScan
+    requires s_idx <= surviving.length && count <= out.length && unemitted <= s_idx
     terminates by surviving.length - s_idx
 {
     match s_idx >= surviving.length {
-        true -> count,
+        true -> ParentScan {
+                emitted_count: count,
+                unemitted_count: unemitted,
+                overflow: false
+            },
         _ -> {
             let e: SurvivingEntry = surviving[s_idx];
-            match e.pos == at_pos && e.loc == loc && e.birth_idx != exclude_idx && e.birth_idx < num_births && e.birth_idx < emitted.length && e.birth_idx < handles.length {
+            match e.pos == at_pos && e.loc == loc && e.birth_idx != exclude_idx {
                 true ->
-                    match emitted[e.birth_idx] && count < out.length {
-                        true -> {
-                            out[count] = handles[e.birth_idx];
-                            collect_emitted_parents(num_births, surviving, at_pos, loc, exclude_idx, emitted, handles, out, s_idx + 1u64, count + 1u64)
-                        },
-                        _ -> collect_emitted_parents(num_births, surviving, at_pos, loc, exclude_idx, emitted, handles, out, s_idx + 1u64, count)
+                    match e.birth_idx >= num_births || e.birth_idx >= emitted.length || e.birth_idx >= handles.length {
+                        true -> ParentScan { emitted_count: 0u64, unemitted_count: 0u64, overflow: true },
+                        _ ->
+                            match emitted[e.birth_idx] {
+                                true -> {
+                                    let h: u64 = handles[e.birth_idx];
+                                    match contains_u64(out, count, h, 0u64) {
+                                        true ->
+                                            collect_parent_status(
+                                                num_births,
+                                                surviving,
+                                                at_pos,
+                                                loc,
+                                                exclude_idx,
+                                                emitted,
+                                                handles,
+                                                out,
+                                                s_idx + 1u64,
+                                                count,
+                                                unemitted
+                                            ),
+                                        _ ->
+                                            match count < out.length {
+                                                true -> {
+                                                    out[count] = h;
+                                                    collect_parent_status(
+                                                        num_births,
+                                                        surviving,
+                                                        at_pos,
+                                                        loc,
+                                                        exclude_idx,
+                                                        emitted,
+                                                        handles,
+                                                        out,
+                                                        s_idx + 1u64,
+                                                        count + 1u64,
+                                                        unemitted
+                                                    )
+                                                },
+                                                _ -> ParentScan { emitted_count: 0u64, unemitted_count: 0u64, overflow: true }
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    collect_parent_status(
+                                        num_births,
+                                        surviving,
+                                        at_pos,
+                                        loc,
+                                        exclude_idx,
+                                        emitted,
+                                        handles,
+                                        out,
+                                        s_idx + 1u64,
+                                        count,
+                                        unemitted + 1u64
+                                    )
+                            }
                     },
-                _ -> collect_emitted_parents(num_births, surviving, at_pos, loc, exclude_idx, emitted, handles, out, s_idx + 1u64, count)
+                _ -> collect_parent_status(num_births, surviving, at_pos, loc, exclude_idx, emitted, handles, out, s_idx + 1u64, count, unemitted)
             }
         }
     }
@@ -536,51 +764,57 @@ machine backing_dfs(
     requires sp <= MAX_BIRTHS && rem_unvisited <= MAX_BIRTHS
     terminates by 2u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || births.length > MAX_BIRTHS || visited.length < MAX_BIRTHS || stack.length < MAX_BIRTHS || rcount > out_roots.length {
+    match sp == 0u64 {
         true -> rcount,
-        _ -> {
-            let bidx: u64 = stack[sp - 1u64];
-            let next_sp: u64 = sp - 1u64;
-            match bidx >= births.length {
-                true -> backing_dfs(births, surviving, visited, stack, next_sp, rem_unvisited, out_roots, rcount),
+        _ ->
+            match births.length > MAX_BIRTHS || visited.length < MAX_BIRTHS || stack.length < MAX_BIRTHS || rcount > out_roots.length {
+                true -> ROOT_CAPACITY_OVERFLOW,
                 _ -> {
-                    let b: BirthNode = births[bidx];
-                    match b.kind == BIRTH_INCOMING || b.origin_kind == ORIGIN_DIRECT_OWNER || b.origin_kind == ORIGIN_INCOMING_PARAM {
-                        true -> {
-                            let next_rc: u64 = match !contains_u64(out_roots, rcount, b.owner_or_param, 0u64) && rcount < out_roots.length {
-                                true -> {
-                                    out_roots[rcount] = b.owner_or_param;
-                                    rcount + 1u64
-                                },
-                                _ -> rcount
-                            };
-                            backing_dfs(births, surviving, visited, stack, next_sp, rem_unvisited, out_roots, next_rc)
-                        },
+                    let bidx: u64 = stack[sp - 1u64];
+                    let next_sp: u64 = sp - 1u64;
+                    match bidx >= births.length {
+                        true -> ROOT_CAPACITY_OVERFLOW,
                         _ -> {
-                            let p2: PushSurvivingOutcome = push_surviving(
-                                births.length,
-                                surviving,
-                                b.at_pos,
-                                b.parent_loc,
-                                true,
-                                bidx,
-                                visited,
-                                stack,
-                                next_sp,
-                                rem_unvisited,
-                                0u64
-                            );
-                            let sp2: u64 = p2.sp;
-                            let rem2: u64 = p2.rem_unvisited;
-                            match sp2 <= MAX_BIRTHS && rem2 <= MAX_BIRTHS && 2u64 * rem2 + sp2 < 2u64 * rem_unvisited + sp {
-                                true -> backing_dfs(births, surviving, visited, stack, sp2, rem2, out_roots, rcount),
-                                _ -> rcount
+                            let b: BirthNode = births[bidx];
+                            match b.kind == BIRTH_INCOMING || b.origin_kind == ORIGIN_DIRECT_OWNER || b.origin_kind == ORIGIN_INCOMING_PARAM {
+                                true ->
+                                    match contains_u64(out_roots, rcount, b.owner_or_param, 0u64) {
+                                        true -> backing_dfs(births, surviving, visited, stack, next_sp, rem_unvisited, out_roots, rcount),
+                                        _ ->
+                                            match rcount < out_roots.length {
+                                                true -> {
+                                                    out_roots[rcount] = b.owner_or_param;
+                                                    backing_dfs(births, surviving, visited, stack, next_sp, rem_unvisited, out_roots, rcount + 1u64)
+                                                },
+                                                _ -> ROOT_CAPACITY_OVERFLOW
+                                            }
+                                    },
+                                _ -> {
+                                    let p2: PushSurvivingOutcome = push_surviving(
+                                        births.length,
+                                        surviving,
+                                        b.at_pos,
+                                        b.parent_loc,
+                                        true,
+                                        bidx,
+                                        visited,
+                                        stack,
+                                        next_sp,
+                                        rem_unvisited,
+                                        0u64
+                                    );
+                                    let sp2: u64 = p2.sp;
+                                    let rem2: u64 = p2.rem_unvisited;
+                                    match sp2 <= MAX_BIRTHS && rem2 <= MAX_BIRTHS && 2u64 * rem2 + sp2 < 2u64 * rem_unvisited + sp {
+                                        true -> backing_dfs(births, surviving, visited, stack, sp2, rem2, out_roots, rcount),
+                                        _ -> ROOT_CAPACITY_OVERFLOW
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
