@@ -874,14 +874,18 @@ public machine index_measure(
 ) -> u32 {
     let path: |rel|::PageHandleSpan = declaration.name;
     let first: u64 = path.start.arena_index as u64;
-    let end: u64 = first + (path.count as u64);
+    let start: u64 = match first > 0 {
+        true -> first - 1,
+        false -> 0
+    };
+    let end: u64 = start + (path.count as u64);
     transition {
-        first == 0 || path.count == 0 || end < 2 || first > end - 1 || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length -> {
+        first == 0 || start >= tables.expressions.path_members.length || end == 0 || start >= end || end >(tables.expressions.path_count as u64) || end > tables.expressions.path_members.length -> {
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             SYMBOL_NONE
         },
         _ -> {
-            let leaf: |rel|::SyntaxSpan = tables.expressions.path_members[end - 2].source_span.span;
+            let leaf: |rel|::SyntaxSpan = tables.expressions.path_members[end - 1].source_span.span;
             let subject: bool = declaration.parameter.arena_index != 0;
             let result: bool = declaration.return_type.arena_index != 0;
             transition {
@@ -896,14 +900,14 @@ public machine index_measure(
                 _ -> {
                     // File-qualified heads may already own text in this arena.
                     mutable scratch: |ids|::IdentifierTextArena;
-                    match tables.expressions.path_members[first - 1].kind == |ids|::IDENT_KIND_OWNED {
+                    match tables.expressions.path_members[start].kind == |ids|::IDENT_KIND_OWNED {
                         true -> {
                             scratch.owned_len = tables.expressions.path_text.owned_len;
                             scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
                         },
                         false -> {}
                     };
-                    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @tables.expressions.path_members[first - 1..end - 1]);
+                    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @tables.expressions.path_members[start..end]);
                     let id: u32 = intern_identifier(source, @scratch, name, resolved);
                     let parent: u32 = resolved.active_module;
                     transition id != 0 {
