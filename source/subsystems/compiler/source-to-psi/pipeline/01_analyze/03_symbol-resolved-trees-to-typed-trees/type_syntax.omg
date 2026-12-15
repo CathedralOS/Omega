@@ -2386,7 +2386,7 @@ machine select_direct_call(
             mutable candidates: [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS];
             mutable formals: [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS];
             mutable actuals: [|call_select|::CallArgumentRow; |tside|::MAX_TYPE_ARGS];
-            let members: u64 = collect(resolved, typed, group, resolved.public_calls[slot], @mutable candidates, 0, 0, symbols);
+            let members: u64 = collect(resolved, typed, group, resolved.call_routes[slot] == |rside|::CALL_PUBLIC_ONLY, @mutable candidates, 0, 0, symbols);
             fill_formals(@typed.pool, @mutable formals, 0, used);
             arguments(tables, typed, base, @mutable actuals, 0, count);
             let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(

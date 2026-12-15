@@ -1,0 +1,72 @@
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/resolve_source_batch.omg as resolver;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public trait RootBindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_root_operands_resolve_in_their_own_programs()
+    satisfies RootBindingTests::run
+    crashes? Trap
+{
+    binding("machine f(b: u64) { Build::bind(b, linux_x86_64::ProgramEntry, main); }", |symbols|::CALL_ROOT_PATH, 0);
+    binding("machine f(b: u64) { Build :: bind(b, |product|::slot, |app|::main); }", |symbols|::CALL_ROOT_PATH, 0);
+    binding("machine f(b: u64, e: u32) { Build::bind(b, Slot, e); }", |symbols|::CALL_ROOT_DESCRIPTION, 0);
+    binding("machine f(b: u64) { Build::bind(b, Slot, 7u64); }", |symbols|::CALL_ROOT_DESCRIPTION, 0);
+    binding("machine f(b: u64) { Build::bind(missing, Slot, main); }", 0, |symbols|::REFUSAL_UNDECLARED_IDENTIFIER);
+    binding("machine f(b: u64) { Build::bind(b, Slot, missing()); }", 0, |symbols|::REFUSAL_UNDECLARED_IDENTIFIER);
+    binding("machine f(b: u64) { Build::bind(b, Slot); }", 0, |symbols|::REFUSAL_INVALID_ROOT_BINDING);
+    binding("machine f(b: u64) { Build::bind(b, 0, main); }", 0, |symbols|::REFUSAL_INVALID_ROOT_BINDING);
+    binding("machine f(b: u64) { _ = Build::bind(b, Slot, main); }", 0, |symbols|::REFUSAL_UNDECLARED_IDENTIFIER);
+    binding("trait Build { machine bind(x: u64); } machine f(b: u64) { Build::bind(b); }", 0, 0);
+    binding("trait Writer { machine bind(x: u64); } machine f<const Build: Writer>(b: u64) { Build::bind(b); }", 0, 0);
+    binding("machine f<const Build: u64>(b: u64) { Build::bind(b, Slot, main); }", |symbols|::CALL_ROOT_PATH, 0);
+    binding("machine f(b: u64, c: u64) -> u64 { match c { _ -> { Build::bind(b, Slot, main); 0 } } }", 0, |symbols|::REFUSAL_INVALID_ROOT_BINDING);
+}
+
+machine binding(
+    source: @[u8],
+    expected: u8,
+    refusal: u8
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    check(resolved.refusal.kind == refusal);
+    match refusal == |symbols|::REFUSAL_INVALID_ROOT_BINDING {
+        true -> {
+            let start: u64 = resolved.refusal.span_start;
+            let end: u64 = resolved.refusal.span_end;
+            check(start < end && end <= source.length);
+            check((source[start] == 98 && end - start == 4) || (source[start] == 48 && end - start == 1));
+        },
+        false -> {}
+    };
+    match refusal == 0 {
+        true -> {
+            let count: u64 = page.roots.tables.expressions.count;
+            check(count > 0 && count <= resolved.call_routes.length);
+            check(resolved.call_routes[count - 1] == expected);
+        },
+        false -> {}
+    };
+}

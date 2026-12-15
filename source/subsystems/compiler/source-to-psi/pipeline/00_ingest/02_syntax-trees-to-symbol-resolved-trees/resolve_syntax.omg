@@ -13,6 +13,7 @@
 //   invalid handles, or table capacity overflow.
 
 use spelled_integers.omg;
+use root_bindings.omg as root_bindings;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -82,6 +83,7 @@ const WORK_MATCH_ARM: u8 = 5u8;
 const WORK_DISPATCH_ARM: u8 = 6u8;
 const WORK_STATIC_TYPE: u8 = 7u8;
 const WORK_PATTERN_HEAD: u8 = 8u8;
+const WORK_BLOCK_STMT: u8 = 9u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -2269,6 +2271,20 @@ machine visible_member(
     }
 }
 
+machine record_call(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    slot: u64,
+    choice: Candidate
+)
+    requires slot < MAX_EXPR_SYMS
+{
+    resolved.expr_syms[slot] = choice.symbol;
+    resolved.call_routes[slot] = match choice.public_only {
+        true -> |rside|::CALL_PUBLIC_ONLY,
+        false -> |rside|::CALL_ORDINARY
+    };
+}
+
 // A static qualifier is a path, not a runtime argument. Only a bound
 // code namespace can consume it here. Leave other receivers to their
 // own lookup and never fall back to an unrelated free machine.
@@ -2300,8 +2316,7 @@ machine resolve_namespace_call(
                             let choice: Candidate = visible_member(resolved, member, module == resolved.active_module);
                             match choice.symbol != SYMBOL_NONE {
                                 true -> {
-                                    resolved.expr_syms[slot] = choice.symbol;
-                                    resolved.public_calls[slot] = choice.public_only;
+                                    record_call(resolved, slot, choice);
                                     resolved.expr_syms[callee - 1] = choice.symbol;
                                 },
                                 false -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0)
@@ -3079,6 +3094,158 @@ machine enqueue_domain_constraints(
     }
 }
 
+// A selected operation record named Build owns its calls before the
+// protocol grammar is considered. A scalar const binder does not.
+machine build_record_owner(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    scope: u32,
+    name: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> bool {
+    let selected: u32 = lookup_lexical(resolved, scope, name, NS_TYPE | |rside|::NS_CONFORMANCE);
+    transition selected > 0 && (selected as u64) <= MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let slot: u64 = (selected - 1) as u64;
+            let kind: u8 = resolved.symbol_kind[slot];
+            let ordinal: u64 = resolved.symbol_decl_index[slot] as u64;
+            transition {
+                kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_TRAIT -> true,
+                kind != KIND_GENERIC_PARAM || ordinal >= tables.generics.types.length -> false,
+                _ ->
+                    match tables.generics.types[ordinal].kind {
+                        |decl|::TypeParameterKind::Const { type_reference } -> {
+                            let schema: u32 = simple_type_name(source, tables, type_reference, resolved);
+                            let symbol: u32 = lookup_lexical(resolved, scope, schema, NS_TYPE);
+                            is_trait(resolved, symbol, MAX_WALK_DEPTH)
+                        },
+                        |decl|::TypeParameterKind::Type -> true,
+                        _ -> false
+                    }
+            }
+        }
+    }
+
+    machine is_trait(
+        resolved: @ResolvedSyntaxSideTable,
+        symbol: u32,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition {
+            symbol == 0 || (symbol as u64) > MAX_SYMBOLS || fuel == 0 -> false,
+            resolved.symbol_kind[(symbol - 1) as u64] == KIND_TYPE_ALIAS -> {
+                let target: u32 = resolved.alias_target_name[(symbol - 1) as u64];
+                is_trait(resolved, lookup_lexical(resolved, symbol, target, NS_TYPE), fuel - 1)
+            },
+            _ -> resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_TRAIT
+        }
+    }
+}
+
+machine resolve_statement_call(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    statement: |flow|::TableCall,
+    scope: u32,
+    block_value: bool,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let at: u64 = statement.expression.arena_index as u64;
+    transition at > 0 && at <= tables.expressions.count && at <= tables.expressions.nodes.length && at <= MAX_EXPR_SYMS {
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        true -> {
+            let binding: |root_bindings|::Binding = match tables.expressions.nodes[at - 1] {
+                |exprs|::ExpressionNode::Call { value } ->
+                    select(source, tables, value, statement.discards_result, scope, block_value, resolved),
+                _ -> |root_bindings|::Binding::Ordinary
+            };
+            transition binding {
+                |root_bindings|::Binding::Ordinary -> push_work(stack, WORK_EXPR, statement.expression, scope, resolved),
+                |root_bindings|::Binding::Invalid { span } -> record_refusal(resolved, |rside|::REFUSAL_INVALID_ROOT_BINDING, span.start, span.end, 0, 0),
+                |root_bindings|::Binding::Selected { builder, implementation, path, description } -> {
+                    // A bare implementation name denotes a Product path unless
+                    // the running Build binds it as a value.
+                    let runtime: bool = description && (!path || local_value(source, tables, implementation, scope, resolved));
+                    resolved.call_routes[at - 1] = match runtime {
+                        true -> |rside|::CALL_ROOT_DESCRIPTION,
+                        false -> |rside|::CALL_ROOT_PATH
+                    };
+                    match runtime {
+                        true -> push_work(stack, WORK_EXPR, implementation, scope, resolved),
+                        false -> {}
+                    };
+                    push_work(stack, WORK_EXPR, builder, scope, resolved)
+                }
+            }
+        }
+    }
+
+    machine select(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        call: |exprs|::TableCallExpression,
+        discarded: bool,
+        scope: u32,
+        block_value: bool,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> |root_bindings|::Binding {
+        let at: u64 = call.receiver.arena_index as u64;
+        transition {
+            !call.target_is_static || at == 0 || at > tables.expressions.count || at > tables.expressions.nodes.length -> |root_bindings|::Binding::Ordinary,
+            _ ->
+                match tables.expressions.nodes[at - 1] {
+                    |exprs|::ExpressionNode::Name { name, members, application } -> {
+                        let owner: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                        let plain: bool = members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
+                            && |rside|::name_equals(@resolved.names, owner, "Build");
+                        transition plain {
+                            false -> |root_bindings|::Binding::Ordinary,
+                            true -> {
+                                let target: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
+                                let bind: bool = |rside|::name_equals(@resolved.names, target, "bind");
+                                let record: bool = bind && build_record_owner(source, tables, scope, owner, resolved);
+                                |root_bindings|::select(@tables.expressions, call, bind, plain, record, discarded, block_value)
+                            }
+                        }
+                    },
+                    _ -> |root_bindings|::Binding::Ordinary
+                }
+        }
+    }
+
+    machine local_value(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        scope: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> bool {
+        let at: u64 = handle.arena_index as u64;
+        transition at > 0 && at <= tables.expressions.count && at <= tables.expressions.nodes.length {
+            false -> false,
+            true ->
+                match tables.expressions.nodes[at - 1] {
+                    |exprs|::ExpressionNode::Name { name,.. } -> {
+                        let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                        let value: u32 = lookup_lexical(resolved, scope, id, NS_VALUE);
+                        transition value > 0 && (value as u64) <= MAX_SYMBOLS && !|rside|::name_equals(@resolved.names, id, "self") {
+                            false -> false,
+                            true -> {
+                                let kind: u8 = resolved.symbol_kind[(value - 1) as u64];
+                                kind == KIND_LOCAL || kind == KIND_PARAMETER || kind == KIND_FIELD
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}
+
 // Unified flat iterative worklist drainer for types, expressions, and statements.
 machine drain_worklist(
     source: @[u8],
@@ -3115,7 +3282,8 @@ machine drain_worklist(
                             },
                             item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD ->
                                 process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_PATTERN_HEAD, stack, resolved),
-                            item.kind == WORK_STMT -> process_stmt_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_STMT || item.kind == WORK_BLOCK_STMT ->
+                                process_stmt_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_BLOCK_STMT, stack, resolved),
                             item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
                             item.kind == WORK_MATCH_ARM -> process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_DISPATCH_ARM -> process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
@@ -3356,10 +3524,7 @@ machine drain_worklist(
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
                                         match choice.symbol == SYMBOL_NONE {
                                             true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
-                                            false -> {
-                                                resolved.expr_syms[slot] = choice.symbol;
-                                                resolved.public_calls[slot] = choice.public_only;
-                                            }
+                                            false -> record_call(resolved, slot, choice)
                                         };
                                     }
                                 };
@@ -3422,7 +3587,7 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::Block { value } -> {
                                 let block_scope: u32 = insert_symbol_raw(resolved, KIND_BLOCK_SCOPE, scope_symbol, 0u32, false, slot as u32, 0u64, 0u64);
                                 push_work(stack, WORK_EXPR, value.tail, block_scope, resolved);
-                                enqueue_handle_slice(@tables.statements.block_statements[..], value.statements, WORK_STMT, block_scope, stack, resolved);
+                                enqueue_handle_slice(@tables.statements.block_statements[..], value.statements, WORK_BLOCK_STMT, block_scope, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Match { value } -> {
                                 enqueue_match_subjects_and_arms(tables, value.subjects, value.arms, scope_symbol, stack, resolved);
@@ -3451,6 +3616,7 @@ machine drain_worklist(
         tables: @|trees|::SyntaxTreeTables,
         stmt_handle: |rel|::PageHandle,
         scope_symbol: u32,
+        block_value: bool,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
@@ -3473,9 +3639,8 @@ machine drain_worklist(
                                 push_work(stack, WORK_EXPR, value.value, scope_symbol, resolved);
                                 push_work(stack, WORK_EXPR, value.target, scope_symbol, resolved);
                             },
-                            |flow|::StatementNode::Call { value } -> {
-                                push_work(stack, WORK_EXPR, value.expression, scope_symbol, resolved);
-                            },
+                            |flow|::StatementNode::Call { value } ->
+                                resolve_statement_call(source, tables, value, scope_symbol, block_value, stack, resolved),
                             |flow|::StatementNode::Expression { expression } -> {
                                 push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
                             },

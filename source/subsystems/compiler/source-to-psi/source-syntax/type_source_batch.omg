@@ -269,7 +269,7 @@ public machine current_binding(
         static_syms: resolved.static_syms,
         type_syms: resolved.type_syms,
         expr_syms: resolved.expr_syms,
-        public_calls: resolved.public_calls,
+        call_routes: resolved.call_routes,
         fact_syms: resolved.fact_syms,
         ..
     }
@@ -283,7 +283,7 @@ public machine load_binding(
     resolved.static_syms = binding.static_syms;
     resolved.type_syms = binding.type_syms;
     resolved.expr_syms = binding.expr_syms;
-    resolved.public_calls = binding.public_calls;
+    resolved.call_routes = binding.call_routes;
     resolved.fact_syms = binding.fact_syms;
 }
 
