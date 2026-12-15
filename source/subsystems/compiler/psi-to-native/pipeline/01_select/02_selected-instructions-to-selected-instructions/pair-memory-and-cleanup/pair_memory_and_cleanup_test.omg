@@ -355,3 +355,170 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     require_true(|cl|::intervals_cover_range(@covered_ivs[..], 0u64, 32u64));
     require_true(!|cl|::intervals_cover_range(@covered_ivs[..], 0u64, 40u64));
 }
+
+public machine test_pair_memory_and_cleanup_fail_closed()
+    satisfies PairMemoryAndCleanupTests::run
+    crashes? Trap
+{
+    // 1. intervals_disjoint fails closed on 0-width intervals even at boundary offsets.
+    require_true(!|pm|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
+    require_true(!|pm|::intervals_disjoint(8u32, 8u32, 8u32, 0u32));
+
+    let empty_origin: |pm|::OriginRemap = |pm|::OriginRemap {
+        active: false,
+        to_inst: 0u32,
+        moved_vreg: 0u32,
+        new_operand: 0u32
+    };
+    let empty_mem: |pm|::MemRemap = |pm|::MemRemap { active: false, target_is_read: false, surviving_inst: 0u32 };
+
+    // 2. Intervening None (kind 0) or unknown (kind 99) instructions act as barriers and block pairing.
+    mutable unknown_barrier: [|pm|::PairInst; 3] = [
+        |pm|::PairInst {
+            id: 1u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 10u32,
+            byte_offset: 0u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        |pm|::PairInst {
+            id: 2u32,
+            kind: 99u8,
+            base: 0u32,
+            val_or_dst: 0u32,
+            byte_offset: 0u32,
+            mem_bytes: 0u32,
+            writes_mem: false,
+            reads_mem: false,
+            protected: false,
+            writes_val_or_dst: false,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        |pm|::PairInst {
+            id: 3u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 11u32,
+            byte_offset: 8u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        }
+    ];
+    mutable rem3: [bool; 3] = [false, false, false];
+    mutable orig4: [|pm|::OriginRemap; 4] = [empty_origin, empty_origin, empty_origin, empty_origin];
+    mutable mem4: [|pm|::MemRemap; 4] = [empty_mem, empty_mem, empty_mem, empty_mem];
+    let unknown_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable unknown_barrier[..],
+        @mutable rem3[..],
+        @mutable orig4[..],
+        @mutable mem4[..]
+    );
+    require_true(!unknown_out.changed && unknown_out.paired_count == 0u64);
+
+    // Same barrier check for kind 0 (None).
+    unknown_barrier[1u64].kind = 0u8;
+    let none_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable unknown_barrier[..],
+        @mutable rem3[..],
+        @mutable orig4[..],
+        @mutable mem4[..]
+    );
+    require_true(!none_out.changed && none_out.paired_count == 0u64);
+
+    // 3. Duplicate instruction IDs or already-active remap slots refuse pairing instead of clobbering remaps.
+    mutable dup_ids: [|pm|::PairInst; 2] = [
+        |pm|::PairInst {
+            id: 1u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 10u32,
+            byte_offset: 0u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        |pm|::PairInst {
+            id: 1u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 11u32,
+            byte_offset: 8u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        }
+    ];
+    mutable rem2: [bool; 2] = [false, false];
+    let dup_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(@mutable dup_ids[..], @mutable rem2[..], @mutable orig4[..], @mutable mem4[..]);
+    require_true(!dup_out.changed && dup_out.paired_count == 0u64 && !orig4[1u64].active);
+
+    dup_ids[1u64].id = 2u32;
+    orig4[2u64] = |pm|::OriginRemap {
+        active: true,
+        to_inst: 99u32,
+        moved_vreg: 77u32,
+        new_operand: 1u32
+    };
+    let collide_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(@mutable dup_ids[..], @mutable rem2[..], @mutable orig4[..], @mutable mem4[..]);
+    require_true(!collide_out.changed && collide_out.paired_count == 0u64 && orig4[2u64].to_inst == 99u32);
+
+    // 4. Signed I64Le immediate fold refuses bumping i64::MAX (9223372036854775807) even when max_scalar_imm is u64::MAX,
+    // while allowing i64::MAX - 1 and allowing unsigned U64Le at i64::MAX.
+    let i64_max: u64 = 9223372036854775807u64;
+    let u64_max: u64 = 18446744073709551615u64;
+    let signed_overflow: |cl|::BoolBranchPlan = |cl|::plan_boolean_branch_fold(5u8, 8u8, false, i64_max, u64_max, false, true);
+    require_true(signed_overflow.kind == 0u8);
+    let signed_ok: |cl|::BoolBranchPlan = |cl|::plan_boolean_branch_fold(5u8, 8u8, false, i64_max - 1u64, u64_max, false, true);
+    require_true(signed_ok.kind == 3u8 && signed_ok.has_bump_imm && signed_ok.bumped_imm == i64_max);
+    let unsigned_ok: |cl|::BoolBranchPlan = |cl|::plan_boolean_branch_fold(4u8, 8u8, false, i64_max, u64_max, false, true);
+    require_true(unsigned_ok.kind == 2u8 && unsigned_ok.has_bump_imm && unsigned_ok.bumped_imm == i64_max + 1u64);
+
+    // 5. Undersized dirty `removed` buffer is cleared when mark_dead_booleans_and_compares aborts.
+    let two_insts: [|cl|::CleanupInst; 2] = [
+        |cl|::CleanupInst {
+            id: 1u32,
+            kind: 6u8,
+            dst: 0u32,
+            uses_flags: false,
+            clobbers_flags: true,
+            has_obligations_or_edges: false,
+            has_work: false
+        },
+        |cl|::CleanupInst {
+            id: 2u32,
+            kind: 1u8,
+            dst: 1u32,
+            uses_flags: true,
+            clobbers_flags: false,
+            has_obligations_or_edges: false,
+            has_work: false
+        }
+    ];
+    let uses2: [u32; 2] = [0u32, 0u32];
+    let md2: [bool; 2] = [false, false];
+    let prot3: [bool; 3] = [false, false, false];
+    mutable dirty_short_removed: [bool; 1] = [true];
+    let aborted: u64 = |cl|::mark_dead_booleans_and_compares(@two_insts[..], @uses2[..], @md2[..], @prot3[..], false, true, @mutable dirty_short_removed[..]);
+    require_true(aborted == 0u64 && !dirty_short_removed[0u64]);
+}
