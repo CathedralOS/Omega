@@ -12,8 +12,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -227,4 +225,7 @@ public machine test_params_reshuffles_and_discards()
     let out_pos_bad: [u32; 2] = [0u32, 2u32];
     assert_eq_u32(|co|::validate_evidence_output_positions(@out_pos_ok[..]), |co|::OK);
     assert_eq_u32(|co|::validate_evidence_output_positions(@out_pos_bad[..]), |co|::ERR_EVIDENCE_OUTPUT_POS);
+
+    // Negative twin: out-of-bounds empty observation span must fail closed.
+    assert_eq_u32(|co|::validate_input_observation_order(@whole[..], 0u64, 2u64, @proj[..], 0u64, 1u64, @obs_ok[..], 5u64, 0u64), |co|::ERR_INPUT_OBSERVATION);
 }
