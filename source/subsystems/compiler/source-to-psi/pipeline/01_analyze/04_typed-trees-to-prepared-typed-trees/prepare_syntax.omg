@@ -1275,6 +1275,16 @@ machine admits(
     }
 }
 
+// A folded integer has to fit at each landing, even when a later cast
+// widens it again or the declaration is never read.
+machine integer_overflows(
+    typed: @|tside|::TypedSyntaxSideTable,
+    destination: u32,
+    value: |pside|::ConstValue
+) -> bool {
+    is_integer(value) && |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT && !admits(integer_range(typed, destination), as_literal(value))
+}
+
 // Explicit integer operands retain their own ranges. Only an anonymous
 // integer adopts its partner's carrier before the mathematical comparison.
 machine comparison_refusal(
@@ -2182,6 +2192,8 @@ machine finish_prep_expr(
                                         span_end,
                                         typed.membership_domains[expr_slot]
                                     ),
+                                require_const && expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT && integer_overflows(typed, typed.expr_types[expr_slot], cast_val) ->
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, work.destination_symbol),
                                 cast_val.kind == |pside|::CONST_NONE && require_const ->
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
                                 _ -> {}
@@ -2240,17 +2252,8 @@ machine finish_prep_expr(
                     prepared.expr_const[expr_slot] = evaluated;
                     // Check the folded result even when the domain is never instantiated.
                     let symbol: u32 = work.destination_symbol;
-                    match symbol > 0 && symbol as u64 <= typed.sym_types.length && is_integer(evaluated) {
-                        true -> {
-                            let declared: u32 = typed.sym_types[(symbol - 1) as u64];
-                            match |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_INT && !admits(
-                                    integer_range(typed, declared),
-                                    as_literal(evaluated)
-                                ) {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, symbol),
-                                false -> {}
-                            };
-                        },
+                    match symbol > 0 && symbol as u64 <= typed.sym_types.length && integer_overflows(typed, typed.sym_types[(symbol - 1) as u64], evaluated) {
+                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, symbol),
                         false -> {}
                     };
                     // Closed arguments also have destinations, but only declarations own an active evaluation.
