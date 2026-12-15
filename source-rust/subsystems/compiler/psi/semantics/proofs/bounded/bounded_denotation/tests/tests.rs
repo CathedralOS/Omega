@@ -3777,3 +3777,72 @@ fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
     );
     expect_err(&ctx, &bad_concl_shr, &assumptions, &[], &bad_shr_proof);
 }
+
+#[test]
+fn source_integer_projection_counts_successors_without_assumptions() {
+    use mathematical_kernel::{
+        PlainData, check_signature, check_type, judgment_assumption_closure,
+    };
+
+    let mut arena = TermArena::new();
+    let mut declarations = Vec::new();
+    let theory = SourceIntegerTheory::new(&mut arena, &mut declarations).unwrap();
+    let carrier = theory.positions().vocabulary.carrier;
+    let integers = PlainData::recursive(vec![0, 0, 1]).unwrap();
+    let naturals = PlainData::recursive(vec![0, 1]).unwrap();
+    let data = declarations.len() as u32;
+    declarations.extend(naturals.declarations(&mut arena, data));
+    let mut constant = |declaration| {
+        arena.insert(Term::Constant {
+            declaration,
+            levels: Vec::new(),
+        })
+    };
+    let natural = constant(data);
+    let zero = constant(naturals.constructor_entry(data, 0));
+    let successor = constant(naturals.constructor_entry(data, 1));
+    let mut integer = constant(integers.constructor_entry(carrier, 0));
+    let step = constant(integers.constructor_entry(carrier, 2));
+    let mut expected = zero;
+    let mut budget = Budget::new(250_000);
+    let signature = check_signature(&mut arena, &declarations, &mut budget).unwrap();
+    let context = Context::empty().with_signature(signature.clone());
+    for _ in 0..4 {
+        let projected = SourceIntegerTheory::natural_depth(
+            &mut arena,
+            &declarations,
+            carrier,
+            integer,
+            natural,
+            zero,
+            successor,
+        )
+        .unwrap();
+        let statement = arena.insert(Term::Id {
+            ty: natural,
+            left: projected,
+            right: expected,
+        });
+        let proof = arena.insert(Term::Refl {
+            ty: natural,
+            value: expected,
+        });
+        check_type(&mut arena, &context, proof, statement, &mut budget).unwrap();
+        assert!(judgment_assumption_closure(&arena, &signature, &[proof, statement]).is_empty());
+        integer = arena.apply_arguments(step, &[integer]);
+        expected = arena.apply_arguments(successor, &[expected]);
+    }
+    declarations.remove(carrier as usize + 1);
+    assert!(
+        SourceIntegerTheory::natural_depth(
+            &mut arena,
+            &declarations,
+            carrier,
+            integer,
+            natural,
+            zero,
+            successor
+        )
+        .is_none()
+    );
+}

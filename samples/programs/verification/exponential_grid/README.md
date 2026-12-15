@@ -142,10 +142,15 @@ one to each field gives the positive margin used by `stable_rounding`.
 
 The rounding theorem and the convergence proof now refer to the same
 sequence. The proof composes any trace satisfying the step equations.
-The executable array and the proof sequence have the same row fields.
-The checker verifies the executable contracts and the theorem separately.
-It does not yet convert an array borrow into a proof of the product-list
-equality. Omega defines the exponential by its Taylor limit on this interval.
+[row_snapshot.omg](row_snapshot.omg) takes the validator’s own `Row`
+type and projects its four unsigned fields into a `Steps::Next` value.
+`capture_products` proves that the two step equations and a valid suffix
+give the product-list equality for the extended trace. The suffix starts
+one stride later with the captured lower and upper terms.
+
+This proves the step for an arbitrary row. The checker still verifies
+the executable contracts and the theorem separately. Instantiating the
+step for all sixteen reads from a single borrowed array remains open. Omega defines the exponential by its Taylor limit on this interval.
 The Lean theorem uses
 Mathlib’s independently defined exponential.
 The independent theorem below covers the real-valued error of the full grid.
@@ -164,6 +169,7 @@ With the repository toolchain installed, run the normal sample gate.
 ```sh
 sample=samples/programs/verification/exponential_grid
 timeout 240 omega --check --verify "$sample/exponential_series.omg" </dev/null
+timeout 330 omega --check --verify "$sample/row_snapshot.omg" </dev/null
 timeout 1050 omega --check --verify "$sample/exponential_real.omg" </dev/null
 timeout 30 omega --check --verify "$sample/arithmetic.omg" </dev/null
 timeout 1800 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null

@@ -878,6 +878,52 @@ impl<'p> Converter<'p, '_> {
                         foreign_signature(id, "callable argument outside its formals")
                     })?
                 }
+                // Resolve current integer fields by their declared identities.
+                // A case payload or indexed read needs its own evidence.
+                ClauseOperand::Scalar(ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    path,
+                    scalar_type,
+                }) if !path.is_empty()
+                    && inputs.is_empty()
+                    && self.bound_values.is_empty()
+                    && value.carrier
+                        == ClauseCarrier::Scalar(ScalarType::Integer(*scalar_type)) =>
+                {
+                    let signature = self.program.machine_signature(id)?;
+                    let formal = self
+                        .place_formal(id, *root, formals.len())
+                        .flatten()
+                        .filter(|_| signature.parameters.len() == formals.len())
+                        .ok_or_else(|| reject_signature(id, "integer field outside a formal"))?;
+                    let mut term = formals[formal];
+                    let mut owner = signature.parameters[formal];
+                    for segment in path {
+                        let (
+                            ValueType::Record(record, ..),
+                            CanonicalStructuralPathSegment::Field(field),
+                        ) = (owner, segment)
+                        else {
+                            return Err(reject_signature(
+                                id,
+                                "integer projection outside a record",
+                            ));
+                        };
+                        let fields = self.program.record_type(id, record)?.fields();
+                        let position = fields
+                            .iter()
+                            .position(|known| known.id == *field)
+                            .ok_or_else(|| foreign_signature(id, "unknown mathematical field"))?;
+                        owner = fields[position].value_type;
+                        let entry = self.data(id, record)?;
+                        term = self.component(id, entry, term, position)?;
+                    }
+                    if owner.scalar() != Some(ScalarType::Integer(*scalar_type)) {
+                        return Err(foreign_signature(id, "integer field changed carrier"));
+                    }
+                    term
+                }
                 // An integer formal denotes the exact value it holds.
                 ClauseOperand::Scalar(ScalarTerm::Value { id: named, .. })
                     if matches!(value.carrier, ClauseCarrier::Scalar(ScalarType::Integer(_))) =>

@@ -203,6 +203,35 @@ impl SourceIntegerTheory {
         })
     }
 
+    /// Fold the concrete integer model into a natural number. Callers must
+    /// establish nonnegativity before using this as an exact conversion.
+    /// Both roots have depth zero. Only the zero root is reachable for an
+    /// unsigned argument. An abstract carrier has no such eliminator.
+    pub fn natural_depth(
+        arena: &mut TermArena,
+        signature: &[Declaration],
+        carrier: u32,
+        value: TermHandle,
+        natural: TermHandle,
+        zero: TermHandle,
+        successor: TermHandle,
+    ) -> Option<TermHandle> {
+        integer_model_length(arena, signature, carrier)?;
+        let shape = integer_shape();
+        let domain = arena.insert(Term::Constant {
+            declaration: carrier,
+            levels: Vec::new(),
+        });
+        let motive = arena.insert(Term::Lambda {
+            domain,
+            body: natural,
+        });
+        let previous = shape.hypothesis(arena, 2, 0, 0)?;
+        let next = arena.apply_arguments(successor, &[previous]);
+        let step = shape.branch(arena, carrier, motive, 2, next);
+        Some(shape.induct(arena, carrier, motive, &[zero, zero, step], value))
+    }
+
     /// Build a kernel term showing that two proofs of the same integer identity
     /// agree. An abstract carrier in an older signature has no such eliminator.
     pub fn set_proof(

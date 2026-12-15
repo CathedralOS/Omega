@@ -278,3 +278,32 @@ fn every_law_of_nat_but_division_and_gcd_is_judged() {
     }
     assert!(judgment.laws.len() >= 34, "{}", judgment.laws.len());
 }
+
+#[test]
+fn natural_projection_preserves_the_selected_field() {
+    let verdicts = judged(include_str!(
+        "../../../../tests/fixtures/natural_projection/pass/unsigned/main.omg"
+    ));
+    assert!(
+        signature(&verdicts)
+            .laws
+            .iter()
+            .any(|law| law.machine == "preserves_field")
+    );
+    let changed = judged(include_str!(
+        "../../../../tests/fixtures/natural_projection/fail/other_field/main.omg"
+    ));
+    assert_eq!(unproved(&changed).machine, "preserves_field");
+}
+
+#[test]
+fn signed_projection_needs_nonnegativity() {
+    let verdicts = judged(include_str!(
+        "../../../../tests/fixtures/natural_projection/fail/signed/main.omg"
+    ));
+    assert!(verdicts.iter().any(|verdict| matches!(verdict,
+        RouteVerdict::Rejected { violations, .. } if violations.iter().any(|violation|
+            violation.statement.contains("natural projection requires an unsigned carrier")
+        )
+    )));
+}

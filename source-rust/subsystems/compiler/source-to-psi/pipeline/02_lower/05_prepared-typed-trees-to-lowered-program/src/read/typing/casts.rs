@@ -167,6 +167,33 @@ impl Program<'_> {
         use numerics::arithmetic::ArithmeticDomain;
         let named = Policy::of_domain(cast.domain);
         let target_type = self.value_type(id, cast.target_type)?;
+        if self.mathematical
+            && self.exact_natural_cast(cast)
+            && let Some(call) = self.typed.expression_table.call_node(cast.value)
+            && self
+                .typed
+                .symbols
+                .builtin_function_for_symbol(call.target_symbol)
+                == Some(symbols::BuiltinFunction::IntegerEmbed)
+        {
+            let argument = self.embedded_operand(id, source, call)?;
+            let operand = self.expression(id, slots, argument, None)?;
+            if !matches!(operand.result, Some(ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE))
+                if !integer.is_unbounded() && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+            {
+                return Err(reject(
+                    id,
+                    source,
+                    "natural projection requires an unsigned carrier",
+                ));
+            }
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Cast(Box::new(operand)),
+                result: Some(target_type),
+                source,
+            });
+        }
         if named.is_none()
             && let Some((carrier, mathematical)) = self
                 .quotient_of(target_type)
