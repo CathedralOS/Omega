@@ -386,10 +386,11 @@ impl Index {
                 machine.parameters[0].id,
                 &format!("{ty:?}").replace(' ', "")
             ));
-            mask.check(module, machine, *field);
+            let end = mask.check(module, machine, *field);
             Calculation::Mask {
                 bits,
                 offset: mask.offset,
+                end,
                 scalars: mask.scalars,
                 update: mask.store.check(machine, source, result),
             }

@@ -707,8 +707,15 @@ decrement above zero or a wrapping unit increment below the mask.
 The selected trace omits some operation names, so check the actual
 arithmetic and write using decoded instructions.
 
-Require one reachable indexed write at that displacement. Check the
-unsigned comparison and branch, the skip destination, the unit step
+Use the fixed array size from Psi to check the whole field. For each
+reachable memory write compare its signed displacement and decoded
+width with the field's half-open byte range. Require exactly one
+overlapping write, indexed at the field start. Reject unknown widths.
+Exclude aligned word spills within the fixed stack frame. Comparing
+displacements across other bases can reject unrelated writes. This
+test cannot detect every alias through a computed base or index.
+
+Check the unsigned comparison and branch, the skip destination, the unit step
 and the full word store. Track the masked value to the comparison and
 the original address operands to the write across all incoming paths.
 Invalidate earlier mask facts at each new mask and store. The

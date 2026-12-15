@@ -4,10 +4,18 @@ use super::{Code, Flow, FlowControl, OpKind, Register, State, Value};
 use iced_x86::{InstructionInfoFactory, OpAccess};
 
 impl Flow<'_> {
-    pub(super) fn guarded_store(&self, frame: usize, load: usize, initial: &State, update: Update) {
+    pub(super) fn guarded_store(
+        &self,
+        frame: usize,
+        load: usize,
+        initial: &State,
+        update: Update,
+        end: u64,
+    ) {
         let paths = self.discover(frame, frame + 1);
         let edges = &paths.edges;
         let offset = self.rows[load].memory_displacement64();
+        assert!(offset < end && end <= i64::MAX as u64);
         let mut factory = InstructionInfoFactory::new();
         let mut writes = paths
             .reachable
@@ -17,16 +25,33 @@ impl Flow<'_> {
                 if !visited {
                     return None;
                 }
+                let row = self.rows[position];
+                // A fixed spill in the local frame is disjoint from the incoming record.
+                if row.code() == Code::Mov_rm64_r64
+                    && row.op0_kind() == OpKind::Memory
+                    && row.memory_base() == Register::RSP
+                    && !row.has_segment_prefix()
+                    && super::stack_slot(row, row.code()) / 8 < initial.slots.len() as u64
+                {
+                    return None;
+                }
                 factory
-                    .info(&self.rows[position])
+                    .info(&row)
                     .used_memory()
                     .iter()
                     .any(|access| {
-                        !matches!(
+                        if matches!(
                             access.access(),
                             OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess
-                        ) && access.index() != Register::None
-                            && access.displacement() == offset
+                        ) {
+                            return false;
+                        }
+                        // Compare displacement intervals conservatively across bases.
+                        // A signed displacement may start below the record.
+                        let width = access.memory_size().size();
+                        assert_ne!(width, 0, "unknown write width");
+                        let start = i128::from(access.displacement() as i64);
+                        start < i128::from(end) && start + width as i128 > i128::from(offset)
                     })
                     .then_some(position)
             });
@@ -37,6 +62,7 @@ impl Flow<'_> {
         assert_eq!(write.op0_kind(), OpKind::Memory);
         assert!(!write.has_segment_prefix());
         assert_eq!(write.memory_index_scale(), 8);
+        assert_eq!(write.memory_displacement64(), offset);
         let step = self.prior(store);
         assert_eq!(step.code(), Code::Lea_r64_m);
         assert_eq!(step.op0_register(), write.op1_register());

@@ -154,7 +154,13 @@ impl State {
 }
 
 impl Flow<'_> {
-    pub(super) fn masked_address(&self, position: usize, scalars: u8, update: super::Update) {
+    pub(super) fn masked_address(
+        &self,
+        position: usize,
+        scalars: u8,
+        update: super::Update,
+        end: u64,
+    ) {
         let frame = self.frame(position);
         let mut state = State::entry(self.rows[frame].immediate(1));
         state.registers.fill(Unknown);
@@ -176,7 +182,7 @@ impl Flow<'_> {
             // Six preserved registers and the return address precede stack arguments.
             state.stack_descriptor = Some(state.slots.len() + 7 + slot - registers.len());
         }
-        self.guarded_store(frame, position, &state, update);
+        self.guarded_store(frame, position, &state, update, end);
     }
     fn frame(&self, first: usize) -> usize {
         let frame = (0..first)
