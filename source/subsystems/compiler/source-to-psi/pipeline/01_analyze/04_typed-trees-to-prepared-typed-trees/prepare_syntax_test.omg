@@ -1,12 +1,22 @@
 use prepare_syntax.omg as prep;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {stage04_call_sites}/call_sites.omg;
+use {stage04_callable_binder}/callable_binder.omg;
+use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
+use {stage04_domain_applications}/domain_applications.omg as dom_app;
+use {stage04_preparation_passes}/conformance_specialization.omg as conf_pass;
+use {stage04_requirement_applications}/requirement_applications.omg as req_app;
+use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
 
 public trait PrepareSyntaxTests {
     machine run()
@@ -60,28 +70,33 @@ machine make_uint_node(
     }
 }
 
+machine make_name_node(
+) -> |exprs|::ExpressionNode {
+    |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    }
+}
+
 public machine test_const_eval_arithmetic_and_chaining()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
-    let name_a: u32 = |rside|::intern_name(@mutable resolved.names, "A");
-    let name_b: u32 = |rside|::intern_name(@mutable resolved.names, "B");
-    let sym_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_a, true, 0u32, 0u64, 1u64);
-    let sym_b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_b, true, 1u32, 2u64, 3u64);
+    let name_alpha: u32 = |rside|::intern_name(@mutable resolved.names, "A");
+    let name_beta: u32 = |rside|::intern_name(@mutable resolved.names, "B");
+    let sym_alpha: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_alpha, true, 0u32, 0u64, 1u64);
+    let sym_beta: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_beta, true, 1u32, 2u64, 3u64);
 
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
 
     // Expr 0: 10, Expr 1: Name(A), Expr 2: 3, Expr 3: A * 3, Expr 4: 12, Expr 5: (A * 3) + 12
     tables.expressions.nodes[0] = make_uint_node(10u64);
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: |ids|::ident_missing(),
-        members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
-    };
-    resolved.expr_syms[1] = sym_a;
+    tables.expressions.nodes[1] = make_name_node();
+    resolved.expr_syms[1] = sym_alpha;
     tables.expressions.nodes[2] = make_uint_node(3u64);
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
@@ -107,14 +122,15 @@ public machine test_const_eval_arithmetic_and_chaining()
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
 
-    let const_a: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
-    let const_b: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, const_a, sym_a, @mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, const_b, sym_b, @mutable prepared);
+    let const_alpha: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
+    let const_beta: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, const_alpha, sym_alpha, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, const_beta, sym_beta, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
+    require_ok(prepared.metrics.const_folded_count == 2u32);
 
-    let val_b: |pside|::ConstValue = |pside|::get_sym_const(@prepared, sym_b);
-    require_ok(val_b.kind == |pside|::CONST_UINT && val_b.u64_val == 42u64);
+    let value_beta: |pside|::ConstValue = |pside|::get_sym_const(@prepared, sym_beta);
+    require_ok(value_beta.kind == |pside|::CONST_UINT && value_beta.u64_val == 42u64);
 }
 
 public machine test_const_eval_refuses_div_by_zero_and_overflow()
@@ -123,13 +139,13 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
-    let name_c: u32 = |rside|::intern_name(@mutable resolved.names, "C");
-    let sym_c: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_c, true, 0u32, 0u64, 1u64);
+    let name_gamma: u32 = |rside|::intern_name(@mutable resolved.names, "C");
+    let sym_gamma: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_gamma, true, 0u32, 0u64, 1u64);
 
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
 
-    // 10 / 0
+    // 0..2: 10 / 0
     tables.expressions.nodes[0] = make_uint_node(10u64);
     tables.expressions.nodes[1] = make_uint_node(0u64);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -141,7 +157,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             negation: false
         }
     };
-    // MAX_U64 + 1
+    // 3..5: MAX_U64 + 1
     tables.expressions.nodes[3] = make_uint_node(18446744073709551615u64);
     tables.expressions.nodes[4] = make_uint_node(1u64);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
@@ -153,16 +169,218 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             negation: false
         }
     };
-    tables.expressions.count = 6u64;
+    // 6..8: MAX_U64 * 2
+    tables.expressions.nodes[6] = make_uint_node(2u64);
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(3u64),
+            operator: |exprs|::BinaryOperator::Multiply,
+            right: make_handle(6u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    // 8: 1 - 10 (underflow)
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(4u64),
+            operator: |exprs|::BinaryOperator::Subtract,
+            right: make_handle(0u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    tables.expressions.count = 9u64;
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_c, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_c, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(7u64),.. }, sym_gamma, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(8u64),.. }, sym_gamma, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+}
+
+public machine test_const_eval_dependency_group_and_cycles()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name_first: u32 = |rside|::intern_name(@mutable resolved.names, "FIRST");
+    let name_second: u32 = |rside|::intern_name(@mutable resolved.names, "SECOND");
+    let name_self: u32 = |rside|::intern_name(@mutable resolved.names, "SELF_CYCLE");
+    let sym_first: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_first, true, 0u32, 0u64, 1u64);
+    let sym_second: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_second, true, 1u32, 2u64, 3u64);
+    let sym_self: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_self, true, 2u32, 4u64, 5u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Positive: SECOND = FIRST + 5 (declared before FIRST = 37)
+    tables.expressions.nodes[0] = make_uint_node(37u64);
+    tables.expressions.nodes[1] = make_name_node();
+    resolved.expr_syms[1] = sym_first;
+    tables.expressions.nodes[2] = make_uint_node(5u64);
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(1u64),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(2u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    // Negative 1: SELF_CYCLE = SELF_CYCLE + 5
+    tables.expressions.nodes[4] = make_name_node();
+    resolved.expr_syms[4] = sym_self;
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(4u64),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(2u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    // Negative 2: mutual cycle FIRST = SECOND + 5, SECOND = FIRST + 5
+    tables.expressions.nodes[6] = make_name_node();
+    resolved.expr_syms[6] = sym_second;
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(6u64),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(2u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    tables.expressions.count = 8u64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let ordered_group: [|prep|::ConstDeclEntry; 2] = [
+        |prep|::ConstDeclEntry {
+            declaration: |decl|::ConstSyntax { initializer: make_handle(3u64), .. },
+            const_symbol: sym_second
+        },
+        |prep|::ConstDeclEntry {
+            declaration: |decl|::ConstSyntax { initializer: make_handle(0u64), .. },
+            const_symbol: sym_first
+        }
+    ];
+    |prep|::prepare_const_dependency_group(@tables, @resolved, @ordered_group[..], @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_const(@prepared, sym_second).u64_val == 42u64);
+
+    // Negative twin 1: direct self-cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_self, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
+
+    // Negative twin 2: mutual cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let cyclic_group: [|prep|::ConstDeclEntry; 2] = [
+        |prep|::ConstDeclEntry {
+            declaration: |decl|::ConstSyntax { initializer: make_handle(7u64), .. },
+            const_symbol: sym_first
+        },
+        |prep|::ConstDeclEntry {
+            declaration: |decl|::ConstSyntax { initializer: make_handle(3u64), .. },
+            const_symbol: sym_second
+        }
+    ];
+    |prep|::prepare_const_dependency_group(@tables, @resolved, @cyclic_group[..], @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
+}
+
+public machine test_const_projection_substitution_and_folding()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+
+    // Node 0: literal 99, Node 1: literal 1, Node 2: Name(Setting -> StructLiteral), Node 3: Member(Setting.minimum)
+    // Node 4: Name(Table -> ArrayLiteral), Node 5: Indexed(Table[1])
+    mutable expr_rows: [|const_sub|::ExprNodeRow; 6] = [
+        |const_sub|::ExprNodeRow {
+            kind: |const_sub|::EXPR_KIND_INTEGER,
+            integer_value: 99u64,
+            ..
+        },
+        |const_sub|::ExprNodeRow { kind: |const_sub|::EXPR_KIND_INTEGER, integer_value: 1u64, .. },
+        |const_sub|::ExprNodeRow {
+            kind: |const_sub|::EXPR_KIND_NAME,
+            symbol: 10u64,
+            member_count: 1u64,
+            ..
+        },
+        |const_sub|::ExprNodeRow {
+            kind: |const_sub|::EXPR_KIND_MEMBER,
+            receiver_index: 2u64,
+            field_symbol: 77u64,
+            ..
+        },
+        |const_sub|::ExprNodeRow {
+            kind: |const_sub|::EXPR_KIND_NAME,
+            symbol: 20u64,
+            member_count: 1u64,
+            ..
+        },
+        |const_sub|::ExprNodeRow {
+            kind: |const_sub|::EXPR_KIND_INDEXED,
+            receiver_index: 4u64,
+            index_expr_index: 1u64,
+            ..
+        }
+    ];
+    let operands: [|const_sub|::ClosedValueOperand; 2] = [
+        |const_sub|::ClosedValueOperand {
+            parameter_symbol: 10u64,
+            integer_value: 0u64,
+            aggregate_offset: 0u64,
+            aggregate_count: 1u64,
+            has_closed_value: true,
+            value_kind: |const_sub|::EXPR_KIND_STRUCT_LITERAL,
+            bool_value: false
+        },
+        |const_sub|::ClosedValueOperand {
+            parameter_symbol: 20u64,
+            integer_value: 0u64,
+            aggregate_offset: 0u64,
+            aggregate_count: 2u64,
+            has_closed_value: true,
+            value_kind: |const_sub|::EXPR_KIND_ARRAY_LITERAL,
+            bool_value: false
+        }
+    ];
+    let struct_fields: [|const_sub|::StructFieldRow; 1] = [|const_sub|::StructFieldRow { field_symbol: 77u64, value_expr_index: 0u64 }];
+    let array_elements: [u64; 2] = [1u64, 0u64];
+
+    let summary: |const_sub|::ValueSubstitutionSummary = |prep|::prepare_const_projection_substitution(
+        @mutable expr_rows[..],
+        0u64,
+        6u64,
+        @operands[..],
+        2u64,
+        @struct_fields[..],
+        @array_elements[..],
+        @mutable prepared
+    );
+    require_ok(summary.replaced_name_count == 2u64 && summary.had_projections && summary.folded_projection_count == 2u64);
+    require_ok(prepared.metrics.projection_folded_count == 2u32);
+    require_ok(prepared.expr_const[3].kind == |pside|::CONST_UINT && prepared.expr_const[3].u64_val == 99u64);
+    require_ok(prepared.expr_const[5].kind == |pside|::CONST_UINT && prepared.expr_const[5].u64_val == 99u64);
 }
 
 public machine test_prepare_data_layout_and_specs()
@@ -171,12 +389,12 @@ public machine test_prepare_data_layout_and_specs()
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
-    let p_name: u32 = |rside|::intern_name(@mutable resolved.names, "Point");
-    let x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
-    let y_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
-    let p_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, p_name, true, 0u32, 0u64, 5u64);
-    let x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, p_sym, x_name, true, 0u32, 6u64, 7u64);
-    let y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, p_sym, y_name, true, 1u32, 8u64, 9u64);
+    let point_name: u32 = |rside|::intern_name(@mutable resolved.names, "Point");
+    let field_x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let field_y_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
+    let point_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, point_name, true, 0u32, 0u64, 5u64);
+    let field_x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_x_name, true, 0u32, 6u64, 7u64);
+    let field_y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_y_name, true, 1u32, 8u64, 9u64);
 
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -186,9 +404,641 @@ public machine test_prepare_data_layout_and_specs()
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_data_layout(@tables, @resolved, |decl|::DataDefinition { members: make_span(0u64, 2u64),.. }, p_sym, @mutable prepared);
+    |prep|::prepare_data_layout(
+        @tables,
+        @resolved,
+        |decl|::DataDefinition {
+            properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED },
+            members: make_span(0u64, 2u64),
+            ..
+        },
+        point_sym,
+        @mutable prepared
+    );
     require_ok(|prep|::is_ok(@prepared));
-    require_ok(|pside|::get_sym_field_count(@prepared, p_sym) == 2u32);
-    require_ok(|pside|::get_sym_field_offset(@prepared, x_sym) == 0u32);
-    require_ok(|pside|::get_sym_field_offset(@prepared, y_sym) == 1u32);
+    require_ok(|pside|::get_sym_field_count(@prepared, point_sym) == 2u32);
+    require_ok(|pside|::get_sym_field_offset(@prepared, field_x_sym) == 0u32);
+    require_ok(|pside|::get_sym_field_offset(@prepared, field_y_sym) == 1u32);
+    require_ok(|pside|::has_sym_flag_bits(@prepared, point_sym, |pside|::SYM_FLAG_COPYABLE));
+}
+
+public machine test_call_site_binding_arity_and_runtime_merge()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let target_name: u32 = |rside|::intern_name(@mutable resolved.names, "add_pair");
+    let state_name: u32 = |rside|::intern_name(@mutable resolved.names, "entry");
+    let caller_name: u32 = |rside|::intern_name(@mutable resolved.names, "caller");
+    let unknown_name: u32 = |rside|::intern_name(@mutable resolved.names, "ghost");
+    let target_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, target_name, true, 0u32, 0u64, 8u64);
+    let state_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, target_sym, state_name, true, 0u32, 0u64, 5u64);
+    let caller_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, caller_name, true, 1u32, 10u64, 16u64);
+    let unknown_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, unknown_name, true, 2u32, 20u64, 25u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Expr 0: 10, Expr 1: 20, Expr 2: Name(add_pair), Expr 3: Call add_pair(10, 20)
+    // Expr 4: Name(entry state), Expr 5: Call entry(10, 20)
+    // Expr 6: Call add_pair(10) [arity mismatch]
+    // Expr 7: Name(ghost), Expr 8: Call ghost() [unresolved target]
+    tables.expressions.nodes[0] = make_uint_node(10u64);
+    tables.expressions.nodes[1] = make_uint_node(20u64);
+    tables.expressions.nodes[2] = make_name_node();
+    resolved.expr_syms[2] = target_sym;
+    tables.expressions.expression_handles[0] = make_handle(0u64);
+    tables.expressions.expression_handles[1] = make_handle(1u64);
+    tables.expressions.handle_count = 2u32;
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2u64),
+            arguments: make_span(0u64, 2u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[4] = make_name_node();
+    resolved.expr_syms[4] = state_sym;
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(4u64),
+            arguments: make_span(0u64, 2u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2u64),
+            arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[7] = make_name_node();
+    resolved.expr_syms[7] = unknown_sym;
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(7u64), .. }
+    };
+    tables.expressions.count = 9u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(5u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(6u64) };
+    tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(8u64) };
+    tables.statements.count = 4u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.handles[3] = make_handle(3u64);
+    tables.statements.handle_count = 4u32;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+
+    let target_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0u64, 2u64), .. };
+    |prep|::prepare_machine_spec(@tables, @resolved, target_decl, target_sym, 0u32, @mutable prepared);
+    let target_spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target_sym);
+    require_ok(target_spec != |pside|::SPEC_NONE && |pside|::get_spec_hash(@prepared, target_spec) != 0u64);
+
+    // Positive: both direct machine call and state-entry call bind to `target_spec`.
+    let good_caller: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
+    |prep|::prepare_machine_body(@tables, @resolved, good_caller, caller_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(prepared.call_spec_ids[3] == target_spec && prepared.call_spec_ids[5] == target_spec);
+    require_ok(prepared.metrics.call_sites_bound_count == 2u32);
+
+    // Positive: runtime-entered static value prefix merge via `call_sites::build_runtime_entered_arguments`.
+    let runtime_bindings: [|call_sites|::ApplicationBindingRow; 2] = [
+        |call_sites|::ApplicationBindingRow {
+            kind: |call_sites|::BINDING_KIND_STATIC,
+            subject_symbol: 1u64,
+            expression_handle: 0u64,
+            expression_valid: false
+        },
+        |call_sites|::ApplicationBindingRow {
+            kind: |call_sites|::BINDING_KIND_RUNTIME_VALUE,
+            subject_symbol: 2u64,
+            expression_handle: 77u64,
+            expression_valid: true
+        }
+    ];
+    let existing_args: [u64; 2] = [10u64, 20u64];
+    mutable merged_args: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let merge_outcome: |call_sites|::EnterRuntimeOutcome = |prep|::prepare_call_site_runtime_merge(
+        |call_sites|::SITE_KIND_EXPRESSION,
+        @runtime_bindings[..],
+        @existing_args[..],
+        @mutable merged_args[..],
+        @mutable prepared
+    );
+    require_ok(merge_outcome.rewritten && merge_outcome.new_argument_count == 3u64 && merged_args[0] == 77u64 && merged_args[1] == 10u64 && merged_args[2] == 20u64);
+
+    // Negative twin 1: wrong runtime argument count fails closed with PREP_REFUSAL_CALL_ARITY_MISMATCH.
+    let bad_arity_caller: |machines|::Machine = |machines|::Machine { statements: make_span(2u64, 1u64), .. };
+    |prep|::prepare_machine_body(@tables, @resolved, bad_arity_caller, caller_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
+
+    // Negative twin 2: unresolved call target fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, target_decl, target_sym, 0u32, @mutable prepared);
+    let unresolved_caller: |machines|::Machine = |machines|::Machine { statements: make_span(3u64, 1u64), .. };
+    |prep|::prepare_machine_body(@tables, @resolved, unresolved_caller, caller_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
+
+public machine test_generic_specialization_copy_bounds_and_template_validation()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let copy_data_name: u32 = |rside|::intern_name(@mutable resolved.names, "CopyTag");
+    let affine_data_name: u32 = |rside|::intern_name(@mutable resolved.names, "AffineHandle");
+    let template_name: u32 = |rside|::intern_name(@mutable resolved.names, "clone_value");
+    let nested_name: u32 = |rside|::intern_name(@mutable resolved.names, "nested_helper");
+    let param_t_name: u32 = |rside|::intern_name(@mutable resolved.names, "T");
+    let param_k_name: u32 = |rside|::intern_name(@mutable resolved.names, "K");
+    let copy_data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, copy_data_name, true, 0u32, 0u64, 7u64);
+    let affine_data_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        affine_data_name,
+        true,
+        1u32,
+        8u64,
+        20u64
+    );
+    let template_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, template_name, true, 2u32, 21u64, 32u64);
+    let nested_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, template_sym, nested_name, true, 0u32, 33u64, 45u64);
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, template_sym, param_t_name, false, 0u32, 25u64, 26u64);
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, nested_sym, param_k_name, false, 1u32, 40u64, 41u64);
+    let u64_sym: u32 = |rside|::find_direct_child_in_namespace(
+        @resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@resolved.names, "u64"),
+        |rside|::NS_TYPE
+    );
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Generic param 0: T [copy]
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED }
+    };
+    // Generic param 1: const K: u64 (non-type child binder for negative nested scope check)
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+    };
+    tables.generics.type_count = 2u32;
+
+    let copy_data_decl: |decl|::DataDefinition = |decl|::DataDefinition {
+        properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED },
+        ..
+    };
+    let affine_data_decl: |decl|::DataDefinition = |decl|::DataDefinition {
+        properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE },
+        ..
+    };
+    let template_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        parameters: make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_data_layout(@tables, @resolved, copy_data_decl, copy_data_sym, @mutable prepared);
+    |prep|::prepare_data_layout(@tables, @resolved, affine_data_decl, affine_data_sym, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, template_decl, template_sym, 2u32, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE | |pside|::SYM_FLAG_TEMPLATE_VALIDATED));
+
+    // Positive: specializing with `[copy]` data and `u64` succeeds and deduplicates deterministically.
+    let copy_args: [u32; 1] = [copy_data_sym];
+    let spec_first: u32 = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @copy_args[..], @mutable prepared);
+    let spec_dup: u32 = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @copy_args[..], @mutable prepared);
+    let u64_args: [u32; 1] = [u64_sym];
+    let spec_u64: u32 = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @u64_args[..], @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(spec_first != |pside|::SPEC_NONE && spec_first == spec_dup);
+    require_ok(spec_u64 != |pside|::SPEC_NONE && spec_u64 != spec_first);
+    require_ok(|pside|::get_spec_hash(@prepared, spec_first) != |pside|::get_spec_hash(@prepared, spec_u64));
+
+    // Positive: matching ranking witness/custody metadata succeeds.
+    |prep|::prepare_template_custody_check(
+        template_sym,
+        |prep|::TemplateCustodySummary {
+            has_witness: true,
+            has_custody: true,
+            witness_subject_count: 1u64,
+            custody_subject_count: 1u64,
+            witness_view_argument_count: 0u64,
+            custody_view_argument_count: 0u64,
+            witness_has_rank_range: false,
+            custody_has_rank_range: false
+        },
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared));
+
+    // Negative twin 1: affine data passed to `[copy]` generic parameter fails closed with PREP_REFUSAL_COPY_CONSTRAINT.
+    let affine_args: [u32; 1] = [affine_data_sym];
+    let bad_copy_spec: u32 = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @affine_args[..], @mutable prepared);
+    require_ok(bad_copy_spec == |pside|::SPEC_NONE && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_COPY_CONSTRAINT);
+
+    // Negative twin 2: static argument arity mismatch fails closed with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, template_decl, template_sym, 2u32, @mutable prepared);
+    let two_args: [u32; 2] = [u64_sym, u64_sym];
+    _ = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @two_args[..], @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // Negative twin 3: non-copyable template (installation-bound reach) cannot be specialized.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let non_copyable_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        service_reach_is_installation_bound: true,
+        ..
+    };
+    |prep|::prepare_machine_spec(@tables, @resolved, non_copyable_decl, template_sym, 2u32, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && !|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE));
+    _ = |prep|::prepare_generic_specialization(@tables, @resolved, non_copyable_decl, template_sym, 2u32, @u64_args[..], @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+
+    // Negative twin 4: mismatched ranking witness/custody fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_template_custody_check(
+        template_sym,
+        |prep|::TemplateCustodySummary {
+            has_witness: true,
+            has_custody: true,
+            witness_subject_count: 2u64,
+            custody_subject_count: 1u64,
+            witness_view_argument_count: 0u64,
+            custody_view_argument_count: 0u64,
+            witness_has_rank_range: false,
+            custody_has_rank_range: false
+        },
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+
+    // Negative twin 5: nested non-type binder outside enclosing binders fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    tables.nested_machines.items[0] = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        ..
+    };
+    tables.nested_machines.used = 1u32;
+    let outer_with_nested: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        nested_machines: make_span(0u64, 1u64),
+        ..
+    };
+    |prep|::prepare_machine_spec(@tables, @resolved, outer_with_nested, template_sym, 2u32, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+}
+
+public machine test_callable_binder_contract_and_bound_arguments()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+
+    let binder_ok: |callable_binder|::CallbackBinderContract = |callable_binder|::CallbackBinderContract {
+        has_invokes: false,
+        reaches_closed: false,
+        has_conformance_bounds: false,
+        has_native_callback_params: false,
+        runtime_parameter_count: 2u64,
+        has_non_crash_contracts: false,
+        declares_no_crash_route: true,
+        has_explicit_crash_routes: false,
+        suspends: false,
+        blocks: false,
+        termination_guarantee: |callable_binder|::TERMINATION_UNCONDITIONAL
+    };
+    let callback_ok: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 2u64,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |callable_binder|::TERMINATION_UNCONDITIONAL
+    };
+    let required_params: [|callable_binder|::StaticParameterSpec; 1] = [|callable_binder|::StaticParameterSpec { symbol: 10u64, kind: |callable_binder|::PARAM_KIND_TYPE, multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
+    let supplied_params_ok: [|callable_binder|::StaticParameterSpec; 1] = [|callable_binder|::StaticParameterSpec { symbol: 20u64, kind: |callable_binder|::PARAM_KIND_TYPE, multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
+    let empty_bounds: [|callable_binder|::BoundEntry; 0] = [];
+    let type_only_facts: [|callable_binder|::ExpressionSubtreeRow; 1] = [|callable_binder|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 2u64 }];
+    let type_only_nodes: [u8; 2] = [
+        |callable_binder|::EXPR_NODE_TYPE_EXPRESSION,
+        |callable_binder|::EXPR_NODE_BOOLEAN
+    ];
+
+    // Positive: matching binder & callback with type-only requires passes.
+    let verdict_ok: u8 = |prep|::prepare_callable_binder_contract(
+        5u32,
+        binder_ok,
+        callback_ok,
+        @empty_bounds[..],
+        @required_params[..],
+        @supplied_params_ok[..],
+        @type_only_facts[..],
+        @type_only_nodes[..],
+        @mutable prepared
+    );
+    require_ok(verdict_ok == |callable_binder|::VERDICT_OK && |prep|::is_ok(@prepared));
+    require_ok(prepared.metrics.binder_checks_count == 1u32);
+
+    // Negative twin 1: callback demanding `[copy]` when binder only guarantees affine fails closed.
+    let supplied_stronger: [|callable_binder|::StaticParameterSpec; 1] = [|callable_binder|::StaticParameterSpec { symbol: 20u64, kind: |callable_binder|::PARAM_KIND_TYPE, multiplicity_bound: |callable_binder|::MULTIPLICITY_UNRESTRICTED, carrier_type_id: 0u64, carrier_valid: true }];
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let verdict_copy: u8 = |prep|::prepare_callable_binder_contract(
+        5u32,
+        binder_ok,
+        callback_ok,
+        @empty_bounds[..],
+        @required_params[..],
+        @supplied_stronger[..],
+        @type_only_facts[..],
+        @type_only_nodes[..],
+        @mutable prepared
+    );
+    require_ok(verdict_copy == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS && prepared.refusal.kind == |pside|::PREP_REFUSAL_COPY_CONSTRAINT);
+
+    // Negative twin 2: callback with authored crashes violates `crashes none` binder contract.
+    let callback_crashes: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 2u64,
+        has_authored_crashes: true,
+        suspends: false,
+        blocks: false,
+        published_termination: |callable_binder|::TERMINATION_UNCONDITIONAL
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let verdict_crash: u8 = |prep|::prepare_callable_binder_contract(
+        5u32,
+        binder_ok,
+        callback_crashes,
+        @empty_bounds[..],
+        @required_params[..],
+        @supplied_params_ok[..],
+        @type_only_facts[..],
+        @type_only_nodes[..],
+        @mutable prepared
+    );
+    require_ok(verdict_crash == |callable_binder|::VERDICT_REJECT_CRASHES_NONE && prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Positive + negative twin for `prepare_bound_arguments_check`.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let param_syms: [u32; 2] = [10u32, 11u32];
+    let requested_args: [|spec_app|::BoundArgEntry; 2] = [
+        |spec_app|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 100u64 },
+        |spec_app|::BoundArgEntry { parameter_symbol: 11u32, is_open: false, identity: 200u64 }
+    ];
+    let selected_args: [|spec_app|::BoundArgEntry; 2] = [
+        |spec_app|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 100u64 },
+        |spec_app|::BoundArgEntry { parameter_symbol: 11u32, is_open: false, identity: 200u64 }
+    ];
+    let original_binders: [|spec_app|::OriginalBinderSpec; 2] = [
+        |spec_app|::OriginalBinderSpec { symbol: 10u32, kind: 0u8, bounds_hash: 1u64 },
+        |spec_app|::OriginalBinderSpec { symbol: 11u32, kind: 0u8, bounds_hash: 2u64 }
+    ];
+    let enclosing_binders: [u32; 1] = [10u32];
+    let copied_binders: [|spec_app|::CopiedBinderSpec; 1] = [|spec_app|::CopiedBinderSpec { generated_from: 11u32, kind: 0u8, bounds_hash: 2u64 }];
+    mutable out_positions: [u32; 2] = [0u32, 0u32];
+    let trim_ok: |spec_app|::RemainingTrimResult = |prep|::prepare_bound_arguments_check(
+        5u32,
+        @param_syms[..],
+        @param_syms[..],
+        @requested_args[..],
+        @selected_args[..],
+        @original_binders[..],
+        @enclosing_binders[..],
+        @copied_binders[..],
+        @mutable out_positions[..],
+        @mutable prepared
+    );
+    require_ok(trim_ok.status == |spec_app|::TRIM_OK && trim_ok.used_positional_fast_path && out_positions[0] == 1u32 && |prep|::is_ok(@prepared));
+
+    let mismatched_selected: [|spec_app|::BoundArgEntry; 2] = [
+        |spec_app|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 100u64 },
+        |spec_app|::BoundArgEntry { parameter_symbol: 11u32, is_open: false, identity: 999u64 }
+    ];
+    _ = |prep|::prepare_bound_arguments_check(
+        5u32,
+        @param_syms[..],
+        @param_syms[..],
+        @requested_args[..],
+        @mismatched_selected[..],
+        @original_binders[..],
+        @enclosing_binders[..],
+        @copied_binders[..],
+        @mutable out_positions[..],
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+}
+
+public machine test_conformance_and_requirement_applications()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let conf_name: u32 = |rside|::intern_name(@mutable resolved.names, "OrderedPair");
+    let conf_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, conf_name, true, 0u32, 0u64, 11u64);
+    let u64_sym: u32 = |rside|::find_direct_child_in_namespace(
+        @resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@resolved.names, "u64"),
+        |rside|::NS_TYPE
+    );
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+    };
+    tables.generics.type_count = 1u32;
+
+    let conf_item: |machines|::ConformanceItem = |machines|::ConformanceItem {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_conformance_declaration(@tables, @resolved, conf_item, conf_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+
+    let type_args: [u32; 1] = [u64_sym];
+    let key_hash: u64 = |prep|::compute_specialization_key_hash(conf_sym, @type_args[..]);
+    let unique_groups: [|conf_pass|::CaptureGroupEntry; 1] = [|conf_pass|::CaptureGroupEntry { group_handle: 1u32, declaration: conf_sym, identity_hash: key_hash, lexical_owner: 1u32 }];
+    let ok_call_facts: |conf_pass|::NamedConformanceCallFacts = |conf_pass|::NamedConformanceCallFacts {
+        receiver_may_be_conformance: true,
+        holder_in_generic_conformance: false,
+        has_source_member: true,
+        conformance_has_type_params: true,
+        row_owns_realization: true,
+        qualifier_is_open: false,
+        has_existing_group: true,
+        existing_group_has_member: true,
+        has_valid_requirement_app: true
+    };
+
+    // Positive: eligible closed conformance application succeeds and deduplicates.
+    let conf_spec_first: u32 = |prep|::prepare_conformance_application(
+        conf_sym,
+        @type_args[..],
+        0u64,
+        @unique_groups[..],
+        1u32,
+        ok_call_facts,
+        @mutable prepared
+    );
+    let conf_spec_second: u32 = |prep|::prepare_conformance_application(
+        conf_sym,
+        @type_args[..],
+        0u64,
+        @unique_groups[..],
+        1u32,
+        ok_call_facts,
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared) && conf_spec_first != |pside|::SPEC_NONE && conf_spec_first == conf_spec_second);
+
+    // Negative twin 1: wrong conformance arity fails closed with PREP_REFUSAL_CONFORMANCE_MISMATCH.
+    let wrong_args: [u32; 2] = [u64_sym, u64_sym];
+    _ = |prep|::prepare_conformance_application(conf_sym, @wrong_args[..], 0u64, @unique_groups[..], 1u32, ok_call_facts, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Negative twin 2: ambiguous capture group fails closed with PREP_REFUSAL_CONFORMANCE_MISMATCH.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_conformance_declaration(@tables, @resolved, conf_item, conf_sym, @mutable prepared);
+    let ambiguous_groups: [|conf_pass|::CaptureGroupEntry; 2] = [
+        |conf_pass|::CaptureGroupEntry {
+            group_handle: 1u32,
+            declaration: conf_sym,
+            identity_hash: key_hash,
+            lexical_owner: 1u32
+        },
+        |conf_pass|::CaptureGroupEntry {
+            group_handle: 2u32,
+            declaration: conf_sym,
+            identity_hash: key_hash,
+            lexical_owner: 1u32
+        }
+    ];
+    _ = |prep|::prepare_conformance_application(conf_sym, @type_args[..], 0u64, @ambiguous_groups[..], 1u32, ok_call_facts, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Positive + negative twin for requirement application selection.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let req_param_kinds: [u8; 1] = [|req_app|::PARAMETER_KIND_CONST];
+    let req_check: |req_app|::RequirementSelectionCheck = |req_app|::RequirementSelectionCheck {
+        lifetime_parameter_count: 0u64,
+        conformance_bound_count: 0u64,
+        requirement_symbol: 44u64
+    };
+    let impl_rows_ok: [|req_app|::ImplementationRowEntry; 1] = [|req_app|::ImplementationRowEntry { requirement_symbol: 44u64, declaring_trait: 10u64, realization_machine_valid: true, realization_state_valid: true, realization_machine: 88u64, realization_state: 89u64 }];
+    let dispatch_summary: |req_app|::RequirementDispatchSummary = |req_app|::RequirementDispatchSummary {
+        has_trait_signature: true,
+        owner_is_boundary: false,
+        owner_has_parameters: false,
+        requirement_has_parameters: true,
+        single_arg_is_impl_param: false,
+        single_arg_is_conformance: false,
+        has_valid_requirement_ref: true,
+        has_static_record_bound: false
+    };
+    let selected_ok: |req_app|::SelectionResult = |prep|::prepare_requirement_application(
+        44u32,
+        @req_param_kinds[..],
+        1u64,
+        req_check,
+        @impl_rows_ok[..],
+        dispatch_summary,
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared) && selected_ok.status == |req_app|::SELECTION_OK && selected_ok.realization_machine == 88u64);
+
+    // Negative twin 3: duplicate requirement row fails closed with PREP_REFUSAL_CONFORMANCE_MISMATCH.
+    let impl_rows_dup: [|req_app|::ImplementationRowEntry; 2] = [
+        |req_app|::ImplementationRowEntry {
+            requirement_symbol: 44u64,
+            declaring_trait: 10u64,
+            realization_machine_valid: true,
+            realization_state_valid: true,
+            realization_machine: 88u64,
+            realization_state: 89u64
+        },
+        |req_app|::ImplementationRowEntry {
+            requirement_symbol: 44u64,
+            declaring_trait: 10u64,
+            realization_machine_valid: true,
+            realization_state_valid: true,
+            realization_machine: 90u64,
+            realization_state: 91u64
+        }
+    ];
+    _ = |prep|::prepare_requirement_application(44u32, @req_param_kinds[..], 1u64, req_check, @impl_rows_dup[..], dispatch_summary, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+}
+
+public machine test_domain_schema_and_application_validation()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let domain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bounded");
+    let domain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, domain_name, true, 0u32, 0u64, 7u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+    };
+    tables.generics.type_count = 1u32;
+
+    let domain_def: |decl|::DomainDefinition = |decl|::DomainDefinition {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let needs_schema: bool = |prep|::prepare_domain_declaration(@tables, @resolved, domain_def, domain_sym, true, 1u64, true, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && needs_schema);
+
+    // Positive: matching domain application substitutes cleanly.
+    let param_symbols: [u64; 1] = [100u64];
+    let arg_bindings_sub: [|dom_app|::TypeRefBinding; 1] = [|dom_app|::TypeRefBinding { kind: |dom_app|::TYPE_REF_NAMED, symbol: 200u64 }];
+    let class_ok: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_sub[..], @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && class_ok == |dom_app|::DOMAIN_APPLY_SUBSTITUTE);
+
+    // Negative twin 1: domain argument arity mismatch fails closed with PREP_REFUSAL_DOMAIN_APPLICATION.
+    let arg_bindings_empty: [|dom_app|::TypeRefBinding; 0] = [];
+    let class_arity: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_empty[..], @mutable prepared);
+    require_ok(class_arity == |dom_app|::DOMAIN_APPLY_ARITY_MISMATCH && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    // Negative twin 2: indirect index telescope fails closed with PREP_REFUSAL_DOMAIN_APPLICATION.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let indirect_schema: bool = |prep|::prepare_domain_declaration(@tables, @resolved, domain_def, domain_sym, true, 1u64, false, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && !indirect_schema);
+    let class_indirect: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_sub[..], @mutable prepared);
+    require_ok(class_indirect == |dom_app|::DOMAIN_APPLY_INDIRECT_TELESCOPE && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 }
