@@ -109,4 +109,21 @@ public machine test_builder_budget_acceptance_filter_and_sort()
     mutable bad: |pre|::RowBuilder;
     assert_true(|pre|::builder_init(limits, 1u64, false, @mutable bad) == |pre|::ERR_OK);
     assert_true(|pre|::builder_push(@mutable bad, |pre|::KIND_HEADER, false, false, 0u64, 0u64, 32u64, 33u64, 16u64, 16u64, 1u64) == |pre|::ERR_SIZE_MISMATCH);
+
+    // 4. Unknown row kind fails closed in retained_in_acceptance, builder_push (even when acceptance_only), and builder_finish.
+    assert_true(!|pre|::retained_in_acceptance(29u8, true));
+    mutable acc_bad: |pre|::RowBuilder;
+    assert_true(|pre|::builder_init(limits, 1u64, true, @mutable acc_bad) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push(@mutable acc_bad, 29u8, false, false, 1u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_UNKNOWN_KIND);
+    assert_true(|pre|::builder_push(@mutable acc_bad, |pre|::KIND_DOMAIN_ISSUANCE, false, false, 1u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
+    acc_bad.rows[0u64].kind = 29u8;
+    assert_true(|pre|::builder_finish(@mutable acc_bad) == |pre|::ERR_UNKNOWN_KIND);
+    acc_bad.rows[0u64].kind = |pre|::KIND_DOMAIN_ISSUANCE;
+    acc_bad.rows[0u64].schema = 79u16;
+    assert_true(|pre|::builder_finish(@mutable acc_bad) == |pre|::ERR_INVALID_SCHEMA);
+
+    // 5. Failed builder_init leaves clean empty defaults rather than invalid expected_count.
+    mutable init_fail: |pre|::RowBuilder;
+    assert_true(|pre|::builder_init(limits, 99u64, true, @mutable init_fail) == |pre|::ERR_ROW_COUNT_CEILING);
+    assert_true(init_fail.expected_count == 0u64 && init_fail.row_count == 0u64 && init_fail.owned_bytes == 0u64);
 }

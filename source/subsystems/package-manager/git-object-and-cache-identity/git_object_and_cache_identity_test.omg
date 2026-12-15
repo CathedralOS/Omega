@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -213,6 +212,14 @@ public machine test_single_pass_oid_decode_and_error_precedence()
     bad256[63u64] = 122u8;
     let spell_err: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@bad256, 64u64, |gi|::ALG_SHA1);
     assert_true(spell_err.err == |gi|::ERR_INVALID_SPELLING);
+
+    // Unknown algorithm tag must fail closed even on a valid 64-byte SHA-256 OID, while preserving spelling precedence.
+    let unk_alg_valid: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@oid256, 64u64, 99u64);
+    assert_true(unk_alg_valid.err == |gi|::ERR_ALGORITHM_MISMATCH);
+    let unk_alg_zero: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@oid256, 64u64, 0u64);
+    assert_true(unk_alg_zero.err == |gi|::ERR_ALGORITHM_MISMATCH);
+    let unk_alg_bad_spell: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@bad256, 64u64, 99u64);
+    assert_true(unk_alg_bad_spell.err == |gi|::ERR_INVALID_SPELLING);
 }
 
 public machine test_git_cache_metadata_exact_capacity()

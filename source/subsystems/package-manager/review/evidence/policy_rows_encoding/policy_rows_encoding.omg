@@ -45,6 +45,8 @@ public const ERR_SIZE_MISMATCH: u8 = 4u8;
 public const ERR_PROJECTION_COUNT_MISMATCH: u8 = 5u8;
 public const ERR_DUPLICATE_COORDINATE: u8 = 6u8;
 public const ERR_OVERFLOW: u8 = 7u8;
+public const ERR_UNKNOWN_KIND: u8 = 8u8;
+public const ERR_INVALID_SCHEMA: u8 = 9u8;
 
 public const MAX_ROWS: u64 = 16u64;
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
@@ -111,12 +113,18 @@ public data RowBuilder [copy] {
     rows: [ProjectedRow; 16];
 }
 
+public machine is_valid_row_kind(
+    kind: u8
+) -> bool {
+    kind <= KIND_PUBLIC_MATHEMATICAL_DEFINITION
+}
+
 // 1:1 port of `PackagePolicyRowKind::retained_in_acceptance`.
 public machine retained_in_acceptance(
     kind: u8,
     initial: bool
 ) -> bool {
-    initial || kind == KIND_DOMAIN_ISSUANCE
+    is_valid_row_kind(kind) && (initial || kind == KIND_DOMAIN_ISSUANCE)
 }
 
 public machine is_current_schema_version(
@@ -209,9 +217,14 @@ public machine builder_init(
     ensures out.row_count <= MAX_ROWS
 {
     let zero: ProjectedRow = empty_row();
-    out.limits = limits;
-    out.expected_count = expected_count;
-    out.acceptance_only = acceptance_only;
+    out.limits = RowLimits {
+        maximum_rows: 0u64,
+        maximum_owned_bytes: 0u64,
+        maximum_sequence_elements: 0u64,
+        row_slot_bytes: 0u64
+    };
+    out.expected_count = 0u64;
+    out.acceptance_only = false;
     out.row_count = 0u64;
     out.owned_bytes = 0u64;
     out.sequence_elements = 0u64;
@@ -243,6 +256,9 @@ public machine builder_init(
                     match table_bytes > limits.maximum_owned_bytes {
                         true -> ERR_OWNED_BYTES_EXCEEDED,
                         false -> {
+                            out.limits = limits;
+                            out.expected_count = expected_count;
+                            out.acceptance_only = acceptance_only;
                             out.owned_bytes = table_bytes;
                             ERR_OK
                         }
@@ -286,50 +302,54 @@ public machine builder_push(
     requires b.row_count <= MAX_ROWS
     ensures b.row_count <= MAX_ROWS
 {
-    match b.acceptance_only && !retained_in_acceptance(kind, initial) {
-        true -> ERR_OK,
+    match !is_valid_row_kind(kind) {
+        true -> ERR_UNKNOWN_KIND,
         false ->
-            match b.row_count >= b.expected_count || b.row_count >= MAX_ROWS {
-                true -> ERR_ROW_COUNT_CEILING,
-                false -> {
-                    let elem_res: CountResult = checked_add_bounded(b.sequence_elements, elements_used, b.limits.maximum_sequence_elements);
-                    match elem_res.ok {
-                        false -> ERR_SEQUENCE_ELEMENTS_EXCEEDED,
-                        true ->
-                            match measured_binary != emitted_binary || measured_text != emitted_text {
-                                true -> ERR_SIZE_MISMATCH,
-                                false -> {
-                                    let p0: CountResult = checked_add_u64(CountResult { ok: true, total: measured_binary }, measured_text);
-                                    let p1: CountResult = checked_add_u64(p0, key_bytes);
-                                    match p1.ok {
-                                        false -> ERR_OVERFLOW,
-                                        true -> {
-                                            let byte_res: CountResult = checked_add_bounded(b.owned_bytes, p1.total, b.limits.maximum_owned_bytes);
-                                            match byte_res.ok {
-                                                false -> ERR_OWNED_BYTES_EXCEEDED,
+            match b.acceptance_only && !retained_in_acceptance(kind, initial) {
+                true -> ERR_OK,
+                false ->
+                    match b.row_count >= b.expected_count || b.row_count >= MAX_ROWS {
+                        true -> ERR_ROW_COUNT_CEILING,
+                        false -> {
+                            let elem_res: CountResult = checked_add_bounded(b.sequence_elements, elements_used, b.limits.maximum_sequence_elements);
+                            match elem_res.ok {
+                                false -> ERR_SEQUENCE_ELEMENTS_EXCEEDED,
+                                true ->
+                                    match measured_binary != emitted_binary || measured_text != emitted_text {
+                                        true -> ERR_SIZE_MISMATCH,
+                                        false -> {
+                                            let p0: CountResult = checked_add_u64(CountResult { ok: true, total: measured_binary }, measured_text);
+                                            let p1: CountResult = checked_add_u64(p0, key_bytes);
+                                            match p1.ok {
+                                                false -> ERR_OVERFLOW,
                                                 true -> {
-                                                    let idx: u64 = b.row_count;
-                                                    b.rows[idx] = ProjectedRow {
-                                                        kind: kind,
-                                                        schema: PACKAGE_POLICY_BASELINE_VERSION,
-                                                        key_id: key_id,
-                                                        binary_bytes: emitted_binary,
-                                                        text_bytes: emitted_text,
-                                                        initial: initial,
-                                                        audit: audit
-                                                    };
-                                                    b.row_count = idx + 1u64;
-                                                    b.owned_bytes = byte_res.total;
-                                                    b.sequence_elements = elem_res.total;
-                                                    ERR_OK
+                                                    let byte_res: CountResult = checked_add_bounded(b.owned_bytes, p1.total, b.limits.maximum_owned_bytes);
+                                                    match byte_res.ok {
+                                                        false -> ERR_OWNED_BYTES_EXCEEDED,
+                                                        true -> {
+                                                            let idx: u64 = b.row_count;
+                                                            b.rows[idx] = ProjectedRow {
+                                                                kind: kind,
+                                                                schema: PACKAGE_POLICY_BASELINE_VERSION,
+                                                                key_id: key_id,
+                                                                binary_bytes: emitted_binary,
+                                                                text_bytes: emitted_text,
+                                                                initial: initial,
+                                                                audit: audit
+                                                            };
+                                                            b.row_count = idx + 1u64;
+                                                            b.owned_bytes = byte_res.total;
+                                                            b.sequence_elements = elem_res.total;
+                                                            ERR_OK
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             }
     }
 }
@@ -435,6 +455,32 @@ machine has_duplicate_coord_loop(
     }
 }
 
+machine validate_rows_loop(
+    rows: [ProjectedRow; 16],
+    index: u64,
+    remaining: u64
+) -> u8
+    requires index <= 16u64
+    requires remaining <= 16u64
+    requires index + remaining <= 16u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> ERR_OK,
+        _ -> {
+            let row: ProjectedRow = rows[index];
+            match !is_valid_row_kind(row.kind) {
+                true -> ERR_UNKNOWN_KIND,
+                false ->
+                    match !is_current_schema_version(row.schema) {
+                        true -> ERR_INVALID_SCHEMA,
+                        false -> validate_rows_loop(rows, index + 1u64, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
 // 1:1 port of `Builder::finish`: exact count check, strictly-sorted fast path,
 // in-place sort on out-of-order input, and duplicate `(kind, key)` refusal.
 public machine builder_finish(
@@ -445,22 +491,28 @@ public machine builder_finish(
 {
     match b.row_count != b.expected_count {
         true -> ERR_PROJECTION_COUNT_MISMATCH,
-        false ->
-            match b.row_count <= 1u64 {
-                true -> ERR_OK,
-                false -> {
-                    let pairs: u64 = b.row_count - 1u64;
-                    match is_strictly_sorted_loop(b.rows, 0u64, pairs) {
+        false -> {
+            let valid_err: u8 = validate_rows_loop(b.rows, 0u64, b.row_count);
+            match valid_err != ERR_OK {
+                true -> valid_err,
+                false ->
+                    match b.row_count <= 1u64 {
                         true -> ERR_OK,
                         false -> {
-                            sort_rows_loop(@mutable b.rows, 1u64, pairs);
-                            match has_duplicate_coord_loop(b.rows, 0u64, pairs) {
-                                true -> ERR_DUPLICATE_COORDINATE,
-                                false -> ERR_OK
+                            let pairs: u64 = b.row_count - 1u64;
+                            match is_strictly_sorted_loop(b.rows, 0u64, pairs) {
+                                true -> ERR_OK,
+                                false -> {
+                                    sort_rows_loop(@mutable b.rows, 1u64, pairs);
+                                    match has_duplicate_coord_loop(b.rows, 0u64, pairs) {
+                                        true -> ERR_DUPLICATE_COORDINATE,
+                                        false -> ERR_OK
+                                    }
+                                }
                             }
                         }
                     }
-                }
             }
+        }
     }
 }
