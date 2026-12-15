@@ -357,6 +357,28 @@ machine append_roots(
     }
 }
 
+// Each receipt names its resolved bounds in retained binding order.
+// Read them from the same arena as the declaration bounds.
+machine append_specialization_bounds(
+    bound_symbols: @[u32],
+    specialization_bounds: @[RefinedBoundSpan],
+    roots: @mutable [u32],
+    position: u64,
+    count: u64
+) -> u64
+    requires position <= specialization_bounds.length, count <= roots.length
+    ensures result <= roots.length
+    terminates by specialization_bounds.length - position
+{
+    transition position < specialization_bounds.length && count < roots.length {
+        false -> count,
+        true -> {
+            let next_count: u64 = append_refined_bounds(bound_symbols, specialization_bounds[position], roots, count);
+            append_specialization_bounds(bound_symbols, specialization_bounds, roots, position + 1u64, next_count)
+        }
+    }
+}
+
 // Use the sorted symbol selection from typed trees. An empty exclusion
 // selects everything. Synthesized declarations always participate.
 // Append refined bounds directly in Rust's conformance, machine, receipt order.
@@ -370,7 +392,7 @@ public machine plan_conformance_headers(
     original_machines: u64,
     excluded: bool,
     symbols: @[|selection|::SymbolKey],
-    specialization_roots: @[u32],
+    specialization_bounds: @[RefinedBoundSpan],
     requests: @mutable [HeaderRequest],
     roots: @mutable [u32]
 ) -> HeaderPlanResult
@@ -402,7 +424,7 @@ public machine plan_conformance_headers(
         after_conformances.request_count,
         after_conformances.root_count
     );
-    let total: u64 = append_roots(specialization_roots, roots, 0u64, after_machines.root_count);
+    let total: u64 = append_specialization_bounds(bound_symbols, specialization_bounds, roots, 0u64, after_machines.root_count);
     HeaderPlanResult {
         request_count: after_machines.request_count,
         root_count: total

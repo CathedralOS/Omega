@@ -167,9 +167,7 @@ pub(crate) fn prepare(
         }
     }
     for receipt in program.machine_specializations.iter() {
-        for (_, bound) in program.refined_record_arguments(receipt)? {
-            roots.push(bound);
-        }
+        program.visit_refined_record_arguments(receipt, |_, bound| roots.push(bound))?;
     }
     if !roots.is_empty() {
         for bound in &roots {
