@@ -142,6 +142,15 @@ public data ModuleResult [copy] {
     case Refused(source_id: u64, start: u64);
 }
 
+public machine save_page(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    page: @mutable PreparedPage
+) {
+    page.expr_const = prepared.expr_const;
+    page.call_spec_ids = prepared.call_spec_ids;
+    page.call_route_kinds = prepared.call_route_kinds;
+}
+
 public machine load_page(
     page: @PreparedPage,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -185,9 +194,7 @@ machine visit(
                     |typing|::load_page(types, typed);
                     load_page(page, prepared);
                     prepare_roots(roots, resolved, typed, @binding.root_syms[..], phase, 0, prepared);
-                    page.expr_const = prepared.expr_const;
-                    page.call_spec_ids = prepared.call_spec_ids;
-                    page.call_route_kinds = prepared.call_route_kinds;
+                    save_page(prepared, page);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
                         false -> ModuleResult::Refused { source_id: id, start: prepared.refusal.span_start }

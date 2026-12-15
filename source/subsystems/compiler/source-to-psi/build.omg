@@ -11,6 +11,7 @@ use source-syntax/parameter_bounds_test.omg;
 use source-syntax/root_bindings_test.omg;
 use source-syntax/type_source_batch_test.omg;
 use source-syntax/prepare_source_batch_test.omg;
+use source-syntax/lower_source_batch_test.omg;
 use source-syntax/foundation_import_test.omg;
 use source-syntax/imported_types_test.omg;
 use source-syntax/imported_calls_test.omg;
@@ -195,6 +196,7 @@ machine build(
     _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();

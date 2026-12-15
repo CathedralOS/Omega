@@ -37,7 +37,7 @@ use {published_target_program}/published_psi_artifact.omg as pubpsi;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 use source-syntax/prepare_source_batch.omg as prepare_batch;
-use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05_lower;
+use source-syntax/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_psi.omg as stage07_publish;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
@@ -326,64 +326,6 @@ public data Stage05Workspace {
     lowered: |lpir|::LoweredProgram;
 }
 
-// Stage 05 driver adapter lowering all concrete machines from Stage 00-04
-// representations into flat SSA/CFG `LoweredProgram` IR.
-public machine lower_prepared_file(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
-) {
-    |stage05_lower|::init_lowered_program(program);
-    let item_count: u64 = roots.count;
-    transition item_count <= roots.items.length {
-        false -> {},
-        true -> lower_roots(source, roots, resolved, typed, prepared, 0u64, item_count, program)
-    }
-
-    machine lower_roots(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage05_lower|::is_ok(program) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Machine { declaration } -> {
-                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        |stage05_lower|::lower_machine(
-                            source,
-                            @roots.tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            @roots.parameters,
-                            @roots.clauses,
-                            declaration,
-                            machine_sym,
-                            program
-                        );
-                    },
-                    _ -> {}
-                };
-                lower_roots(source, roots, resolved, typed, prepared, root_index + 1u64, limit, program)
-            },
-            false -> {}
-        }
-    }
-}
-
 public machine parse_through_lower_text(
     source: @[u8],
     workspace: @mutable Stage05Workspace
@@ -405,7 +347,7 @@ public machine parse_through_lower_text(
                             transition |pside|::is_ok(@workspace.prepared) {
                                 false -> ParseThroughLowerResult::PrepareRefused { refusal: workspace.prepared.refusal },
                                 true -> {
-                                    lower_prepared_file(
+                                    |lower_batch|::lower_prepared_file(
                                         source,
                                         @workspace.parsed.roots,
                                         @workspace.resolved,
@@ -486,7 +428,7 @@ public machine check_parsed_text(
                     transition |pside|::is_ok(@workspace.prepared) {
                         false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
                         true -> {
-                            lower_prepared_file(
+                            |lower_batch|::lower_prepared_file(
                                 source,
                                 @workspace.parsed.roots,
                                 @workspace.resolved,
@@ -559,7 +501,7 @@ public machine parse_and_publish_psi_text(
                             transition |pside|::is_ok(@workspace.prepared) {
                                 false -> ParseAndPublishResult::PrepareRefused { refusal: workspace.prepared.refusal },
                                 true -> {
-                                    lower_prepared_file(
+                                    |lower_batch|::lower_prepared_file(
                                         source,
                                         @workspace.parsed.roots,
                                         @workspace.resolved,

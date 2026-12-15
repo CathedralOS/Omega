@@ -1,0 +1,145 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use source-syntax/lower_source_batch.omg as lower;
+use source-syntax/type_source_batch.omg as type_batch;
+use source-syntax/prepare_source_batch.omg as prepare;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait LowerSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_lower_calls_across_pages()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 { 9u64 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 47), file(1, 47, 75)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..47],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    check(|prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    ) in |prepare|::ModuleResult::Complete);
+    mutable program: |ir|::LoweredProgram;
+    // Both pages use the same root and expression ordinals. The second
+    // page must call h, not repeat f's call to g.
+    check(|lower|::lower_with_entry(
+        @bytes[..47],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @facts[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable program
+    ) in |lower|::ModuleResult::Complete);
+    check(|ir|::is_ok(@program) && program.machine_count == 3);
+    check(program.machines[0].sym_id == bindings[0].root_syms[1]);
+    check(program.machines[1].sym_id == bindings[1].root_syms[1]);
+    check(program.machines[2].sym_id == bindings[1].root_syms[2]);
+    let g: u32 = program.machines[1].spec_id;
+    let h: u32 = program.machines[2].spec_id;
+    check(g != 0 && h != 0 && g != h && program.inst_count >= 2);
+    check(program.insts[0].op == |ir|::OP_CALL && program.insts[0].arg_a == g);
+    check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == h);
+    check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE && prepared.expr_const[0].kind == |prep|::CONST_NONE);
+
+    facts[1].generation = facts[0].generation;
+    check(|lower|::lower_with_entry(
+        @bytes[..47],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @facts[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable program
+    ) in |lower|::ModuleResult::InvalidPage);
+    check(program.machine_count == 0 && program.inst_count == 0 && !|ir|::is_ok(@program));
+    check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE && prepared.expr_const[0].kind == |prep|::CONST_NONE);
+    facts[1].generation = 6;
+    bindings[1].root_syms[1] = 0;
+    check(|lower|::lower_with_entry(
+        @bytes[..47],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @facts[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable program
+    ) in |lower|::ModuleResult::Refused);
+    check(program.machine_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+}

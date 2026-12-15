@@ -1,0 +1,210 @@
+// Lower a prepared module in selection order. Symbol and specialization IDs
+// are shared. Only the syntax-indexed facts change at a page boundary.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve;
+use source-syntax/type_source_batch.omg as typing;
+use source-syntax/prepare_source_batch.omg as prepare;
+
+machine emit(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    symbols: @[u32],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    index: u64
+)
+    requires index <= roots.count && roots.count <= roots.items.length
+    terminates by roots.count - index
+{
+    transition index < roots.count && |lpir|::is_ok(program) {
+        false -> {},
+        true -> {
+            match roots.items[index] {
+                |parser|::Root::Machine { declaration } -> {
+                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                    match symbol == |rside|::SYMBOL_NONE {
+                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                        false ->
+                            |stage05|::lower_machine(
+                                source,
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                @roots.parameters,
+                                @roots.clauses,
+                                declaration,
+                                symbol,
+                                program
+                            )
+                    }
+                },
+                _ -> {}
+            };
+            emit(source, roots, symbols, resolved, typed, prepared, program, index + 1)
+        }
+    }
+}
+
+public machine lower_prepared_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    |stage05|::init_lowered_program(program);
+    let direct: [u32; 0] = [];
+    transition roots.count <= roots.items.length {
+        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true -> emit(source, roots, @direct[..], resolved, typed, prepared, program, 0)
+    }
+}
+
+public data ModuleResult [copy] {
+    case Complete;
+    case PreparationFailed;
+    case Capacity;
+    case InvalidPage(source_id: u64);
+    case Refused(source_id: u64, start: u64);
+}
+
+machine visit(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prepare|::PreparedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult {
+    let id: u64 = binding.source_id;
+    let generation: u32 = binding.generation;
+    let scope: u32 = binding.module_scope;
+    transition {
+        roots.count > roots.items.length || roots.tables.text.count != 1 || generation == 0 || roots.tables.text.sources[0].generation != generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
+            ModuleResult::InvalidPage { source_id: id },
+        types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+            ModuleResult::InvalidPage { source_id: id },
+        resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
+        _ -> {
+            |typing|::load_binding(binding, resolved);
+            |typing|::load_page(types, typed);
+            |prepare|::load_page(facts, prepared);
+            emit(source, roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            transition |lpir|::is_ok(program) {
+                true -> ModuleResult::Complete,
+                false -> ModuleResult::Refused { source_id: id, start: program.refusal.span_start }
+            }
+        }
+    }
+}
+
+public machine lower_with_entry(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult {
+    |stage05|::init_lowered_program(program);
+    transition {
+        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
+        additional.length != bindings.length || pages.length <= additional.length || facts.length <= additional.length -> ModuleResult::Capacity,
+        _ -> {
+            let saved: |resolve|::ResolvedPage = |typing|::current_binding(resolved);
+            mutable prior: |typing|::TypedPage;
+            mutable prior_facts: |prepare|::PreparedPage;
+            |typing|::save_page(typed, @mutable prior);
+            |prepare|::save_page(prepared, @mutable prior_facts);
+            let first: ModuleResult = visit(source, roots, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
+            let result: ModuleResult = match first in ModuleResult::Complete {
+                false -> first,
+                true -> walk(bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
+            };
+            |typing|::load_binding(@saved, resolved);
+            |typing|::load_page(@prior, typed);
+            |prepare|::load_page(@prior_facts, prepared);
+            match result in ModuleResult::Complete {
+                true -> {},
+                false -> {
+                    // Never expose the successfully lowered prefix as a module.
+                    let reason: |lpir|::LowerRefusal = program.refusal;
+                    |stage05|::init_lowered_program(program);
+                    match reason.kind == |lpir|::LOWER_REFUSAL_NONE {
+                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                        false -> {
+                            program.refusal = reason;
+                        }
+                    };
+                }
+            };
+            result
+        }
+    }
+
+    machine walk(
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve|::ResolvedPage],
+        pages: @[|typing|::TypedPage],
+        facts: @[|prepare|::PreparedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
+        index: u64
+    ) -> ModuleResult
+        requires index <= additional.length && additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
+        terminates by additional.length - index
+    {
+        transition index == additional.length {
+            true -> ModuleResult::Complete,
+            false -> {
+                let id: u64 = additional[index].file.source_id.index;
+                let start: u64 = additional[index].file.source.start;
+                let len: u64 = additional[index].file.source.len;
+                transition {
+                    id != bindings[index].source_id || id <= pages[index].source_id || bindings[index].generation <= pages[index].generation || start > bytes.length || len > bytes.length - start ->
+                        ModuleResult::InvalidPage { source_id: id },
+                    _ -> {
+                        let next: u64 = index + 1;
+                        let result: ModuleResult = visit(
+                            @bytes[start..start + len],
+                            @additional[index].parsed.roots,
+                            @bindings[index],
+                            @pages[next],
+                            @facts[next],
+                            resolved,
+                            typed,
+                            prepared,
+                            program
+                        );
+                        transition result in ModuleResult::Complete {
+                            false -> result,
+                            true -> walk(bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
