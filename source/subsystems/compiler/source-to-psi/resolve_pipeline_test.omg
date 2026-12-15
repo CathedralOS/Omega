@@ -1969,3 +1969,43 @@ public machine test_ordered_match_enters_guards_only_on_a_hit()
     require_ok(|envelope|::parse_through_lower_text(scalar, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
+
+public machine test_case_projections_read_the_tested_subject()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, Packet::Empty -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
+    let test: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    let item: |lpir|::LoweredInst = workspace.lowered.insts[3];
+    require_ok(test.op == |lpir|::OP_CASE_TEST && test.arg_a == 2 && test.imm_u64 != 0);
+    require_ok(item.op == |lpir|::OP_FIELD_READ && item.arg_a == test.arg_a && item.arg_b == 1);
+    require_ok(workspace.lowered.blocks[0].term_val_a == 3 && workspace.lowered.blocks[1].term_val_a == 4);
+    let positional: @[u8] = "data Pair<T> { left: T; right: T; } machine take(x: Pair<u64>) -> u64 { match x { (_, item) -> item } }";
+    require_ok(|envelope|::parse_through_check_text(positional, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[2].arg_b == 1);
+    let guarded: @[u8] = "data Packet { case Hit(flag: bool, item: u64); case Empty; } machine take(x: Packet) -> u64 { match x { Packet::Hit { flag, item } if flag -> item, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.blocks[0].term_target_true == 5 && workspace.lowered.blocks[4].term_target_false == 3);
+    require_ok(workspace.lowered.insts[3].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[3].arg_b == 0);
+    require_ok(workspace.lowered.insts[4].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[4].arg_b == 1);
+}
+
+public machine test_case_fallback_requires_all_other_tags_to_be_excluded()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let covered: @[u8] = "data State { case One; case Two; case Three; } machine f(x: State) -> u8 { match x { State::Three -> 3u8, State::One -> 1u8, State::Two -> 2u8 } }";
+    require_ok(|envelope|::parse_through_check_text(covered, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_CASE_TEST && workspace.lowered.insts[4].op == |lpir|::OP_CASE_TEST);
+    require_ok(workspace.lowered.insts[2].imm_u64 != workspace.lowered.insts[4].imm_u64);
+    let incomplete: @[u8] = "data State { case One; case Two; case Three; } machine f(x: State) -> u8 { match x { State::One -> 1u8, State::Two -> 2u8 } }";
+    require_ok(|envelope|::parse_through_check_text(incomplete, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    let conditional: @[u8] = "data State { case One; case Two; } machine f(x: State, ready: bool) -> u8 { match x { State::One if ready -> 1u8, State::Two -> 2u8 } }";
+    require_ok(|envelope|::parse_through_check_text(conditional, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
