@@ -1969,8 +1969,8 @@ machine write_word_field(
             identity: identity,
             declaration_identity: identity,
             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
-            has_inline_carrier: false,
-            inline_carrier: 0u64
+            has_inline_carrier: true,
+            inline_carrier: 34u64
         },
         field_type: |sfield|::FieldType::Scalar { value: scalar_u32_type() },
         end: 0u64

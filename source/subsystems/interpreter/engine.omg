@@ -445,7 +445,9 @@ machine scalar_representation_width(
 machine field_representation_width(
     field: @|sfield|::FieldDeclaration
 ) -> u64 {
-    match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT && !field.header.has_inline_carrier {
+    // An optional inline carrier presents the same field as a place.
+    // Its presence does not change the field's storage.
+    match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
         false -> 0u64,
         true ->
             match field.field_type {
