@@ -3177,8 +3177,8 @@ machine write_record_parameter(
     _ = |wire|::write_u32(writer, bytes, 0);
 }
 
-// The caller owns a record, lends it for a unit call, then reads the field
-// written by the callee. The callee's place number is local to its frame.
+// A relay accepts the caller's record, then lends its parameter to a writer.
+// The caller observes that write only when it lent the original storage.
 machine check_record_call(
     bufs: @mutable EngineTestBufs,
     access: u8,
@@ -3267,6 +3267,12 @@ machine check_record_call(
                 },
                 true -> {
                     require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
+                    let received: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
+                    let original: u64 = bufs.vm.place_bindings[0].root_id;
+                    require_ok(received.found && (received.binding.root_id == original) == (mode != |tags|::ACCESS_OWNED));
+                    let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
+                    let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
+                    require_ok(initial.found && initial.val.lo == 7);
                     let forwarded: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
                     match mode == |tags|::ACCESS_SHARED_BORROW {
                         true -> {
@@ -3284,7 +3290,13 @@ machine check_record_call(
                             require_ok(bufs.vm.frame_depth == 1);
                             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
                             let observed: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 2);
-                            require_ok(observed.found && observed.val.lo == 42);
+                            let expected: u64 = match mode == |tags|::ACCESS_OWNED {
+                                true -> 7,
+                                false -> 42
+                            };
+                            require_ok(observed.found && observed.val.lo == expected);
+                            let written: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
+                            require_ok(written.found && written.val.lo == 42);
                             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
                             require_ok(done.kind == 2 && is_complete_unit(done.event));
                         }
@@ -3293,6 +3305,17 @@ machine check_record_call(
             }
         }
     }
+}
+
+public machine test_owned_record_call_copies_before_forwarding(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    check_record_call(bufs, |tags|::ACCESS_OWNED, 31, 0, |tags|::ACCESS_OWNED, true);
+    check_record_call(bufs, |tags|::ACCESS_MUTABLE_BORROW, 31, 0, |tags|::ACCESS_OWNED, false);
 }
 
 public machine test_mutable_record_call_checks_borrow_and_type(

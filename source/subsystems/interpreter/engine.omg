@@ -1088,6 +1088,7 @@ machine bind_struct_param_rows_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
+    call: bool,
     idx: u64,
     total: u64
 ) -> bool
@@ -1133,9 +1134,14 @@ machine bind_struct_param_rows_loop(
                     // declaration cannot supply missing type evidence or upgrade a loan.
                     let b: |st|::PlaceBinding = vm.tmp_places[idx];
                     let matches: bool = (pos.value as u64) == idx && b.type_id != 0u64 && b.type_id == ty_id.value && b.access == acc.value && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
-                    match matches && |st|::frame_set_place(vm, place_id.value, b) {
+                    let bound: bool = match {
+                        !matches -> false,
+                        call -> |st|::bind_argument(vm, place_id.value, b, mult.value),
+                        _ -> |st|::frame_set_place(vm, place_id.value, b)
+                    };
+                    match bound {
                         false -> false,
-                        true -> bind_struct_param_rows_loop(reader, semantic, vm, idx + 1u64, total)
+                        true -> bind_struct_param_rows_loop(reader, semantic, vm, call, idx + 1u64, total)
                     }
                 }
             }
@@ -1187,7 +1193,7 @@ machine enter_block(
                                             transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
                                                 false -> false,
                                                 true -> {
-                                                    match bind_struct_param_rows_loop(@mutable r, semantic, vm, 0u64, in_structs) {
+                                                    match bind_struct_param_rows_loop(@mutable r, semantic, vm, false, 0u64, in_structs) {
                                                         false -> false,
                                                         true -> {
                                                             let ocnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
@@ -1254,11 +1260,21 @@ machine push_call_frame(
                 place_count: 0u64
             };
             vm.frame_depth = fidx + 1u64;
+            // Copies append only to fresh roots. A later refusal can roll
+            // back the whole argument list without changing caller storage.
+            let root: u64 = vm.next_root_id;
+            let cells: u64 = vm.cell_count;
+            let cases: u64 = vm.case_count;
+            let fields: u64 = vm.byte_field_count;
             let bound: bool = bind_arguments(semantic, vm, m, in_scalars, in_structs);
             // A refused call must not leave a partially bound callee active.
             match bound {
                 true -> true,
                 false -> {
+                    vm.next_root_id = root;
+                    vm.cell_count = cells;
+                    vm.case_count = cases;
+                    vm.byte_field_count = fields;
                     vm.scalar_top = vm.frames[fidx].scalar_base;
                     vm.place_top = vm.frames[fidx].place_base;
                     vm.frame_depth = fidx;
@@ -1288,7 +1304,7 @@ machine push_call_frame(
                         transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
                             false -> false,
                             true ->
-                                match bind_struct_param_rows_loop(@mutable sr, semantic, vm, 0u64, in_structs) {
+                                match bind_struct_param_rows_loop(@mutable sr, semantic, vm, true, 0u64, in_structs) {
                                     false -> false,
                                     true -> enter_block(semantic, vm, m.body.entry_block, true, 0u64, 0u64)
                                 }
@@ -1993,20 +2009,12 @@ machine exec_record_fields_loop(
                             match sa.status != |codec|::CODEC_OK {
                                 true -> false,
                                 false -> {
-                                    let c1: bool = |st|::copy_subtree_cells(vm, sa.binding.root_id, sa.binding.path, root_id, fpath);
-                                    let c2: bool = match c1 {
-                                        true -> |st|::copy_subtree_cases(vm, sa.binding.root_id, sa.binding.path, root_id, fpath),
-                                        false -> false
-                                    };
-                                    let c3: bool = match c2 {
-                                        true -> |st|::copy_subtree_byte_fields(vm, sa.binding.root_id, sa.binding.path, root_id, fpath),
-                                        false -> false
-                                    };
-                                    let c4: bool = match c3 && (sa.binding.kind == |st|::PLACE_BYTES_SEMANTIC || sa.binding.kind == |st|::PLACE_BYTES_ARENA) {
+                                    let copied: bool = |st|::copy_payload(vm, sa.binding.root_id, sa.binding.path, root_id, fpath);
+                                    let stored: bool = match copied && (sa.binding.kind == |st|::PLACE_BYTES_SEMANTIC || sa.binding.kind == |st|::PLACE_BYTES_ARENA) {
                                         true -> |st|::byte_field_set(vm, root_id, fpath, sa.binding),
-                                        false -> c3
+                                        false -> copied
                                     };
-                                    match c4 {
+                                    match stored {
                                         true ->
                                             exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
                                         false -> false
@@ -4328,16 +4336,8 @@ machine exec_move_struct_field(
                         cap: ext,
                         path: |st|::empty_path()
                     };
-                    let c1: bool = |st|::copy_subtree_cells(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path());
-                    let c2: bool = match c1 {
-                        true -> |st|::copy_subtree_cases(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path()),
-                        false -> false
-                    };
-                    let c3: bool = match c2 {
-                        true -> |st|::copy_subtree_byte_fields(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path()),
-                        false -> false
-                    };
-                    match c3 && |st|::frame_set_place(vm, pres_id, binding) {
+                    let copied: bool = |st|::copy_payload(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path());
+                    match copied && |st|::frame_set_place(vm, pres_id, binding) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 208u8 })
                     }
@@ -4367,20 +4367,12 @@ machine exec_struct_array_elements_loop(
                 true -> false,
                 false -> {
                     let elem_prefix: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, element_index);
-                    let c1: bool = |st|::copy_subtree_cells(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix);
-                    let c2: bool = match c1 {
-                        true -> |st|::copy_subtree_cases(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix),
-                        false -> false
-                    };
-                    let c3: bool = match c2 {
-                        true -> |st|::copy_subtree_byte_fields(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix),
-                        false -> false
-                    };
-                    let c4: bool = match c3 && (elem_arg.binding.kind == |st|::PLACE_BYTES_SEMANTIC || elem_arg.binding.kind == |st|::PLACE_BYTES_ARENA) {
+                    let copied: bool = |st|::copy_payload(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix);
+                    let stored: bool = match copied && (elem_arg.binding.kind == |st|::PLACE_BYTES_SEMANTIC || elem_arg.binding.kind == |st|::PLACE_BYTES_ARENA) {
                         true -> |st|::byte_field_set(vm, root_id, elem_prefix, elem_arg.binding),
-                        false -> c3
+                        false -> copied
                     };
-                    match c4 {
+                    match stored {
                         true -> exec_struct_array_elements_loop(r, semantic, stypes, vm, root_id, element_index + 1u64, total_elements),
                         false -> false
                     }

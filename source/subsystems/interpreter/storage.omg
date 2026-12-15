@@ -905,6 +905,45 @@ machine copy_subtree_cells_loop(
     }
 }
 
+// A structural payload includes active alternatives and byte descriptors
+// as well as scalar cells. The destination subtree must be fresh.
+public machine copy_payload(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey
+) -> bool {
+    copy_subtree_cells(vm, src_root, src_prefix, dst_root, dst_prefix) && copy_subtree_cases(vm, src_root, src_prefix, dst_root, dst_prefix) && copy_subtree_byte_fields(
+        vm,
+        src_root,
+        src_prefix,
+        dst_root,
+        dst_prefix
+    )
+}
+
+// A call copies unrestricted homes. A loan keeps its root, a move transfers
+// it, and view descriptors continue to denote the same backing.
+public machine bind_argument(
+    vm: @mutable InterpreterState,
+    place_id: u64,
+    binding: PlaceBinding,
+    multiplicity: u8
+) -> bool {
+    transition {
+        binding.kind != PLACE_HOME || binding.access != |tags|::ACCESS_OWNED || multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED ->
+            frame_set_place(vm, place_id, binding),
+        binding.root_id == 0 || binding.root_id > vm.next_root_id || vm.next_root_id == |bs_store|::U64_MAX_VALUE -> false,
+        _ -> {
+            mutable local: PlaceBinding = binding;
+            local.root_id = fresh_root_id(vm);
+            local.path = empty_path();
+            copy_payload(vm, binding.root_id, binding.path, local.root_id, local.path) && frame_set_place(vm, place_id, local)
+        }
+    }
+}
+
 public machine copy_subtree_cells(
     vm: @mutable InterpreterState,
     src_root: u64,
