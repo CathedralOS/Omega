@@ -76,6 +76,7 @@ public const DIAG_UNRESOLVED_DOMAIN: u32 = 13u32;
 public const DIAG_MALFORMED_SYNTAX_HANDLE: u32 = 14u32;
 public const DIAG_CAPACITY_EXCEEDED: u32 = 15u32;
 public const DIAG_AMBIGUOUS_MEMBERSHIP: u32 = 16u32;
+public const DIAG_UNSUPPORTED_MATHEMATICS: u32 = 17u32;
 
 // Canonical Stage 02 import input projected from Stage 01 `UseItem` using only `syntax_trees_text` records.
 public data ImportDeclaration [copy] {
