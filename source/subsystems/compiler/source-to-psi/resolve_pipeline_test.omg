@@ -1,6 +1,9 @@
 // End-to-end Stage 00 -> Stage 01 -> Stage 02 integration tests.
 // Exercises `source_to_psi_envelope::parse_and_resolve_text` on real Omega source.
 
+use {omega_source}/source.omg as src;
+use {syntax_trees_to_symbol_resolved_trees}/resolved_unit.omg as unit;
+use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
@@ -394,6 +397,52 @@ public machine test_binding_conflict_stops_before_typing()
         |envelope|::ParseResolveAndTypeResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_BINDING_NAME_CONFLICT),
         _ -> require_ok(false)
     };
+}
+
+public machine test_full_root_page_reaches_lowering()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage05Workspace;
+    mutable source: [u8; 8192];
+    let prefix: u64 = constants(@mutable source[..], 0, 318);
+    let full: u64 = |src|::append_bytes(@mutable source[..], prefix, "const LAST: u64 = C1 + 1u64; machine read_last() -> u64 { LAST }");
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const EXTRA: u64 = 0u64;");
+
+    // Overflow must clear the partial file before the same workspace is reused.
+    require_ok(|syntax|::parse_text(@source[..extra], @mutable workspace.parsed) in |syntax|::ParseResult::Incomplete);
+    require_ok(workspace.parsed.roots.count == 0 && workspace.parsed.roots.tables.expressions.count == 0);
+    require_ok(|envelope|::parse_through_lower_text(@source[..full], @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.parsed.roots.count == 320);
+    require_ok(workspace.lowered.machine_count == 1u32 && workspace.lowered.inst_count == 1u32);
+    require_ok(workspace.lowered.insts[0].op == |envelope|::STAGE05_OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 42u64);
+
+    // The symbol-unit adapter projects the same parsed roots into its own rows.
+    mutable resolved: |unit|::SymbolResolvedUnit;
+    match |envelope|::resolve_parsed_text_to_symbol_unit(@source[..full], @workspace.parsed, @mutable resolved) {
+        |envelope|::SymbolUnitOutcome::Complete { declaration_count,.. } -> require_ok(declaration_count == 320u64),
+        _ -> require_ok(false)
+    };
+
+    machine constants(
+        output: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let prefix: u64 = |src|::append_bytes(output, start, "const C");
+                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
+                let next: u64 = |src|::append_bytes(output, name, ":u64=41u64; ");
+                constants(output, next, remaining - 1)
+            }
+        }
+    }
 }
 
 public machine test_parse_through_prepare_const_eval_and_specs()

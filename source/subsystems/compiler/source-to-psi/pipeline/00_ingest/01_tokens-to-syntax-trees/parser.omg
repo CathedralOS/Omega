@@ -35,8 +35,12 @@ public data Root [copy] {
     case Use(index: u64);
 }
 
+// Constant-heavy files can have many more declarations than import paths.
+// Keep the root page independent of the import and path-member pages.
+public const ROOT_ITEM_CAPACITY: u64 = 320u64;
+
 public data ParsedRootItems {
-    items: [Root; 128];
+    items: [Root; ROOT_ITEM_CAPACITY];
     signatures: |machine_declarations|::MachinePage;
     conformances: |machine_declarations|::ConformancePage;
     clauses: |machine_declarations|::ClausePage;
@@ -229,8 +233,8 @@ machine parse_input_items(
     roots: @mutable ParsedRootItems,
     pending: @mutable |qualifiers|::Pending
 ) -> ParseResult
-    requires roots.count <= 128
-    terminates by 128u64 - roots.count
+    requires roots.count <= roots.items.length
+    terminates by roots.items.length - roots.count
     crashes? Trap
 {
     let slot: u64 = roots.count;

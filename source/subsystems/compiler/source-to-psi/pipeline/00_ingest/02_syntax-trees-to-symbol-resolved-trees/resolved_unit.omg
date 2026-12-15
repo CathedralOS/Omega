@@ -15,7 +15,8 @@ use {stage02_tables}/spelled_integers.omg as spelled_table;
 
 public const RESOLVED_ABSENT_INDEX: u32 = 4294967295u32;
 
-public const RESOLVED_DECLARATION_CAPACITY: u64 = 128u64;
+// A declaration has a symbol row. Include members as well as file roots.
+public const RESOLVED_DECLARATION_CAPACITY: u64 = |sym_storage|::SYM_MAX_ROWS;
 public const RESOLVED_IMPORT_CAPACITY: u64 = 128u64;
 public const RESOLVED_TYPE_BINDING_CAPACITY: u64 = 512u64;
 public const RESOLVED_NAME_BINDING_CAPACITY: u64 = 512u64;
