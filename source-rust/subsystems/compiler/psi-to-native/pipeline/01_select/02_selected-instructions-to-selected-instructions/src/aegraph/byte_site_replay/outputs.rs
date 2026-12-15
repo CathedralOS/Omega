@@ -10,6 +10,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Audit {
     pub(super) strict: bool,
+    pub(super) borrows: super::retained::Borrows,
     pending: Vec<Frame>,
     pub(super) incoming: super::bindings::incoming::Incoming,
     visits: Vec<Observation>,
@@ -160,7 +161,11 @@ impl Audit {
                         .check(stage.owner, machine, &input, &operands, Some(tail));
                     frame.calls.match_incoming(stage.owner, &mut self.incoming);
                 }
-                let pointers = frame.calls.verify_stack(&input, &operands);
+                let pointers = frame.calls.verify_stack(
+                    &input,
+                    &operands,
+                    Some(((stage.owner, machine), &mut self.borrows)),
+                );
                 self.outputs.push(Observation {
                     serial,
                     machine,

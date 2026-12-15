@@ -1,6 +1,8 @@
 //! Close retained calls against the sealed main inventory. Each selected
 //! snapshot must independently exhaust it. Visit and output audits check
 //! the actual register declarations and writers against those contracts.
+mod borrows;
+pub(super) use borrows::Borrows;
 mod entries;
 mod source;
 use super::{

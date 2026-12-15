@@ -635,6 +635,7 @@ impl Visits {
         &mut self,
         input: &super::bindings::Input,
         stream: &str,
+        mut audit: Option<((usize, u64), &mut super::retained::Borrows)>,
     ) -> Vec<u64> {
         let mut pointers = Vec::new();
         for call in self.stack.drain(..) {
@@ -652,6 +653,15 @@ impl Visits {
                 "incomplete structural stack coverage"
             );
             assert_eq!(checked, call.expected, "incomplete scalar stack coverage");
+            if let Some((context, borrows)) = &mut audit {
+                borrows.record(
+                    *context,
+                    &call.site,
+                    &call.target,
+                    &call.arguments,
+                    &pointers[prior..],
+                );
+            }
         }
         pointers
     }

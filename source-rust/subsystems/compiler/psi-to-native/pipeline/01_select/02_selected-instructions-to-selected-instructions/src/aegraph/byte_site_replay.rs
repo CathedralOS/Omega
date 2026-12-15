@@ -359,7 +359,7 @@ impl Coverage {
             self.sealed.record(line);
             return None;
         }
-        if line.starts_with("DAGPSI") && (self.retained.is_some() || self.audit_entries) {
+        if line.starts_with("DAGPSI") && (self.outputs.is_some() || self.audit_entries) {
             self.source.record(line);
             return None;
         }
@@ -633,7 +633,7 @@ impl Coverage {
                 let pointers = self
                     .calls
                     .as_mut()
-                    .map(|calls| calls.verify_stack(&input, operands))
+                    .map(|calls| calls.verify_stack(&input, operands, None))
                     .unwrap_or_default();
                 if let Some(outputs) = &mut self.outputs {
                     if let Some(owner) = incoming_owner {
@@ -808,6 +808,11 @@ impl Coverage {
                 &self.passes,
                 self.outputs.as_ref().unwrap(),
             );
+        }
+        if let Some(outputs) = &self.outputs {
+            outputs
+                .borrows
+                .check(&self.source, &self.sealed, &outputs.incoming);
         }
         std::mem::take(&mut self.sealed).finish();
         if self.audit_entries {
