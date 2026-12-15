@@ -685,6 +685,61 @@ fn transition_arms_share_ordered_captures_after_nested_subjects() {
 }
 
 #[test]
+fn nested_transition_captures_follow_rewritten_tuple_subjects() {
+    use syntax_trees::statement::TransitionGuardNode;
+
+    let trees = crate::tests::parse_source(
+        "machine choose() { transition packet { selected -> { transition (selected, flag) { (0, _) -> selected, (first, second) if second -> first, (fallback, _) -> fallback } selected } } }",
+    );
+    let machine = crate::tests::root_machine(&trees, "machine root item");
+    let state = crate::tests::entry_state(&trees, machine);
+    let outer = crate::tests::dispatch(&trees, trees.items.statements(state.statements)[0]);
+    let target = |arm: &syntax_trees::statement::DispatchArm| {
+        trees
+            .statements
+            .transition_target(arm.target)
+            .expression()
+            .expect("arm value")
+    };
+    let ExpressionNode::Block(block) = trees.expressions.expression(target(&outer.arms[0])) else {
+        panic!("expected a block containing the inner transition");
+    };
+    let nested = crate::tests::dispatch(
+        &trees,
+        trees.statements.block_statements(block.statements)[0],
+    );
+    let [constant, pair, fallback] = nested.arms.as_ref() else {
+        panic!("expected three nested arms");
+    };
+    let [selected, flag] = trees.statements.expression_handles(nested.subjects) else {
+        panic!("expected two subjects");
+    };
+    let saved_capture = |handle| {
+        let ExpressionNode::SavedSubject(saved) = trees.expressions.expression(handle) else {
+            panic!("expected a saved subject");
+        };
+        saved.capture
+    };
+    let enclosing = outer.arms[0].patterns[0].capture;
+    assert_eq!(saved_capture(*selected), enclosing);
+    // Updating the constant arm's outer reference keeps its target slot.
+    assert_eq!(constant.target.arena_index(), 1);
+    assert_eq!(saved_capture(target(constant)), enclosing);
+    assert!(!constant.patterns[0].capture.is_valid());
+    let first = pair.patterns[0].capture;
+    let second = pair.patterns[1].capture;
+    assert_eq!(trees.expressions.match_subject(first).subject, *selected);
+    assert_eq!(trees.expressions.match_subject(second).subject, *flag);
+    assert_eq!(fallback.patterns[0].capture, first);
+    assert_eq!(saved_capture(target(pair)), first);
+    assert_eq!(saved_capture(target(fallback)), first);
+    let TransitionGuardNode::When(guard) = pair.guard else {
+        panic!("expected a tuple guard");
+    };
+    assert_eq!(saved_capture(guard), second);
+}
+
+#[test]
 fn tuple_transition_bindings_end_before_the_wildcard_target() {
     use syntax_trees::statement::{TransitionGuardNode, TransitionTargetNode};
     let parsed = crate::tests::parse_source(

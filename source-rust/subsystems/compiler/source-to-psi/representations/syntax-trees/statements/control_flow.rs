@@ -70,6 +70,14 @@ impl StatementTable {
         self.dispatches.get(handle)
     }
 
+    pub fn dispatch_arm_mut(
+        &mut self,
+        dispatch: Handle<TableDispatch>,
+        index: usize,
+    ) -> &mut DispatchArm {
+        &mut self.dispatches.get_mut(dispatch).arms[index]
+    }
+
     pub fn has_dispatches(&self) -> bool {
         !self.dispatches.is_empty()
     }
@@ -254,6 +262,19 @@ impl StatementTable {
 
     pub fn transition_target(&self, handle: TransitionTargetHandle) -> &TransitionTargetNode {
         self.transition_targets.get(handle)
+    }
+
+    pub fn set_transition_target_expression(
+        &mut self,
+        handle: TransitionTargetHandle,
+        expression: ExpressionHandle,
+    ) {
+        match self.transition_targets.get_mut(handle) {
+            TransitionTargetNode::Value(value) | TransitionTargetNode::Named(value) => {
+                *value = expression
+            }
+            TransitionTargetNode::Terminal => unreachable!("terminal targets have no expression"),
+        }
     }
 
     pub fn statement_count(&self) -> usize {
@@ -468,6 +489,30 @@ pub struct DispatchPattern {
     pub pattern: crate::expression::MatchPattern,
     /// A destructuring binder may refer to this subject from its guard or target.
     pub capture: Handle<crate::expression::MatchSubjectCapture>,
+}
+
+impl crate::SyntaxTreeTables {
+    /// A dispatch owns its subject slots. All binding arms in a column share
+    /// one capture, but value and wildcard patterns carry invalid handles.
+    pub fn set_dispatch_subject(
+        &mut self,
+        dispatch: Handle<TableDispatch>,
+        offset: u32,
+        subject: ExpressionHandle,
+    ) {
+        let row = self.statements.dispatch(dispatch);
+        let slot = row.subjects.handle_at(offset);
+        let capture = row
+            .arms
+            .iter()
+            .filter_map(|arm| arm.patterns.get(offset as usize))
+            .map(|pattern| pattern.capture)
+            .find(|capture| capture.is_valid());
+        self.statements.set_expression_handle(slot, subject);
+        if let Some(capture) = capture {
+            self.expressions.set_transition_subject(capture, subject);
+        }
+    }
 }
 
 impl TableDispatch {
