@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -104,9 +103,29 @@ public machine test_dynamic_elf_orchestration_owner_attribution()
     satisfies DynamicElfTests::run
     crashes? Trap
 {
+    assert_true(|delf|::ORCHESTRATION_OWNER_NONE != |delf|::ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP);
+    assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, true, true, true) == |delf|::ORCHESTRATION_OWNER_NONE);
     assert_true(|delf|::dynamic_elf_orchestration_owner(true, true, true, true, true) == |delf|::ORCHESTRATION_OWNER_PRODUCTION_BRIDGE);
     assert_true(|delf|::dynamic_elf_orchestration_owner(false, false, true, true, true) == |delf|::ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP);
     assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, false, true, true) == |delf|::ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP);
     assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, true, false, true) == |delf|::ORCHESTRATION_OWNER_ELF);
     assert_true(|delf|::dynamic_elf_orchestration_owner(false, true, true, true, false) == |delf|::ORCHESTRATION_OWNER_PRODUCTION_BRIDGE);
+
+    // Target check precedes entry preparation (matching Rust dynamic_elf.rs:211-215).
+    let both_bad: |delf|::DynamicElfEmissionCheck = |delf|::DynamicElfEmissionCheck {
+        fragment_replay_valid: true,
+        entry_preparation_valid: false,
+        target_check: |delf|::DynamicElfTargetCheck {
+            artifact_target_id: 1u32,
+            image_target_id: 2u32,
+            object_format: |delf|::OBJECT_FORMAT_ELF,
+            architecture: |delf|::ARCH_X86_64
+        },
+        terminal_image_valid: true,
+        entry_image_build_valid: true,
+        replayed_image_matches: true,
+        replayed_symbol_digest: 1u64,
+        admitted_symbol_digest: 1u64
+    };
+    assert_true(|delf|::validate_dynamic_elf_image_emission(both_bad) == |delf|::STATUS_TARGET_MISMATCH);
 }

@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -32,6 +31,9 @@ public machine test_replay_custody_invariants_and_error_routing()
     require_true(|body_mod|::validate_physical_originals_custody(false, false, false) == |body_mod|::CUSTODY_OK_NONE);
     require_true(|body_mod|::validate_physical_originals_custody(true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
     require_true(|body_mod|::validate_physical_originals_custody(true, false, true) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
+    require_true(|body_mod|::validate_physical_originals_custody_all(true, true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
+    require_true(|body_mod|::validate_physical_originals_custody_all(false, false, false, false) == |body_mod|::CUSTODY_OK_NONE);
+    require_true(|body_mod|::validate_physical_originals_custody_all(true, false, true, true) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
 
     require_true(|body_mod|::validate_layout_replay_custody(false, false, false, false) == |body_mod|::CUSTODY_OK_NONE);
     require_true(|body_mod|::validate_layout_replay_custody(true, true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
@@ -50,6 +52,8 @@ public machine test_replay_custody_invariants_and_error_routing()
     require_true(|body_mod|::route_selection_error(|body_mod|::SELECTION_ERR_REGISTER_ENVIRONMENT) == |body_mod|::BODY_EMISSION_PHYSICAL);
     require_true(|body_mod|::route_allocation_error(|body_mod|::ALLOCATION_ERR_FRAME) == |body_mod|::BODY_EMISSION_PHYSICAL);
     require_true(|body_mod|::route_encoding_error(|body_mod|::ENCODING_ERR_BODY_CONTRACT) == |body_mod|::BODY_EMISSION_OBJECT);
+    require_true(|body_mod|::route_encoding_error(|body_mod|::ENCODING_ERR_WINDOWS_INTERNET) == |body_mod|::BODY_EMISSION_OBJECT);
+    require_true(|body_mod|::route_encoding_error(|body_mod|::ENCODING_ERR_FIXED_ACTIVATION) == |body_mod|::BODY_EMISSION_OBJECT);
     require_true(|body_mod|::route_encoding_error(|body_mod|::ENCODING_ERR_ENCODING) == |body_mod|::BODY_EMISSION_PHYSICAL);
     require_true(|body_mod|::route_layout_error(|body_mod|::LAYOUT_ERR_LAYOUT) == |body_mod|::BODY_EMISSION_PHYSICAL);
     require_true(|body_mod|::route_layout_error(|body_mod|::LAYOUT_ERR_OBJECT) == |body_mod|::BODY_EMISSION_OBJECT);
