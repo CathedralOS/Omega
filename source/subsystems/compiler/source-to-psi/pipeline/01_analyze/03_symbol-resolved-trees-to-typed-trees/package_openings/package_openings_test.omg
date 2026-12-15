@@ -89,6 +89,19 @@ public machine test_copy_history_relation_across_assignments_and_join()
         |copy_history_and_invalidation|::copy_history_places_related(@changes[..], 2u32, 3u32, 1u32, @mutable work_stack[..], @mutable visited_joins[..]),
         false
     );
+
+    // Unknown change_kind must fail closed to false instead of being treated as a join.
+    changes[2u64] = |copy_history_and_invalidation|::CopyHistoryChangeRow {
+        previous_point: 0u32,
+        change_kind: 99u32,
+        destination_place: |copy_history_and_invalidation|::HISTORY_ABSENT,
+        source_place: |copy_history_and_invalidation|::HISTORY_ABSENT,
+        other_join_point: 1u32
+    };
+    assert_equal_bool(
+        |copy_history_and_invalidation|::copy_history_places_related(@changes[..], 2u32, 2u32, 1u32, @mutable work_stack[..], @mutable visited_joins[..]),
+        false
+    );
 }
 
 // 2. Opening invalidation survival and named-opening conflict detection.

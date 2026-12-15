@@ -137,6 +137,33 @@ public machine test_iterative_operand_unification_and_conflict_detection()
         ),
         |operand_unification_and_inference|::UNIFY_STATUS_CONFLICTING_ARGUMENTS
     );
+
+    // Empty or undersized work_stack must fail closed instead of returning UNIFY_STATUS_OK.
+    inferred_slots[0u64] = |operand_unification_and_inference|::INFERENCE_ABSENT;
+    assert_equal_u32(
+        |operand_unification_and_inference|::unify_formal_and_actual_types(
+            @type_nodes[..],
+            @child_arguments[..],
+            @parameter_symbols[..],
+            0u32,
+            4u32,
+            @mutable inferred_slots[..],
+            @mutable work_stack[0u64..0u64]
+        ),
+        |operand_unification_and_inference|::UNIFY_STATUS_CAPACITY_EXCEEDED
+    );
+    assert_equal_u32(
+        |operand_unification_and_inference|::unify_formal_and_actual_types(
+            @type_nodes[..],
+            @child_arguments[..],
+            @parameter_symbols[..],
+            0u32,
+            4u32,
+            @mutable inferred_slots[..],
+            @mutable work_stack[0u64..1u64]
+        ),
+        |operand_unification_and_inference|::UNIFY_STATUS_CAPACITY_EXCEEDED
+    );
 }
 
 // 2. Direct expression inference routes retained types, monomorphic calls, and range-borrow skips cleanly.

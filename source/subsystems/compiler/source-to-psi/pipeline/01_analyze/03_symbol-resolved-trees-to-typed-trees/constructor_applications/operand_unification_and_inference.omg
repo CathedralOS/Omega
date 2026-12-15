@@ -12,6 +12,7 @@ public const UNIFY_TYPE_OTHER: u32 = 5u32;
 
 public const UNIFY_STATUS_OK: u32 = 0u32;
 public const UNIFY_STATUS_CONFLICTING_ARGUMENTS: u32 = 1u32;
+public const UNIFY_STATUS_CAPACITY_EXCEEDED: u32 = 2u32;
 
 public const INFER_EXPRESSION_STRUCT_LITERAL: u32 = 0u32;
 public const INFER_EXPRESSION_BORROW: u32 = 1u32;
@@ -34,6 +35,11 @@ public data UnifyTypeNode [copy] {
 public data UnifyWorkPair [copy] {
     formal_node: u32;
     actual_node: u32;
+}
+
+data PushPairsOutcome [copy] {
+    ok: bool;
+    depth: u64;
 }
 
 public data InferredExpressionRow [copy] {
@@ -76,7 +82,7 @@ public machine unify_formal_and_actual_types(
     work_stack: @mutable [UnifyWorkPair]
 ) -> u32 {
     transition work_stack.length == 0u64 {
-        true -> UNIFY_STATUS_OK,
+        true -> UNIFY_STATUS_CAPACITY_EXCEEDED,
         false -> {
             work_stack[0u64] = UnifyWorkPair { formal_node: formal_root, actual_node: actual_root };
             drain_unify_stack(type_nodes, child_arguments, parameter_symbols, inferred_slots, work_stack, 1u64, 64u32)
@@ -90,24 +96,29 @@ public machine unify_formal_and_actual_types(
         remaining_count: u64,
         work_stack: @mutable [UnifyWorkPair],
         stack_depth: u64
-    ) -> u64
+    ) -> PushPairsOutcome
         terminates by remaining_count
     {
-        transition remaining_count == 0u64 || formal_offset >= child_arguments.length || actual_offset >= child_arguments.length || stack_depth >= work_stack.length {
-            true -> stack_depth,
+        transition remaining_count == 0u64 {
+            true -> PushPairsOutcome { ok: true, depth: stack_depth },
             false -> {
-                work_stack[stack_depth] = UnifyWorkPair {
-                    formal_node: child_arguments[formal_offset],
-                    actual_node: child_arguments[actual_offset]
-                };
-                push_generic_argument_pairs(
-                    child_arguments,
-                    formal_offset +% 1u64,
-                    actual_offset +% 1u64,
-                    remaining_count - 1u64,
-                    work_stack,
-                    stack_depth +% 1u64
-                )
+                transition formal_offset >= child_arguments.length || actual_offset >= child_arguments.length || stack_depth >= work_stack.length {
+                    true -> PushPairsOutcome { ok: false, depth: stack_depth },
+                    false -> {
+                        work_stack[stack_depth] = UnifyWorkPair {
+                            formal_node: child_arguments[formal_offset],
+                            actual_node: child_arguments[actual_offset]
+                        };
+                        push_generic_argument_pairs(
+                            child_arguments,
+                            formal_offset + 1u64,
+                            actual_offset + 1u64,
+                            remaining_count - 1u64,
+                            work_stack,
+                            stack_depth + 1u64
+                        )
+                    }
+                }
             }
         }
     }
@@ -123,184 +134,21 @@ public machine unify_formal_and_actual_types(
     ) -> u32
         terminates by remaining_steps
     {
-        transition stack_depth == 0u64 || remaining_steps == 0u32 {
+        transition stack_depth == 0u64 {
             true -> UNIFY_STATUS_OK,
             false -> {
-                let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= work_stack.length {
-                    true -> UNIFY_STATUS_OK,
+                transition remaining_steps == 0u32 {
+                    true -> UNIFY_STATUS_CAPACITY_EXCEEDED,
                     false -> {
-                        let pair: UnifyWorkPair = work_stack[popped_depth];
-                        let formal_slot: u64 = pair.formal_node as u64;
-                        let actual_slot: u64 = pair.actual_node as u64;
-                        transition formal_slot >= type_nodes.length || actual_slot >= type_nodes.length {
-                            true ->
-                                drain_unify_stack(
-                                    type_nodes,
-                                    child_arguments,
-                                    parameter_symbols,
-                                    inferred_slots,
-                                    work_stack,
-                                    popped_depth,
-                                    remaining_steps - 1u32
-                                ),
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        transition popped_depth >= work_stack.length {
+                            true -> UNIFY_STATUS_CAPACITY_EXCEEDED,
                             false -> {
-                                let formal_type: UnifyTypeNode = type_nodes[formal_slot];
-                                let actual_type: UnifyTypeNode = type_nodes[actual_slot];
-                                match formal_type.node_kind {
-                                    0u32 -> {
-                                        let slot: u64 = find_parameter_slot(parameter_symbols, formal_type.symbol_handle, 0u64);
-                                        match slot < inferred_slots.length {
-                                            false ->
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth,
-                                                    remaining_steps - 1u32
-                                                ),
-                                            true -> {
-                                                let previous_node: u32 = inferred_slots[slot];
-                                                let previous_slot: u64 = previous_node as u64;
-                                                let conflict: bool = previous_node != INFERENCE_ABSENT && previous_slot < type_nodes.length && type_nodes[previous_slot].normalized_identity != actual_type.normalized_identity;
-                                                match conflict {
-                                                    true -> UNIFY_STATUS_CONFLICTING_ARGUMENTS,
-                                                    false -> {
-                                                        inferred_slots[slot] = pair.actual_node;
-                                                        drain_unify_stack(
-                                                            type_nodes,
-                                                            child_arguments,
-                                                            parameter_symbols,
-                                                            inferred_slots,
-                                                            work_stack,
-                                                            popped_depth,
-                                                            remaining_steps - 1u32
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    1u32 ->
-                                        match actual_type.node_kind == UNIFY_TYPE_GENERIC && formal_type.symbol_handle == actual_type.symbol_handle
-                                                && formal_type.argument_count == actual_type.argument_count {
-                                            false ->
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth,
-                                                    remaining_steps - 1u32
-                                                ),
-                                            true -> {
-                                                let next_depth: u64 = push_generic_argument_pairs(
-                                                    child_arguments,
-                                                    formal_type.argument_start as u64,
-                                                    actual_type.argument_start as u64,
-                                                    formal_type.argument_count as u64,
-                                                    work_stack,
-                                                    popped_depth
-                                                );
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    next_depth,
-                                                    remaining_steps - 1u32
-                                                )
-                                            }
-                                        },
-                                    2u32 ->
-                                        match actual_type.node_kind == UNIFY_TYPE_FIXED_ARRAY {
-                                            false ->
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth,
-                                                    remaining_steps - 1u32
-                                                ),
-                                            true -> {
-                                                work_stack[popped_depth] = UnifyWorkPair {
-                                                    formal_node: formal_type.inner_type_node,
-                                                    actual_node: actual_type.inner_type_node
-                                                };
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth +% 1u64,
-                                                    remaining_steps - 1u32
-                                                )
-                                            }
-                                        },
-                                    3u32 ->
-                                        match actual_type.node_kind == UNIFY_TYPE_SLICE {
-                                            false ->
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth,
-                                                    remaining_steps - 1u32
-                                                ),
-                                            true -> {
-                                                work_stack[popped_depth] = UnifyWorkPair {
-                                                    formal_node: formal_type.inner_type_node,
-                                                    actual_node: actual_type.inner_type_node
-                                                };
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth +% 1u64,
-                                                    remaining_steps - 1u32
-                                                )
-                                            }
-                                        },
-                                    4u32 ->
-                                        match actual_type.node_kind == UNIFY_TYPE_REFERENCE {
-                                            false ->
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth,
-                                                    remaining_steps - 1u32
-                                                ),
-                                            true -> {
-                                                work_stack[popped_depth] = UnifyWorkPair {
-                                                    formal_node: formal_type.inner_type_node,
-                                                    actual_node: actual_type.inner_type_node
-                                                };
-                                                drain_unify_stack(
-                                                    type_nodes,
-                                                    child_arguments,
-                                                    parameter_symbols,
-                                                    inferred_slots,
-                                                    work_stack,
-                                                    popped_depth +% 1u64,
-                                                    remaining_steps - 1u32
-                                                )
-                                            }
-                                        },
-                                    _ ->
+                                let pair: UnifyWorkPair = work_stack[popped_depth];
+                                let formal_slot: u64 = pair.formal_node as u64;
+                                let actual_slot: u64 = pair.actual_node as u64;
+                                transition formal_slot >= type_nodes.length || actual_slot >= type_nodes.length {
+                                    true ->
                                         drain_unify_stack(
                                             type_nodes,
                                             child_arguments,
@@ -309,7 +157,180 @@ public machine unify_formal_and_actual_types(
                                             work_stack,
                                             popped_depth,
                                             remaining_steps - 1u32
-                                        )
+                                        ),
+                                    false -> {
+                                        let formal_type: UnifyTypeNode = type_nodes[formal_slot];
+                                        let actual_type: UnifyTypeNode = type_nodes[actual_slot];
+                                        match formal_type.node_kind {
+                                            0u32 -> {
+                                                let slot: u64 = find_parameter_slot(parameter_symbols, formal_type.symbol_handle, 0u64);
+                                                match slot < inferred_slots.length {
+                                                    false ->
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            remaining_steps - 1u32
+                                                        ),
+                                                    true -> {
+                                                        let previous_node: u32 = inferred_slots[slot];
+                                                        let previous_slot: u64 = previous_node as u64;
+                                                        let conflict: bool = previous_node != INFERENCE_ABSENT && previous_slot < type_nodes.length
+                                                            && type_nodes[previous_slot].normalized_identity != actual_type.normalized_identity;
+                                                        match conflict {
+                                                            true -> UNIFY_STATUS_CONFLICTING_ARGUMENTS,
+                                                            false -> {
+                                                                inferred_slots[slot] = pair.actual_node;
+                                                                drain_unify_stack(
+                                                                    type_nodes,
+                                                                    child_arguments,
+                                                                    parameter_symbols,
+                                                                    inferred_slots,
+                                                                    work_stack,
+                                                                    popped_depth,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            1u32 ->
+                                                match actual_type.node_kind == UNIFY_TYPE_GENERIC && formal_type.symbol_handle == actual_type.symbol_handle
+                                                        && formal_type.argument_count == actual_type.argument_count {
+                                                    false ->
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            remaining_steps - 1u32
+                                                        ),
+                                                    true -> {
+                                                        let pushed: PushPairsOutcome = push_generic_argument_pairs(
+                                                            child_arguments,
+                                                            formal_type.argument_start as u64,
+                                                            actual_type.argument_start as u64,
+                                                            formal_type.argument_count as u64,
+                                                            work_stack,
+                                                            popped_depth
+                                                        );
+                                                        match pushed.ok {
+                                                            false -> UNIFY_STATUS_CAPACITY_EXCEEDED,
+                                                            true ->
+                                                                drain_unify_stack(
+                                                                    type_nodes,
+                                                                    child_arguments,
+                                                                    parameter_symbols,
+                                                                    inferred_slots,
+                                                                    work_stack,
+                                                                    pushed.depth,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            2u32 ->
+                                                match actual_type.node_kind == UNIFY_TYPE_FIXED_ARRAY {
+                                                    false ->
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            remaining_steps - 1u32
+                                                        ),
+                                                    true -> {
+                                                        work_stack[popped_depth] = UnifyWorkPair {
+                                                            formal_node: formal_type.inner_type_node,
+                                                            actual_node: actual_type.inner_type_node
+                                                        };
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth + 1u64,
+                                                            remaining_steps - 1u32
+                                                        )
+                                                    }
+                                                },
+                                            3u32 ->
+                                                match actual_type.node_kind == UNIFY_TYPE_SLICE {
+                                                    false ->
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            remaining_steps - 1u32
+                                                        ),
+                                                    true -> {
+                                                        work_stack[popped_depth] = UnifyWorkPair {
+                                                            formal_node: formal_type.inner_type_node,
+                                                            actual_node: actual_type.inner_type_node
+                                                        };
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth + 1u64,
+                                                            remaining_steps - 1u32
+                                                        )
+                                                    }
+                                                },
+                                            4u32 ->
+                                                match actual_type.node_kind == UNIFY_TYPE_REFERENCE {
+                                                    false ->
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth,
+                                                            remaining_steps - 1u32
+                                                        ),
+                                                    true -> {
+                                                        work_stack[popped_depth] = UnifyWorkPair {
+                                                            formal_node: formal_type.inner_type_node,
+                                                            actual_node: actual_type.inner_type_node
+                                                        };
+                                                        drain_unify_stack(
+                                                            type_nodes,
+                                                            child_arguments,
+                                                            parameter_symbols,
+                                                            inferred_slots,
+                                                            work_stack,
+                                                            popped_depth + 1u64,
+                                                            remaining_steps - 1u32
+                                                        )
+                                                    }
+                                                },
+                                            _ ->
+                                                drain_unify_stack(
+                                                    type_nodes,
+                                                    child_arguments,
+                                                    parameter_symbols,
+                                                    inferred_slots,
+                                                    work_stack,
+                                                    popped_depth,
+                                                    remaining_steps - 1u32
+                                                )
+                                        }
+                                    }
                                 }
                             }
                         }

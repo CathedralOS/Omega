@@ -144,7 +144,7 @@ public machine resolve_arithmetic_result_carrier(
                             true ->
                                 scan_constraints_for_single_policy(
                                     constraint_nodes,
-                                    constraint_offset +% 1u64,
+                                    constraint_offset + 1u64,
                                     remaining_count - 1u64,
                                     constraint.arithmetic_policy
                                 ),
