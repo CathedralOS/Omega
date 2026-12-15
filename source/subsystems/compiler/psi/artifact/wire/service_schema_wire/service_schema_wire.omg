@@ -970,6 +970,95 @@ public machine write_wire_bytes(
     }
 }
 
+// Index the payload in the source bytes so the module catalog can walk an
+// unbounded number of identities without allocating a table per receiver.
+public data IdentityList [copy] {
+    start: u64;
+    count: u32;
+}
+
+public machine read_identity_list(
+    input: @[u8],
+    cursor: @mutable WireCursor
+) -> IdentityList {
+    let count: ReadU32 = read_u32_le(input, cursor.offset);
+    let start: u64 = count.offset;
+    let size: u64 = (count.value as u64) * 4;
+    transition {
+        cursor.code != OK -> IdentityList { .. },
+        count.code != OK || start > input.length || size > input.length - start || start > 18446744073709551615u64 - size -> {
+            cursor.code = ERR_UNEXPECTED_END;
+            IdentityList { .. }
+        },
+        _ -> {
+            cursor.offset = start + size;
+            IdentityList { start: count.offset, count: count.value }
+        }
+    }
+}
+
+public machine write_identity_list(
+    output: @mutable [u8],
+    offset: u64,
+    ids: @[u32]
+) -> WireCursor
+    requires ids.length <= 4294967295
+{
+    let count: WireCursor = write_u32_le(output, offset, ids.length as u32);
+    match count.code == OK {
+        true -> write_items(output, count.offset, ids, 0),
+        false -> count
+    }
+
+    machine write_items(
+        output: @mutable [u8],
+        offset: u64,
+        ids: @[u32],
+        i: u64
+    ) -> WireCursor
+        requires i <= ids.length
+        terminates by ids.length - i
+    {
+        match i < ids.length {
+            false -> WireCursor { code: OK, offset: offset },
+            true -> {
+                let next: WireCursor = write_u32_le(output, offset, ids[i]);
+                match next.code == OK {
+                    true -> write_items(output, next.offset, ids, i + 1),
+                    false -> next
+                }
+            }
+        }
+    }
+}
+
+public data DecodedText [copy] {
+    code: u32;
+    offset: u64;
+    value: ByteSpan;
+}
+
+public machine read_text(
+    input: @[u8],
+    offset: u64
+) -> DecodedText {
+    let length: ReadU32 = read_u32_le(input, offset);
+    let start: u64 = length.offset;
+    let size: u64 = length.value as u64;
+    transition {
+        length.code != OK -> DecodedText { code: length.code, offset: offset, .. },
+        size > MAX_SERVICE_IDENTITY_BYTES -> DecodedText { code: ERR_STRING_TOO_LONG, offset: offset, .. },
+        start > input.length || size > input.length - start || start > 18446744073709551615u64 - size ->
+            DecodedText { code: ERR_UNEXPECTED_END, offset: offset, .. },
+        !|observation|::valid_utf8(@input[start..start + size]) -> DecodedText { code: ERR_INVALID_UTF8, offset: offset, .. },
+        _ -> DecodedText {
+                code: OK,
+                offset: start + size,
+                value: ByteSpan { start: start, len: size }
+            }
+    }
+}
+
 // wire_fields.rs::BoundaryPackage shared by service surfaces, receivers
 // and method owners. A present package must have a nonzero digest.
 public data DecodedPackage [copy] {
@@ -1113,43 +1202,18 @@ public machine decode_identity_entries_loop(
             match filled >= seen.length {
                 true -> DecodeIdentityTableSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
                 false -> {
-                    let r_len: ReadU32 = read_u32_le(buf, offset);
-                    match r_len.code == OK {
-                        false -> DecodeIdentityTableSummary { code: r_len.code, offset: offset, count: 0u32 },
-                        true -> {
-                            let str_len: u64 = r_len.value as u64;
-                            let body_start: u64 = r_len.offset;
-                            match str_len > MAX_SERVICE_IDENTITY_BYTES {
-                                true -> DecodeIdentityTableSummary { code: ERR_STRING_TOO_LONG, offset: offset, count: 0u32 },
-                                false ->
-                                    match body_start > buf.length || body_start > 18446744073709551615u64 - str_len {
-                                        true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
-                                        false ->
-                                            match str_len > buf.length - body_start {
-                                                true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
-                                                false ->
-                                                    match !|observation|::valid_utf8(@buf[body_start..body_start + str_len]) {
-                                                        true -> DecodeIdentityTableSummary { code: ERR_INVALID_UTF8, offset: offset, count: 0u32 },
-                                                        false -> {
-                                                            let is_dup: bool = span_seen_before_loop(buf, @seen[..], filled, body_start, str_len, 0u64);
-                                                            match is_dup {
-                                                                true ->
-                                                                    DecodeIdentityTableSummary {
-                                                                        code: ERR_REPEATED_SERVICE_IDENTITY,
-                                                                        offset: offset,
-                                                                        count: 0u32
-                                                                    },
-                                                                false -> {
-                                                                    seen[filled] = ByteSpan { start: body_start, len: str_len };
-                                                                    let next_offset: u64 = body_start +% str_len;
-                                                                    decode_identity_entries_loop(buf, next_offset, seen, filled + 1u64, remaining - 1u64)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
+                    let entry: DecodedText = read_text(buf, offset);
+                    transition {
+                        entry.code != OK -> DecodeIdentityTableSummary { code: entry.code, offset: offset, count: 0 },
+                        span_seen_before_loop(buf, @seen[..], filled, entry.value.start, entry.value.len, 0) ->
+                            DecodeIdentityTableSummary {
+                                code: ERR_REPEATED_SERVICE_IDENTITY,
+                                offset: offset,
+                                count: 0
+                            },
+                        _ -> {
+                            seen[filled] = entry.value;
+                            decode_identity_entries_loop(buf, entry.offset, seen, filled + 1, remaining - 1)
                         }
                     }
                 }

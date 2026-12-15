@@ -9,40 +9,13 @@ public data Receiver [copy] {
     trait_package: [u8; 32];
 }
 
-// Index the payload in the source bytes so the module catalog can walk an
-// unbounded number of identities without allocating a table per receiver.
-public data IdentityList [copy] {
-    start: u64;
-    count: u32;
-}
-
 public data Decoded [copy] {
     code: u32;
     offset: u64;
     value: Receiver;
-    arguments: IdentityList;
-    lifetimes: IdentityList;
-    requirements: IdentityList;
-}
-
-machine read_list(
-    input: @[u8],
-    cursor: @mutable |wire|::WireCursor
-) -> IdentityList {
-    let count: |wire|::ReadU32 = |wire|::read_u32_le(input, cursor.offset);
-    let start: u64 = count.offset;
-    let size: u64 = (count.value as u64) * 4;
-    transition {
-        cursor.code != |wire|::OK -> IdentityList { .. },
-        count.code != |wire|::OK || start > input.length || size > input.length - start || start > 18446744073709551615u64 - size -> {
-            cursor.code = |wire|::ERR_UNEXPECTED_END;
-            IdentityList { .. }
-        },
-        _ -> {
-            cursor.offset = start + size;
-            IdentityList { start: count.offset, count: count.value }
-        }
-    }
+    arguments: |wire|::IdentityList;
+    lifetimes: |wire|::IdentityList;
+    requirements: |wire|::IdentityList;
 }
 
 public machine decode(
@@ -62,9 +35,9 @@ public machine decode(
                 has_trait_package: package.present,
                 trait_package: package.digest
             };
-            let arguments: IdentityList = read_list(input, @mutable cursor);
-            let lifetimes: IdentityList = read_list(input, @mutable cursor);
-            let requirements: IdentityList = read_list(input, @mutable cursor);
+            let arguments: |wire|::IdentityList = |wire|::read_identity_list(input, @mutable cursor);
+            let lifetimes: |wire|::IdentityList = |wire|::read_identity_list(input, @mutable cursor);
+            let requirements: |wire|::IdentityList = |wire|::read_identity_list(input, @mutable cursor);
             match cursor.code == |wire|::OK {
                 false -> Decoded { code: cursor.code, offset: offset, .. },
                 true -> Decoded {
@@ -75,35 +48,6 @@ public machine decode(
                         lifetimes: lifetimes,
                         requirements: requirements
                     }
-            }
-        }
-    }
-}
-
-machine write_list(
-    output: @mutable [u8],
-    offset: u64,
-    ids: @[u32]
-) -> u64
-    requires ids.length <= 4294967295
-{
-    let count: |wire|::WireCursor = |wire|::write_u32_le(output, offset, ids.length as u32);
-    write_items(output, count.offset, ids, 0)
-
-    machine write_items(
-        output: @mutable [u8],
-        offset: u64,
-        ids: @[u32],
-        i: u64
-    ) -> u64
-        requires i <= ids.length
-        terminates by ids.length - i
-    {
-        match i < ids.length {
-            false -> offset,
-            true -> {
-                let next: |wire|::WireCursor = |wire|::write_u32_le(output, offset, ids[i]);
-                write_items(output, next.offset, ids, i + 1)
             }
         }
     }
@@ -134,12 +78,9 @@ public machine encode(
                     let application: |wire|::WireCursor = |wire|::write_u32_le(output, offset, row.application);
                     let trait_name: |wire|::WireCursor = |wire|::write_u32_le(output, application.offset, row.trait_name);
                     let package: |wire|::WireCursor = |wire|::encode_boundary_package(output, trait_name.offset, row.has_trait_package, @row.trait_package);
-                    let a: u64 = write_list(output, package.offset, arguments);
-                    let b: u64 = write_list(output, a, lifetimes);
-                    |wire|::WireCursor {
-                        code: |wire|::OK,
-                        offset: write_list(output, b, requirements)
-                    }
+                    let a: |wire|::WireCursor = |wire|::write_identity_list(output, package.offset, arguments);
+                    let b: |wire|::WireCursor = |wire|::write_identity_list(output, a.offset, lifetimes);
+                    |wire|::write_identity_list(output, b.offset, requirements)
                 }
             }
         }
