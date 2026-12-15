@@ -1826,8 +1826,6 @@ machine lower_state_parameters(
     }
 }
 
-// Lowers parameter types and return type for a machine (and its nested machines)
-// into `TY_KIND_MACHINE` entries in `typed.sym_types`.
 // Register an individual callable header without demanding the signatures
 // of the callable's own nested declarations.
 public machine type_machine_header(
@@ -1884,11 +1882,27 @@ public machine type_machine_signature(
         true -> {},
         false -> {
             type_machine_header(tables, resolved, parameters, declaration, machine_sym, typed);
-            // Also index signatures of direct nested machines via an iterative worklist.
+            type_nested_signatures(tables, resolved, parameters, declaration, machine_sym, typed)
+        }
+    }
+}
+
+// A previously selected outer signature keeps its existing argument slots.
+public machine type_nested_signatures(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition |tside|::is_ok(typed) && machine_sym != |rside|::SYMBOL_NONE {
+        false -> {},
+        true -> {
             mutable stack: MachineBodyStack;
             stack.len = 0u64;
             enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable stack, typed);
-            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, TYPE_WORKLIST_FUEL)
         }
     }
 

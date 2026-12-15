@@ -812,6 +812,13 @@ machine check_plan(
     let inner_param: u32 = |symbols|::lookup_lexical(table, single, signature, |symbols|::NS_VALUE);
     require_true(outer_param != inner_param && named(table, outer_param as u64, target, "signature") && named(table, inner_param as u64, single, "signature"));
     require_true(argument == parameter(@typed.pool, storage.names.plan.helper_type, result));
+    let nested_id: u64 = single as u64;
+    match nested_id > 0 && nested_id <= typed.sym_types.length {
+        true -> require_true(argument == parameter(@typed.pool, typed.sym_types[nested_id - 1], result)),
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(|typed|::type_kind(@typed.pool, argument) == |typed|::TY_KIND_DATA);
     // BoundaryPlanResult<'reason> has one elided lifetime and no type arguments.
     require_true(|typed|::type_kind(@typed.pool, result) == |typed|::TY_KIND_GENERIC_INSTANCE && |typed|::type_data_c(@typed.pool, result) == 0);
