@@ -1,0 +1,412 @@
+// Stage-validator dispatch, numeric-intrinsic admission, component-description
+// verification, and behavior-exclusion policy enforcement.
+
+use {psi_to_native_stage_validators}/stage_validators.omg;
+use {backend_numeric_intrinsics}/catalog.omg as numeric_catalog;
+use {backend_numeric_intrinsics}/admission.omg as numeric_admission;
+use {backend_numeric_intrinsics}/selection.omg as numeric_selection;
+use {backend_numeric_intrinsics}/signature.omg as numeric_signature;
+use {component_description}/records.omg as comp_records;
+use {component_description}/verification.omg as comp_verify;
+use {backend_behavior_exclusions}/exclusions.omg as behavior_exclusions;
+use {backend_behavior_exclusions}/closure.omg as behavior_closure;
+use {backend_behavior_exclusions}/receipt.omg as behavior_receipt;
+
+// Stage-validator domain refusal subcodes.
+public const STAGE_VAL_OK: u32 = 0u32;
+public const STAGE_VAL_ERR_PARSE_REQUEST: u32 = 900u32;
+public const STAGE_VAL_ERR_EXECUTION_FAILED: u32 = 901u32;
+public const STAGE_VAL_ERR_UNAVAILABLE: u32 = 902u32;
+public const STAGE_VAL_ERR_INVALID_ARTIFACT: u32 = 903u32;
+
+// Numeric-intrinsic domain refusal subcodes.
+public const NUMERIC_OK: u32 = 0u32;
+public const NUMERIC_ERR_ARTIFACT_MISMATCH: u32 = 1000u32;
+public const NUMERIC_ERR_NO_CATALOG_REALIZATION: u32 = 1001u32;
+public const NUMERIC_ERR_MEANING_CONFLICT: u32 = 1002u32;
+public const NUMERIC_ERR_RECORD_ADMISSION: u32 = 1003u32;
+public const NUMERIC_ERR_PROVIDER_OWNERS: u32 = 1004u32;
+public const NUMERIC_ERR_SCHEMA_CONTRACT: u32 = 1005u32;
+
+// Component-description domain refusal subcodes.
+public const COMP_DESC_OK: u32 = 0u32;
+public const COMP_DESC_ERR_INVALID_FRONTIER: u32 = 1100u32;
+public const COMP_DESC_ERR_ENTRIES: u32 = 1101u32;
+public const COMP_DESC_ERR_EXPORTS: u32 = 1102u32;
+public const COMP_DESC_ERR_IMPORTS: u32 = 1103u32;
+public const COMP_DESC_ERR_OBLIGATIONS: u32 = 1104u32;
+public const COMP_DESC_ERR_PROVIDER_ROSTER: u32 = 1105u32;
+public const COMP_DESC_ERR_PROVIDER_CLAIMS: u32 = 1106u32;
+
+// Behavior-exclusion domain refusal subcodes.
+public const EXCLUSION_OK: u32 = 0u32;
+public const EXCLUSION_ERR_PROHIBITED_BEHAVIOR: u32 = 1200u32;
+public const EXCLUSION_ERR_INSUFFICIENT_EVIDENCE: u32 = 1201u32;
+public const EXCLUSION_ERR_WEAKER_POLICY: u32 = 1202u32;
+public const EXCLUSION_ERR_SERVICE_LOOKUP: u32 = 1203u32;
+
+public data PolicyCheckResult [copy] {
+    passed: bool;
+    status_code: u32;
+    detail_code: u32;
+}
+
+public data StageValidatorHandoffInput [copy] {
+    name_count: u64;
+    enumerate_every: bool;
+    target_id: u64;
+    artifact_kind: u8;
+    root_target_op_ok: bool;
+    root_fixed_frame_ok: bool;
+    root_fact_transport_ok: bool;
+    component_count: u64;
+}
+
+public data NumericIntrinsicInput [copy] {
+    admitted_terminal: |numeric_admission|::TerminalExecutionIdentity;
+    receiving_terminal: |numeric_admission|::TerminalExecutionIdentity;
+    intrinsic_identity: |numeric_catalog|::CompilerIntrinsicExecutionIdentity;
+    has_boundary_format: bool;
+    boundary_format: u8;
+    has_meaning: bool;
+    meaning_identity: |numeric_catalog|::CompilerIntrinsicExecutionIdentity;
+    has_selected: bool;
+    selected_identity: |numeric_catalog|::CompilerIntrinsicExecutionIdentity;
+    boundary_id: u64;
+    boundary_completion: u8;
+    boundary_unconditional_termination: bool;
+    requirement_id: u64;
+}
+
+public data BehaviorExclusionPolicyInput [copy] {
+    exclusions: |behavior_exclusions|::BehaviorExclusions;
+    claimed_policy: |behavior_receipt|::CanonicalBehaviorExclusionSet;
+    required_policy: |behavior_receipt|::CanonicalBehaviorExclusionSet;
+    check_service_lookup: bool;
+    lookup_identity_token: u64;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Fail-closed stage validator handoff composing `psi_to_native_stage_validators`.
+public machine verify_stage_validator_handoff(
+    input: StageValidatorHandoffInput,
+    name_pool: @[u8],
+    name_spans: @[|stage_validators|::NameSpan],
+    components: @[|stage_validators|::ComponentProductCheck],
+    out_rows: @mutable [|stage_validators|::StageValidationRow]
+) -> PolicyCheckResult
+    requires input.name_count <= name_spans.length
+    requires input.component_count <= components.length
+{
+    let parsed: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(
+        name_pool,
+        name_spans,
+        input.name_count,
+        input.enumerate_every
+    );
+    transition parsed.status != |stage_validators|::ERR_NONE {
+        true -> PolicyCheckResult {
+                passed: false,
+                status_code: STAGE_VAL_ERR_PARSE_REQUEST,
+                detail_code: parsed.status as u32
+            },
+        false -> {
+            let outcome: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
+                parsed.request,
+                input.target_id,
+                input.artifact_kind,
+                input.root_target_op_ok,
+                input.root_fixed_frame_ok,
+                input.root_fact_transport_ok,
+                components,
+                input.component_count,
+                out_rows
+            );
+            transition outcome.status == |stage_validators|::ERR_NONE {
+                true -> PolicyCheckResult {
+                        passed: true,
+                        status_code: STAGE_VAL_OK,
+                        detail_code: clamp_u64_to_u32(outcome.row_count)
+                    },
+                false -> {
+                    let mapped_code: u32 = match outcome.status == |stage_validators|::ERR_UNAVAILABLE {
+                        true -> STAGE_VAL_ERR_UNAVAILABLE,
+                        false ->
+                            match outcome.status == |stage_validators|::ERR_INVALID_ARTIFACT {
+                                true -> STAGE_VAL_ERR_INVALID_ARTIFACT,
+                                false -> STAGE_VAL_ERR_EXECUTION_FAILED
+                            }
+                    };
+                    PolicyCheckResult {
+                        passed: false,
+                        status_code: mapped_code,
+                        detail_code: outcome.status as u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fail-closed numeric intrinsic admission composing `backend_numeric_intrinsics`.
+public machine verify_numeric_intrinsic_admission(
+    input: NumericIntrinsicInput,
+    admitted_ops: @mutable [|numeric_admission|::AdmittedOperation],
+    admitted_count: @mutable u64,
+    admitted_sorted: @mutable bool,
+    owner_plans: @[|numeric_selection|::PlanOwnerView],
+    owner_rows: @[|numeric_selection|::SelectedRowOwnerView],
+    external_providers: @[|numeric_selection|::ExternalProviderRow],
+    retained_requirements: @[u64],
+    sorted_plan_rows: @[|numeric_signature|::PlanRowContract],
+    sorted_schema_methods: @[|numeric_signature|::SchemaMethodContract]
+) -> PolicyCheckResult {
+    let artifact_status: u8 = |numeric_admission|::operations_for_artifact(input.admitted_terminal, input.receiving_terminal);
+    transition artifact_status != |numeric_admission|::ADMIT_OK {
+        true -> PolicyCheckResult {
+                passed: false,
+                status_code: NUMERIC_ERR_ARTIFACT_MISMATCH,
+                detail_code: artifact_status as u32
+            },
+        false -> {
+            let realized: |numeric_catalog|::OptRealization = |numeric_catalog|::catalog_realization(
+                input.intrinsic_identity,
+                input.has_boundary_format,
+                input.boundary_format
+            );
+            transition !realized.some {
+                true -> PolicyCheckResult {
+                        passed: false,
+                        status_code: NUMERIC_ERR_NO_CATALOG_REALIZATION,
+                        detail_code: input.intrinsic_identity.kind as u32
+                    },
+                false -> {
+                    let meaning_status: u8 = |numeric_admission|::reconcile_numeric_meaning(
+                        input.has_meaning,
+                        input.meaning_identity,
+                        input.has_selected,
+                        input.selected_identity
+                    );
+                    transition meaning_status != |numeric_admission|::ADMIT_OK {
+                        true -> PolicyCheckResult {
+                                passed: false,
+                                status_code: NUMERIC_ERR_MEANING_CONFLICT,
+                                detail_code: meaning_status as u32
+                            },
+                        false -> {
+                            let record_status: u8 = |numeric_admission|::record_admitted_operation_sorted(
+                                admitted_ops,
+                                admitted_count,
+                                admitted_sorted,
+                                input.boundary_id,
+                                realized.value
+                            );
+                            transition record_status != |numeric_admission|::ADMIT_OK {
+                                true -> PolicyCheckResult {
+                                        passed: false,
+                                        status_code: NUMERIC_ERR_RECORD_ADMISSION,
+                                        detail_code: record_status as u32
+                                    },
+                                false -> {
+                                    let owner_status: u8 = |numeric_selection|::validate_retained_provider_owners(
+                                        owner_plans,
+                                        owner_rows,
+                                        external_providers,
+                                        retained_requirements
+                                    );
+                                    transition owner_status != |numeric_selection|::SEL_OK {
+                                        true -> PolicyCheckResult {
+                                                passed: false,
+                                                status_code: NUMERIC_ERR_PROVIDER_OWNERS,
+                                                detail_code: owner_status as u32
+                                            },
+                                        false -> {
+                                            let schema_ok: bool = |numeric_signature|::boundary_contract_matches_selected_schema_sorted(
+                                                input.boundary_completion,
+                                                input.boundary_unconditional_termination,
+                                                sorted_plan_rows,
+                                                sorted_schema_methods,
+                                                input.requirement_id
+                                            );
+                                            transition !schema_ok {
+                                                true ->
+                                                    PolicyCheckResult {
+                                                        passed: false,
+                                                        status_code: NUMERIC_ERR_SCHEMA_CONTRACT,
+                                                        detail_code: clamp_u64_to_u32(input.requirement_id)
+                                                    },
+                                                false -> PolicyCheckResult { passed: true, status_code: NUMERIC_OK, detail_code: 0u32 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fail-closed component description verification composing `component_description`.
+public machine verify_component_description_contracts(
+    described: @|comp_records|::ComponentDescription,
+    derived: @|comp_records|::ComponentDescription
+) -> PolicyCheckResult {
+    transition !|comp_records|::frontier_tag_valid(described.frontier) || !|comp_records|::frontier_tag_valid(derived.frontier) {
+        true -> PolicyCheckResult {
+                passed: false,
+                status_code: COMP_DESC_ERR_INVALID_FRONTIER,
+                detail_code: described.frontier as u32
+            },
+        false -> {
+            let entries_status: u8 = |comp_verify|::verify_entries(described, derived);
+            transition entries_status != |comp_verify|::VER_OK {
+                true -> PolicyCheckResult {
+                        passed: false,
+                        status_code: COMP_DESC_ERR_ENTRIES,
+                        detail_code: entries_status as u32
+                    },
+                false -> {
+                    let exports_status: u8 = |comp_verify|::verify_exports(described, derived);
+                    transition exports_status != |comp_verify|::VER_OK {
+                        true -> PolicyCheckResult {
+                                passed: false,
+                                status_code: COMP_DESC_ERR_EXPORTS,
+                                detail_code: exports_status as u32
+                            },
+                        false -> {
+                            let imports_status: u8 = |comp_verify|::verify_imports(described);
+                            transition imports_status != |comp_verify|::VER_OK {
+                                true -> PolicyCheckResult {
+                                        passed: false,
+                                        status_code: COMP_DESC_ERR_IMPORTS,
+                                        detail_code: imports_status as u32
+                                    },
+                                false -> {
+                                    let obligations_status: u8 = |comp_verify|::verify_obligations(described);
+                                    transition obligations_status != |comp_verify|::VER_OK {
+                                        true ->
+                                            PolicyCheckResult {
+                                                passed: false,
+                                                status_code: COMP_DESC_ERR_OBLIGATIONS,
+                                                detail_code: obligations_status as u32
+                                            },
+                                        false -> {
+                                            let roster_status: u8 = |comp_verify|::verify_provider_roster_invariants(described);
+                                            transition roster_status != |comp_verify|::VER_OK {
+                                                true ->
+                                                    PolicyCheckResult {
+                                                        passed: false,
+                                                        status_code: COMP_DESC_ERR_PROVIDER_ROSTER,
+                                                        detail_code: roster_status as u32
+                                                    },
+                                                false -> {
+                                                    let claims_status: u8 = |comp_verify|::verify_provider_claims_disjoint(described);
+                                                    transition claims_status != |comp_verify|::VER_OK {
+                                                        true ->
+                                                            PolicyCheckResult {
+                                                                passed: false,
+                                                                status_code: COMP_DESC_ERR_PROVIDER_CLAIMS,
+                                                                detail_code: claims_status as u32
+                                                            },
+                                                        false -> PolicyCheckResult { passed: true, status_code: COMP_DESC_OK, detail_code: 0u32 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fail-closed behavior exclusion verification composing `backend_behavior_exclusions`.
+public machine verify_behavior_exclusion_policy(
+    input: BehaviorExclusionPolicyInput,
+    machines: @[|behavior_closure|::MachineBehaviorNode],
+    behavior_ops: @[|behavior_closure|::BehaviorOpNode],
+    boundaries: @[|behavior_closure|::BoundaryNode],
+    services: @[|behavior_closure|::ServiceParentsNode],
+    parent_edges: @[u64],
+    service_pool: @[u64],
+    realization_pool: @[u64],
+    entry_machines: @[u64],
+    service_declarations: @[|behavior_exclusions|::ServiceDeclRow],
+    claimed_policy_text_pool: @[u8],
+    required_policy_text_pool: @[u8]
+) -> PolicyCheckResult {
+    let lookup_ok: bool = match input.check_service_lookup {
+        false -> true,
+        true -> |behavior_exclusions|::service_for_exclusion(service_declarations, input.lookup_identity_token).status == |behavior_exclusions|::SVC_LOOKUP_OK
+    };
+    transition !lookup_ok {
+        true -> PolicyCheckResult {
+                passed: false,
+                status_code: EXCLUSION_ERR_SERVICE_LOOKUP,
+                detail_code: 1u32
+            },
+        false -> {
+            let covers_ok: bool = |behavior_receipt|::canonical_set_covers(
+                input.claimed_policy,
+                claimed_policy_text_pool,
+                input.required_policy,
+                required_policy_text_pool
+            );
+            transition !covers_ok {
+                true -> PolicyCheckResult {
+                        passed: false,
+                        status_code: EXCLUSION_ERR_WEAKER_POLICY,
+                        detail_code: 1u32
+                    },
+                false -> {
+                    let report: |behavior_closure|::ClosureReport = |behavior_closure|::establish_behavior_exclusions(
+                        machines,
+                        behavior_ops,
+                        boundaries,
+                        services,
+                        parent_edges,
+                        service_pool,
+                        realization_pool,
+                        entry_machines,
+                        input.exclusions
+                    );
+                    let verdict: u8 = |behavior_closure|::closure_verdict(report);
+                    transition verdict == |behavior_closure|::VERDICT_PROHIBITED {
+                        true ->
+                            PolicyCheckResult {
+                                passed: false,
+                                status_code: EXCLUSION_ERR_PROHIBITED_BEHAVIOR,
+                                detail_code: clamp_u64_to_u32(report.prohibited_count)
+                            },
+                        false -> {
+                            transition verdict != |behavior_closure|::VERDICT_SATISFIED {
+                                true ->
+                                    PolicyCheckResult {
+                                        passed: false,
+                                        status_code: EXCLUSION_ERR_INSUFFICIENT_EVIDENCE,
+                                        detail_code: report.first_gap_kind as u32
+                                    },
+                                false -> PolicyCheckResult { passed: true, status_code: EXCLUSION_OK, detail_code: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
