@@ -45,6 +45,53 @@ fn a_right_shift_in_a_static_argument_needs_parentheses() {
     }
 }
 
+#[test]
+fn qualified_static_arguments_distinguish_members_from_types() {
+    let source = "data Packet = Layout<|wire| /* gap */ ::Limits.maximum, |wire|::Byte, |wire|::Frame<u8>>; use wire.omg;";
+    let syntax = crate::tests::parse_source(source);
+    let mut items = syntax.root_items();
+    let Some(Item::TypeAlias(alias)) = items.next() else {
+        panic!("expected Packet alias");
+    };
+    let types = &syntax.type_references;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(alias.expansion) else {
+        panic!("expected Layout application");
+    };
+    let [limit, byte, frame] = types.type_reference_handles(*arguments) else {
+        panic!("expected three arguments");
+    };
+    let TypeReferenceNode::ConstExpression(expression) = types.type_reference(*limit) else {
+        panic!("expected the maximum value");
+    };
+    assert!(matches!(
+        syntax.expressions.expression(*expression),
+        ExpressionNode::Member(_)
+    ));
+    assert_eq!(
+        types
+            .type_reference(*byte)
+            .as_named()
+            .unwrap()
+            .as_str(&syntax),
+        "|wire|::Byte"
+    );
+    let TypeReferenceNode::Generic { base_name, .. } = types.type_reference(*frame) else {
+        panic!("expected Frame application");
+    };
+    assert_eq!(base_name.as_str(&syntax), "|wire|::Frame");
+    let Some(Item::Use(import)) = items.next() else {
+        panic!("expected wire import");
+    };
+    assert!(
+        syntax
+            .items
+            .file_qualifiers(import.qualifiers)
+            .iter()
+            .map(|usage| usage.offset)
+            .eq(source.match_indices("|wire|").map(|(offset, _)| offset))
+    );
+}
+
 /// `Outer<Inner<u8>>` closes two lists with two touching `>`: the outer
 /// application holds exactly the inner one, which holds `u8`.
 #[test]

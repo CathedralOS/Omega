@@ -739,14 +739,19 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((head, rest))
     }
 
-    /// Locate the end of the first `::<...>` without recording a file use
-    /// or spelling a qualified head. Direct calls belong to the postfix parser.
-    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
-        let mut cursor = if self.at_punctuation(PunctuationKind::Pipe) {
-            self.file_qualified_declaration().ok()?.1
+    /// Look ahead to the declaration without recording the file use or
+    /// building a spelling for a qualified name containing trivia.
+    pub(crate) fn after_optional_file_qualifier(self) -> Result<Self, ParseError> {
+        if self.at_punctuation(PunctuationKind::Pipe) {
+            Ok(self.file_qualified_declaration()?.1)
         } else {
-            self
-        };
+            Ok(self)
+        }
+    }
+
+    /// Locate the end of the first `::<...>`. Direct calls belong to the postfix parser.
+    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
+        let mut cursor = self.after_optional_file_qualifier().ok()?;
         loop {
             if !cursor.at_name_like() {
                 return None;

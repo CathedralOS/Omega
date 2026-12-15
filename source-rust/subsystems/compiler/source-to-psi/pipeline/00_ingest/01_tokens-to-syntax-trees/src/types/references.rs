@@ -651,9 +651,12 @@ fn parse_reference<'tokens, 'source>(
                     input = rest;
                     step = Step::Unwind(handle);
                 } else if input.at_path_head() {
-                    let (first, after_first) = input.take_path_head()?;
+                    let (first, after_first) =
+                        input.after_optional_file_qualifier()?.take_identifier()?;
                     match after_first.first_punctuation() {
-                        Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
+                        Some(PunctuationKind::Comma | PunctuationKind::Greater)
+                            if !input.at_punctuation(PunctuationKind::Pipe) =>
+                        {
                             if first.as_str(&after_first) == "dyn" {
                                 return Err(input.error_here(
                                     "`dyn` types are retired; use machine values and `some` packages",
@@ -664,7 +667,12 @@ fn parse_reference<'tokens, 'source>(
                             input = after_first;
                             step = Step::Unwind(handle);
                         }
-                        Some(PunctuationKind::Less) => {
+                        // The type parser retains the qualifier on a named type.
+                        Some(
+                            PunctuationKind::Comma
+                            | PunctuationKind::Greater
+                            | PunctuationKind::Less,
+                        ) => {
                             step = Step::EnterType {
                                 position: TypePosition::Ordinary,
                             };

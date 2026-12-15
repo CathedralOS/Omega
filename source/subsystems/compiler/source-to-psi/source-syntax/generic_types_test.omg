@@ -144,6 +144,26 @@ public machine test_nested_applications_keep_order_and_qualifiers()
     check(file.roots.tables.type_references.nodes[5] in |types|::TypeReferenceNode::ConstExpression);
 }
 
+public machine test_qualified_static_arguments_distinguish_members_from_types()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Packet = Layout<|wire| /* gap */ ::Limits.maximum, |wire|::Byte, |wire|::Frame<u8>>; use wire.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 5);
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> {
+            check(expression.arena_index == 2 && file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Member);
+        },
+        _ -> check(false)
+    };
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Named);
+    check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::Generic);
+    check(file.roots.imports[0].qualifiers.count == 3);
+    check(file.roots.qualifiers.rows[0].offset == 21 && file.roots.qualifiers.rows[1].offset == 56 && file.roots.qualifiers.rows[2].offset == 70);
+}
+
 public machine test_selected_types_keep_applications_on_their_own_names()
     satisfies GenericTypeTests::run
     crashes? Trap
