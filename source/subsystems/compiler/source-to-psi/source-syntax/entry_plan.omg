@@ -26,6 +26,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 public data Plan [copy] {
     scope: u32;
     helper: u32;
+    realization_index: u64;
     call: |rel|::PageHandle;
     machine_type: u32;
     helper_type: u32;
@@ -188,7 +189,7 @@ machine index_imports(
 
 // Imports and the provider reuse arena slots. Keep declaration
 // types in the shared symbol table and restore the provider's occurrence
-// bindings on every exit, including a refused field or header.
+// bindings on every exit, including a refused field or body.
 machine type_imports(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -204,16 +205,27 @@ machine type_imports(
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@imported, table);
     |pages|::load_page(@blank, typed);
-    let ready: bool = declarations(source, roots, scope, shapes, table, typed, 0);
+    let ready: bool = match shapes {
+        true ->
+            visit_helpers(source, roots, roots.count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+                source,
+                roots,
+                roots.count,
+                HelperPass::Bodies,
+                table,
+                typed,
+                0
+            ),
+        false -> fields(source, roots, scope, table, typed, 0)
+    };
     |pages|::load_page(@saved, typed);
     |pages|::load_binding(@provider, table);
     ready
 
-    machine declarations(
+    machine fields(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
         scope: u32,
-        shapes: bool,
         table: @mutable |symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed|::TypedSyntaxSideTable,
         index: u64
@@ -228,29 +240,6 @@ machine type_imports(
             _ -> {
                 let root: |parser|::Root = roots.items[index];
                 match root {
-                    |parser|::Root::Machine { declaration } ->
-                        match shapes && declaration.path.count == 1 {
-                            false -> {},
-                            true -> {
-                                let id: u32 = |symbols|::find_child_by_decl_and_kind(table, scope, index as u32, |symbols|::KIND_MACHINE);
-                                match id == |symbols|::SYMBOL_NONE {
-                                    true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                                    false -> {
-                                        |resolve|::resolve_machine_header(
-                                            source,
-                                            @roots.tables,
-                                            @roots.signatures,
-                                            @roots.parameters,
-                                            @roots.clauses,
-                                            declaration,
-                                            id,
-                                            table
-                                        );
-                                        |types|::type_machine_header(@roots.tables, table, @roots.parameters, declaration, id, typed);
-                                    }
-                                };
-                            }
-                        },
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } -> {
@@ -277,7 +266,7 @@ machine type_imports(
                         },
                     _ -> {}
                 };
-                declarations(source, roots, scope, shapes, table, typed, index + 1)
+                fields(source, roots, scope, table, typed, index + 1)
             }
         }
     }
@@ -355,7 +344,7 @@ machine forwarding_body(
                         false -> missing,
                         true -> {
                             |types|::extend_typed_side_table(table, typed, first);
-                            transition helper_headers(source, roots, row.root_index, table, typed, 0) {
+                            transition visit_helpers(source, roots, row.root_index, HelperPass::Headers, table, typed, 0) {
                                 false -> missing,
                                 true -> {
                                     |types|::type_machine_signature(@roots.tables, table, @roots.parameters, declaration, row.machine, typed);
@@ -374,9 +363,11 @@ machine forwarding_body(
                                     let result: u32 = typed.expr_types[pos - 1];
                                     transition |typed|::is_ok(typed) && result != |typed|::TYPE_NONE && |typed|::type_data_c(@typed.pool, ty) == result
                                             && |typed|::type_data_c(@typed.pool, other) == result {
-                                        true -> Plan {
+                                        true ->
+                                            Plan {
                                                 scope: scope,
                                                 helper: target,
+                                                realization_index: row.root_index,
                                                 call: call,
                                                 machine_type: ty,
                                                 helper_type: other
@@ -548,8 +539,7 @@ public machine bind_shapes(
                                 true -> {
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
                                     let ready: bool = type_imports(source, @page.parsed.roots, page.scope, true, @mutable workspace.symbols, typed);
-                                    let next: u64 = workspace.symbols.symbol_count as u64;
-                                    ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, next, @mutable workspace.symbols, typed)
+                                    ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
                                 }
                             }
                         }
@@ -633,12 +623,18 @@ machine module_alias(
     }
 }
 
-// A provider can call a sibling declared later in the same module.
+data HelperPass [copy] {
+    case Headers;
+    case Bodies;
+}
+
+// Install all headers before resolving bodies, including forward calls.
 // Skip the realization that has already been resolved as a body.
-machine helper_headers(
+machine visit_helpers(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     realization: u64,
+    phase: HelperPass,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable,
     index: u64
@@ -661,18 +657,52 @@ machine helper_headers(
                                 id == |symbols|::SYMBOL_NONE -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                                 _ -> {
                                     let first: u64 = table.symbol_count as u64;
-                                    |resolve|::resolve_machine_header(
-                                        source,
-                                        @roots.tables,
-                                        @roots.signatures,
-                                        @roots.parameters,
-                                        @roots.clauses,
-                                        declaration,
-                                        id,
-                                        table
-                                    );
-                                    |types|::extend_typed_side_table(table, typed, first);
-                                    |types|::type_machine_header(@roots.tables, table, @roots.parameters, declaration, id, typed);
+                                    match phase {
+                                        HelperPass::Headers -> {
+                                            |resolve|::resolve_machine_header(
+                                                source,
+                                                @roots.tables,
+                                                @roots.signatures,
+                                                @roots.parameters,
+                                                @roots.clauses,
+                                                declaration,
+                                                id,
+                                                table
+                                            );
+                                            |types|::extend_typed_side_table(table, typed, first);
+                                            |types|::type_machine_header(@roots.tables, table, @roots.parameters, declaration, id, typed);
+                                        },
+                                        HelperPass::Bodies -> {
+                                            |resolve|::resolve_body_after_header(
+                                                source,
+                                                @roots.tables,
+                                                @roots.signatures,
+                                                @roots.parameters,
+                                                @roots.clauses,
+                                                @roots.members[..],
+                                                declaration,
+                                                id,
+                                                table
+                                            );
+                                            match |symbols|::is_ok(table) {
+                                                true -> {
+                                                    |types|::extend_typed_side_table(table, typed, first);
+                                                    |types|::type_nested_signatures(@roots.tables, table, @roots.parameters, declaration, id, typed);
+                                                    |typing|::type_machine_body(
+                                                        source,
+                                                        @roots.tables,
+                                                        table,
+                                                        @roots.parameters,
+                                                        @roots.clauses,
+                                                        declaration,
+                                                        id,
+                                                        typed
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
                                 }
                             };
                         },
@@ -680,7 +710,7 @@ machine helper_headers(
                     },
                 _ -> {}
             };
-            helper_headers(source, roots, realization, table, typed, index + 1)
+            visit_helpers(source, roots, realization, phase, table, typed, index + 1)
         }
     }
 }
@@ -689,7 +719,6 @@ machine resolve_provider_helper(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     plan: Plan,
-    first: u64,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
@@ -698,31 +727,15 @@ machine resolve_provider_helper(
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length -> false,
         _ -> {
             let helper: |machines|::Machine = machine_at(roots, table.symbol_decl_index[id - 1] as u64);
-            transition helper.path.start.generation == plan.call.generation && !helper.bodyless {
-                false -> false,
-                true -> {
-                    |resolve|::resolve_body_after_header(
-                        source,
-                        @roots.tables,
-                        @roots.signatures,
-                        @roots.parameters,
-                        @roots.clauses,
-                        @roots.members[..],
-                        helper,
-                        plan.helper,
-                        table
-                    );
-                    transition |symbols|::is_ok(table) {
-                        false -> false,
-                        true -> {
-                            |types|::extend_typed_side_table(table, typed, first);
-                            |types|::type_nested_signatures(@roots.tables, table, @roots.parameters, helper, plan.helper, typed);
-                            |typing|::type_machine_body(source, @roots.tables, table, @roots.parameters, @roots.clauses, helper, plan.helper, typed);
-                            |typed|::is_ok(typed)
-                        }
-                    }
-                }
-            }
+            helper.path.start.generation == plan.call.generation && !helper.bodyless && plan.realization_index < roots.count && visit_helpers(
+                source,
+                roots,
+                plan.realization_index,
+                HelperPass::Bodies,
+                table,
+                typed,
+                0
+            )
         }
     }
 }

@@ -827,6 +827,20 @@ machine check_plan(
     require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
     let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
     require_true(named(table, nested as u64, integer_shape, "integer"));
+    // Both machines receive the same borrowed shape and byte count.
+    // Their signature symbols survive restoration of the provider page.
+    match nested > 0 && nested as u64 <= typed.sym_types.length && integer_shape > 0 && integer_shape as u64 <= typed.sym_types.length {
+        true -> {
+            let inner: u32 = typed.sym_types[(nested - 1) as u64];
+            let outer: u32 = typed.sym_types[(integer_shape - 1) as u64];
+            require_true(|typed|::type_kind(@typed.pool, inner) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, inner) == 2);
+            require_true(|typed|::type_data_c(@typed.pool, inner) == |typed|::TYPE_BOOL);
+            require_true(outer == inner);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     // This shape helper takes two registers and returns a placement.
     // All three types come from the original calling module.
     let extent_name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_register_extent_value");
@@ -836,6 +850,14 @@ machine check_plan(
             let signature: u32 = typed.sym_types[extent - 1];
             require_true(|typed|::type_kind(@typed.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, signature) == 2);
             let placement: u32 = |typed|::type_data_c(@typed.pool, signature);
+            let value_name: u32 = |symbols|::lookup_name_id(@table.names, "value");
+            let value_id: u64 = |symbols|::lookup_lexical(table, extent as u32, value_name, |symbols|::NS_VALUE) as u64;
+            match value_id > 0 && value_id <= typed.sym_types.length {
+                true -> require_true(typed.sym_types[value_id - 1] == placement),
+                false -> {
+                    crash Trap;
+                }
+            };
             require_true(named(table, |typed|::type_data_a(@typed.pool, placement) as u64, scope, "ValuePlacement"));
             let start: u64 = |typed|::type_data_a(@typed.pool, signature) as u64;
             match start < typed.pool.args.length && start + 1 < typed.pool.args.length && start + 1 < typed.pool.args_count as u64 {
