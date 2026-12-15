@@ -375,31 +375,45 @@ machine cleanup(
 ) -> Result
     crashes? Trap
 {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    transition |keywords|::lexeme_equals(word, "dropped") {
-        false -> predicate(source, stream, cursor, generation, declaration, clauses, tables),
-        true -> {
-            let by_word: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, by_word.pos)), "by") {
-                false -> Result::Refused {
-                        error: |expected|::domain_error(stream, by_word, |expected|::DomainError::ExpectedBy)
-                    },
-                true -> {
-                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, by_word);
-                    let selected: Result = selection(source, stream, start, generation, declaration, tables, Selection::Cleanup);
-                    transition selected {
-                        Result::Parsed { declaration as owner, rest } -> predicate(source, stream, rest, generation, owner, clauses, tables),
-                        _ -> selected
-                    }
-                }
-            }
+    transition parse_cleanup_selection(source, stream, cursor, generation, tables) {
+        Selection::Incomplete -> Result::Incomplete,
+        Selection::Refused { error } -> Result::Refused { error: error },
+        Selection::Parsed { handle, rest } -> {
+            mutable owner: |decl|::DomainDefinition = declaration;
+            owner.cleanup_selection = handle;
+            predicate(source, stream, rest, generation, owner, clauses, tables)
         }
     }
 }
 
-data Selection [copy] {
-    case Cleanup;
-    case Access;
+public data Selection [copy] {
+    case Parsed(handle: |spans|::PageHandle, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+// Data and domain declarations both select a cleanup machine after
+// their header. An absent clause consumes no tokens or syntax rows.
+public machine parse_cleanup_selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Selection {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition |keywords|::lexeme_equals(word, "dropped") {
+        false -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
+        true -> {
+            let by_word: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, by_word.pos)), "by") {
+                false -> Selection::Refused {
+                        error: |expected|::domain_error(stream, by_word, |expected|::DomainError::ExpectedBy)
+                    },
+                true -> selection(source, stream, |input|::cursor_advance(stream, by_word), generation, tables, |expected|::DomainError::CleanupApplication)
+            }
+        }
+    }
 }
 
 machine selection(
@@ -407,49 +421,49 @@ machine selection(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    declaration: |decl|::DomainDefinition,
     tables: @mutable |trees|::SyntaxTreeTables,
-    kind: Selection
-) -> Result {
+    invalid: |expected|::DomainError
+) -> Selection {
     transition |refs|::parse_static_selection(source, stream, cursor, generation, tables) {
-        |refs|::TypeResult::Incomplete -> Result::Incomplete,
+        |refs|::TypeResult::Incomplete -> Selection::Incomplete,
         |refs|::TypeResult::Refused { error, site } -> {
             transition error in |refs|::TypeError::Expression {
-                false -> Result::Refused { error: |expected|::type_error(stream, site, error) },
-                true -> {
-                    let issue: |expected|::DomainError = match kind {
-                        Selection::Cleanup -> |expected|::DomainError::CleanupApplication,
-                        Selection::Access -> |expected|::DomainError::PolicyApplication
-                    };
-                    Result::Refused { error: |expected|::domain_error(stream, site, issue) }
-                }
+                false -> Selection::Refused { error: |expected|::type_error(stream, site, error) },
+                true -> Selection::Refused { error: |expected|::domain_error(stream, site, invalid) }
             }
         },
-        |refs|::TypeResult::Parsed { handle, rest } -> {
+        |refs|::TypeResult::Parsed { handle, rest } -> Selection::Parsed { handle: handle, rest: rest }
+    }
+}
+
+machine access_policy(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    transition selection(source, stream, cursor, generation, tables, |expected|::DomainError::PolicyApplication) {
+        Selection::Incomplete -> Result::Incomplete,
+        Selection::Refused { error } -> Result::Refused { error: error },
+        Selection::Parsed { handle, rest } -> {
             mutable owner: |decl|::DomainDefinition = declaration;
-            transition kind {
-                Selection::Cleanup -> {
-                    owner.cleanup_selection = handle;
-                    Result::Parsed { declaration: owner, rest: rest }
-                },
-                Selection::Access -> {
-                    owner.access_policy = handle;
-                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
-                    transition {
-                        |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
-                            Result::Parsed {
-                                declaration: owner,
-                                rest: |input|::cursor_advance(stream, rest)
-                            },
-                        |keywords|::lexeme_equals(word, "established") ->
-                            Result::Refused {
-                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredEstablished)
-                            },
-                        _ -> Result::Refused {
-                                error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
-                            }
+            owner.access_policy = handle;
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            transition {
+                |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
+                    Result::Parsed {
+                        declaration: owner,
+                        rest: |input|::cursor_advance(stream, rest)
+                    },
+                |keywords|::lexeme_equals(word, "established") ->
+                    Result::Refused {
+                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredEstablished)
+                    },
+                _ -> Result::Refused {
+                        error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
                     }
-                }
             }
         }
     }
@@ -510,7 +524,7 @@ machine finish(
             Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
             },
-        |keywords|::lexeme_equals(word, "access") -> selection(source, stream, after, generation, declaration, tables, Selection::Access),
+        |keywords|::lexeme_equals(word, "access") -> access_policy(source, stream, after, generation, declaration, tables),
         |keywords|::lexeme_equals(word, "dropped") -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
             },

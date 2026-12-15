@@ -78,6 +78,8 @@ public data TypeAliasDefinition [copy] {
 }
 
 public data DataDefinition [copy] {
+    // Optional static machine selection on the expression page.
+    cleanup_selection: |spans|::PageHandle;
     supply_mode: u8;
     requires_facts: |spans|::PageHandleSpan;
     generics: GenericParameters;
