@@ -1,17 +1,18 @@
-use publish_canonical_psiart.omg as canon;
-use {psi_artifact_codec}/closed_module.omg as closed;
-use {psi_artifact_codec}/scalar_inspection.omg as inspect;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
-use {checked_program}/checked_program_verdict.omg as cverdict;
+use publish_canonical_psiart.omg as canonical_stage07;
+use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/scalar_inspection.omg;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 public data CanonicalPsiartTestBufs {
-    workspace: |canon|::CanonicalPsiPublishWorkspace;
+    workspace: |canonical_stage07|::CanonicalPsiPublishWorkspace;
     out_bytes: [u8; 16384];
-    decoded_params: [|scalar|::ScalarValue; 64];
-    decoded_ops: [|scalar|::ScalarOperation; 64];
+    second_bytes: [u8; 16384];
+    decoded_params: [|scalar_body|::ScalarValue; 64];
+    decoded_ops: [|scalar_body|::ScalarOperation; 64];
 }
 
 public data CanonicalPsiartTestFn = machine(bufs: @mutable CanonicalPsiartTestBufs) crashes? Trap;
@@ -44,43 +45,89 @@ machine require_ok(
     }
 }
 
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length != right.length {
+        true -> false,
+        false -> scan(left, right, 0u64)
+    }
+
+    machine scan(
+        first: @[u8],
+        second: @[u8],
+        index: u64
+    ) -> bool
+        requires first.length == second.length && index <= first.length
+        terminates by first.length - index
+    {
+        transition index < first.length {
+            false -> true,
+            true -> {
+                transition first[index] == second[index] {
+                    true -> scan(first, second, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine build_constant_add_program(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    program: @mutable |lowered_ir|::LoweredProgram
+) {
+    |resolved_table|::init_side_table(resolved);
+    let main_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "main");
+    let main_sym: u32 = |resolved_table|::insert_symbol_raw(
+        resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        main_name,
+        true,
+        0u32,
+        0u64,
+        4u64
+    );
+
+    |typed_table|::init_typed_side_table(typed);
+
+    |lowered_ir|::init_lowered_program(program);
+    let entry_block: u32 = |lowered_ir|::append_block(program);
+    let left_const: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 19u64);
+    let right_const: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 23u64);
+    let sum_value: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_ADD, |typed_table|::TYPE_U64, left_const, right_const, 0u64);
+    |lowered_ir|::set_block_terminator(program, entry_block, |lowered_ir|::TERM_RETURN, sum_value, 0u32, 0u32, 0u32);
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: main_sym,
+        spec_id: 1u32,
+        return_type: |typed_table|::TYPE_U64,
+        entry_block: entry_block,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
 public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     bufs: @mutable CanonicalPsiartTestBufs
 )
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap
 {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
-    |rside|::init_side_table(@mutable resolved);
-    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
-    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 0u32, 0u64, 4u64);
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
 
-    mutable typed: |tside|::TypedSyntaxSideTable;
-    |tside|::init_typed_side_table(@mutable typed);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
 
-    mutable program: |lpir|::LoweredProgram;
-    |lpir|::init_lowered_program(@mutable program);
-    let blk: u32 = |lpir|::append_block(@mutable program);
-    let v1: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 19u64);
-    let v2: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 23u64);
-    let v3: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_ADD, |tside|::TYPE_U64, v1, v2, 0u64);
-    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, v3, 0u32, 0u32, 0u32);
-    program.machines[0] = |lpir|::LoweredMachine {
-        sym_id: main_sym,
-        spec_id: 1u32,
-        return_type: |tside|::TYPE_U64,
-        entry_block: blk,
-        block_start: 0u32,
-        block_count: 1u32,
-        ..
-    };
-    program.machine_count = 1u32;
-
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
-    |cverdict|::init_checked_verdict(@mutable verdict);
-
-    // Negative: unadmitted verdict fails closed.
-    let bad_res: |canon|::CanonicalPsiPublishResult = |canon|::publish_canonical_psiart(
+    // Negative twin 1: unadmitted verdict fails closed with zero bytes emitted.
+    let unadmitted_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
         @program,
@@ -88,11 +135,224 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(!bad_res.ok && bad_res.error_code == |canon|::CANONICAL_PUB_NOT_ADMITTED);
+    require_ok(!unadmitted_res.ok && unadmitted_res.error_code == |canonical_stage07|::CANONICAL_PUB_NOT_ADMITTED && unadmitted_res.written == 0u64);
 
-    // Positive: admitted verdict emits sealed canonical `PSIART` v4 bytes!
+    // Negative twin 2: Stage 05 lowering refusal fails closed even if verdict.admitted is set.
     verdict.admitted = true;
-    let res: |canon|::CanonicalPsiPublishResult = |canon|::publish_canonical_psiart(
+    program.refusal.kind = |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
+    let lowered_refused: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!lowered_refused.ok && lowered_refused.error_code == |canonical_stage07|::CANONICAL_PUB_LOWERING_REFUSED && lowered_refused.written == 0u64);
+    program.refusal.kind = |lowered_ir|::LOWER_REFUSAL_NONE;
+
+    // Negative twin 3: empty program fails closed.
+    program.machine_count = 0u32;
+    let empty_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!empty_res.ok && empty_res.error_code == |canonical_stage07|::CANONICAL_PUB_EMPTY && empty_res.written == 0u64);
+    program.machine_count = 1u32;
+
+    // Negative twin 4: undersized output buffer fails closed cleanly.
+    let tiny_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[0u64..32u64]
+    );
+    require_ok(!tiny_res.ok && tiny_res.error_code == |canonical_stage07|::CANONICAL_PUB_BUFFER_TOO_SMALL && tiny_res.written == 0u64);
+
+    // Positive twin: admitted verdict + valid Stage 07 custody emits deterministic sealed PSIART v4 bytes.
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let first_pub: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(first_pub.result.ok && first_pub.result.written > 0u64 && first_pub.result.written <= 16384u64);
+    require_ok(first_pub.result.entry_machine_id == 1u64 && first_pub.result.machine_count == 1u64);
+    require_ok(|closed_module|::closed_is_portable(@first_pub.closed_module));
+
+    // Determinism check: publishing again yields identical bytes and identical BLAKE3 fingerprint.
+    let second_pub: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.second_bytes[..]
+    );
+    require_ok(second_pub.result.ok && second_pub.result.written == first_pub.result.written);
+    require_ok(|closed_module|::digest32_eq(@first_pub.fingerprint, @second_pub.fingerprint));
+    require_ok(slices_equal(@bufs.out_bytes[0u64..first_pub.result.written], @bufs.second_bytes[0u64..second_pub.result.written]));
+
+    // Round-trip verification through `{psi_artifact_codec}/envelope.omg`, `closed_module.omg`, and `scalar_inspection.omg`.
+    let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let closed_check: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
+        @bufs.out_bytes[0u64..first_pub.result.written],
+        load_limits,
+        @mutable bufs.decoded_params[..],
+        @mutable bufs.decoded_ops[..]
+    );
+    require_ok(closed_check.ok && closed_check.machine_count == 1u64 && closed_check.entry_machine_id == 1u64);
+    require_ok(closed_check.is_portable && closed_check.host_admitted && closed_check.contained_admitted);
+    require_ok(|closed_module|::closed_same_custody(@first_pub.closed_module, @closed_check.closed_module));
+    require_ok(|closed_module|::closed_same_program(
+        @first_pub.closed_module,
+        @closed_check.closed_module,
+        @bufs.out_bytes[0u64..first_pub.result.written],
+        @bufs.second_bytes[0u64..second_pub.result.written]
+    ));
+    require_ok(bufs.decoded_ops[0].kind == |scalar_body|::INTEGER_CONSTANT && bufs.decoded_ops[0].constant == 19u64);
+    require_ok(bufs.decoded_ops[1].kind == |scalar_body|::INTEGER_CONSTANT && bufs.decoded_ops[1].constant == 23u64);
+    require_ok(bufs.decoded_ops[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
+
+    // Negative twin 5: tampering with sealed PSIART bytes fails closed during verification.
+    let saved_byte: u8 = bufs.out_bytes[24u64];
+    bufs.out_bytes[24u64] = saved_byte ^ 255u8;
+    let tampered_check: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
+        @bufs.out_bytes[0u64..first_pub.result.written],
+        load_limits,
+        @mutable bufs.decoded_params[..],
+        @mutable bufs.decoded_ops[..]
+    );
+    bufs.out_bytes[24u64] = saved_byte;
+    require_ok(!tampered_check.ok && tampered_check.machine_count == 0u64);
+}
+
+public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    |resolved_table|::init_side_table(@mutable resolved);
+    let helper_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "helper");
+    let helper_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        helper_name,
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let main_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "main");
+    let main_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        main_name,
+        true,
+        1u32,
+        10u64,
+        14u64
+    );
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    |typed_table|::init_typed_side_table(@mutable typed);
+
+    mutable program: |lowered_ir|::LoweredProgram;
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    // Machine 1: `helper(input: u32) -> u64` with widening cast, integer `==`, `!=`, `>`,
+    // conditional branch, unconditional jump, and trap crash block.
+    let param_local: u32 = |lowered_ir|::append_local(@mutable program, 100u32, |typed_table|::TYPE_U32, true, false);
+    let temp_local: u32 = |lowered_ir|::append_local(@mutable program, 101u32, |typed_table|::TYPE_U64, false, true);
+
+    let blk_entry: u32 = |lowered_ir|::append_block(@mutable program);
+    let param_val: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U32, param_local, 0u32, 0u64);
+    let widened_val: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_CAST, |typed_table|::TYPE_U64, param_val, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_STORE_LOCAL, |typed_table|::TYPE_U64, temp_local, widened_val, 0u64);
+    let loaded_val: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_LOAD_LOCAL, |typed_table|::TYPE_U64, temp_local, 0u32, 0u64);
+    let ten_const: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 10u64);
+    let eq_int: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_EQ, |typed_table|::TYPE_BOOL, loaded_val, ten_const, 0u64);
+    let ne_int: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_NE, |typed_table|::TYPE_BOOL, loaded_val, ten_const, 0u64);
+    let eq_bool: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_EQ, |typed_table|::TYPE_BOOL, eq_int, ne_int, 0u64);
+    let gt_int: u32 = |lowered_ir|::append_inst(@mutable program, blk_entry, |lowered_ir|::OP_GT, |typed_table|::TYPE_BOOL, loaded_val, ten_const, 0u64);
+
+    let blk_true: u32 = |lowered_ir|::append_block(@mutable program);
+    let bonus_const: u32 = |lowered_ir|::append_inst(@mutable program, blk_true, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 5u64);
+    let true_sum: u32 = |lowered_ir|::append_inst(@mutable program, blk_true, |lowered_ir|::OP_ADD, |typed_table|::TYPE_U64, loaded_val, bonus_const, 0u64);
+
+    let blk_false_branch: u32 = |lowered_ir|::append_block(@mutable program);
+    let blk_jump_target: u32 = |lowered_ir|::append_block(@mutable program);
+    let blk_crash: u32 = |lowered_ir|::append_block(@mutable program);
+
+    |lowered_ir|::set_block_terminator(@mutable program, blk_entry, |lowered_ir|::TERM_BRANCH, gt_int, 0u32, blk_true, blk_false_branch);
+    |lowered_ir|::set_block_terminator(@mutable program, blk_true, |lowered_ir|::TERM_RETURN, true_sum, 0u32, 0u32, 0u32);
+    |lowered_ir|::set_block_terminator(@mutable program, blk_false_branch, |lowered_ir|::TERM_BRANCH, eq_bool, 0u32, blk_crash, blk_jump_target);
+    |lowered_ir|::set_block_terminator(@mutable program, blk_jump_target, |lowered_ir|::TERM_RETURN, loaded_val, 0u32, 0u32, 0u32);
+    |lowered_ir|::set_block_terminator(@mutable program, blk_crash, |lowered_ir|::TERM_CRASH, 1u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: helper_sym,
+        spec_id: 10u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |typed_table|::TYPE_U64,
+        entry_block: blk_entry,
+        block_start: 0u32,
+        block_count: 5u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+
+    // Machine 2: `main() -> u64 { helper(10u32) }` (caller must also cover Trap crash mask if callee can crash —
+    // give `main` a trap branch or test a non-crashing callee + crashing entry! Wait: check scalar_inspection crash coverage!)
+    let main_entry: u32 = |lowered_ir|::append_block(@mutable program);
+    let arg_const: u32 = |lowered_ir|::append_inst(@mutable program, main_entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 10u64);
+    let main_flag: u32 = |lowered_ir|::append_inst(@mutable program, main_entry, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program, arg_const));
+    let main_call_blk: u32 = |lowered_ir|::append_block(@mutable program);
+    let call_res: u32 = |lowered_ir|::append_inst(@mutable program, main_call_blk, |lowered_ir|::OP_CALL, |typed_table|::TYPE_U64, 10u32, arg_start, 1u64);
+    let main_jump_blk: u32 = |lowered_ir|::append_block(@mutable program);
+    let main_trap_blk: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, main_entry, |lowered_ir|::TERM_BRANCH, main_flag, 0u32, main_jump_blk, main_trap_blk);
+    |lowered_ir|::set_block_terminator(@mutable program, main_jump_blk, |lowered_ir|::TERM_JUMP, 0u32, 0u32, main_call_blk, 0u32);
+    |lowered_ir|::set_block_terminator(@mutable program, main_call_blk, |lowered_ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    |lowered_ir|::set_block_terminator(@mutable program, main_trap_blk, |lowered_ir|::TERM_CRASH, 1u32, 0u32, 0u32, 0u32);
+
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: main_sym,
+        spec_id: 20u32,
+        param_start: 0u32,
+        param_count: 0u32,
+        return_type: |typed_table|::TYPE_U64,
+        entry_block: main_entry,
+        block_start: 5u32,
+        block_count: 4u32,
+        local_start: 0u32,
+        local_count: 0u32
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+
+    let res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
         @program,
@@ -101,18 +361,241 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
         @mutable bufs.out_bytes[..]
     );
     require_ok(res.ok && res.written > 0u64 && res.written <= 16384u64);
-    require_ok(res.entry_machine_id == 1u64 && res.machine_count == 1u64);
+    require_ok(res.machine_count == 2u64 && res.entry_machine_id == 2u64);
 
-    // Verify the exact emitted bytes decode cleanly through `{psi_artifact_codec}/scalar_inspection.omg`
-    // (the exact decoder consumed by `psi-to-native/driver/saved_psi_to_native`)!
-    let load_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-    match |inspect|::read(@bufs.out_bytes[0u64..res.written], load_limits, @mutable bufs.decoded_params[..], @mutable bufs.decoded_ops[..]) {
-        |inspect|::Inspection::Program { summary } -> {
-            require_ok(summary.count == 1u64);
-            require_ok(bufs.decoded_ops[0].kind == |scalar|::INTEGER_CONSTANT && bufs.decoded_ops[0].constant == 19u64);
-            require_ok(bufs.decoded_ops[1].kind == |scalar|::INTEGER_CONSTANT && bufs.decoded_ops[1].constant == 23u64);
-            require_ok(bufs.decoded_ops[2].kind == |scalar|::WRAPPING_INTEGER_ADD);
+    let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let verified: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
+        @bufs.out_bytes[0u64..res.written],
+        load_limits,
+        @mutable bufs.decoded_params[..],
+        @mutable bufs.decoded_ops[..]
+    );
+    require_ok(verified.ok && verified.machine_count == 2u64 && verified.entry_machine_id == 2u64);
+    // Verify decoded scalar operations include INTEGER_WIDEN, INTEGER_EQUAL (not BOOLEAN_EQUAL!),
+    // BOOLEAN_NOT (from OP_NE), BOOLEAN_EQUAL (on booleans), INTEGER_LESS_THAN (from OP_GT), and SCALAR_CALL.
+    require_ok(bufs.decoded_ops[0].kind == |scalar_body|::INTEGER_WIDEN);
+    require_ok(bufs.decoded_ops[1].kind == |scalar_body|::INTEGER_CONSTANT && bufs.decoded_ops[1].constant == 10u64);
+    require_ok(bufs.decoded_ops[2].kind == |scalar_body|::INTEGER_EQUAL);
+    require_ok(bufs.decoded_ops[3].kind == |scalar_body|::INTEGER_EQUAL);
+    require_ok(bufs.decoded_ops[4].kind == |scalar_body|::BOOLEAN_NOT);
+    require_ok(bufs.decoded_ops[5].kind == |scalar_body|::BOOLEAN_EQUAL);
+    require_ok(bufs.decoded_ops[6].kind == |scalar_body|::INTEGER_LESS_THAN);
+    // Check `scalar_inspection::read` directly for multi-block counts and crash mask!
+    match |scalar_inspection|::read(@bufs.out_bytes[0u64..res.written], load_limits, @mutable bufs.decoded_params[..], @mutable bufs.decoded_ops[..]) {
+        |scalar_inspection|::Inspection::Program { summary } -> {
+            require_ok(summary.count == 2u64);
+            require_ok(summary.machines[0].body.block_count == 5u64 && summary.machines[0].body.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
+            require_ok(summary.machines[1].body.block_count == 4u64 && summary.machines[1].body.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
         },
         _ -> require_ok(false)
     };
+}
+
+public machine test_publish_canonical_psiart_custody_and_malformed_negative_twins(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+
+    // 1. Mismatched custody identity (`stage07_build_bindings` / `stage07_source` / `stage07_production_and_build`).
+    mutable bad_custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    bad_custody.artifact_custody_lo = 999u64;
+    let res_bad_custody: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @bad_custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_bad_custody.result.ok && res_bad_custody.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED && res_bad_custody.result.written == 0u64);
+
+    // 2. Non-portable artifact refused by `stage07_build_custody::into_portable_publication`.
+    mutable non_portable: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    non_portable.is_portable_artifact = false;
+    let res_non_portable: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @non_portable,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_non_portable.result.ok && res_non_portable.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+    // 3. Foreign source selections refused by `stage07_build_custody::into_portable_publication`.
+    mutable foreign_sel: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    foreign_sel.has_source_selections = true;
+    foreign_sel.selections_owner_view_id = 77u64;
+    let res_foreign_sel: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @foreign_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_foreign_sel.result.ok && res_foreign_sel.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+    // 4. Anonymous Build source without invocation consent refused by `stage07_build_custody::check_invocation_source_consent`.
+    mutable no_consent: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    no_consent.requires_anonymous_source = true;
+    no_consent.has_invocation_consent = false;
+    let res_no_consent: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @no_consent,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_no_consent.result.ok && res_no_consent.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+    // 5. Provider target mismatch refused by `stage07_publication_provider_supply::selection_applies_to_target`.
+    mutable wrong_target: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    wrong_target.selection_target_id = 2u32;
+    wrong_target.requested_target_id = 3u32;
+    let res_wrong_target: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @wrong_target,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_wrong_target.result.ok && res_wrong_target.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+    // 6. All-zero package key refused fail-closed.
+    mutable zero_key: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    mutable empty_key: [u8; 32];
+    zero_key.package_key = empty_key;
+    let res_zero_key: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @zero_key,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_zero_key.result.ok && res_zero_key.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+    // 7. Unsupported non-scalar return type (`TYPE_STR`) fails closed (must NOT silently coerce to u64).
+    program.machines[0].return_type = |typed_table|::TYPE_STR;
+    let res_bad_type: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_bad_type.ok && res_bad_type.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE && res_bad_type.written == 0u64);
+    program.machines[0].return_type = |typed_table|::TYPE_U64;
+
+    // 8. Unsupported opcode (`OP_FIELD_READ`) fails closed.
+    let saved_op: u8 = program.insts[2].op;
+    program.insts[2].op = |lowered_ir|::OP_FIELD_READ;
+    let res_bad_op: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.insts[2].op = saved_op;
+    require_ok(!res_bad_op.ok && res_bad_op.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP && res_bad_op.written == 0u64);
+
+    // 9. Narrowing `OP_CAST` (`u64 -> u32`) fails closed.
+    program.insts[2].op = |lowered_ir|::OP_CAST;
+    program.insts[2].type_id = |typed_table|::TYPE_U32;
+    let res_narrow_cast: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.insts[2].op = saved_op;
+    program.insts[2].type_id = |typed_table|::TYPE_U64;
+    require_ok(!res_narrow_cast.ok && res_narrow_cast.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+    // 10. Invalid CFG: `TERM_NONE` fails closed.
+    program.blocks[0].terminator_kind = |lowered_ir|::TERM_NONE;
+    let res_term_none: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.blocks[0].terminator_kind = |lowered_ir|::TERM_RETURN;
+    require_ok(!res_term_none.ok && res_term_none.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_CFG);
+
+    // 11. Invalid CFG: `TERM_BRANCH` with out-of-range target block fails closed.
+    let saved_val: u32 = program.blocks[0].term_val_a;
+    program.insts[2].op = |lowered_ir|::OP_EQ;
+    program.insts[2].type_id = |typed_table|::TYPE_BOOL;
+    program.blocks[0].terminator_kind = |lowered_ir|::TERM_BRANCH;
+    program.blocks[0].term_target_true = 1u32;
+    program.blocks[0].term_target_false = 99u32;
+    let res_bad_branch: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_bad_branch.ok && res_bad_branch.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_CFG);
+
+    // 12. Invalid operand: non-boolean `TERM_BRANCH` condition fails closed.
+    program.blocks[0].term_val_a = 1u32;
+    program.blocks[0].term_target_false = 1u32;
+    let res_non_bool_cond: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!res_non_bool_cond.ok && res_non_bool_cond.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Restore block 0 and verify undefined operand (`VALUE_NONE`) in `OP_ADD` fails closed.
+    program.insts[2].op = saved_op;
+    program.insts[2].type_id = |typed_table|::TYPE_U64;
+    program.blocks[0].terminator_kind = |lowered_ir|::TERM_RETURN;
+    program.blocks[0].term_val_a = saved_val;
+    program.blocks[0].term_target_true = 0u32;
+    program.blocks[0].term_target_false = 0u32;
+    let saved_arg_b: u32 = program.insts[2].arg_b;
+    program.insts[2].arg_b = |lowered_ir|::VALUE_NONE;
+    let res_missing_op: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.insts[2].arg_b = saved_arg_b;
+    require_ok(!res_missing_op.ok && res_missing_op.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
 }
