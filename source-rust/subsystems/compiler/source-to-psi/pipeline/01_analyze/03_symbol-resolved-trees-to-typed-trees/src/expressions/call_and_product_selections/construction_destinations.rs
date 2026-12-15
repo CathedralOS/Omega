@@ -2,6 +2,7 @@ use crate::expressions::operand_owners::CohortOperandOwners;
 use crate::source_state::TypedTrees;
 use crate::source_state::deferred_refusals::DeferredRequest;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use crate::source_state::mathematical::{MathematicalDefinition, MathematicalType};
 use crate::source_state::operator::unconstrained_type_reference;
 use crate::source_state::statement::{StatementNode, TransitionTargetNode};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -44,6 +45,7 @@ pub(crate) fn prepare_in_cohort(
 ) -> Result<CastDestinations, Diagnostic> {
     let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
     let mut mathematical_destinations = Vec::new();
+    let mut mathematical_bindings = MathematicalBindings::default();
     let mut calls = Vec::new();
     let mut constructors = Vec::new();
     let mut result_calls = Vec::new();
@@ -87,38 +89,43 @@ pub(crate) fn prepare_in_cohort(
                         program.mathematical_definition_by_symbol(call.target_symbol)
                 {
                     let formals = program.mathematical_parameters(definition.parameters);
-                    for (at, &argument) in arguments.iter().enumerate() {
+                    // An empty span records a checked call with no usable substitutions.
+                    let mut call_bindings = None;
+                    for (position, &argument) in arguments.iter().enumerate() {
                         if !needs_destination(program, argument) {
                             continue;
                         }
-                        if definition.binders.is_empty()
-                            && let Some(formal) = formals.get(at)
+                        if let Some(formal) = formals.get(position)
                             && program.mathematical_types.is_valid(formal.ty)
-                            && let crate::source_state::mathematical::MathematicalType::Ordinary(ty) =
+                            && let MathematicalType::Ordinary(formal_type) =
                                 program.mathematical_type(formal.ty)
-                            && program.contains_type_reference(*ty)
+                            && program.contains_type_reference(*formal_type)
                         {
-                            destinations.push((argument, *ty, definition.symbol));
-                            continue;
-                        }
-                        // A formal typed by a type binder receives the static
-                        // argument the call writes for that binder. Leading
-                        // level binders may be elided, so the written
-                        // arguments match the trailing binders.
-                        if let Some(formal) = formals.get(at)
-                            && let Some(destination) = binder_destination(
-                                program,
-                                definition,
-                                formal.ty,
-                                &call.machine_arguments,
-                            )
-                        {
-                            mathematical_destinations.push((
-                                argument,
-                                destination,
-                                definition.symbol,
-                            ));
-                            continue;
+                            if definition.binders.is_empty() && call.machine_arguments.is_empty() {
+                                destinations.push((argument, *formal_type, definition.symbol));
+                                continue;
+                            }
+                            let bindings = *call_bindings.get_or_insert_with(|| {
+                                mathematical_bindings.collect_call(
+                                    program,
+                                    definition,
+                                    &call.machine_arguments,
+                                )
+                            });
+                            if !bindings.is_empty()
+                                && program.type_reference_mentions_any(
+                                    *formal_type,
+                                    &mathematical_bindings.symbols,
+                                )
+                            {
+                                mathematical_destinations.push((
+                                    argument,
+                                    *formal_type,
+                                    definition.symbol,
+                                    bindings,
+                                ));
+                                continue;
+                            }
                         }
                         // Stage 05 can check a mathematical call with a known result at the formal.
                         if !matches!(program.expression_table.expression(argument),
@@ -160,12 +167,14 @@ pub(crate) fn prepare_in_cohort(
         }
     }
 
-    for (argument, (formal, substitutions), owner) in mathematical_destinations {
+    for (argument, formal, owner, bindings) in mathematical_destinations {
+        let substitutions = mathematical_bindings.substitutions.span_or_empty(bindings);
         let destination = program
-            .substitute_type_parameters(formal, owner, &substitutions)
+            .substitute_type_parameters(formal, owner, substitutions)
             .map_err(Diagnostic::error)?;
         destinations.push((argument, destination, owner));
     }
+    drop(mathematical_bindings);
 
     for (ordinal, machine) in program.machines().iter().enumerate() {
         if !cohort.owns_machine(ordinal, machine.symbol) {
@@ -919,61 +928,70 @@ fn collect_call_destinations(
     });
 }
 
-/// The static argument a call writes for the binder that types a
-/// mathematical formal, when the formal's type is exactly that binder (a
-/// `Type` binder, or a value binder of sort `|proof|::Type<u>`).
-fn binder_destination(
+type MathematicalSubstitution = (SymbolHandle, TypeReferenceHandle);
+
+/// Each call's formals share a span until the expression scan releases the
+/// program for substitution. Only the current call needs the symbol list.
+#[derive(Default)]
+struct MathematicalBindings {
+    substitutions: arena::Arena<MathematicalSubstitution>,
+    symbols: Vec<SymbolHandle>,
+}
+
+impl MathematicalBindings {
+    fn collect_call(
+        &mut self,
+        program: &TypedTrees,
+        definition: &MathematicalDefinition,
+        written: &[StaticMachineArgument],
+    ) -> arena::HandleSpan<MathematicalSubstitution> {
+        self.symbols.clear();
+        let binders = program
+            .data_type_parameters
+            .span_or_empty(definition.binders);
+        let Some(elided) = binders.len().checked_sub(written.len()) else {
+            return arena::HandleSpan::empty();
+        };
+        let mut supplied = binders.iter();
+        if written.is_empty()
+            || !supplied
+                .by_ref()
+                .take(elided)
+                .all(|binder| is_universe_level(program, &binder.kind))
+        {
+            return arena::HandleSpan::empty();
+        }
+        self.symbols.reserve(written.len());
+        self.substitutions.reserve(written.len());
+        self.substitutions
+            .insert_many(supplied.zip(written).filter_map(|(binder, argument)| {
+                if !program.contains_type_reference(argument.type_reference) {
+                    return None;
+                }
+                self.symbols.push(binder.symbol);
+                Some((binder.symbol, argument.type_reference))
+            }))
+    }
+}
+
+// Match Stage 05 definition_binders. Only the installed Level declaration
+// identifies an inferable binder, even when a local type has the same name.
+fn is_universe_level(
     program: &TypedTrees,
-    definition: &crate::source_state::mathematical::MathematicalDefinition,
-    formal: crate::source_state::mathematical::MathematicalTypeHandle,
-    written: &[StaticMachineArgument],
-) -> Option<(
-    TypeReferenceHandle,
-    Vec<(SymbolHandle, TypeReferenceHandle)>,
-)> {
+    kind: &crate::source_state::data::TypeParameterKind,
+) -> bool {
     use crate::source_state::data::TypeParameterKind;
-    if !program.mathematical_types.is_valid(formal) {
-        return None;
-    }
-    let crate::source_state::mathematical::MathematicalType::Ordinary(ty) =
-        program.mathematical_type(formal)
+    let (TypeParameterKind::Value { type_reference } | TypeParameterKind::Const { type_reference }) =
+        kind
     else {
-        return None;
+        return false;
     };
-    if !program.contains_type_reference(*ty) {
-        return None;
-    }
-    let binders = program
-        .data_type_parameters
-        .span_or_empty(definition.binders);
-    let elided = binders.len().checked_sub(written.len())?;
-    if binders
-        .iter()
-        .take(elided)
-        .any(|binder| matches!(binder.kind, TypeParameterKind::Type))
-    {
-        return None;
-    }
-    let substitutions = binders
-        .iter()
-        .skip(elided)
-        .zip(written)
-        .filter(|(_, actual)| program.contains_type_reference(actual.type_reference))
-        .map(|(binder, actual)| (binder.symbol, actual.type_reference))
-        .collect::<Vec<_>>();
-    if substitutions.is_empty() {
-        return None;
-    }
-    if !program.type_reference_mentions_any(
-        *ty,
-        &substitutions
-            .iter()
-            .map(|(symbol, _)| *symbol)
-            .collect::<Vec<_>>(),
-    ) {
-        return None;
-    }
-    Some((*ty, substitutions))
+    program.contains_type_reference(*type_reference)
+        && matches!(program.type_reference_table.type_reference(*type_reference),
+            TypeReferenceNode::Named { symbol, .. }
+                if program.symbols.symbols().nodes().is_valid(*symbol)
+                    && program.symbols.fixed_core_declaration_for_symbol(*symbol)
+                        == Some(symbols::FixedCoreDeclaration::Level))
 }
 
 fn needs_destination(program: &TypedTrees, mut value: ExpressionHandle) -> bool {

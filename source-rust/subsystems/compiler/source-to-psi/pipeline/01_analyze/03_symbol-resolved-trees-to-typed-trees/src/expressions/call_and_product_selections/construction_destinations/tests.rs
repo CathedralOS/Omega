@@ -1,6 +1,149 @@
 use super::*;
 
 #[test]
+fn mathematical_arguments_keep_the_bindings_of_their_own_call() {
+    let resolved = crate::resolve_fixture(
+        "data Reading { amount: u32; }
+         data Count { total: u64; }
+         let select_first<Value>(first: Value, second: Value): Value = first;
+         let sample_reading(): Reading = select_first::<Reading>(Reading { amount: 1u32 }, Reading { amount: 2u32 });
+         let sample_count(): Count = select_first::<Count>(Count { total: 3u64 }, Count { total: 4u64 });",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let expressions = &program.expression_table;
+    let mut calls = 0;
+    for (_, expression) in expressions.iter_expressions() {
+        let ExpressionNode::Call(call) = expression else {
+            continue;
+        };
+        if call.target.as_str() != "select_first" {
+            continue;
+        }
+        calls += 1;
+        let expected = program
+            .type_reference_table
+            .type_reference(call.machine_arguments[0].type_reference);
+        let arguments = expressions.expression_handles(call.arguments);
+        assert_eq!(arguments.len(), 2);
+        for &argument in arguments {
+            let destination = expressions.construction_required_type_reference(argument);
+            assert!(program.contains_type_reference(destination));
+            assert_eq!(
+                program.type_reference_table.type_reference(destination),
+                expected
+            );
+        }
+    }
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn mathematical_bindings_only_omit_installed_universe_levels() {
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_symbols::{
+        SymbolTableBuilder, builtin_function_symbols, builtin_type_symbols,
+        fixed_core_declaration_symbols,
+    };
+    use symbols::{FixedCoreDeclaration, SymbolKind, SymbolNameRef};
+
+    let mut symbols = SymbolTableBuilder::default();
+    let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let declarations = symbols.insert_children(
+        root,
+        builtin_type_symbols()
+            .into_iter()
+            .chain(builtin_function_symbols())
+            .chain(fixed_core_declaration_symbols())
+            .chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Level")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Element")),
+            ]),
+    );
+    let mut declarations = declarations.handles().rev();
+    let element = declarations.next().unwrap();
+    let local_level = declarations.next().unwrap();
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let level = program
+        .symbols
+        .fixed_core_declaration_symbol(FixedCoreDeclaration::Level)
+        .unwrap();
+    let [installed, local] = [level, local_level].map(|symbol| {
+        program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol,
+                name: "Level".into(),
+            })
+    });
+    let actual = program.type_reference_table.insert(TypeReferenceNode::Unit);
+    let written = [StaticMachineArgument {
+        type_reference: actual,
+        ..Default::default()
+    }];
+    let mut bindings = MathematicalBindings::default();
+    let mut retained = arena::HandleSpan::empty();
+    for (kind, can_omit) in [
+        (
+            TypeParameterKind::Value {
+                type_reference: installed,
+            },
+            true,
+        ),
+        (
+            TypeParameterKind::Const {
+                type_reference: installed,
+            },
+            true,
+        ),
+        (
+            TypeParameterKind::Value {
+                type_reference: local,
+            },
+            false,
+        ),
+        (TypeParameterKind::Type, false),
+    ] {
+        let definition = MathematicalDefinition {
+            binders: program.data_type_parameters.insert_many([
+                TypeParameter {
+                    kind,
+                    ..Default::default()
+                },
+                TypeParameter {
+                    symbol: element,
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+        let span = bindings.collect_call(&program, &definition, &written);
+        if can_omit {
+            assert_eq!(bindings.symbols, [element]);
+            assert_eq!(
+                bindings.substitutions.span_or_empty(span),
+                &[(element, actual)]
+            );
+            retained = span;
+        } else {
+            assert!(span.is_empty());
+            assert!(bindings.symbols.is_empty());
+        }
+    }
+    assert_eq!(
+        bindings.substitutions.span_or_empty(retained),
+        &[(element, actual)]
+    );
+    assert!(
+        bindings
+            .collect_call(&program, &MathematicalDefinition::default(), &written)
+            .is_empty()
+    );
+}
+
+#[test]
 fn ordinary_named_call_arguments_need_no_constructor_signature() {
     use crate::source_state::expression::{TableCallExpression, TableNamePath};
     use crate::source_symbols::{SymbolTableBuilder, builtin_function_symbols};

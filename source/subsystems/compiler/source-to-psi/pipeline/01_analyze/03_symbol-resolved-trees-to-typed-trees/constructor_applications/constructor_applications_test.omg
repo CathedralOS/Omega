@@ -405,18 +405,29 @@ public machine test_mathematical_binder_elision_and_constructor_guard()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let binders: [u32; 3] = [
-        |construction_destinations|::BINDER_KIND_LEVEL_OR_VALUE,
+    let binders: [u32; 4] = [
+        |construction_destinations|::BINDER_KIND_LEVEL,
+        |construction_destinations|::BINDER_KIND_LEVEL,
         |construction_destinations|::BINDER_KIND_TYPE,
+        |construction_destinations|::BINDER_KIND_VALUE
+    ];
+    let inferred_levels: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 2u64);
+    assert_equal_bool(inferred_levels.valid && inferred_levels.elided_count == 2u64, true);
+    let explicit_levels: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 4u64);
+    assert_equal_bool(explicit_levels.valid && explicit_levels.elided_count == 0u64, true);
+    let missing_type: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 1u64);
+    assert_equal_bool(missing_type.valid, false);
+    let value_first: [u32; 2] = [
+        |construction_destinations|::BINDER_KIND_VALUE,
         |construction_destinations|::BINDER_KIND_TYPE
     ];
-    let ok_elide: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 2u64);
-    assert_equal_bool(ok_elide.elided_count == 1u64, true);
-    assert_equal_bool(ok_elide.valid, true);
-
-    // Eliding 2 binders would elide a Type binder -> rejected.
-    let bad_elide: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 1u64);
-    assert_equal_bool(bad_elide.valid, false);
+    let missing_value: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@value_first[..], 1u64);
+    assert_equal_bool(missing_value.valid, false);
+    let unknown_kind: [u32; 1] = [0u32];
+    let missing_kind: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@unknown_kind[..], 0u64);
+    assert_equal_bool(missing_kind.valid, false);
+    let too_many: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 5u64);
+    assert_equal_bool(too_many.valid, false);
 
     assert_equal_u32(
         |construction_destinations|::classify_unreceived_constructor_landing(true, false, false),

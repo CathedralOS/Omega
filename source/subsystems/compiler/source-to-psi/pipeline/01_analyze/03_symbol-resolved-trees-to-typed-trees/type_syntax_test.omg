@@ -873,18 +873,18 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 
     // 3. `constructor_applications`: unsized package witness fails closed.
-    let empty_cands: [|call_sel|::OverloadCandidateRow; 0] = [];
+    let empty_candidates: [|call_sel|::OverloadCandidateRow; 0] = [];
     let empty_formals: [|call_sel|::FormalParamRow; 0] = [];
-    let empty_args: [|call_sel|::CallArgumentRow; 0] = [];
+    let empty_arguments: [|call_sel|::CallArgumentRow; 0] = [];
     let empty_group: [|call_sel|::OverloadGroupEntry; 0] = [];
     let empty_binders: [u32; 0] = [];
-    let empty_pkg_fields: [|pkg_ctor|::PackageFieldOwnerRow; 0] = [];
+    let empty_package_fields: [|pkg_ctor|::PackageFieldOwnerRow; 0] = [];
     let unsized_witnesses: [|pkg_ctor|::PackageWitnessRow; 1] = [|pkg_ctor|::PackageWitnessRow { is_determined: true, is_unsized: true }];
     |tside|::init_typed_side_table(@mutable typed);
     _ = |call_item|::validate_constructor_and_overload_selection(
-        @empty_cands[..],
+        @empty_candidates[..],
         @empty_formals[..],
-        @empty_args[..],
+        @empty_arguments[..],
         0u32,
         false,
         0u32,
@@ -895,13 +895,38 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         true,
         10u32,
         0u32,
-        @empty_pkg_fields[..],
+        @empty_package_fields[..],
         @unsized_witnesses[..],
         0u64,
         4u64,
         @mutable typed
     );
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_FIELD);
+
+    // Static arguments cannot be assigned to an empty binder list.
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |call_item|::validate_constructor_and_overload_selection(
+        @empty_candidates[..],
+        @empty_formals[..],
+        @empty_arguments[..],
+        0u32,
+        false,
+        0u32,
+        false,
+        @empty_group[..],
+        @empty_binders[..],
+        1u64,
+        true,
+        10u32,
+        0u32,
+        @empty_package_fields[..],
+        @unsized_witnesses[..],
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+    require_ok(typed.refusal.expected_type == 0u32 && typed.refusal.found_type == 1u32);
 
     // Positive array carrier check via `constructor_applications`.
     let elems: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
