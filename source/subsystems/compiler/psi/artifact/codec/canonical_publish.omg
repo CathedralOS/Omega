@@ -2769,6 +2769,65 @@ machine push_structural_home(
     }
 }
 
+// A byte literal has its own declared place. The establishment writes
+// that destination and returns Unit, so it never allocates a result row.
+public machine push_byte_literal(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    ordinal: u32,
+    storage: u64,
+    bytes: @[u8]
+) -> u64 {
+    let at: u64 = storage -| 1;
+    let slot: u64 = input.structural_place_count;
+    let op: u64 = input.op_count;
+    let item: u64 = input.struct_op_count;
+    let offset: u64 = input.name_len;
+    transition {
+        producer == 0 || storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
+        input.structural_types[at].id != storage || !literal_type(input.structural_types[at]) -> 0,
+        slot >= input.structural_places.length || op >= input.ops.length || item >= input.struct_ops.length -> 0,
+        bytes.length > CANONICAL_MAX_NAMES || offset > CANONICAL_MAX_NAMES || bytes.length > CANONICAL_MAX_NAMES - offset -> 0,
+        _ -> {
+            _ = push_name_bytes(input, bytes);
+            input.structural_places[slot] = PublishedStructuralPlace {
+                place_id: slot + 1,
+                kind: |places|::StructuralPlaceWire {
+                    tag: |places|::PLACE_BYTE_SEQUENCE_LITERAL,
+                    ordinal_or_pos: ordinal,
+                    id_a: storage,
+                    ..
+                }
+            };
+            input.structural_place_count = slot + 1;
+            input.struct_ops[item] = PublishedStructOp {
+                op_tag: |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+                result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+                id_a: slot + 1,
+                first_a: offset as u32,
+                count_a: bytes.length as u32,
+                ..
+            };
+            input.struct_op_count = item + 1;
+            input.ops[op] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+                ..
+            };
+            input.op_count = op + 1;
+            slot + 1
+        }
+    }
+}
+
+machine literal_type(
+    spec: PublishedStructuralTypeSpec
+) -> bool {
+    spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+}
+
 public machine push_fixed_scalar_read(
     input: @mutable CanonicalPublishInput,
     producer: u64,
@@ -5628,7 +5687,8 @@ machine validate_machine_effects_and_ranks(
         spec: PublishedMachineSpec,
         first: u64,
         count: u64,
-        offset: u64
+        offset: u64,
+        literal_ordinal: u64
     ) -> bool
         requires offset <= count, first <= input.structural_place_count, count <= input.structural_place_count - first
         requires input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
@@ -5647,7 +5707,8 @@ machine validate_machine_effects_and_ranks(
                 let kind_ok: bool = match {
                     k.tag == |places|::PLACE_PARAMETER -> (k.ordinal_or_pos as u64) < (spec.structural_param_count as u64),
                     k.tag == |places|::PLACE_RESULT -> spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL,
-                    k.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL || k.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> k.id_a != 0u64,
+                    k.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL -> k.id_a != 0u64,
+                    k.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> k.id_a != 0 && (k.ordinal_or_pos as u64) == literal_ordinal,
                     k.tag == |places|::PLACE_PROVIDER_ATTACHMENT -> k.id_a != 0u64 && k.id_b != 0u64 && k.id_c != 0u64,
                     k.tag == |places|::PLACE_OPERATION_RESULT || k.tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> k.id_a != 0u64 && k.id_b != 0u64,
                     k.tag == |places|::PLACE_BLOCK_PARAMETER ->
@@ -5661,7 +5722,13 @@ machine validate_machine_effects_and_ranks(
                         pl.place_id,
                         0u64
                     ) && kind_ok {
-                    true -> validate_structural_places_slice(input, spec, first, count, offset + 1u64),
+                    true -> {
+                        let next: u64 = match k.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL {
+                            true -> literal_ordinal +| 1,
+                            false -> literal_ordinal
+                        };
+                        validate_structural_places_slice(input, spec, first, count, offset + 1u64, next)
+                    },
                     false -> false
                 }
             }
@@ -5926,6 +5993,27 @@ machine validate_machine_effects_and_ranks(
 
     // Fixed arrays of plain primitive values use first_a/count_a in struct_ids.
     // Only arguments and preceding values in this block have known availability.
+    // foundation_validation/scalars/value_foundations.rs::validate_establish_byte_sequence_literal
+    machine literal_destination(
+        input: @CanonicalPublishInput,
+        destination: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by remaining
+    {
+        transition {
+            destination == 0 || remaining == 0 || slot >= input.structural_place_count || slot >= input.structural_places.length -> false,
+            input.structural_places[slot].place_id != destination -> literal_destination(input, destination, slot + 1, remaining - 1),
+            _ -> {
+                let kind: |places|::StructuralPlaceWire = input.structural_places[slot].kind;
+                let at: u64 = find_structural_type_slot_top(input, kind.id_a, 0);
+                kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && at < input.structural_type_count && at < input.structural_types.length && literal_type(input.structural_types[at])
+            }
+        }
+    }
+
     machine validate_scalar_array(
         input: @CanonicalPublishInput,
         owner: PublishedMachineSpec,
@@ -6221,8 +6309,13 @@ machine validate_machine_effects_and_ranks(
                                     @mutable op_path
                                 ),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && fa <= input.name_len && ca <= input.name_len - fa
-                                    && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && validate_sorted_domain_ids(input, fb, cb, 0u64, 0u64),
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && literal_destination(
+                                    input,
+                                    sop.id_a,
+                                    input.machines[m_idx].first_structural_place as u64,
+                                    input.machines[m_idx].structural_place_count as u64
+                                ) && fa <= input.name_len && ca <= input.name_len - fa && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                                    && validate_sorted_domain_ids(input, fb, cb, 0u64, 0u64),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_ELEMENT_VIEW || sop.op_tag == |sop_enc|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && find_structural_type_slot_top(input, sop.id_b, 0u64) < input.structural_type_count
                                     && ca == 1u64 && materialize_struct_arg(input, fa, @mutable sarg) && sop.sub_tag <= |sop_enc|::ELEMENT_VIEW_REGION_WHOLE_REPRESENTATION
@@ -6434,7 +6527,7 @@ machine validate_machine_effects_and_ranks(
                     true -> true,
                     false -> validate_param_order_counts(input, pof, poc, 0u64, 0u64, 0u64, spec.param_count, spc)
                 };
-                order_ok && validate_structural_param_slice(input, spf, spc, 0u64) && validate_structural_places_slice(input, spec, plf, plc, 0u64)
+                order_ok && validate_structural_param_slice(input, spf, spc, 0u64) && validate_structural_places_slice(input, spec, plf, plc, 0u64, 0)
                     && validate_block_exts_slice(input, spec, bef, bec, 0u64) && validate_blocks_structural(input, scratch, m_idx, spec, 0u64)
             }
         }

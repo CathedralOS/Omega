@@ -1,3 +1,4 @@
+use stored_views.omg as views;
 use constructors.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
@@ -93,6 +94,7 @@ public data CanonicalPsiPublishWorkspace {
     input: |canonical_publish|::CanonicalPublishInput;
     storage_types: |storage|::TypeMap;
     scratch: |canonical_publish|::CanonicalPublishScratch;
+    byte_literal_count: u32;
     value_places: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     local_places: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
@@ -859,6 +861,34 @@ machine emit_place(
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
         inst.op == |lowered_ir|::OP_FIELD_READ || inst.op == |lowered_ir|::OP_FIELD_WRITE -> emit_field(typed, program, slot, state, workspace),
+        inst.op == |lowered_ir|::OP_CONST_BYTES -> {
+            let end: u64 = a + b;
+            let ty: u32 = inst.type_id;
+            let ordinal: u32 = workspace.byte_literal_count;
+            transition {
+                end > program.literal_count || end > program.literal_bytes.length || inst.imm_u64 != 0 || ordinal == 4294967295u32 -> invalid,
+                |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_REFERENCE || !|typed_table|::accepts_byte_literal(@typed.pool, ty, b) ->
+                    invalid,
+                _ -> {
+                    let storage: u64 = |views|::declare(@typed.pool, ty, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
+                    let place: u64 = |canonical_publish|::push_byte_literal(
+                        @mutable workspace.input,
+                        state.next_op_id,
+                        ordinal,
+                        storage,
+                        @program.literal_bytes[a..end]
+                    );
+                    transition place > 0 {
+                        false -> block_state_error(CANONICAL_PUB_CAPACITY),
+                        true -> {
+                            workspace.byte_literal_count = ordinal + 1u32;
+                            workspace.value_places[slot] = place;
+                            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
+                        }
+                    }
+                }
+            }
+        },
         establishes_storage(inst.op) -> {
             let ty: u32 = inst.type_id;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, ty);
@@ -1200,6 +1230,7 @@ public machine publish_for_entry(
 
                                 let first_param: u64 = workspace.input.param_count;
                                 let first_place: u64 = workspace.input.structural_place_count;
+                                workspace.byte_literal_count = 0;
                                 let first_storage: u64 = workspace.input.structural_param_count;
                                 let first_order: u64 = workspace.input.machine_param_order_count;
                                 let param_start: u64 = lowered_machine.param_start as u64;
@@ -1797,7 +1828,7 @@ public machine publish_for_entry(
                     false -> 0u8
                 };
                 match {
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true -> emit_block_ops(resolved, typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),
