@@ -215,14 +215,14 @@ public const REG_FP: u8 = 254;
 public const REG_SP: u8 = 253;
 // Alpha clears all registers on startup. Registers 0..4 are scratch.
 // Reserve 250 for zero and 251 for one. Register 252 holds the word size.
-// Each further word multiple through 128 has its own register of that
-// number. No code in the callee or its caller modifies these registers.
+// Registers 5 through 248 hold shared literals and offsets. Only the
+// initialization block ahead of the entry call writes to them.
 // Register 249 holds the order bias for unsigned comparisons.
 const REG_BIAS: u8 = 249;
 const REG_ZERO: u8 = 250;
 const REG_ONE: u8 = 251;
 public const REG_WORD: u8 = 252;
-const LAST_OFFSET: u64 = 128;
+const POOL_LIMIT: u64 = 244;
 
 public data CompilerState {
     pkt: [u8; 524288];
@@ -411,7 +411,10 @@ public data CompilerState {
     need_bias: u8;
     unsigned_division_entry: u64;
     need_one: u8;
-    need_offset: [u8; 17];
+    pool: [u64; 244];
+    pool_len: u64;
+    candidate: [u64; 1021];
+    assigned: [u8; 1021];
 }
 
 // --- Error & buffer primitives ---
@@ -594,7 +597,15 @@ public machine emit_imm(
             st.need_one = 1;
             emit_rr(st, OP_MOV, reg, REG_ONE)
         },
-        _ -> emit_literal(st, reg, val)
+        reg >= 5 -> emit_literal(st, reg, val),
+        val == 8 -> emit_rr(st, OP_MOV, reg, REG_WORD),
+        _ -> {
+            let slot: u8 = constant_register(st, val, false);
+            transition slot != 0 {
+                true -> emit_rr(st, OP_MOV, reg, slot),
+                _ -> emit_literal(st, reg, val)
+            }
+        }
     }
 }
 
@@ -608,8 +619,44 @@ machine emit_literal(
     emit_u64(st, val);
 }
 
-// Only aligned offsets name registers. Large frames and record fields
-// still use the full word, including offsets outside the register file.
+// A bucket records the most recent candidate and a byte of state. Zero
+// means no repeat yet, one means seen twice, and 5..248 name a register.
+// Keep the existing common frame offsets from their first use. For other
+// values, wait for a third use to avoid setup costs for short-lived values.
+// Once assigned, a bucket stays fixed. On collision or exhaustion the
+// caller emits a full immediate. Zero can never name a shared register.
+machine constant_register(
+    st: @mutable CompilerState,
+    value: u64,
+    reserve_now: bool
+) -> u8 {
+    let index: u64 = value % 1021;
+    let count: u64 = st.pool_len;
+    let slot: u8 = st.assigned[index];
+    transition {
+        slot >= 5 && st.candidate[index] == value -> slot,
+        slot >= 5 -> 0,
+        !reserve_now && st.candidate[index] != value -> {
+            st.candidate[index] = value;
+            st.assigned[index] = 0;
+            0
+        },
+        !reserve_now && slot == 0 -> {
+            st.assigned[index] = 1;
+            0
+        },
+        count < POOL_LIMIT -> {
+            let register: u8 = (count + 5) as u8;
+            st.candidate[index] = value;
+            st.assigned[index] = register;
+            st.pool[count] = value;
+            st.pool_len = count + 1;
+            register
+        },
+        _ -> 0
+    }
+}
+
 public machine emit_offset(
     st: @mutable CompilerState,
     operation: u8,
@@ -619,13 +666,15 @@ public machine emit_offset(
     transition {
         offset == 0 -> {},
         offset == 8 -> emit_rr(st, operation, destination, REG_WORD),
-        offset >= 16 && offset <= LAST_OFFSET && offset % 8 == 0 -> {
-            st.need_offset[offset / 8] = 1;
-            emit_rr(st, operation, destination, offset as u8)
-        },
         _ -> {
-            emit_literal(st, 4, offset);
-            emit_rr(st, operation, destination, 4)
+            let slot: u8 = constant_register(st, offset, offset >= 16 && offset <= 128 && offset % 8 == 0);
+            transition slot != 0 {
+                true -> emit_rr(st, operation, destination, slot),
+                _ -> {
+                    emit_literal(st, 4, offset);
+                    emit_rr(st, operation, destination, 4)
+                }
+            }
         }
     }
 }
@@ -650,7 +699,7 @@ public machine patch_entry(
         },
         _ -> {}
     };
-    emit_offsets(st, 2);
+    emit_pool(st, 0);
     transition start == st.out_len {
         true -> patch_u64(st, position, entry),
         _ -> {
@@ -660,23 +709,18 @@ public machine patch_entry(
     }
 }
 
-machine emit_offsets(
+machine emit_pool(
     st: @mutable CompilerState,
-    words: u64
+    index: u64
 )
-    requires words <= 17
-    terminates by 17 - words
+    requires index <= POOL_LIMIT
+    terminates by POOL_LIMIT - index
 {
-    transition words < 17 {
+    transition index < POOL_LIMIT && index < st.pool_len {
         true -> {
-            match st.need_offset[words] == 1 {
-                true -> {
-                    let offset: u64 = words * 8;
-                    emit_literal(st, offset as u8, offset);
-                },
-                _ -> {}
-            };
-            emit_offsets(st, words + 1)
+            let value: u64 = st.pool[index];
+            emit_literal(st, (index + 5) as u8, value);
+            emit_pool(st, index + 1)
         },
         _ -> {}
     }

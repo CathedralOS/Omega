@@ -2111,6 +2111,41 @@ machine main() -> u8 {{ let n: u8 = {expression}; n }}
             assert bytes((opcode, 253, 252)) not in result.stdout
 
 
+def verify_shared_constants(native: Path, rebuilt: Path) -> None:
+    # Fill all 244 available registers in unreachable machines. Every
+    # assigned literal must be initialized before the entry executes.
+    lines = [f"machine pad{i}_{n}() -> u8 {{ {i} }}" for i in range(2, 248) for n in range(3)]
+    lines.append("machine pass(n: u8) -> u8 { n }")
+    lines.append("machine main() -> u8 { pass(pass(246)) }")
+    data = encode_packet([("app", 0)], [], [(0, "main.omg", "\n".join(lines).encode())], 0, "main")
+    tapes = []
+    for compiler in (native, rebuilt):
+        result = subprocess.run([str(compiler)], input=data, capture_output=True, timeout=60)
+        assert result.returncode == 0 and not result.stderr
+        assert run_alpha_native(result.stdout) == (246, b"")
+        # Eight already lives in the word-size register. The next distinct
+        # value after the last free register still needs a full immediate.
+        for reg, value in enumerate((v for v in range(2, 247) if v != 8), 5):
+            assert result.stdout.count(struct.pack("<BBQ", 1, reg, value)) == 1, (reg, value)
+        assert result.stdout.count(struct.pack("<BBQ", 1, 0, 247)) == 3
+        tapes.append(result.stdout)
+    assert tapes[0] == tapes[1]
+
+    # 1063 and 42 select the same bucket. A collision must never replace
+    # an assigned register, even when both values cross a call.
+    source = b"""
+machine a() -> u8 { 42 }
+machine b() -> u8 { 42 }
+machine read_shared() -> u8 { 42 }
+machine c() -> u64 { 1063 }
+machine main() -> u8 {
+    transition c() == 1063 && a() == read_shared() && c() == 1063 { true -> read_shared(), _ -> 0 }
+}
+"""
+    data = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    check_resolution(native, rebuilt, data, 0, 42, "constant bucket collision")
+
+
 def verify_shared_offsets(native: Path, rebuilt: Path) -> None:
     """Use the full register range and larger offsets on both sides of calls."""
     # Slot zero is already addressed by FP. A forwarded record first
@@ -2517,6 +2552,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_constant_limits(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
+        verify_shared_constants(binary, g2_exe)
         verify_stream_limit(binary, g2_exe)
         verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
 
