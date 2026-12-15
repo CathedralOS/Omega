@@ -85,7 +85,7 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 /tmp/omega-app/omega-program build --build-dir /tmp/omega-standalone samples/programs/basics/standalone/main.omg
 /tmp/omega-standalone/omega-program
 /tmp/omega-app/omega-program run <saved.psi>
-omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
+omega build --compare-tests --target linux_x86_64 source/application/arguments/cli_subcommand_arguments/build.omg
 ```
 
 The [bootstrap compiler](../../bootstrap/omega/README.md) must build this
