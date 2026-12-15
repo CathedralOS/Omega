@@ -361,3 +361,69 @@ machine test_command_admission_targets_and_completion(
     require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_TARGET_MISMATCH);
     require_true(|ps|::validate_command_completion(@bufs.out_targets[0..2], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_COUNT_MISMATCH);
 }
+
+machine test_check_handoffs_cache_and_capture_batch_policy(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    // 1. Capture batch width clamping & disposable Product release policy (#17018).
+    require_true(|ps|::select_capture_batch_width(true, false, 8u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, true, 8u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 0u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 3u64) == 3u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 16u64) == 4u64);
+
+    require_true(|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, true, 100u64, 100u64));
+    require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, true, 100u64, 200u64));
+    require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_BUILD, true, 100u64, 100u64));
+    require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, false, 100u64, 100u64));
+
+    // Eligibility gate (`check_handoffs.rs::Handoffs::request`).
+    require_true(|ps|::is_eligible_check_handoff_child(true, true, true, true, true, true));
+    require_true(!|ps|::is_eligible_check_handoff_child(false, true, true, true, true, true));
+    require_true(!|ps|::is_eligible_check_handoff_child(true, false, true, true, true, true));
+    require_true(!|ps|::is_eligible_check_handoff_child(true, true, true, true, false, true));
+
+    // 2. Mirrors `check_handoffs.rs::pending_records_are_private_and_eviction_respects_both_limits`:
+    // Capacity: max_bytes = 32, max_entries = 4, max_record = 8 (scaled 1:1 with 32 MiB / 4096 / 8 MiB).
+    mutable entries: [|ps|::CheckHandoffEntry; 4];
+    mutable st: |ps|::CheckHandoffCacheState = |ps|::check_handoff_cache_new(32u64, 4u64, 8u64);
+
+    // Oversized record (> max_record = 8) is skipped.
+    require_true(!|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 99u64, 999u64, 9u64));
+    require_true(st.len == 0u64 && st.bytes == 0u64);
+
+    // Pending record is private until publish.
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 1u64, 101u64, 1u64));
+    let miss_pending: |ps|::LookupResult = |ps|::check_handoffs_lookup_published(@mutable st, @entries[..], 1u64);
+    require_true(!miss_pending.found && st.hits == 0u64);
+
+    |ps|::check_handoffs_publish(@mutable st);
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 2u64, 202u64, 1u64));
+    |ps|::check_handoffs_discard_pending(@mutable st, @entries[..]);
+    require_true(st.bytes == 1u64 && st.len == 1u64 && st.published == 1u64);
+    let hit1: |ps|::LookupResult = |ps|::check_handoffs_lookup_published(@mutable st, @entries[..], 1u64);
+    require_true(hit1.found && hit1.value == 101u64 && st.hits == 1u64);
+
+    // Staging max_entries (4) more records evicts the published entry and clamps entries to 4 with published == 0.
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 301u64, 1u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 302u64, 1u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 303u64, 1u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 304u64, 1u64));
+    require_true(st.len == 4u64 && st.published == 0u64 && st.bytes == 4u64);
+
+    // Staging 5 records of size max_record (8) enforces max_bytes = 32 (4 * 8 = 32), then discard_pending clears to 0.
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 401u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 402u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 403u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 404u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 405u64, 8u64));
+    require_true(st.bytes == 32u64 && st.len == 4u64);
+    |ps|::check_handoffs_discard_pending(@mutable st, @entries[..]);
+    require_true(st.bytes == 0u64 && st.len == 0u64);
+
+    bufs.requested[0u64] = 1u64;
+    require_true(bufs.requested[0u64] == 1u64);
+}

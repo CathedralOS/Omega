@@ -1642,3 +1642,266 @@ public machine validate_command_completion(
         false -> verify_completion_loop(targets, review_identities, expected_identity, review_targets, 0)
     }
 }
+
+// =========================================================================
+// 5. Offline check handoff batch cache (`project/check_handoffs.rs`) and
+//    dependency capture batching / Product disposal (`project/services.rs`, #17018)
+// =========================================================================
+
+public const CHECK_HANDOFF_MAX_BYTES: u64 = 33554432u64; // 32 MiB
+public const CHECK_HANDOFF_MAX_ENTRIES: u64 = 4096u64;
+public const CHECK_HANDOFF_MAX_RECORD: u64 = 8388608u64; // 8 MiB
+public const CAPTURE_BATCH_MAX_WORKERS: u64 = 4u64;
+
+const PM_U64_MAX: u64 = 18446744073709551615u64;
+
+public data CheckHandoffEntry [copy] {
+    key_digest: u64;
+    payload_id: u64;
+    byte_len: u64;
+}
+
+public data CheckHandoffCacheState [copy] {
+    bytes: u64;
+    len: u64;
+    published: u64;
+    hits: u64;
+    max_bytes: u64;
+    max_entries: u64;
+    max_record: u64;
+}
+
+public machine check_handoff_cache_new(
+    max_bytes: u64,
+    max_entries: u64,
+    max_record: u64
+) -> CheckHandoffCacheState {
+    CheckHandoffCacheState {
+        bytes: 0u64,
+        len: 0u64,
+        published: 0u64,
+        hits: 0u64,
+        max_bytes: max_bytes,
+        max_entries: max_entries,
+        max_record: max_record
+    }
+}
+
+// Mirrors `check_handoffs.rs::Handoffs::request` eligibility gate.
+public machine is_eligible_check_handoff_child(
+    is_external_local_lineage: bool,
+    restricted_build_requests_empty: bool,
+    preparations_empty: bool,
+    dependency_validation_empty: bool,
+    backings_empty: bool,
+    registrations_match_default: bool
+) -> bool {
+    is_external_local_lineage && restricted_build_requests_empty && preparations_empty && dependency_validation_empty && backings_empty && registrations_match_default
+}
+
+// Mirrors `services.rs::HandoffSources::dependency_inputs` (#17018):
+// offline check cache eviction depends on commit order, and component suppliers
+// keep their Products live; ordinary disposable handoff capture clamps to 1..=4 workers.
+public machine select_capture_batch_width(
+    has_check_handoffs: bool,
+    has_independent_target: bool,
+    available_workers: u64
+) -> u64 {
+    match has_check_handoffs || has_independent_target {
+        true -> 1u64,
+        false ->
+            match available_workers <= 1u64 {
+                true -> 1u64,
+                false ->
+                    match available_workers >= CAPTURE_BATCH_MAX_WORKERS {
+                        true -> CAPTURE_BATCH_MAX_WORKERS,
+                        false -> available_workers
+                    }
+            }
+    }
+}
+
+// Mirrors `services.rs::HandoffSources::join_dependency_inputs` (#17018):
+// disposable dependency Products are released immediately after handoff capture;
+// component suppliers for the independent deployment target stay live.
+public machine should_keep_dependency_product_live(
+    purpose: u8,
+    has_independent_target: bool,
+    independent_target: u64,
+    deployment_target: u64
+) -> bool {
+    purpose == PURPOSE_PRODUCT && has_independent_target && independent_target == deployment_target
+}
+
+machine discard_pending_loop(
+    state: @mutable CheckHandoffCacheState,
+    entries: @[CheckHandoffEntry]
+)
+    requires state.len <= entries.length && state.published <= state.len
+    terminates by state.len - state.published
+{
+    transition state.len > state.published {
+        false -> {},
+        true -> {
+            let last_idx: u64 = state.len - 1u64;
+            let dropped_len: u64 = entries[last_idx].byte_len;
+            state.bytes = match
+            state.bytes >= dropped_len {
+                true -> state.bytes - dropped_len, false -> 0u64
+            }
+            ;
+            state.len = last_idx;
+            discard_pending_loop(state, entries)
+        }
+    }
+}
+
+// Mirrors `check_handoffs.rs::State::discard_pending`.
+public machine check_handoffs_discard_pending(
+    state: @mutable CheckHandoffCacheState,
+    entries: @[CheckHandoffEntry]
+) {
+    transition state.len <= entries.length && state.published <= state.len {
+        true -> discard_pending_loop(state, entries),
+        false -> {}
+    }
+}
+
+// Mirrors `check_handoffs.rs::Handoffs::publish`.
+public machine check_handoffs_publish(
+    state: @mutable CheckHandoffCacheState
+) {
+    state.published = state.len;
+}
+
+machine shift_check_entries_left_loop(
+    entries: @mutable [CheckHandoffEntry],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64 && count <= entries.length && idx <= count - 1u64
+    terminates by count - idx
+{
+    transition idx < count - 1u64 {
+        false -> {},
+        true -> {
+            entries[idx] = entries[idx + 1u64];
+            shift_check_entries_left_loop(entries, count, idx + 1u64)
+        }
+    }
+}
+
+machine evict_oldest_for_stage_loop(
+    state: @mutable CheckHandoffCacheState,
+    entries: @mutable [CheckHandoffEntry],
+    incoming_len: u64,
+    effective_max_entries: u64
+)
+    requires state.len <= entries.length && effective_max_entries <= entries.length
+    terminates by state.len
+{
+    let exceeds_bytes: bool = state.bytes > state.max_bytes || incoming_len > state.max_bytes - state.bytes;
+    let exceeds_count: bool = state.len >= effective_max_entries;
+    transition state.len > 0u64 && (exceeds_bytes || exceeds_count) {
+        false -> {},
+        true -> {
+            let old_len: u64 = entries[0u64].byte_len;
+            shift_check_entries_left_loop(entries, state.len, 0u64);
+            state.len = state.len - 1u64;
+            state.bytes = match
+            state.bytes >= old_len {
+                true -> state.bytes - old_len, false -> 0u64
+            }
+            ;
+            state.published = match
+            state.published > 0u64 {
+                true -> state.published - 1u64, false -> 0u64
+            }
+            ;
+            evict_oldest_for_stage_loop(state, entries, incoming_len, effective_max_entries)
+        }
+    }
+}
+
+// Mirrors `check_handoffs.rs::State::stage`: skips records above `max_record`,
+// evicts oldest entries FIFO until both `max_bytes` and `max_entries` hold,
+// decrementing `published` on each eviction, then appends as pending.
+public machine check_handoffs_stage(
+    state: @mutable CheckHandoffCacheState,
+    entries: @mutable [CheckHandoffEntry],
+    key_digest: u64,
+    payload_id: u64,
+    byte_len: u64
+) -> bool {
+    let effective_max_entries: u64 = match
+    state.max_entries <= entries.length {
+        true -> state.max_entries, false -> entries.length
+    }
+    ;
+    transition byte_len > state.max_record || byte_len > state.max_bytes || effective_max_entries == 0u64 || state.len > entries.length {
+        true -> false,
+        false -> {
+            evict_oldest_for_stage_loop(state, entries, byte_len, effective_max_entries);
+            transition state.len < entries.length && state.bytes <= PM_U64_MAX - byte_len {
+                false -> false,
+                true -> {
+                    entries[state.len] = CheckHandoffEntry {
+                        key_digest: key_digest,
+                        payload_id: payload_id,
+                        byte_len: byte_len
+                    };
+                    state.len = state.len + 1u64;
+                    state.bytes = state.bytes + byte_len;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine lookup_published_rev_loop(
+    entries: @[CheckHandoffEntry],
+    key_digest: u64,
+    remaining: u64
+) -> LookupResult
+    requires remaining <= entries.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> LookupResult { found: false, value: 0u64 },
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            match entries[idx].key_digest == key_digest {
+                true -> LookupResult { found: true, value: entries[idx].payload_id },
+                false -> lookup_published_rev_loop(entries, key_digest, idx)
+            }
+        }
+    }
+}
+
+// Mirrors `check_handoffs.rs::State::published_bytes` + `Request::lookup`:
+// searches only published entries (`0..state.published`) in reverse order and
+// increments `state.hits` on match.
+public machine check_handoffs_lookup_published(
+    state: @mutable CheckHandoffCacheState,
+    entries: @[CheckHandoffEntry],
+    key_digest: u64
+) -> LookupResult {
+    transition state.published <= state.len && state.len <= entries.length {
+        false -> LookupResult { found: false, value: 0u64 },
+        true -> {
+            let hit: LookupResult = lookup_published_rev_loop(entries, key_digest, state.published);
+            match hit.found {
+                true -> {
+                    state.hits = match
+                    state.hits < PM_U64_MAX {
+                        true -> state.hits + 1u64, false -> state.hits
+                    }
+                    ;
+                    hit
+                },
+                false -> hit
+            }
+        }
+    }
+}
