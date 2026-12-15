@@ -39,6 +39,23 @@ public machine admit(
     }
 }
 
+machine parent_kind(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parent: u64
+) -> u64 {
+    transition parent > 0 && parent <= resolved.symbol_kind.length && parent <= (resolved.symbol_count as u64) {
+        true -> {
+            let kind: u8 = resolved.symbol_kind[parent - 1];
+            transition {
+                kind == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
+                kind == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
+                _ -> |receiver|::SYMBOL_KIND_OTHER
+            }
+        },
+        false -> |receiver|::SYMBOL_KIND_OTHER
+    }
+}
+
 machine admit_machine(
     roots: @|parser|::ParsedRootItems,
     page: @|resolve|::ResolvedPage,
@@ -51,21 +68,10 @@ machine admit_machine(
 {
     let slot: u64 = (symbol - 1) as u64;
     let parent: u32 = resolved.symbol_parent[slot];
-    let kind: u64 = match {
-        parent == 0 || parent != page.module_scope || parent > resolved.symbol_count || (parent as u64) > resolved.symbol_kind.length ->
-            |receiver|::SYMBOL_KIND_OTHER,
-        _ -> {
-            let parent_kind: u8 = resolved.symbol_kind[(parent - 1) as u64];
-            match {
-                parent_kind == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
-                parent_kind == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
-                _ -> |receiver|::SYMBOL_KIND_OTHER
-            }
-        }
-    };
+    let kind: u64 = parent_kind(resolved, parent as u64);
     mutable entry: |receiver|::SourceMachineEntry = |receiver|::SourceMachineEntry {
         symbol_id: symbol as u64,
-        parent_valid: kind != |receiver|::SYMBOL_KIND_OTHER,
+        parent_valid: parent == page.module_scope && kind != |receiver|::SYMBOL_KIND_OTHER,
         parent_kind: kind,
         has_attached_data: resolved.machine_attached_data[slot] != 0,
         has_entry_state: !declaration.bodyless,
