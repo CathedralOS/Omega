@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
 
@@ -129,6 +130,8 @@ public data TypedSyntaxSideTable {
     domain_index_arity: [u32; MAX_TYPED_SYMBOLS];
     // Includes late selections. The frozen Stage 02 expression stays unchanged.
     membership_domains: [u32; MAX_EXPR_TYPES];
+    // A single subject expression can serve several membership facts.
+    fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
@@ -568,6 +571,7 @@ public machine init_typed_side_table(
     clear_types(@mutable typed.variant_arity[..], 0u64);
     clear_types(@mutable typed.domain_index_arity[..], 0u64);
     clear_types(@mutable typed.membership_domains[..], 0u64);
+    clear_types(@mutable typed.fact_targets[..], 0u64);
     clear_types(@mutable typed.type_ref_types[..], 0u64);
     clear_types(@mutable typed.expr_types[..], 0u64);
     clear_bytes(@mutable typed.sym_storage_usage[..], 0u64);

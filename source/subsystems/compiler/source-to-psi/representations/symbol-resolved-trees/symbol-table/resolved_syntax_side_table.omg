@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
@@ -101,6 +102,8 @@ public data ResolvedSyntaxSideTable {
     alias_target_name: [u32; MAX_SYMBOLS];
     type_syms: [u32; MAX_TYPE_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
+    // A single subject expression can serve several membership facts.
+    fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
 }
 
@@ -613,6 +616,7 @@ public machine init_side_table(
     };
     clear_syms(@mutable resolved.type_syms[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
+    clear_syms(@mutable resolved.fact_syms[..], 0u64);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);

@@ -939,7 +939,6 @@ public machine type_type_alias(
     }
 }
 
-// Lowers all fields and variants of a `DataDefinition` into `typed.sym_types`.
 // Collect domain signatures before any bodies. The implicit subject is
 // independent of the indices written after the domain name.
 public machine type_domain_declaration(
@@ -954,11 +953,14 @@ public machine type_domain_declaration(
         true -> {
             let target: u32 = lower_type_reference(tables, resolved, declaration.target_type, typed);
             set_sym_type(typed, symbol, target);
+            let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
+            set_sym_type(typed, subject, target);
             typed.domain_index_arity[(symbol - 1) as u64] = declaration.index_arguments.count;
         }
     }
 }
 
+// Lowers all fields and variants of a `DataDefinition` into `typed.sym_types`.
 public machine type_data_definition(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2100,45 +2102,53 @@ machine late_membership_domain(
     }
 }
 
-machine type_domain_test(
+// Both expression nodes and direct contract facts select the same targets.
+machine membership_target(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     expression: |exprs|::TableMembershipExpression,
-    slot: u64,
+    candidate: u32,
+    span: |rel|::SyntaxSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32
-    requires slot < tables.expressions.spans.length && slot < |tside|::MAX_EXPR_TYPES && slot < |rside|::MAX_EXPR_SYMS
-{
-    let span: |rel|::SyntaxSpan = tables.expressions.spans[slot].span;
+) -> u32 {
     // Rust selects overloads on the declared operand type. A test of the
     // chosen declaration may then read the value through a borrow.
     let operand: u32 = get_expr_type(typed, expression.value);
     let subject: u32 = membership_carrier(@typed.pool, operand, |tside|::MAX_TYPES);
     let arity: u32 = expression.domain_arguments.count;
-    let selected: u32 = match resolved.expr_syms[slot] == 0 {
+    let selected: u32 = match candidate == 0 {
         true -> late_membership_domain(source, tables, resolved, expression.domain, operand, arity, typed),
-        false -> resolved.expr_syms[slot]
+        false -> candidate
     };
     let expected: u32 = get_sym_type(typed, selected);
     transition {
+        |tside|::is_variant(typed, selected) ->
+            match {
+                arity != 0 -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span.start, span.end, 0, arity);
+                    0u32
+                },
+                !|tside|::case_matches_subject(typed, selected, operand) -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, operand);
+                    0u32
+                },
+                _ -> selected
+            },
         selected == 0 || (selected as u64) > |tside|::MAX_TYPED_SYMBOLS || expected == 0 || subject == 0 -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
-            |tside|::TYPE_NONE
+            0u32
         },
         typed.domain_index_arity[(selected - 1) as u64] != arity -> {
             let required: u32 = typed.domain_index_arity[(selected - 1) as u64];
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span.start, span.end, required, arity);
-            |tside|::TYPE_NONE
+            0u32
         },
         |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_PARAM && !|tside|::types_compatible(@typed.pool, expected, subject) -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
-            |tside|::TYPE_NONE
+            0u32
         },
-        _ -> {
-            typed.membership_domains[slot] = selected;
-            |tside|::TYPE_BOOL
-        }
+        _ -> selected
     }
 }
 
@@ -2681,27 +2691,22 @@ machine finish_expression_type(
                             },
                         |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value.arms, typed),
                         |exprs|::ExpressionNode::Membership { expression } -> {
-                            let selected: u32 = resolved.expr_syms[slot];
-                            let subject: u32 = get_expr_type(typed, expression.value);
+                            let selected: u32 = membership_target(
+                                source,
+                                tables,
+                                resolved,
+                                expression,
+                                resolved.expr_syms[slot],
+                                tables.expressions.spans[slot].span,
+                                typed
+                            );
                             match {
-                                !|tside|::is_variant(typed, selected) -> type_domain_test(source, tables, resolved, expression, slot, typed),
-                                expression.domain_arguments.count != 0 -> {
-                                    |tside|::record_refusal(
-                                        typed,
-                                        |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
-                                        span_start,
-                                        span_end,
-                                        0,
-                                        expression.domain_arguments.count
-                                    );
-                                    |tside|::TYPE_NONE
-                                },
-                                !|tside|::case_matches_subject(typed, selected, subject) -> {
-                                    let expected: u32 = get_sym_type(typed, selected);
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, expected, subject);
-                                    |tside|::TYPE_NONE
-                                },
-                                _ -> |tside|::TYPE_BOOL
+                                selected == 0 -> |tside|::TYPE_NONE,
+                                |tside|::is_variant(typed, selected) -> |tside|::TYPE_BOOL,
+                                _ -> {
+                                    typed.membership_domains[slot] = selected;
+                                    |tside|::TYPE_BOOL
+                                }
                             }
                         },
                         |exprs|::ExpressionNode::Range { .. } -> |tside|::TYPE_UNIT,
@@ -3191,6 +3196,95 @@ machine push_dispatch_children(
     }
 }
 
+public machine type_domain_predicates(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition facts.count > 0 {
+        true -> {
+            mutable stack: ExprWorkStack;
+            stack.len = 0;
+            type_domain_facts(source, tables, resolved, clauses, facts, 0, 0, @mutable stack, typed);
+        },
+        false -> {}
+    }
+}
+
+machine type_domain_facts(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    offset: u32,
+    previous: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= facts.count
+    terminates by facts.count - offset
+{
+    transition {
+        offset == facts.count || !|tside|::is_ok(typed) -> {},
+        facts.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
+            transition {
+                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                _ -> {
+                    let fact: |machines|::ProofFact = clauses.facts[slot];
+                    let value: |rel|::PageHandle = match fact {
+                        |machines|::ProofFact::Expression { value } -> {
+                            push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
+                            value
+                        },
+                        |machines|::ProofFact::Membership { test } -> test.value
+                    };
+                    match value.arena_index != previous {
+                        true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                        false -> {}
+                    };
+                    drain_expr_worklist(source, tables, resolved, stack, typed, EXPR_WORKLIST_FUEL);
+                    match fact {
+                        |machines|::ProofFact::Membership { test } -> {
+                            let selected: u32 = membership_target(
+                                source,
+                                tables,
+                                resolved,
+                                test,
+                                resolved.fact_syms[slot],
+                                clauses.fact_spans[slot].span,
+                                typed
+                            );
+                            typed.fact_targets[slot] = selected;
+                        },
+                        _ -> {}
+                    };
+                    type_domain_facts(source, tables, resolved, clauses, facts, offset + 1, value.arena_index, stack, typed)
+                }
+            }
+        }
+    }
+}
+
+// A predicate can refer to a constant declared later in the same unit.
+public machine type_const_signature(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |decl|::ConstSyntax,
+    const_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let declared_ty: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
+    set_sym_type(typed, const_sym, declared_ty);
+    declared_ty
+}
+
 // Typechecks a `const` declaration's declared type and initializer expression.
 public machine type_const_declaration(
     source: @[u8],
@@ -3203,8 +3297,7 @@ public machine type_const_declaration(
     transition !|tside|::is_ok(typed) || const_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
-            let declared_ty: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
-            set_sym_type(typed, const_sym, declared_ty);
+            let declared_ty: u32 = type_const_signature(tables, resolved, declaration, const_sym, typed);
             match |tside|::is_ok(typed) && declaration.initializer.arena_index != 0u32 {
                 true -> {
                     mutable stack: ExprWorkStack;

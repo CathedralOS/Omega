@@ -227,7 +227,16 @@ public machine resolve_parsed_file(
                                 )
                         },
                     |parser|::Root::Domain { declaration } ->
-                        |stage02_resolve|::resolve_domain_declaration(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
+                        |stage02_resolve|::resolve_domain_declaration(
+                            source,
+                            @roots.tables,
+                            @roots.signatures,
+                            @roots.parameters,
+                            @roots.clauses,
+                            declaration,
+                            sym,
+                            resolved
+                        ),
                     |parser|::Root::Constant { declaration } ->
                         |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
                     |parser|::Root::Machine { declaration } ->
@@ -385,6 +394,10 @@ public machine type_resolved_file(
                         let sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_DOMAIN);
                         |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
                     },
+                    |parser|::Root::Constant { declaration } -> {
+                        let sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_CONSTANT);
+                        _ = |stage03_type|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
+                    },
                     |parser|::Root::Machine { declaration } -> {
                         let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
                         |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
@@ -416,6 +429,8 @@ public machine type_resolved_file(
                         let const_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_CONSTANT);
                         |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, const_sym, typed);
                     },
+                    |parser|::Root::Domain { declaration } ->
+                        |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                     |parser|::Root::Machine { declaration } -> {
                         let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
                         |stage03_type|::type_machine_body(source, @roots.tables, resolved, declaration, machine_sym, typed);
