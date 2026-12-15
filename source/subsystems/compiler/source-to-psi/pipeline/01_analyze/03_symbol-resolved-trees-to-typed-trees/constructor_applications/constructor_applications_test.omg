@@ -664,29 +664,51 @@ public machine test_call_result_substitution_eligibility()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let empty_params: [|constructor_inference|::CallResultParamRow; 0] = [];
-    let mono: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(77u32, @empty_params[..], 0u64);
-    assert_equal_u32(mono.status, |constructor_inference|::CALL_RESULT_MONOMORPHIC);
-    assert_equal_u32(mono.return_type, 77u32);
+    let no_parameters: [|constructor_inference|::CallResultParamRow; 0] = [];
+    let monomorphic: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(0u32, @no_parameters[..], 0u64);
+    assert_equal_u32(monomorphic.status, |constructor_inference|::CALL_RESULT_MONOMORPHIC);
+    assert_equal_u32(monomorphic.return_type, 0u32);
+    let missing_return: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(
+        |constructor_inference|::CTOR_INFER_ABSENT,
+        @no_parameters[..],
+        0u64
+    );
+    assert_equal_u32(missing_return.status, |constructor_inference|::CALL_RESULT_NONE);
 
-    let ok_params: [|constructor_inference|::CallResultParamRow; 2] = [
-        |constructor_inference|::CallResultParamRow {
-            kind: |constructor_inference|::PARAM_KIND_TYPE,
-            operand_type_valid: true,
-            const_literal_valid: false
-        },
-        |constructor_inference|::CallResultParamRow {
-            kind: |constructor_inference|::PARAM_KIND_CONST,
-            operand_type_valid: true,
-            const_literal_valid: true
-        }
-    ];
-    let inst: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @ok_params[..], 2u64);
-    assert_equal_u32(inst.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+    mutable parameters: [|constructor_inference|::CallResultParamRow; 2];
+    parameters[0u64] = |constructor_inference|::CallResultParamRow {
+        kind: |constructor_inference|::PARAM_KIND_TYPE,
+        operand_type_valid: true,
+        const_literal_valid: false
+    };
+    parameters[1u64] = |constructor_inference|::CallResultParamRow {
+        kind: |constructor_inference|::PARAM_KIND_CONST,
+        operand_type_valid: true,
+        const_literal_valid: true
+    };
+    let instantiated: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(instantiated.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+    assert_equal_u32(instantiated.return_type, 88u32);
 
-    // Arity mismatch or invalid const literal returns NONE.
-    let bad_arity: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @ok_params[..], 1u64);
-    assert_equal_u32(bad_arity.status, |constructor_inference|::CALL_RESULT_NONE);
+    let missing_argument: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 1u64);
+    assert_equal_u32(missing_argument.status, |constructor_inference|::CALL_RESULT_NONE);
+    parameters[1u64].const_literal_valid = false;
+    let invalid_constant: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(invalid_constant.status, |constructor_inference|::CALL_RESULT_NONE);
+    assert_equal_u32(invalid_constant.return_type, |constructor_inference|::CTOR_INFER_ABSENT);
+    parameters[1u64].kind = |constructor_inference|::PARAM_KIND_VALUE;
+    let invalid_value: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(invalid_value.status, |constructor_inference|::CALL_RESULT_NONE);
+    parameters[1u64].const_literal_valid = true;
+    let valid_value: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(valid_value.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+    parameters[1u64].kind = |constructor_inference|::PARAM_KIND_OTHER;
+    let unsupported_binder: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(unsupported_binder.status, |constructor_inference|::CALL_RESULT_NONE);
+    parameters[1u64].kind = |constructor_inference|::PARAM_KIND_CONST;
+    parameters[0u64].operand_type_valid = false;
+    let missing_operand: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(missing_operand.status, |constructor_inference|::CALL_RESULT_NONE);
 }
 
 // 13. Locator inactive const defaulting fills only unused const params on external-binding locators, and operand binding skips bare lifetime data.

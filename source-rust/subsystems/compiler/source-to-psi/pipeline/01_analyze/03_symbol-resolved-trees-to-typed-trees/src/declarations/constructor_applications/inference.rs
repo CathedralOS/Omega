@@ -9,6 +9,7 @@ use crate::source_state::TypedTrees;
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::name::Identifier;
+use crate::source_state::references::StaticArgumentCall;
 use crate::source_state::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
 pub(super) fn builtin(
@@ -98,11 +99,7 @@ pub(super) fn infer(
         Float(Option<numeric_literals::FloatFormat>),
         Boolean,
         Name(crate::source_state::expression::TableNamePath),
-        Call {
-            target_symbol: symbols::SymbolHandle,
-            authored_machine_application:
-                crate::source_state::static_applications::StaticMachineApplicationHandle,
-        },
+        Call(symbols::SymbolHandle),
         Direct(TypeReferenceHandle),
         Unhandled,
     }
@@ -137,10 +134,7 @@ pub(super) fn infer(
         ExpressionNode::Float(literal) => InferNode::Float(literal.landing()),
         ExpressionNode::Boolean(_) => InferNode::Boolean,
         ExpressionNode::Name(path) => InferNode::Name(*path),
-        ExpressionNode::Call(call) => InferNode::Call {
-            target_symbol: call.target_symbol,
-            authored_machine_application: call.authored_machine_application,
-        },
+        ExpressionNode::Call(call) => InferNode::Call(call.target_symbol),
         ExpressionNode::ZeroValue(reference) | ExpressionNode::TypeExpression(reference) => {
             InferNode::Direct(*reference)
         }
@@ -372,10 +366,7 @@ pub(super) fn infer(
                 })
             }
         }
-        InferNode::Call {
-            target_symbol,
-            authored_machine_application,
-        } => call_result(program, value, target_symbol, authored_machine_application)?,
+        InferNode::Call(target_symbol) => call_result(program, value, target_symbol)?,
         InferNode::Direct(reference) => Some(reference),
         InferNode::Unhandled => unreachable!("handled before pushing active"),
     };
@@ -599,110 +590,113 @@ pub(super) fn call_result(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
     target_symbol: symbols::SymbolHandle,
-    authored_machine_application: crate::source_state::static_applications::StaticMachineApplicationHandle,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     if !target_symbol.is_valid() {
         return Ok(None);
     }
-    let (result, params_meta) = {
-        let (result, params) =
-            if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
-                if !signature.return_type.is_valid() {
-                    return Ok(None);
-                }
-                let params = program.state_signature_type_parameters(signature);
-                if params.is_empty() {
-                    return Ok(Some(signature.return_type));
-                }
-                (signature.return_type, params)
-            } else {
-                let machine = if program.symbols.symbols().nodes().is_valid(target_symbol) {
-                    match program.symbols.get(target_symbol).kind {
-                        symbols::SymbolKind::Machine => program.machine_by_symbol(target_symbol),
-                        symbols::SymbolKind::State => {
-                            program.state_by_symbol(target_symbol).and_then(|state| {
-                                program.machine_by_symbol(program.symbols.get(state.symbol).parent)
-                            })
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                let Some(machine) = machine else {
-                    return Ok(None);
-                };
-                let Some(state) = program.machine_states(machine).first() else {
-                    return Ok(None);
-                };
-                if !state.return_type.is_valid() {
-                    return Ok(None);
-                }
-                let params = program.machine_type_parameters(machine);
-                if params.is_empty() {
-                    return Ok(Some(state.return_type));
-                }
-                (state.return_type, params)
-            };
-        let arguments_len = if authored_machine_application.is_valid() {
-            program
-                .expression_table
-                .static_machine_application_arguments(authored_machine_application)
-                .len()
+    let (return_type, parameters) =
+        if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
+            (signature.return_type, signature.type_parameters)
         } else {
-            let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
-                return Ok(None);
-            };
-            call.machine_arguments.len()
-        };
-        if arguments_len != params.len() {
-            return Ok(None);
-        }
-        let mut params_meta = Vec::with_capacity(params.len());
-        for parameter in params.iter() {
-            if !matches!(
-                parameter.kind,
-                TypeParameterKind::Type
-                    | TypeParameterKind::Const { .. }
-                    | TypeParameterKind::Value { .. }
-            ) {
+            if !program.symbols.symbols().nodes().is_valid(target_symbol) {
                 return Ok(None);
             }
-            params_meta.push((parameter.symbol, parameter.kind.is_const_or_value()));
-        }
-        (result, params_meta)
+            let machine = match program.symbols.get(target_symbol).kind {
+                symbols::SymbolKind::Machine => program.machine_by_symbol(target_symbol),
+                symbols::SymbolKind::State => {
+                    program.state_by_symbol(target_symbol).and_then(|state| {
+                        program.machine_by_symbol(program.symbols.get(state.symbol).parent)
+                    })
+                }
+                _ => None,
+            };
+            let Some(machine) = machine else {
+                return Ok(None);
+            };
+            let Some(state) = program.machine_states(machine).first() else {
+                return Ok(None);
+            };
+            (state.return_type, machine.type_parameters)
+        };
+    if !return_type.is_valid() {
+        return Ok(None);
+    }
+    if parameters.is_empty() {
+        return Ok(Some(return_type));
+    }
+    let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
+        return Ok(None);
     };
-    let mut substitutions = Vec::with_capacity(params_meta.len());
-    for (index, (parameter_symbol, is_const_or_value)) in params_meta.into_iter().enumerate() {
-        let argument = if authored_machine_application.is_valid() {
-            program
-                .expression_table
-                .static_machine_application_arguments(authored_machine_application)[index]
-                .clone()
-        } else {
+    let arguments = StaticArgumentCall::Expression(expression, call).arguments(program);
+    if arguments.len() != parameters.len() {
+        return Ok(None);
+    }
+
+    // Check every binder before materializing any operand into the type table.
+    let empty_binding = (
+        symbols::SymbolHandle::default(),
+        TypeReferenceHandle::default(),
+    );
+    let mut inline_bindings = [empty_binding; 8];
+    let mut wide_bindings;
+    let substitutions = if parameters.len() <= inline_bindings.len() {
+        &mut inline_bindings[..parameters.len()]
+    } else {
+        wide_bindings = vec![empty_binding; parameters.len()];
+        wide_bindings.as_mut_slice()
+    };
+    let parameter_rows = program.data_type_parameters.span_or_empty(parameters);
+    for (((symbol, reference), parameter), argument) in
+        substitutions.iter_mut().zip(parameter_rows).zip(arguments)
+    {
+        if !matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Const { .. }
+                | TypeParameterKind::Value { .. }
+        ) {
+            return Ok(None);
+        }
+        *symbol = parameter.symbol;
+        // Qualified members must still pass the selected operand's owner check.
+        if argument.application.is_none() {
+            *reference = argument.type_reference;
+        }
+    }
+    for (index, (parameter, (_, reference))) in parameters
+        .handles()
+        .zip(substitutions.iter_mut())
+        .enumerate()
+    {
+        if !reference.is_valid() {
             let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
                 return Ok(None);
             };
-            call.machine_arguments[index].clone()
-        };
-        let Ok(reference) = program.static_operand_type_reference(&argument) else {
-            return Ok(None);
-        };
-        if is_const_or_value
+            let argument =
+                StaticArgumentCall::Expression(expression, call).arguments(program)[index].clone();
+            let Ok(materialized) = program.static_operand_type_reference(&argument) else {
+                return Ok(None);
+            };
+            *reference = materialized;
+        }
+        if program
+            .data_type_parameters
+            .get(parameter)
+            .kind
+            .is_const_or_value()
             && program
-                .static_const_literal_from_type_reference(reference)
+                .static_const_literal_from_type_reference(*reference)
                 .and_then(|literal| literal.value_u64())
                 .and_then(|value| usize::try_from(value).ok())
                 .is_none()
         {
             return Ok(None);
         }
-        substitutions.push((parameter_symbol, reference));
     }
     program
         .tables
         .type_reference_table
-        .instantiate(result, &substitutions, &program.tables.expression_table)
+        .instantiate(return_type, substitutions, &program.tables.expression_table)
         .map(Some)
         .map_err(|reason| {
             Diagnostic::error(reason)

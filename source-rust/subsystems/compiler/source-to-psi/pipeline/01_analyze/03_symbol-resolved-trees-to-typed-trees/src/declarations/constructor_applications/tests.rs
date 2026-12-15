@@ -374,22 +374,23 @@ fn ordinary_call_inference_completes_the_existing_application() {
 fn a_requirement_call_keeps_its_explicit_count_and_infers_the_element_type() {
     let source = r#"
             boundary trait Bytes {
-                machine last<const Count: u64, T [copy]>(values: @[T; Count]) -> T reaches none;
+                machine last<const Count: u64, Element [copy]>(values: @[Element; Count]) -> Element reaches none;
             }
             machine read(values: @[u8; 3]) -> u8 { Bytes::last::<3u64>(values) }
         "#;
-    let program = checked(&[("main.omg", source)]).expect("the array supplies its element type");
-    let (call, written) = program
+    let mut program =
+        checked(&[("main.omg", source)]).expect("the array supplies its element type");
+    let (expression, call, written) = program
         .expression_table
         .expression_entries()
-        .find_map(|(_, node)| {
+        .find_map(|(expression, node)| {
             let ExpressionNode::Call(call) = node else {
                 return None;
             };
             let [written] = call.machine_arguments.as_ref() else {
                 return None;
             };
-            Some((call, written))
+            Some((expression, call, written))
         })
         .expect("the method call has a written count");
     let [count, element] = program
@@ -403,6 +404,65 @@ fn a_requirement_call_keeps_its_explicit_count_and_infers_the_element_type() {
         program.type_reference_table.type_reference(element.type_reference),
         TypeReferenceNode::Named { symbol, .. }
             if program.symbols.builtin_type_atom(*symbol) == Some(BuiltinTypeAtom::U8)
+    ));
+    let target = call.target_symbol;
+    let application = call.authored_machine_application;
+    let element_type = element.type_reference;
+    assert_eq!(
+        inference::call_result(&mut program, expression, target).unwrap(),
+        Some(element_type)
+    );
+
+    // A retained type alone cannot supply the constant count.
+    program
+        .expression_table
+        .static_machine_application_arguments_mut(application)[0]
+        .type_reference = element_type;
+    assert_eq!(
+        inference::call_result(&mut program, expression, target).unwrap(),
+        None
+    );
+
+    // The written count alone leaves the element binder unfilled.
+    let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) else {
+        unreachable!()
+    };
+    call.authored_machine_application = Default::default();
+    assert_eq!(
+        inference::call_result(&mut program, expression, target).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn wide_call_result_uses_the_last_written_type_argument() {
+    let source = r#"
+        machine select_last<First, Second, Third, Fourth, Fifth, Sixth, Seventh, Eighth, Last>(value: Last) -> Last { value }
+        machine read(value: u64) -> u64 {
+            select_last::<u8, u8, u8, u8, u8, u8, u8, u8, u64>(value)
+        }
+    "#;
+    let mut program = checked(&[("main.omg", source)]).expect("all nine arguments are written");
+    let expression = program
+        .expression_table
+        .expression_entries()
+        .find_map(|(expression, node)| {
+            matches!(node, ExpressionNode::Call(call) if call.target.as_str() == "select_last")
+                .then_some(expression)
+        })
+        .expect("the wide call");
+    let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) else {
+        unreachable!()
+    };
+    call.authored_machine_application = Default::default();
+    let target = call.target_symbol;
+    let result = inference::call_result(&mut program, expression, target)
+        .unwrap()
+        .expect("the final type argument");
+    assert!(matches!(
+        program.type_reference_table.type_reference(result),
+        TypeReferenceNode::Named { symbol, .. }
+            if program.symbols.builtin_type_atom(*symbol) == Some(BuiltinTypeAtom::U64)
     ));
 }
 
