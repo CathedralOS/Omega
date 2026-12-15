@@ -3122,28 +3122,38 @@ machine prepare_identity_subjects(
                     false,
                 _ ->
                     match tables.expressions.nodes[index - 1] {
-                        |exprs|::ExpressionNode::Call { value as call } -> {
-                            let head: u64 = call.callee.arena_index as u64;
-                            let used: u64 = tables.expressions.handle_count as u64;
-                            let carrier: u64 = call.machine_arguments.start.arena_index as u64;
-                            transition {
-                                call.callee.generation != value.generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
-                                    false,
-                                (resolved.expr_syms[head - 1] as u64) != target || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) ->
-                                    false,
-                                call.arguments.start.generation != value.generation || call.machine_arguments.start.generation != value.generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
-                                    false,
-                                typed.static_types[carrier - 1] == |tside|::TYPE_NONE -> false,
-                                !call.target_is_static || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
-                                    false,
-                                _ -> {
-                                    push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
-                                    true
-                                }
-                            }
-                        },
+                        |exprs|::ExpressionNode::Call { value as call } -> subjects(tables, resolved, typed, value.generation, target, call, stack, prepared),
                         _ -> false
                     }
+            }
+        }
+    }
+
+    machine subjects(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        generation: u32,
+        target: u64,
+        call: |exprs|::TableCallExpression,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> bool {
+        let head: u64 = call.callee.arena_index as u64;
+        let used: u64 = tables.expressions.handle_count as u64;
+        let carrier: u64 = call.machine_arguments.start.arena_index as u64;
+        transition {
+            call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
+                false,
+            (resolved.expr_syms[head - 1] as u64) != target || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
+            call.arguments.start.generation != generation || call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
+                false,
+            typed.static_types[carrier - 1] == |tside|::TYPE_NONE -> false,
+            !call.target_is_static || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
+                false,
+            _ -> {
+                push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
+                true
             }
         }
     }
