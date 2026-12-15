@@ -2948,15 +2948,21 @@ machine unsigned_initializer(
     let left: u64 = unsigned_operand(st, kind);
     let typed: bool = st.last_expr_kind != 0;
     let op: u64 = st.tok_kind;
+    let bits: bool = op == |acor|::TK_AMP || op == |acor|::TK_PIPE || op == |acor|::TK_CARET;
     let rest: bool = op == |acor|::TK_PCT;
     let division: bool = rest || op == |acor|::TK_SLASH;
-    transition division || op == |acor|::TK_PLUS || op == |acor|::TK_MINUS || op == |acor|::TK_STAR {
+    transition bits || division || op == |acor|::TK_PLUS || op == |acor|::TK_MINUS || op == |acor|::TK_STAR {
         true -> {
             |acor|::next_tok(st);
             let right: u64 = unsigned_operand(st, kind);
             let exact: bool = !typed && st.last_expr_kind == 0;
             transition {
                 st.err != 0 -> 0,
+                bits && !exact -> constant_bits(st, op, left, right, 1, 0, 63),
+                bits -> {
+                    |acor|::set_err(st, |acor|::ERR_TYPING);
+                    0
+                },
                 op == |acor|::TK_PLUS && left <= 18446744073709551615 - right -> left + right,
                 op == |acor|::TK_MINUS && left >= right -> left - right,
                 op == |acor|::TK_STAR -> constant_product(st, left, right, 0, 127),
@@ -2987,6 +2993,45 @@ machine constant_product(
         count == 0 -> total,
         fuel > 0 && count > 0 && count % 2 == 1 && total <= 18446744073709551615 - factor -> constant_product(st, factor, count - 1, total + factor, fuel - 1),
         fuel > 0 && count % 2 == 0 && factor <= 9223372036854775807 -> constant_product(st, factor * 2, count / 2, total, fuel - 1),
+        _ -> {
+            |acor|::set_err(st, |acor|::ERR_TYPING);
+            0
+        }
+    }
+}
+
+// Alpha has arithmetic but no bitwise instructions. Read the low
+// bit of both operands, then advance by unsigned division. There
+// are at most 63 doublings after processing bit zero.
+machine constant_bits(
+    st: @mutable |acor|::CompilerState,
+    op: u64,
+    left: u64,
+    right: u64,
+    bit: u64,
+    value: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let a: bool = left % 2 == 1;
+    let b: bool = right % 2 == 1;
+    let take: bool = (op == |acor|::TK_AMP && a && b) || (op == |acor|::TK_PIPE && (a || b)) || (op == |acor|::TK_CARET && a != b);
+    mutable result: u64 = value;
+    match take {
+        true -> {
+            match value <= 18446744073709551615 - bit {
+                true -> {
+                    result = value + bit;
+                },
+                _ -> |acor|::set_err(st, |acor|::ERR_TYPING)
+            };
+        },
+        _ -> {}
+    };
+    transition {
+        left < 2 && right < 2 -> result,
+        fuel > 0 && bit <= 9223372036854775807 -> constant_bits(st, op, left / 2, right / 2, bit * 2, result, fuel - 1),
         _ -> {
             |acor|::set_err(st, |acor|::ERR_TYPING);
             0

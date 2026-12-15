@@ -367,6 +367,31 @@ machine main()->u8 {{
         check_resolution(binary, gen2, packet, status, None if status else expected, name)
 
 
+def verify_constant_bits(binary: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/unsigned_constant_words"
+    names = {"bitand", "bitxor", "bitor", "anon-or", "wrong-bit"}
+    seen = set()
+    for name, packet, outcome, expected in fixture_rows(directory):
+        if name in names:
+            accepted = outcome == "exit"
+            check_resolution(binary, rebuilt, packet, 0 if accepted else 249, expected if accepted else None, name)
+            seen.add(name)
+    assert seen == names
+
+    for bits in (8, 32, 64):
+        high = 1 << (bits - 1)
+        for op, expected in (("&", high), ("|", high + 42), ("^", 42)):
+            source = f"""
+const A:u{bits} = {high + 10};
+const V:u{bits} = A {op} {high + 32};
+machine main()->u8 {{
+    transition V == {expected} {{ true -> 42, _ -> 1 }}
+}}
+"""
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(binary, rebuilt, packet, 0, 42, f"u{bits} {op} high bit")
+
+
 def verify_division(binary: Path, gen2: Path) -> None:
     verify_constant_arithmetic(binary, gen2)
 
@@ -705,6 +730,7 @@ machine use_bytes(first: u8, bytes: @[u8]) -> u8 requires |seen|::no_nul(bytes) 
 def verify_expression_types(binary: Path, gen2: Path) -> None:
     verify_byte_requirements(binary, gen2, streaming=False)
     verify_integer_spellings(binary, gen2)
+    verify_constant_bits(binary, gen2)
     verify_division(binary, gen2)
     verify_arithmetic_carriers(binary, gen2)
     # The bootstrap stages share source inputs. The construction application
