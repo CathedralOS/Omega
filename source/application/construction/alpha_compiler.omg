@@ -1468,6 +1468,7 @@ machine expr_end_call(
     };
     let actual: u64 = st.op_c[idx];
     |acor|::check_word_argument(st, fn_idx, argc, actual);
+    |acor|::check_view(st, fn_idx, argc, actual);
     |acor|::retain_argument(st, idx, argc, record);
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
@@ -1999,6 +2000,7 @@ machine compile_let(
                 _ -> {
                     let start: u64 = st.tok_start;
                     compile_value(st);
+                    |acor|::save_view(st, start);
                     check_initializer(st, exclusive, kind, record);
                     |acor|::remember_integer_initializer(st, start);
                     let slot_reg: u8 = |acor|::slot_operand(st, 1, off);
@@ -3192,6 +3194,7 @@ machine prescan_result(
     };
     let parameters: u64 = st.pos;
     skip_params(st, EXPR_FUEL);
+    |acor|::byte_requirement(st, index, parameters);
     |acor|::expect(st, |acor|::TK_RPAREN);
     match st.tok_kind == |acor|::TK_ARROW {
         true -> {
@@ -3524,10 +3527,9 @@ machine parse_param_one(
         _ -> |acor|::constrain_parameter(st, machine_index, count, restriction, shape, shape == |acor|::SCALAR_ADDRESS)
     };
     _ = |acor|::add_var(st, s, l, kind, 8, 1, 0);
-    match st.tok_kind == |acor|::TK_COMMA {
-        true -> {
-            |acor|::next_tok(st);
-        },
+    // The signature scan numbers each formal at its separating comma.
+    match st.tok_kind != |acor|::TK_RPAREN {
+        true -> |acor|::expect(st, |acor|::TK_COMMA),
         _ -> {}
     };
     transition {
@@ -4002,6 +4004,7 @@ machine parse_packet_layout(
             st.entry_end = ((buf_off as + |numeric_policy|::Wrapping) + ename_e) as - |numeric_policy|::Wrapping;
             let utable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((pw as + |numeric_policy|::Wrapping) + ew) * 4)) as - |numeric_policy|::Wrapping;
             let edge_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((pw as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
+            check_core_rows(st, hdr_bytes, pkgs, false);
             collect_pkt_edges(st, hdr_bytes, edge_off, pkgs, buf_off, buf_len, 0, edges);
             st.standalone = pkgs == 1 && edges == 0;
             collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, entry_unit, 0, units);
@@ -4018,6 +4021,29 @@ machine parse_packet_layout(
             |acor|::set_err(st, |acor|::ERR_MALFORMED);
         }
     };
+}
+
+// The standalone adapter reads package rows directly. As in Product,
+// only one designated core can supply toolchain imports.
+machine check_core_rows(
+    st: @mutable |acor|::CompilerState,
+    header: u64,
+    left: u64,
+    seen: bool
+)
+    terminates by left
+{
+    transition {
+        left == 0 -> {},
+        header <= 40 && left > 0 && left <= 64 -> {
+            let core: bool = |acor|::pkt_u32(st, header + (left - 1) * 12 + 8) == 1;
+            transition core && seen {
+                true -> |acor|::set_err(st, |acor|::ERR_MALFORMED),
+                _ -> check_core_rows(st, header, left - 1, seen || core)
+            }
+        },
+        _ -> |acor|::set_err(st, |acor|::ERR_MALFORMED)
+    }
 }
 
 machine collect_pkt_edges(
@@ -4107,7 +4133,16 @@ machine collect_pkt_units(
                                 idx == entry_unit
                             );
                         },
-                        _ -> |acor|::add_provider(st, owner, role, path_start, path_end)
+                        _ ->
+                            |acor|::add_provider(
+                                st,
+                                owner,
+                                role,
+                                path_start,
+                                path_end,
+                                ((buf_off as + |numeric_policy|::Wrapping) + us) as - |numeric_policy|::Wrapping,
+                                ((buf_off as + |numeric_policy|::Wrapping) + ue) as - |numeric_policy|::Wrapping
+                            )
                     };
                 },
                 _ -> {
