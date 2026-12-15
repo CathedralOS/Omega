@@ -23,14 +23,19 @@ from that entry even when another test used the same bytes earlier.
 
 The gate checks every row against the installed provider graph. It
 accepts neutral computation, declarations of possible blocking, local
-providers, bound descriptor adapters, built-in numeric imports and
-finite timer polls and isolated process exit. A timer poll requires
-zero descriptors and a nonnegative duration representable in nanoseconds.
-It refuses a busy clock. Other clock operations have separate contracts
-and remain unsupported by the serial check. The host contract requires
-descriptor waits to be external and forbids reentry. A numeric slot must be bound to the checked arithmetic adapter
-that returns a result, traps or rejects the operation. The gate refuses
-conflicting classifications.
+providers, bound descriptor adapters, built-in numeric imports,
+finite timer polls/waits, reviewed synchronous host adapters (buffered
+output, invocation-owned allocation/virtual memory, synchronous
+filesystem adapters, WASI preview1/preview2 synchronous operations, and
+`WasmMemory::grow_pages`), and isolated process exit. A timer poll
+or wait requires zero descriptors and a nonnegative duration
+representable in nanoseconds. It refuses a busy clock.
+Other clock operations, `WasmThreads` wait/notify intrinsics, process
+launching, GUI/network adapters, and external native sponsors remain
+unsupported by the serial check (fact `252`). The host contract requires descriptor waits to be external and
+forbids reentry. A numeric slot must be bound to the checked arithmetic
+adapter that returns a result, traps or rejects the operation. The gate
+refuses conflicting classifications.
 An uninstalled import is permitted only in a body outside a closed set
 containing the installed entry. A shared test image may retain a host
 selection for a different test. The slot must have no current demand

@@ -180,12 +180,14 @@ fn reviewed(row: SynchronizationRow) -> bool {
     }
 }
 
-/// Check every body before publication, execution or lowering. The caller selects
-/// the actual root. Typed boundary calls and completion sites still require
-/// separate installation and provider checks.
-pub fn first_unreviewed_row(
+fn reviewed_for_publication(row: SynchronizationRow) -> bool {
+    reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
+}
+
+fn first_unreviewed_with(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
+    admit_row: impl Fn(SynchronizationRow) -> bool,
 ) -> Option<(u64, u8)> {
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
@@ -196,13 +198,34 @@ pub fn first_unreviewed_row(
             SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
                 reviewed_boundary(module, id)
             }
-            _ => reviewed(row),
+            _ => admit_row(row),
         };
         if !accepted {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
         }
     });
     rejected
+}
+
+/// Check every body before Psi execution. The caller selects the actual root.
+/// Typed boundary calls and completion sites still require separate
+/// installation and provider checks.
+pub fn first_unreviewed_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    first_unreviewed_with(module, root, reviewed)
+}
+
+/// Check every body before Psi publication or native lowering. Checked hardware
+/// assembly (`141`, `142`) is verified against the target architecture in
+/// native Stage 01, while the Psi interpreter still refuses it via
+/// [`first_unreviewed_row`].
+pub fn first_unreviewed_publication_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    first_unreviewed_with(module, root, reviewed_for_publication)
 }
 
 /// Reject unsupported executable content before writing any Psi bytes.
@@ -216,7 +239,7 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    if let Some((machine, tag)) = first_unreviewed_row(module, root) {
+    if let Some((machine, tag)) = first_unreviewed_publication_row(module, root) {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
@@ -464,7 +487,41 @@ mod tests {
         assert!(reviewed(SynchronizationRow::MayBlock));
         for tag in u8::MIN..=u8::MAX {
             assert_eq!(reviewed(SynchronizationRow::Other(tag)), tag == 0);
+            assert_eq!(
+                reviewed_for_publication(SynchronizationRow::Other(tag)),
+                matches!(tag, 0 | 141 | 142)
+            );
         }
+    }
+
+    #[test]
+    fn checked_assembly_publishes_for_native_checking_but_remains_refused_for_psi() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = artifact.semantic_module().clone();
+        let machine = &mut module.machines[0];
+        let machine_id = machine.id.get();
+        machine.blocks[0]
+            .operations
+            .push(terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(999).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                OperationKind::RegisterAccess {
+                    service: None,
+                    event: terminal_psi::RegisterAccessEvent::CpuPause,
+                },
+            ));
+        assert!(admit_psi_publication(&module).is_ok());
+        assert_eq!(
+            first_unreviewed_publication_row(&module, module.entry),
+            None
+        );
+        assert_eq!(
+            first_unreviewed_row(&module, module.entry),
+            Some((machine_id, 141))
+        );
     }
 
     #[test]

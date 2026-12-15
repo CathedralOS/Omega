@@ -39,6 +39,7 @@ impl Projection {
             &adapters.descriptors,
             &adapters.numeric,
             &adapters.timers,
+            &adapters.synchronous,
             |owner, row, fact, provider| {
                 let tag = row.tag();
                 if let Some(key) = row.boundary_slot() {
@@ -312,7 +313,7 @@ impl Projection {
             sep = ",";
         }
         format!(
-            "psisync-v6.2 dispatch entry={} graph={graph}{bindings}{catalog} pairs={pairs}\n",
+            "psisync-v6.3 dispatch entry={} graph={graph}{bindings}{catalog} pairs={pairs}\n",
             self.entry
         )
     }
@@ -322,7 +323,7 @@ impl Projection {
 fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | 253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | 11 | 253) | (true, 5) => target == 0,
         _ => false,
     }
 }
@@ -343,6 +344,7 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
         (38, 5) => true,
         (38, 6) => true,
         (38, 8) => true,
+        (38, 11) => true,
         (38, 253) => !live,
         _ => false,
     }
@@ -411,7 +413,10 @@ mod tests {
     #[test]
     fn provider_kind_and_target_are_both_mandatory() {
         for fact in u8::MIN..=u8::MAX {
-            assert_eq!(resolution(false, fact, 0), matches!(fact, 4 | 6 | 8 | 253));
+            assert_eq!(
+                resolution(false, fact, 0),
+                matches!(fact, 4 | 6 | 8 | 11 | 253)
+            );
             assert_eq!(resolution(true, fact, 0), fact == 5);
             assert_eq!(resolution(false, fact, u64::MAX), fact == 2);
             assert_eq!(resolution(true, fact, u64::MAX), fact == 3);
@@ -457,7 +462,7 @@ mod tests {
         graph.check().unwrap();
         assert_eq!(
             graph.report(),
-            "psisync-v6.2 dispatch entry=42 graph=42:0:7,7:3:42,18446744073709551615:6 pairs=00007901260226032604260526fd\n"
+            "psisync-v6.3 dispatch entry=42 graph=42:0:7,7:3:42,18446744073709551615:6 pairs=00007901260226032604260526fd\n"
         );
         graph.bodies[1].calls.push(u64::MAX);
         assert!(graph.check().is_err());
@@ -531,13 +536,20 @@ mod tests {
     }
 
     #[test]
-    fn arithmetic_and_timer_adapters_need_no_guest_callee() {
+    fn arithmetic_timer_and_synchronous_adapters_need_no_guest_callee() {
         let mut graph = sample();
         graph.bodies[0].calls.clear();
-        graph.bodies[0].rows = vec![(38, 6), (38, 8)];
+        graph.bodies[0].rows = vec![(38, 6), (38, 8), (38, 11)];
         graph.check().unwrap();
         graph.bodies[0].rows = vec![(38, 252)];
-        assert!(graph.check().is_err());
+        assert!(matches!(
+            graph.check(),
+            Err(TerminalRuntimeError::UnsupportedSynchronization {
+                tag: 38,
+                fact: 252,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -577,7 +589,9 @@ mod tests {
 
     #[test]
     fn every_body_rejects_unreviewed_effects_before_invocation() {
-        for tag in [38, 76, 77, 111, 121, 122, 125, 142, 152, 153, 170, 176, 255] {
+        for tag in [
+            38, 76, 77, 111, 121, 122, 125, 141, 142, 152, 153, 170, 176, 255,
+        ] {
             for index in [0, 2] {
                 let mut graph = sample();
                 graph.bodies[index].rows.push((tag, 255));

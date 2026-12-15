@@ -138,6 +138,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         descriptors: &[BoundaryMachineId],
         numeric: &[BoundaryMachineId],
         timers: &[BoundaryMachineId],
+        synchronous: &[BoundaryMachineId],
         mut record: impl FnMut(
             Option<&terminal_psi::TerminalMachine>,
             u8,
@@ -150,6 +151,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             descriptors,
             numeric,
             timers,
+            synchronous,
             |owner, row, fact, provider| {
                 record(owner, row.tag(), fact, provider);
             },
@@ -163,6 +165,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         descriptors: &[BoundaryMachineId],
         numeric: &[BoundaryMachineId],
         timers: &[BoundaryMachineId],
+        synchronous: &[BoundaryMachineId],
         mut record: impl FnMut(
             Option<&terminal_psi::TerminalMachine>,
             terminal_codec::SynchronizationRow,
@@ -232,10 +235,12 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                             descriptors.contains(&id),
                             numeric.contains(&id),
                             timers.contains(&id),
+                            synchronous.contains(&id),
                         ) {
-                            (true, false, false) => 4,
-                            (false, true, false) => 6,
-                            (false, false, true) => 8,
+                            (true, false, false, false) => 4,
+                            (false, true, false, false) => 6,
+                            (false, false, true, false) => 8,
+                            (false, false, false, true) => 11,
                             _ => 252,
                         }
                     } else if matches!(supply, None | Some(Supply::HostImport))
@@ -244,6 +249,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         && !descriptors.contains(&id)
                         && !numeric.contains(&id)
                         && !timers.contains(&id)
+                        && !synchronous.contains(&id)
                         && !execution.external_bindings.contains_key(&id)
                     {
                         // A cohort can retain a host selection for a different

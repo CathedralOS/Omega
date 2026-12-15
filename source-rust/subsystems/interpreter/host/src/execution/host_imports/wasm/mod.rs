@@ -444,6 +444,17 @@ pub(in crate::execution::host_imports) struct WasmImportAdapter<'host> {
 }
 
 impl<'host> WasmImportAdapter<'host> {
+    /// WASI `poll_oneoff` and `pollable.block` perform finite clock sleeps
+    /// (zero descriptors, no indefinite wait, no reentry). All other admitted
+    /// WASI preview1/preview2 operations complete synchronously.
+    pub(in crate::execution::host_imports) fn is_timer_wait(&self) -> bool {
+        matches!(
+            self.kind,
+            WasmImportKind::WasiP1(wasi_p1::WasiP1Op::PollOneoff)
+                | WasmImportKind::WasiP2(wasi_p2::WasiP2Op::PollableBlock)
+        )
+    }
+
     pub(in crate::execution::host_imports) fn admit(
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,

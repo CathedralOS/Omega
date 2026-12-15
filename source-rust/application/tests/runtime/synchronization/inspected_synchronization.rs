@@ -246,3 +246,146 @@ fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
         }
     }
 }
+
+#[test]
+fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_252() {
+    let positive_build = r#"
+        use main.omg as app;
+        use {omega}/build/dependency.omg;
+        use {omega}/language/core/authority/process_authority.omg as proc_auth;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Application { name: "sync_ok" };
+            let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+            let allowed: [BoundaryServiceReference; 1] = [
+                Build::service::<|proc_auth|::StandardOutput>(builder)
+            ];
+            _ = |dependency|::add(builder, system, @allowed[..]);
+            Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
+        }
+    "#;
+    let positive_main = r#"
+        use {omega}/language/core/authority/process_authority.omg as proc_auth;
+        use {system}/console.omg as con;
+        public machine entry() reaches |proc_auth|::StandardOutput {
+            |con|::Console::write("sync-ok");
+        }
+    "#;
+    let positive_dir = program::project::stage(
+        "omega-sync-adapter-pos",
+        &[("build.omg", positive_build), ("main.omg", positive_main)],
+    );
+    let positive = program::project::omega(
+        positive_dir.path(),
+        &["run", "--target", "wasm32_wasi", "build.omg"],
+    );
+    assert!(
+        positive.status.success(),
+        "reviewed WASI synchronous adapter failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&positive.stdout),
+        String::from_utf8_lossy(&positive.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&positive.stdout), "sync-ok");
+
+    let negative_build = r#"
+        use main.omg as app;
+        use {omega}/build/dependency.omg;
+        use {system}/clock.omg as sys_clock;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Application { name: "clock_sleep_refused" };
+            let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+            let allowed: [BoundaryServiceReference; 1] = [
+                Build::service::<|sys_clock|::Clock>(builder)
+            ];
+            _ = |dependency|::add(builder, system, @allowed[..]);
+            Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
+        }
+    "#;
+    let negative_main = r#"
+        use {system}/clock.omg as clock;
+        public machine entry() reaches |clock|::Clock blocks? {
+            blocks? |clock|::Clock::sleep(1u32);
+        }
+    "#;
+    let negative_dir = program::project::stage(
+        "omega-sync-adapter-neg",
+        &[("build.omg", negative_build), ("main.omg", negative_main)],
+    );
+    let negative = program::project::omega(
+        negative_dir.path(),
+        &["run", "--target", "windows_x86_64", "build.omg"],
+    );
+    let stderr = String::from_utf8_lossy(&negative.stderr);
+    assert!(
+        !negative.status.success(),
+        "unreviewed clock read adapter must be refused:\nstdout:\n{}\nstderr:\n{stderr}",
+        String::from_utf8_lossy(&negative.stdout),
+    );
+    assert!(
+        stderr.contains("tag 38") && stderr.contains("fact 252"),
+        "expected tag 38, fact 252 refusal for unreviewed clock adapter, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
+    let asm_main = r#"
+        public machine entry() {
+            asm { mfence }
+        }
+    "#;
+    let native_build = r#"
+        use main.omg as app;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Application { name: "native_asm_ok" };
+            Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
+        }
+    "#;
+    let native_dir = program::project::stage(
+        "omega-native-asm-pos",
+        &[("build.omg", native_build), ("main.omg", asm_main)],
+    );
+    let native = program::project::omega(
+        native_dir.path(),
+        &["build", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(
+        native.status.success(),
+        "native target supporting checked asm must publish cleanly:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&native.stdout),
+        String::from_utf8_lossy(&native.stderr),
+    );
+    let psi_run = program::project::omega(
+        native_dir.path(),
+        &["run", "--target", "linux_x86_64", "build.omg"],
+    );
+    let psi_stderr = String::from_utf8_lossy(&psi_run.stderr);
+    assert!(
+        !psi_run.status.success() && psi_stderr.contains("tag 141"),
+        "Psi execution must still refuse checked assembly at tag 141, got:\n{psi_stderr}"
+    );
+
+    let wasm_build = r#"
+        use main.omg as app;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Application { name: "wasm_asm_refused" };
+            Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
+        }
+    "#;
+    let wasm_dir = program::project::stage(
+        "omega-wasm-asm-neg",
+        &[("build.omg", wasm_build), ("main.omg", asm_main)],
+    );
+    let wasm = program::project::omega(
+        wasm_dir.path(),
+        &["build", "--target", "wasm32_wasi", "build.omg"],
+    );
+    let wasm_stderr = String::from_utf8_lossy(&wasm.stderr);
+    assert!(
+        !wasm.status.success(),
+        "wasm32_wasi must refuse x86_64 checked assembly:\n{wasm_stderr}"
+    );
+    assert!(
+        wasm_stderr.contains("contains checked assembly") && wasm_stderr.contains("wasm32_wasi"),
+        "expected Stage 01 checked-assembly refusal naming wasm32_wasi, got:\n{wasm_stderr}"
+    );
+}

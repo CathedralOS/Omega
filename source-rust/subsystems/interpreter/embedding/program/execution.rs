@@ -647,13 +647,35 @@ impl<'artifact> TerminalProgram<'artifact> {
 
     // Scope and selected entry affect progress analysis, never the set of
     // rows to screen. A package policy and a component must account for the
-    // same immutable module as an ordinary entry.
+    // same immutable module as an ordinary entry. Compile-time policy
+    // evaluation (such as native calling policies) shares the module with
+    // target-checked assembly bodies, so it uses publication screening while
+    // ordinary Psi execution still refuses checked assembly.
     pub(in crate::embedding) fn check_synchronization_rows(
         &self,
         entry: MachineId,
     ) -> Result<(), TerminalInterpretError> {
+        self.check_synchronization_rows_with(
+            entry,
+            crate::float_result_policy::FloatEvaluation::Runtime,
+        )
+    }
+
+    fn check_synchronization_rows_with(
+        &self,
+        entry: MachineId,
+        float_evaluation: crate::float_result_policy::FloatEvaluation,
+    ) -> Result<(), TerminalInterpretError> {
         let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
-        if terminal_codec::first_unreviewed_row(self.module(), root).is_some() {
+        let unreviewed = match float_evaluation {
+            crate::float_result_policy::FloatEvaluation::CompileTime => {
+                terminal_codec::first_unreviewed_publication_row(self.module(), root)
+            }
+            crate::float_result_policy::FloatEvaluation::Runtime => {
+                terminal_codec::first_unreviewed_row(self.module(), root)
+            }
+        };
+        if unreviewed.is_some() {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "unreviewed synchronization in executable Psi",
             ));
@@ -760,7 +782,7 @@ impl<'artifact> TerminalProgram<'artifact> {
             },
         );
         if failure.is_none() {
-            self.check_synchronization_rows(entry)?;
+            self.check_synchronization_rows_with(entry, execution.float_evaluation)?;
         }
         Ok(failure)
     }
