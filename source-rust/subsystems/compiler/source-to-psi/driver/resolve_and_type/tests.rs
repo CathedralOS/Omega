@@ -823,6 +823,26 @@ fn declaration_entry_files_reuses_finalized_core_entry_and_distinguishes_entry_f
         Some(MachineBodyStatus::Deferred)
     );
 
+    // A product needs complete bodies. It can retire the declaration base
+    // without changing a live handoff or its independently cached result.
+    let mut product = make_req(Vec::new());
+    product.body_demand = BodyDemandRequest::ProductDemand {
+        subject_files: vec![product_id],
+        extra_files: Vec::new(),
+        provider_conformances: Vec::new(),
+    };
+    let resolved = product
+        .prepare(&mut crate::CompileTimings::default())
+        .unwrap();
+    assert_eq!(
+        status_of(&resolved, "product_helper"),
+        Some(MachineBodyStatus::Complete)
+    );
+    assert_eq!(
+        status_of(&cold, "product_helper"),
+        Some(MachineBodyStatus::Deferred)
+    );
+
     // Positive twin: identical DeclarationEntryFiles request reuses the stored finalized entry.
     let mut warm_timings = crate::CompileTimings::enabled();
     let warm = make_req(vec![build_id])

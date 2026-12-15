@@ -62,7 +62,12 @@ static RETAINED_CORES: OnceLock<Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)
 static RETAINED_FINALIZED_CORES: OnceLock<Mutex<Vec<([u8; 32], Arc<RetainedFinalizedCore>)>>> =
     OnceLock::new();
 
-static RETAINED_BASES: OnceLock<Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>>> = OnceLock::new();
+struct RetainedBase {
+    declarations_only: bool,
+    entry: PrecheckedBaseEntry,
+}
+
+static RETAINED_BASES: OnceLock<Mutex<Vec<([u8; 32], Arc<RetainedBase>)>>> = OnceLock::new();
 
 fn retained_cores() -> &'static Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>> {
     RETAINED_CORES.get_or_init(|| Mutex::new(Vec::new()))
@@ -72,8 +77,24 @@ fn retained_finalized_cores() -> &'static Mutex<Vec<([u8; 32], Arc<RetainedFinal
     RETAINED_FINALIZED_CORES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>> {
+fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<RetainedBase>)>> {
     RETAINED_BASES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+// Dependency handoffs cache toolchain declarations under a separate key.
+// Product resolution cannot use them. Active consumers own their projections.
+pub(super) fn release_declaration_bases() {
+    if let Some(table) = RETAINED_BASES.get()
+        && let Ok(mut guard) = table.lock()
+    {
+        // Dropping the last owner can free a whole resolved forest. Let other
+        // compilations acquire the table while those allocations are freed.
+        let retired: Vec<_> = guard
+            .extract_if(.., |(_, base)| base.declarations_only)
+            .collect();
+        drop(guard);
+        drop(retired);
+    }
 }
 
 pub(crate) fn clear_in_process_cores() {
@@ -674,14 +695,15 @@ pub(super) fn load_prechecked_base_by_key(
     key: [u8; 32],
     activation_sources: &Arc<SourceMap>,
     retain_in_process: bool,
+    declarations_only: bool,
 ) -> Option<PrecheckedBaseEntry> {
     if let Ok(guard) = retained_bases().lock()
-        && let Some((_, entry)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-        && entry.typing.matches(activation_sources)
+        && let Some((_, base)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
+        && base.entry.typing.matches(activation_sources)
     {
         return Some(PrecheckedBaseEntry {
-            typing: entry.typing.clone(),
-            pending_pre_checks: entry.pending_pre_checks.clone(),
+            typing: base.entry.typing.clone(),
+            pending_pre_checks: base.entry.pending_pre_checks.clone(),
         });
     }
     let backend = core_store::backend()?;
@@ -693,16 +715,13 @@ pub(super) fn load_prechecked_base_by_key(
         typing: decoded.typing.into_prechecked_projection().ok()?,
         pending_pre_checks: decoded.pending_pre_checks,
     };
-    if retain_in_process {
-        insert_in_process_table(
-            retained_bases(),
-            key,
-            Arc::new(PrecheckedBaseEntry {
-                typing: restored.typing.clone(),
-                pending_pre_checks: restored.pending_pre_checks.clone(),
-            }),
-        );
-    }
+    retain_prechecked_projection(
+        key,
+        &restored.typing,
+        &restored.pending_pre_checks,
+        retain_in_process,
+        declarations_only,
+    );
     Some(restored)
 }
 
@@ -711,14 +730,18 @@ pub(super) fn retain_prechecked_projection(
     typing: &ProjectedTypingBase,
     pending_pre_checks: &[PreCheckEvaluation],
     retain_in_process: bool,
+    declarations_only: bool,
 ) {
     if retain_in_process || core_store::backend().is_none() {
         insert_in_process_table(
             retained_bases(),
             key,
-            Arc::new(PrecheckedBaseEntry {
-                typing: typing.clone(),
-                pending_pre_checks: pending_pre_checks.to_vec(),
+            Arc::new(RetainedBase {
+                declarations_only,
+                entry: PrecheckedBaseEntry {
+                    typing: typing.clone(),
+                    pending_pre_checks: pending_pre_checks.to_vec(),
+                },
             }),
         );
     }
