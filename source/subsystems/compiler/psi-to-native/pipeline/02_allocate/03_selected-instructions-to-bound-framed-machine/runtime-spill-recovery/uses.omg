@@ -74,39 +74,39 @@ public machine op_place_eq(
 }
 
 // Collects sorted, deduplicated `established_stores` instruction IDs for a
-// `FrameAddress` definition into `out_stores`, using flat sorted tables
-// instead of tree sets. Mirrors `uses.rs::collect_victim_uses`.
-public machine collect_established_stores(
+// `FrameAddress` definition into `out_stores`, using caller-supplied scratch
+// for the sorted establishing `(operation_id, place_id)` set. Mirrors `uses.rs::collect_victim_uses`.
+public machine collect_established_stores_with_scratch(
     accesses: @[MemoryAccessRow],
     access_count: u64,
     definition_inst: u32,
-    out_stores: @mutable [u32]
+    out_stores: @mutable [u32],
+    establishing: @mutable [OpPlace]
 ) -> |cb|::OptU64
     requires access_count <= accesses.length
 {
-    mutable establishing: [OpPlace; 32];
-    let est_res: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, @mutable establishing, 0u64);
+    let est_res: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, establishing, 0u64);
     match !est_res.some {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false ->
             match est_res.value == 0u64 {
                 true -> |cb|::OptU64 { some: true, value: 0u64 },
-                _ -> collect_writes(accesses, 0u64, access_count, @establishing, est_res.value, out_stores, 0u64)
+                _ -> collect_writes(accesses, 0u64, access_count, establishing, est_res.value, out_stores, 0u64)
             }
     }
 
     machine insert_op_place(
-        buf: @mutable [OpPlace; 32],
+        buf: @mutable [OpPlace],
         len: u64,
         val: OpPlace
     ) -> |cb|::OptU64
-        requires len <= 32u64
-        ensures result.value <= 32u64
+        requires len <= buf.length
+        ensures result.value <= buf.length
     {
         match contains_op_place(buf, 0u64, len, len, val) {
             true -> |cb|::OptU64 { some: true, value: len },
             _ ->
-                match len >= 32u64 {
+                match len >= buf.length {
                     true -> |cb|::OptU64 { some: false, value: len },
                     _ -> {
                         insert_sorted_op(buf, len, val);
@@ -117,11 +117,11 @@ public machine collect_established_stores(
     }
 
     machine insert_sorted_op(
-        buf: @mutable [OpPlace; 32],
+        buf: @mutable [OpPlace],
         pos: u64,
         val: OpPlace
     )
-        requires pos < 32u64
+        requires pos < buf.length
         terminates by pos
     {
         transition pos > 0u64 {
@@ -144,13 +144,13 @@ public machine collect_established_stores(
     }
 
     machine contains_op_place(
-        buf: @[OpPlace; 32],
+        buf: @[OpPlace],
         lo: u64,
         hi: u64,
         rem: u64,
         target: OpPlace
     ) -> bool
-        requires lo <= hi && hi <= 32u64
+        requires lo <= hi && hi <= buf.length
         terminates by rem
     {
         transition lo < hi && rem > 0u64 {
@@ -175,11 +175,11 @@ public machine collect_established_stores(
         i: u64,
         n: u64,
         definition_inst: u32,
-        establishing: @mutable [OpPlace; 32],
+        establishing: @mutable [OpPlace],
         len: u64
     ) -> |cb|::OptU64
-        requires n <= accesses.length && i <= n && len <= 32u64
-        ensures result.value <= 32u64
+        requires n <= accesses.length && i <= n && len <= establishing.length
+        ensures result.value <= establishing.length
         terminates by n - i
     {
         transition i < n {
@@ -231,12 +231,12 @@ public machine collect_established_stores(
         accesses: @[MemoryAccessRow],
         i: u64,
         n: u64,
-        establishing: @[OpPlace; 32],
+        establishing: @[OpPlace],
         est_count: u64,
         out_stores: @mutable [u32],
         written: u64
     ) -> |cb|::OptU64
-        requires n <= accesses.length && i <= n && est_count <= 32u64 && written <= out_stores.length
+        requires n <= accesses.length && i <= n && est_count <= establishing.length && written <= out_stores.length
         terminates by n - i
     {
         transition i < n {
@@ -268,6 +268,20 @@ public machine collect_established_stores(
             _ -> |cb|::OptU64 { some: true, value: written }
         }
     }
+}
+
+// Collects sorted, deduplicated `established_stores` instruction IDs for a
+// `FrameAddress` definition into `out_stores`, using a 32-entry local scratch table.
+public machine collect_established_stores(
+    accesses: @[MemoryAccessRow],
+    access_count: u64,
+    definition_inst: u32,
+    out_stores: @mutable [u32]
+) -> |cb|::OptU64
+    requires access_count <= accesses.length
+{
+    mutable establishing: [OpPlace; 32];
+    collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, @mutable establishing[..])
 }
 
 public machine contains_u32(
