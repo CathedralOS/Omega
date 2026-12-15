@@ -238,9 +238,28 @@ public machine identity_transport(
     let header_ok: bool = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
         && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
         && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
-    match header_ok && internal_params.length == entry_params.length {
+    match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length {
         false -> false,
-        _ -> identity_transport_loop(internal_params, inbound_params, entry_params, 0u64)
+        _ -> identity_transport_loop(internal_params, inbound_params, entry_params, 0u64, 0u64)
+    }
+}
+
+machine has_earlier_inbound_ordinal(
+    entry_params: @[NativeEntryParameter],
+    target_ord: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= entry_params.length && scan <= limit
+    terminates by limit - scan
+{
+    match scan < limit {
+        false -> false,
+        _ ->
+            match entry_params[scan].inbound_ordinal == target_ord {
+                true -> true,
+                _ -> has_earlier_inbound_ordinal(entry_params, target_ord, limit, scan + 1u64)
+            }
     }
 }
 
@@ -248,23 +267,38 @@ machine identity_transport_loop(
     internal_params: @[ParameterTransport],
     inbound_params: @[ParameterTransport],
     entry_params: @[NativeEntryParameter],
+    used_mask: u64,
     i: u64
 ) -> bool
-    requires internal_params.length == entry_params.length && i <= internal_params.length
+    requires internal_params.length == entry_params.length && inbound_params.length == entry_params.length && i <= internal_params.length
     terminates by internal_params.length - i
 {
     match i < internal_params.length {
         false -> true,
         _ -> {
-            let ord: u64 = entry_params[i].inbound_ordinal as u64;
+            let ord_u32: u32 = entry_params[i].inbound_ordinal;
+            let ord: u64 = ord_u32 as u64;
             match ord < inbound_params.length {
                 false -> false,
                 _ -> {
-                    let ip: ParameterTransport = internal_params[i];
-                    let np: ParameterTransport = inbound_params[ord];
-                    match ip.kind == np.kind && ip.reg_or_slot == np.reg_or_slot && ip.width_bytes == np.width_bytes {
-                        true -> identity_transport_loop(internal_params, inbound_params, entry_params, i + 1u64),
-                        _ -> false
+                    let dup: bool = match ord_u32 < 64u32 {
+                        true -> (used_mask & bit64(ord_u32 as u8)) != 0u64,
+                        _ -> has_earlier_inbound_ordinal(entry_params, ord_u32, i, 0u64)
+                    };
+                    match dup {
+                        true -> false,
+                        _ -> {
+                            let next_mask: u64 = match ord_u32 < 64u32 {
+                                true -> used_mask | bit64(ord_u32 as u8),
+                                _ -> used_mask
+                            };
+                            let ip: ParameterTransport = internal_params[i];
+                            let np: ParameterTransport = inbound_params[ord];
+                            match ip.kind == np.kind && ip.reg_or_slot == np.reg_or_slot && ip.width_bytes == np.width_bytes {
+                                true -> identity_transport_loop(internal_params, inbound_params, entry_params, next_mask, i + 1u64),
+                                _ -> false
+                            }
+                        }
                     }
                 }
             }
@@ -302,13 +336,17 @@ machine check_unique_body_fixup_loop(
     match i < fixups.length {
         false -> seen,
         _ ->
-            match fixups[i].destination == DEST_BODY {
-                true ->
-                    match seen || fixups[i].field != expected_field {
-                        true -> false,
-                        _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, true)
-                    },
-                _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, seen)
+            match fixups[i].destination > DEST_BODY {
+                true -> false,
+                _ ->
+                    match fixups[i].destination == DEST_BODY {
+                        true ->
+                            match seen || fixups[i].field != expected_field {
+                                true -> false,
+                                _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, true)
+                            },
+                        _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, seen)
+                    }
             }
     }
 }

@@ -45,6 +45,7 @@ public const POLICY_LINUX_SYSCALL_AARCH64: u8 = 5u8;
 public const POLICY_WASM32_CORE: u8 = 6u8;
 public const POLICY_WASM64_CORE: u8 = 7u8;
 public const POLICY_WASM_CANONICAL_ABI: u8 = 8u8;
+public const POLICY_INVALID: u8 = 255u8;
 
 public data FixedControlLayout [copy] {
     caller_context: u32;
@@ -85,25 +86,45 @@ public data FixedTransferSummary [copy] {
     split_switch_count: u32;
 }
 
-// Mirrors `CallingPolicy::native_for_target` for hosted targets.
+// Mirrors `CallingPolicy::native_for_target` across declared targets and fails closed with `POLICY_INVALID`.
 public machine native_policy_for_target(
     arch: u8,
     family: u8
 ) -> u8 {
     match arch == |tp|::ARCH_X86_64 {
         true ->
-            match family == |tp|::FAMILY_WINDOWS {
+            match family == |tp|::FAMILY_WINDOWS || family == |tp|::FAMILY_UEFI {
                 true -> POLICY_MICROSOFT_X64,
-                _ -> POLICY_SYSV_AMD64
+                _ ->
+                    match family == |tp|::FAMILY_LINUX || family == |tp|::FAMILY_MACOS {
+                        true -> POLICY_SYSV_AMD64,
+                        _ -> POLICY_INVALID
+                    }
             },
         _ ->
             match arch == |tp|::ARCH_AARCH64 {
                 true ->
                     match family == |tp|::FAMILY_MACOS {
                         true -> POLICY_DARWIN_AAPCS64,
-                        _ -> POLICY_AAPCS64
+                        _ ->
+                            match family == |tp|::FAMILY_LINUX || family == |tp|::FAMILY_WINDOWS || family == |tp|::FAMILY_UEFI {
+                                true -> POLICY_AAPCS64,
+                                _ -> POLICY_INVALID
+                            }
                     },
-                _ -> POLICY_WASM32_CORE
+                _ ->
+                    match family == |tp|::FAMILY_WASM {
+                        true ->
+                            match arch == |tp|::ARCH_WASM32 {
+                                true -> POLICY_WASM32_CORE,
+                                _ ->
+                                    match arch == |tp|::ARCH_WASM64 {
+                                        true -> POLICY_WASM64_CORE,
+                                        _ -> POLICY_INVALID
+                                    }
+                            },
+                        _ -> POLICY_INVALID
+                    }
             }
     }
 }
