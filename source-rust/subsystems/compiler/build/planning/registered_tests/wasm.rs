@@ -149,7 +149,14 @@ pub(super) fn execute(
 
     let mut command = Command::new(&wasmtime);
     command.env_clear().current_dir(&working);
-    // Wasmtime runs under the same address-space limit as other test children.
+    // Wasmtime runs under the same address-space limit (`RLIMIT_AS`, Linux
+    // only) as other test children. glibc reserves a 64 MiB malloc arena per
+    // allocating thread, up to eight per core, so Wasmtime's compile and
+    // runtime threads alone overrun a 1 GiB ceiling on a 16-core host and
+    // instantiation then fails (`mmap failed to reserve`) or aborts. Cap the
+    // arena count; other C libraries ignore the variable, and Wasmtime does
+    // not forward its environment to the guest.
+    command.env("MALLOC_ARENA_MAX", "2");
     // Allocate guest linear memory as needed and keep JIT output in this process.
     command.args([
         "run",
