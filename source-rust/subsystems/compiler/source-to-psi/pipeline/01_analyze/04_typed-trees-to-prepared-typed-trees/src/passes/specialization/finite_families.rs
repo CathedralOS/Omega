@@ -516,6 +516,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         }
     }
 
+    // Later phases use record indices and no longer need the canonical keys.
+    drop(by_identity);
     if lowered.is_empty() {
         return Ok(());
     }
@@ -1902,8 +1904,15 @@ mod tests {
         );
         let mut index = super::IdentityRecordIndex::default();
         assert_eq!(index.record_index(Some(first_key.to_owned()), 0), 0);
-        assert_eq!(index.record_index(Some(second_key.to_owned()), 1), 1);
-        assert_eq!(index.record_index(Some(first_key.to_owned()), 2), 0);
-        assert_eq!(index.record_index(Some(second_key.to_owned()), 2), 1);
+        assert_eq!(index.record_index(None, 1), 1);
+        assert_eq!(index.record_index(Some(second_key.to_owned()), 2), 2);
+
+        // Grow the probe table before revisiting the two colliding keys.
+        assert_eq!(index.record_index(Some("k".to_owned()), 3), 3);
+        assert_eq!(index.record_index(Some("a".to_owned()), 4), 4);
+        assert_eq!(index.record_index(Some(String::new()), 5), 5);
+        assert_eq!(index.record_index(Some(second_key.to_owned()), 6), 2);
+        assert_eq!(index.record_index(Some(first_key.to_owned()), 6), 0);
+        assert_eq!(index.entries.len(), 5);
     }
 }

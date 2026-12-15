@@ -774,6 +774,29 @@ public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefi
     assert_true(!empty.overflow && empty.unique_records == 0u64 && empty.reused_hits == 0u64);
     let no_slots: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..0], @mutable record_indices[..]);
     assert_true(no_slots.overflow && no_slots.unique_records == 0u64 && no_slots.reused_hits == 0u64);
+
+    // Match Rust's first-seen order even when a keyless record separates
+    // the colliding keys and the smaller key arrives second.
+    let missing: |ff|::IdentityKey = |ff|::IdentityKey { .. };
+    let second_prefix: |ff|::IdentityKey = |ff|::IdentityKey { start: 17u32, count: 1u32 };
+    let empty_key: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 0u32 };
+    let mixed: [|ff|::IdentityKey; 8] = [
+        first,
+        missing,
+        second,
+        prefix,
+        second_prefix,
+        empty_key,
+        second,
+        first
+    ];
+    mutable mixed_slots: [u32; 5];
+    mutable mixed_indices: [u32; 8];
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @mixed[..], @mutable mixed_slots[..], @mutable mixed_indices[..]);
+    assert_true(!summary.overflow && summary.unique_records == 6u64 && summary.reused_hits == 2u64);
+    assert_true(mixed_indices[0] == 0u32 && mixed_indices[1] == 1u32 && mixed_indices[2] == 2u32);
+    assert_true(mixed_indices[3] == 3u32 && mixed_indices[4] == 4u32 && mixed_indices[5] == 5u32);
+    assert_true(mixed_indices[6] == 2u32 && mixed_indices[7] == 0u32);
 }
 
 public machine test_missing_identities_are_distinct_from_empty_keys()
