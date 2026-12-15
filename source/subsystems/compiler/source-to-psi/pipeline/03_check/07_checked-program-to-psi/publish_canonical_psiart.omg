@@ -323,6 +323,14 @@ machine is_value_scalar(
     |scalar_body|::is_boolean(scalar_type) || is_fixed_integer_scalar(scalar_type)
 }
 
+// Machine-local values are serialized inline. Keep callable signatures
+// and transfers on the scalar types supported by their declaration paths.
+machine is_local_scalar(
+    scalar_type: |scalar_body|::ScalarType
+) -> bool {
+    is_value_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
+}
+
 machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32
@@ -351,7 +359,7 @@ machine scalar_type_for_type_id(
                     let width_bits: u16 = match raw_width == 0u32 {
                         true -> 64u16,
                         false ->
-                            match raw_width <= 64u32 {
+                            match raw_width <= 64u32 || (raw_width == 128u32 && |typed_table|::type_data_a(@typed.pool, type_id) <= 1u32) {
                                 true -> raw_width as u16,
                                 false -> 0u16
                             }
@@ -677,11 +685,12 @@ machine emit_call_args_remapped(
     args_start: u32,
     arg_count: u64,
     remap: @[u64; |lowered_ir|::MAX_LOWERED_INSTS],
+    types: @[|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> u8 {
     let base_index: u64 = args_start as u64;
     transition base_index <= |lowered_ir|::MAX_LOWERED_ARGS && arg_count <= |lowered_ir|::MAX_LOWERED_ARGS - base_index {
-        true -> copy_loop(program, base_index, 0u64, arg_count, remap, input),
+        true -> copy_loop(program, base_index, 0u64, arg_count, remap, types, input),
         false -> CANONICAL_PUB_CAPACITY
     }
 
@@ -691,6 +700,7 @@ machine emit_call_args_remapped(
         offset: u64,
         count: u64,
         remap: @[u64; |lowered_ir|::MAX_LOWERED_INSTS],
+        types: @[|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> u8
         requires offset <= count && base_index <= |lowered_ir|::MAX_LOWERED_ARGS && count <= |lowered_ir|::MAX_LOWERED_ARGS - base_index
@@ -704,12 +714,12 @@ machine emit_call_args_remapped(
                     false -> CANONICAL_PUB_CAPACITY,
                     true -> {
                         let remapped_argument: u64 = lookup_remapped_value(remap, program.args[base_index + offset]);
-                        transition remapped_argument == 0u64 {
+                        transition remapped_argument == 0u64 || lookup_remapped_type(types, program.args[base_index + offset]).width > 64u16 {
                             true -> CANONICAL_PUB_INVALID_OPERAND,
                             false -> {
                                 input.args[target_slot] = remapped_argument;
                                 input.arg_count = target_slot + 1u64;
-                                copy_loop(program, base_index, offset + 1u64, count, remap, input)
+                                copy_loop(program, base_index, offset + 1u64, count, remap, types, input)
                             }
                         }
                     }
@@ -1426,7 +1436,10 @@ public machine publish_for_entry(
                                     false -> {
                                         let local_value: u64 = workspace.local_val[local_slot];
                                         let local_type: |scalar_body|::ScalarType = workspace.local_types[local_slot];
-                                        transition local_value == 0u64 || !is_value_scalar(local_type) {
+                                        transition local_value == 0u64 || !is_local_scalar(local_type) || (local_type.width == 128u16 && !|scalar_body|::same_type(
+                                                local_type,
+                                                scalar_type_for_type_id(typed, instruction.type_id)
+                                            )) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
                                                 workspace.val_remap[inst_slot] = local_value;
@@ -1436,6 +1449,36 @@ public machine publish_for_entry(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    },
+                    // Both halves of the high word are payload, never SSA
+                    // operands. Small literals may use a folded word instead.
+                    opcode == |lowered_ir|::OP_CONST_INTEGER128 || ((opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id) == 128u32) -> {
+                        let target: u64 = workspace.input.op_count;
+                        let carrier: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                        transition {
+                            target >= |canonical_publish|::CANONICAL_MAX_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
+                            carrier.width != 128u16 || !is_local_scalar(carrier) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                            opcode == |lowered_ir|::OP_CONST_INT && instruction.imm_u64 > 9223372036854775807u64 && !carrier.signed ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            _ -> {
+                                let high: u64 = match {
+                                    opcode == |lowered_ir|::OP_CONST_INTEGER128 -> (instruction.arg_a as u64) | ((instruction.arg_b as u64) <<% 32u64),
+                                    opcode == |lowered_ir|::OP_CONST_INT && instruction.imm_u64 > 9223372036854775807u64 -> 18446744073709551615u64,
+                                    _ -> 0u64
+                                };
+                                let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier };
+                                workspace.input.ops[target] = |scalar_body|::integer_constant(state.next_op_id, result, instruction.imm_u64, high);
+                                workspace.input.op_count = target + 1u64;
+                                workspace.val_remap[inst_slot] = state.next_value_id;
+                                workspace.val_types[inst_slot] = carrier;
+                                let next_state: MachineBlockState = block_state_with_op_and_value(
+                                    state,
+                                    increment_u64_clamped(state.next_op_id),
+                                    increment_u64_clamped(state.next_value_id)
+                                );
+                                emit_block_ops(typed, program, inst_base, offset + 1u64, inst_count, local_start, local_count, next_state, workspace)
                             }
                         }
                     },
@@ -1476,7 +1519,10 @@ public machine publish_for_entry(
                                     false -> {
                                         let stored_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
                                         let stored_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
-                                        transition stored_value == 0u64 || !is_value_scalar(stored_type) {
+                                        transition stored_value == 0u64 || !is_local_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
+                                                stored_type,
+                                                scalar_type_for_type_id(typed, program.locals[local_slot].type_id)
+                                            )) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
                                                 workspace.local_val[local_slot] = stored_value;
@@ -1515,6 +1561,7 @@ public machine publish_for_entry(
                                                     instruction.arg_b,
                                                     instruction.imm_u64,
                                                     @workspace.val_remap,
+                                                    @workspace.val_types,
                                                     @mutable workspace.input
                                                 );
                                                 transition args_error != CANONICAL_PUB_OK {
@@ -1716,7 +1763,7 @@ public machine publish_for_entry(
                                     true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
                                     false -> {
                                         let result_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
-                                        transition !is_value_scalar(result_scalar_type) {
+                                        transition !is_local_scalar(result_scalar_type) {
                                             true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                                             false -> {
                                                 let swap_operands: bool = opcode == |lowered_ir|::OP_GT || opcode == |lowered_ir|::OP_GE;
