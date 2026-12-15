@@ -2,6 +2,8 @@
 // After the shared module imports are bound, finish the target helper body
 // and nested declarations using the parameters from that first demand.
 use source-syntax/source_syntax.omg as syntax;
+use source-syntax/resolve_source_batch.omg as bindings;
+use source-syntax/type_source_batch.omg as pages;
 use {syntax_trees_text}/identifiers.omg as ids;
 use source-syntax/entry_realization.omg as realized;
 use source-syntax/entry_candidates.omg as candidates;
@@ -117,15 +119,18 @@ machine bind(
                     };
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
+                    |types|::extend_typed_side_table(table, typed, first);
+                    let ready: bool = type_imports(imported, page, scope, table, typed);
+                    let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
                         |parser|::Root::Conformance { declaration } ->
                             |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
                         _ -> {}
                     };
-                    transition |symbols|::is_ok(table) && index_helpers(source, roots, row.root_index, table, 0) {
+                    transition ready && |symbols|::is_ok(table) && index_helpers(source, roots, row.root_index, table, 0) {
                         false -> missing,
-                        true -> forwarding_body(source, roots, row, first, scope, table, typed)
+                        true -> forwarding_body(source, roots, row, next, scope, table, typed)
                     }
                 }
             }
@@ -149,6 +154,9 @@ machine index_imports(
         _ -> {
             let root: |parser|::Root = roots.items[index];
             match root {
+                |parser|::Root::Domain { declaration } -> {
+                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
+                },
                 |parser|::Root::Trait { declaration } ->
                     match index == policy {
                         true -> {
@@ -174,6 +182,78 @@ machine index_imports(
                 _ -> {}
             };
             index_imports(source, roots, policy, table, index + 1)
+        }
+    }
+}
+
+// The calling module and provider reuse arena slots. Keep declaration
+// types in the shared symbol table and restore the provider's occurrence
+// bindings on every exit, including a refused field.
+machine type_imports(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> bool {
+    let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
+    let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
+    mutable saved: |pages|::TypedPage;
+    let blank: |pages|::TypedPage = |pages|::TypedPage { .. };
+    |pages|::save_page(typed, @mutable saved);
+    |pages|::load_binding(@imported, table);
+    |pages|::load_page(@blank, typed);
+    let ready: bool = fields(source, roots, scope, table, typed, 0);
+    |pages|::load_page(@saved, typed);
+    |pages|::load_binding(@provider, table);
+    ready
+
+    machine fields(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        scope: u32,
+        table: @mutable |symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed|::TypedSyntaxSideTable,
+        index: u64
+    ) -> bool
+        requires index <= roots.count
+        terminates by roots.count - index
+    {
+        transition {
+            !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
+            index == roots.count -> true,
+            index >= roots.items.length -> false,
+            _ -> {
+                let root: |parser|::Root = roots.items[index];
+                match root {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } -> {
+                                let key: u32 = |symbols|::lookup_name_id(@table.names, |calling|::text(source, definition.name));
+                                let id: u32 = |symbols|::lookup_lexical(table, scope, key, |symbols|::NS_TYPE);
+                                match id == |symbols|::SYMBOL_NONE {
+                                    true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                    false -> {
+                                        |resolve|::resolve_data_types(
+                                            source,
+                                            @roots.tables,
+                                            @roots.signatures,
+                                            @roots.parameters,
+                                            @roots.clauses,
+                                            definition,
+                                            id,
+                                            table
+                                        );
+                                        |types|::type_data_definition(@roots.tables, table, definition, id, typed);
+                                    }
+                                };
+                            },
+                            _ -> {}
+                        },
+                    _ -> {}
+                };
+                fields(source, roots, scope, table, typed, index + 1)
+            }
         }
     }
 }
