@@ -1,0 +1,17 @@
+use {omega}/build/dependency.omg;
+use build_manifest_extraction_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_manifest_extraction" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/manifest-planner" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/inputs/build-declarations-and-library" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi-to-native/targets/target" }));
+    _ = builder.tests.group::<|test|::BuildManifestExtractionTests::run>();
+}

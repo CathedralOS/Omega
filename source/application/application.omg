@@ -2,7 +2,7 @@ use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as com
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
 use commands/analyze.omg as analyze_cmd;
-use commands/compile.omg as compile_cmd;
+use commands/build.omg as build_cmd;
 use commands/format.omg as format_cmd;
 use commands/inspect.omg as inspect_cmd;
 use commands/packages.omg as packages_cmd;
@@ -126,8 +126,7 @@ public machine run()
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            blocks? |compile_cmd|::run_build(request, @names);
-            |process_exit|::ProcessExit::exit_process(1);
+            blocks? |build_cmd|::run_build(request, @names);
         },
         |args|::Invocation::BuildUsage { reason } -> {
             build_usage_error(reason, @argument[..]);

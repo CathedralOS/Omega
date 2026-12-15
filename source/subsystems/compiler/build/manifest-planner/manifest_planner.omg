@@ -1,0 +1,1999 @@
+// Canonical Build manifest validation, dependency normalization, target &
+// settings decoding, anonymous owner derivation, and dependency-graph closure
+// planning driver for `compiler_build`.
+//
+// Wires together:
+// - `inputs/build-declarations-and-library` (`build_declarations.omg`)
+// - `inputs/trees` (`portable_paths.omg`, `staged_output_tree.omg`)
+// - `inputs/anonymous-owner` (`anonymous_owner.omg`)
+// - `inputs` (`dependency_graph.omg`)
+// - `inputs/build-value` (`configuration.omg`, `optimization.omg`)
+// - `settings` (`normalized_settings.omg`, `optimization_requests.omg`)
+// - `planning/product` (`checked_product.omg`, `observations.omg`)
+// - `model` (`contracts.omg`)
+// - `publication` (`output.omg`)
+// - `backend_target` (`target_profile.omg`)
+// - `wire` (`digest_encoder.omg`)
+
+use {backend_target}/target_profile.omg as target_prof;
+use {build_input_trees}/portable_paths.omg;
+use {build_input_trees}/staged_output_tree.omg as staged_tree;
+use {build_inputs}/dependency_graph.omg as dep_graph;
+use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
+use {build_planning_product}/checked_product.omg as checked_prod;
+use {build_planning_product}/observations.omg as prod_obs;
+use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as anon_owner;
+use {compiler_build_inputs_build_value}/configuration.omg as build_config;
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
+use {compiler_build_model}/contracts.omg as model_contracts;
+use {compiler_build_settings}/normalized_settings.omg as settings_norm;
+use {compiler_build_settings}/optimization_requests.omg as settings_opt;
+use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
+use {product_publication}/output.omg as pub_output;
+use {wire}/digest_encoder.omg as digest_enc;
+use {build_time_evaluation}/scalars.omg as build_scalars;
+
+public const MAX_MANIFEST_TEXT_BYTES: u64 = 4096u64;
+public const MAX_MANIFEST_DEPS: u64 = 32u64;
+public const MAX_GRAPH_PACKAGES: u64 = 16u64;
+public const MAX_GRAPH_EDGES: u64 = 64u64;
+const MAX_PATH_COMPONENTS: u64 = 64u64;
+
+// Product declaration tags parsed from `builder.product = BuildProduct::...`.
+public const PRODUCT_KIND_NONE: u8 = 0u8;
+public const PRODUCT_KIND_PACKAGE: u8 = 1u8;
+public const PRODUCT_KIND_APPLICATION: u8 = 2u8;
+public const PRODUCT_KIND_SHARED_LIBRARY: u8 = 3u8;
+public const PRODUCT_KIND_WORKSPACE: u8 = 4u8;
+public const PRODUCT_KIND_INTERPRETED_BUILD: u8 = 5u8;
+
+// Dependency source tags parsed from `Source::Path` / `Source::Bundled`.
+public const DEP_SOURCE_NONE: u8 = 0u8;
+public const DEP_SOURCE_PATH: u8 = 1u8;
+public const DEP_SOURCE_BUNDLED: u8 = 2u8;
+
+// Planning status codes (0 = OK; non-zero = fail-closed refusal).
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_SYNTAX_OR_MALFORMED: u8 = 1u8;
+public const PLAN_ERR_MISSING_BUILD_MACHINE: u8 = 2u8;
+public const PLAN_ERR_MULTIPLE_BUILD_MACHINES: u8 = 3u8;
+public const PLAN_ERR_MISSING_PRODUCT: u8 = 4u8;
+public const PLAN_ERR_DUPLICATE_PRODUCT: u8 = 5u8;
+public const PLAN_ERR_INVALID_PRODUCT_KIND: u8 = 6u8;
+public const PLAN_ERR_INVALID_PRODUCT_NAME: u8 = 7u8;
+public const PLAN_ERR_INVALID_ENTRY_PATH: u8 = 8u8;
+public const PLAN_ERR_INVALID_PACKAGE_ROOT: u8 = 9u8;
+public const PLAN_ERR_INVALID_TARGET: u8 = 10u8;
+public const PLAN_ERR_TARGET_NOT_REALIZABLE: u8 = 11u8;
+public const PLAN_ERR_INVALID_SUBSYSTEM: u8 = 12u8;
+public const PLAN_ERR_INVALID_IDENTIFIER: u8 = 13u8;
+public const PLAN_ERR_INVALID_X86_CLAIM: u8 = 14u8;
+public const PLAN_ERR_INVALID_PROOF_POLICY: u8 = 15u8;
+public const PLAN_ERR_INVALID_OPTIMIZATION: u8 = 16u8;
+public const PLAN_ERR_DUPLICATE_OPTIMIZATION: u8 = 17u8;
+public const PLAN_ERR_INVALID_DEPENDENCY_SOURCE: u8 = 18u8;
+public const PLAN_ERR_DEPENDENCY_PATH_ESCAPE: u8 = 19u8;
+public const PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH: u8 = 20u8;
+public const PLAN_ERR_INVALID_BUNDLED_NAME: u8 = 21u8;
+public const PLAN_ERR_DUPLICATE_DEPENDENCY: u8 = 22u8;
+public const PLAN_ERR_SELF_DEPENDENCY: u8 = 23u8;
+public const PLAN_ERR_DEPENDENCY_CYCLE: u8 = 24u8;
+public const PLAN_ERR_CLOSURE_INVALID: u8 = 25u8;
+public const PLAN_ERR_WORKSPACE_NO_PRODUCT: u8 = 26u8;
+public const PLAN_ERR_OWNER_DERIVATION_FAILED: u8 = 27u8;
+public const PLAN_ERR_CAPACITY_EXCEEDED: u8 = 28u8;
+public const PLAN_ERR_MEASUREMENT_MISMATCH: u8 = 29u8;
+public const PLAN_ERR_INVALID_MANIFEST_PATH: u8 = 30u8;
+
+public data ManifestTextSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data TextAppendResult [copy] {
+    ok: bool;
+    span: ManifestTextSpan;
+}
+
+public data ManifestDependencyRow [copy] {
+    source_kind: u8;
+    purpose: u8;
+    locator: ManifestTextSpan;
+    alias: ManifestTextSpan;
+    has_explicit_alias: bool;
+}
+
+public data ParsedBuildManifest {
+    text_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
+    text_len: u64;
+    free_build_machine_count: u64;
+    has_free_main_machine: bool;
+    product_count: u64;
+    product_kind: u8;
+    product_name: ManifestTextSpan;
+    entry_path: ManifestTextSpan;
+    has_package_root: bool;
+    package_root: ManifestTextSpan;
+    has_subsystem: bool;
+    subsystem_variant: ManifestTextSpan;
+    has_subsystem_unspec_value: bool;
+    subsystem_unspec_value: i64;
+    has_identifier: bool;
+    identifier: ManifestTextSpan;
+    has_x86_claim: bool;
+    x86_claim_variant: ManifestTextSpan;
+    has_proof_terms: bool;
+    proof_index_expansion_terms: i64;
+    tests_disabled: bool;
+    test_group_count: u64;
+    bound_profiles_mask: u16;
+    has_invalid_bound_target: bool;
+    optimization_counters: |build_opt|::OptimizationCounters;
+    has_invalid_optimization: bool;
+    has_malformed_statement: bool;
+    has_invalid_product_kind: bool;
+    has_invalid_dependency: bool;
+    has_capacity_overflow: bool;
+    dependencies: [ManifestDependencyRow; MAX_MANIFEST_DEPS];
+    dependency_count: u64;
+}
+
+public data BuildPlanRequest [copy] {
+    is_successor: bool;
+    root_is_dir: bool;
+    dir_has_build_omg: bool;
+    offline: bool;
+    check_only: bool;
+    run_tests: bool;
+    compare_tests: bool;
+    disable_all_optimizations: bool;
+    base_directory_depth: u64;
+}
+
+public data ResolvedDependencyPlan [copy] {
+    source_kind: u8;
+    purpose: u8;
+    normalized_locator: ManifestTextSpan;
+    alias: ManifestTextSpan;
+    package_digest: |dep_graph|::PackageKeyDigest;
+}
+
+public data ValidatedBuildPlan {
+    status: u8;
+    product_kind: u8;
+    declaration_kind: u8;
+    product_name: ManifestTextSpan;
+    entry_path: ManifestTextSpan;
+    package_root: ManifestTextSpan;
+    has_package_root: bool;
+    stage_selection: |build_decls|::StageSelectionOutcome;
+    selected_target_profile: u8;
+    target_check_plan: |checked_prod|::TargetCheckPlan;
+    evaluated_settings: |settings_norm|::EvaluatedBuildSettings;
+    optimization_report_request: u8;
+    root_owner_digest: [u8; 32];
+    root_package_digest: |dep_graph|::PackageKeyDigest;
+    resolved_dependencies: [ResolvedDependencyPlan; MAX_MANIFEST_DEPS];
+    dependency_count: u64;
+    path_dependency_count: u64;
+    bundled_dependency_count: u64;
+    test_group_count: u64;
+    normalized_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
+    normalized_pool_len: u64;
+    measurement_current: bool;
+    build_time_status: u8;
+    can_retain_psi: bool;
+}
+
+public data GraphEdgeInput [copy] {
+    requester_index: u64;
+    target_index: u64;
+    alias_offset: u64;
+    alias_length: u64;
+}
+
+public data GraphPlanOutcome [copy] {
+    status: u8;
+    closure_code: u8;
+    package_count: u64;
+    edge_count: u64;
+}
+
+public machine default_plan_request(
+) -> BuildPlanRequest {
+    BuildPlanRequest {
+        is_successor: false,
+        root_is_dir: false,
+        dir_has_build_omg: true,
+        offline: false,
+        check_only: false,
+        run_tests: false,
+        compare_tests: false,
+        disable_all_optimizations: false,
+        base_directory_depth: 0u64
+    }
+}
+
+public machine plan_status_message(
+    status: u8
+) -> @[u8] {
+    match {
+        status == PLAN_OK -> "build plan valid",
+        status == PLAN_ERR_SYNTAX_OR_MALFORMED -> "malformed build.omg manifest declaration",
+        status == PLAN_ERR_MISSING_BUILD_MACHINE -> "build manifest is missing a free `machine build(builder: @mutable BuildPlan)` declaration",
+        status == PLAN_ERR_MULTIPLE_BUILD_MACHINES -> "build manifest declares more than one free `build` machine",
+        status == PLAN_ERR_MISSING_PRODUCT -> "build manifest does not assign `builder.product`",
+        status == PLAN_ERR_DUPLICATE_PRODUCT -> "build manifest assigns `builder.product` more than once",
+        status == PLAN_ERR_INVALID_PRODUCT_KIND -> "unsupported or invalid `BuildProduct` variant in build manifest",
+        status == PLAN_ERR_INVALID_PRODUCT_NAME -> "declared product name must be a valid snake_case identifier",
+        status == PLAN_ERR_INVALID_ENTRY_PATH -> "interpreted Build entry must be a canonical relative `.omg` path without parent escapes",
+        status == PLAN_ERR_INVALID_PACKAGE_ROOT -> "`builder.package_root` must be a canonical portable relative path",
+        status == PLAN_ERR_INVALID_TARGET -> "unknown target profile name",
+        status == PLAN_ERR_TARGET_NOT_REALIZABLE -> "selected target profile does not support native realization",
+        status == PLAN_ERR_INVALID_SUBSYSTEM -> "invalid `builder.subsystem` declaration",
+        status == PLAN_ERR_INVALID_IDENTIFIER -> "invalid `builder.identifier` application identifier",
+        status == PLAN_ERR_INVALID_X86_CLAIM -> "invalid `builder.x86_deployment_features` claim",
+        status == PLAN_ERR_INVALID_PROOF_POLICY -> "invalid `builder.proof.index_expansion_terms` limit (must be positive)",
+        status == PLAN_ERR_INVALID_OPTIMIZATION -> "unknown optimization rule in `Optimizations::enable`",
+        status == PLAN_ERR_DUPLICATE_OPTIMIZATION -> "duplicate optimization rule or report request in build manifest",
+        status == PLAN_ERR_INVALID_DEPENDENCY_SOURCE -> "invalid dependency source declaration (expected `Source::Path` or `Source::Bundled`)",
+        status == PLAN_ERR_DEPENDENCY_PATH_ESCAPE -> "relative dependency path escapes above the workspace root",
+        status == PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH -> "dependency path is not a valid portable relative path",
+        status == PLAN_ERR_INVALID_BUNDLED_NAME -> "bundled dependency name must be a valid snake_case package name",
+        status == PLAN_ERR_DUPLICATE_DEPENDENCY -> "duplicate dependency registration or alias in build manifest",
+        status == PLAN_ERR_SELF_DEPENDENCY -> "build manifest cannot declare a dependency on its own package directory",
+        status == PLAN_ERR_DEPENDENCY_CYCLE -> "cyclic package dependency graph detected",
+        status == PLAN_ERR_CLOSURE_INVALID -> "package dependency closure failed canonical validation",
+        status == PLAN_ERR_WORKSPACE_NO_PRODUCT -> "workspace root Build cannot be built as a single product",
+        status == PLAN_ERR_OWNER_DERIVATION_FAILED -> "failed to derive anonymous content owner for build manifest",
+        status == PLAN_ERR_CAPACITY_EXCEEDED -> "build manifest exceeds hosted planner table capacity",
+        status == PLAN_ERR_MEASUREMENT_MISMATCH -> "build measurement schema version is unsupported",
+        status == PLAN_ERR_INVALID_MANIFEST_PATH -> "manifest path is not a canonical relative `.omg` path",
+        _ -> "build planning refused"
+    }
+}
+
+public machine manifest_init(
+    manifest: @mutable ParsedBuildManifest
+) {
+    manifest.text_len = 0u64;
+    manifest.free_build_machine_count = 0u64;
+    manifest.has_free_main_machine = false;
+    manifest.product_count = 0u64;
+    manifest.product_kind = PRODUCT_KIND_NONE;
+    manifest.product_name = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.entry_path = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_package_root = false;
+    manifest.package_root = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_subsystem = false;
+    manifest.subsystem_variant = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_subsystem_unspec_value = false;
+    manifest.subsystem_unspec_value = 0i64;
+    manifest.has_identifier = false;
+    manifest.identifier = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_x86_claim = false;
+    manifest.x86_claim_variant = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_proof_terms = false;
+    manifest.proof_index_expansion_terms = 0i64;
+    manifest.tests_disabled = false;
+    manifest.test_group_count = 0u64;
+    manifest.bound_profiles_mask = 0u16;
+    manifest.has_invalid_bound_target = false;
+    manifest.optimization_counters = |build_opt|::initial_optimization_counters();
+    manifest.has_invalid_optimization = false;
+    manifest.has_malformed_statement = false;
+    manifest.has_invalid_product_kind = false;
+    manifest.has_invalid_dependency = false;
+    manifest.has_capacity_overflow = false;
+    manifest.dependency_count = 0u64;
+}
+
+machine copy_bytes_into(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source_bytes: @[u8],
+    byte_index: u64
+)
+    requires destination_offset <= destination.length
+    requires source_bytes.length <= destination.length - destination_offset
+    requires byte_index <= source_bytes.length
+    terminates by source_bytes.length - byte_index
+{
+    transition byte_index < source_bytes.length {
+        false -> {},
+        true -> {
+            destination[destination_offset + byte_index] = source_bytes[byte_index];
+            copy_bytes_into(destination, destination_offset, source_bytes, byte_index + 1u64)
+        }
+    }
+}
+
+public machine manifest_append_text(
+    manifest: @mutable ParsedBuildManifest,
+    source_bytes: @[u8]
+) -> TextAppendResult {
+    let start_offset: u64 = manifest.text_len;
+    transition start_offset <= MAX_MANIFEST_TEXT_BYTES && source_bytes.length <= MAX_MANIFEST_TEXT_BYTES - start_offset {
+        false -> {
+            manifest.has_capacity_overflow = true;
+            TextAppendResult {
+                ok: false,
+                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+            }
+        },
+        true -> {
+            copy_bytes_into(@mutable manifest.text_pool[..], start_offset, source_bytes, 0u64);
+            manifest.text_len = start_offset + source_bytes.length;
+            TextAppendResult {
+                ok: true,
+                span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
+            }
+        }
+    }
+}
+
+public machine manifest_add_dependency(
+    manifest: @mutable ParsedBuildManifest,
+    source_kind: u8,
+    purpose: u8,
+    locator_bytes: @[u8],
+    has_explicit_alias: bool,
+    alias_bytes: @[u8]
+) -> bool {
+    let slot_index: u64 = manifest.dependency_count;
+    transition slot_index < MAX_MANIFEST_DEPS {
+        false -> {
+            manifest.has_capacity_overflow = true;
+            false
+        },
+        true -> {
+            let locator_res: TextAppendResult = manifest_append_text(manifest, locator_bytes);
+            transition locator_res.ok {
+                false -> false,
+                true -> {
+                    let alias_res: TextAppendResult = match has_explicit_alias {
+                        true -> manifest_append_text(manifest, alias_bytes),
+                        false -> TextAppendResult {
+                                ok: true,
+                                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                            }
+                    };
+                    transition alias_res.ok {
+                        false -> false,
+                        true -> {
+                            manifest.dependencies[slot_index] = ManifestDependencyRow {
+                                source_kind: source_kind,
+                                purpose: purpose,
+                                locator: locator_res.span,
+                                alias: alias_res.span,
+                                has_explicit_alias: has_explicit_alias
+                            };
+                            manifest.dependency_count = slot_index + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine manifest_enable_optimization(
+    manifest: @mutable ParsedBuildManifest,
+    rule_name: @[u8]
+) -> bool {
+    let rule_tag: u8 = |opt_catalog|::opt_from_build_case_name(rule_name);
+    transition rule_tag >= 1u8 && rule_tag <= 69u8 {
+        false -> {
+            manifest.has_invalid_optimization = true;
+            false
+        },
+        true -> {
+            let counter_index: u64 = (rule_tag - 1u8) as u64;
+            let previous_count: i64 = manifest.optimization_counters.selected[counter_index];
+            transition previous_count < 1000i64 {
+                true -> {
+                    manifest.optimization_counters.selected[counter_index] = previous_count + 1i64;
+                    true
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+public machine manifest_emit_optimization_report(
+    manifest: @mutable ParsedBuildManifest
+) {
+    let previous_count: i64 = manifest.optimization_counters.human_report;
+    match previous_count < 1000i64 {
+        true -> {
+            manifest.optimization_counters.human_report = previous_count + 1i64;
+        },
+        false -> {}
+    };
+}
+
+public machine profile_to_checked_index(
+    target_profile: u8
+) -> u8 {
+    match target_profile {
+        |target_prof|::PROFILE_MACOS_ARM64 -> |prod_obs|::TARGET_PROFILE_MACOS_ARM64,
+        |target_prof|::PROFILE_LINUX_ARM64 -> |prod_obs|::TARGET_PROFILE_LINUX_ARM64,
+        |target_prof|::PROFILE_MACOS_X64 -> |prod_obs|::TARGET_PROFILE_MACOS_X64,
+        |target_prof|::PROFILE_LINUX_X64 -> |prod_obs|::TARGET_PROFILE_LINUX_X64,
+        |target_prof|::PROFILE_WINDOWS_X64 -> |prod_obs|::TARGET_PROFILE_WINDOWS_X64,
+        |target_prof|::PROFILE_WINDOWS_ARM64 -> |prod_obs|::TARGET_PROFILE_WINDOWS_ARM64,
+        |target_prof|::PROFILE_WASM32_WASI -> |prod_obs|::TARGET_PROFILE_WASM32_WASI,
+        |target_prof|::PROFILE_WASM32_FREESTANDING -> |prod_obs|::TARGET_PROFILE_WASM32_FREESTANDING,
+        |target_prof|::PROFILE_WASM32_WASI_P2 -> |prod_obs|::TARGET_PROFILE_WASM32_WASI_P2,
+        |target_prof|::PROFILE_WASM64_WASI -> |prod_obs|::TARGET_PROFILE_WASM64_WASI,
+        |target_prof|::PROFILE_WASM64_FREESTANDING -> |prod_obs|::TARGET_PROFILE_WASM64_FREESTANDING,
+        _ -> |prod_obs|::TARGET_PROFILE_UNSUPPORTED
+    }
+}
+
+public machine manifest_bind_target(
+    manifest: @mutable ParsedBuildManifest,
+    target_name: @[u8]
+) -> bool {
+    let profile: u8 = |target_prof|::profile_from_target_name(target_name);
+    transition profile == |target_prof|::PROFILE_NONE || !|target_prof|::profile_has_native_realization(profile) {
+        true -> {
+            manifest.has_invalid_bound_target = true;
+            false
+        },
+        false -> {
+            let checked_index: u8 = profile_to_checked_index(profile);
+            match checked_index < 11u8 {
+                true -> {
+                    manifest.bound_profiles_mask = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(checked_index);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine span_is_valid(
+    pool_length: u64,
+    span: ManifestTextSpan
+) -> bool
+    ensures result == (span.offset <= pool_length && span.length <= pool_length - span.offset)
+{
+    span.offset <= pool_length && span.length <= pool_length - span.offset
+}
+
+machine append_plan_text(
+    plan: @mutable ValidatedBuildPlan,
+    source_bytes: @[u8]
+) -> TextAppendResult {
+    let start_offset: u64 = plan.normalized_pool_len;
+    transition start_offset <= MAX_MANIFEST_TEXT_BYTES && source_bytes.length <= MAX_MANIFEST_TEXT_BYTES - start_offset {
+        false -> TextAppendResult {
+                ok: false,
+                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+            },
+        true -> {
+            copy_bytes_into(@mutable plan.normalized_pool[..], start_offset, source_bytes, 0u64);
+            plan.normalized_pool_len = start_offset + source_bytes.length;
+            TextAppendResult {
+                ok: true,
+                span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
+            }
+        }
+    }
+}
+
+machine find_last_slash(
+    path_bytes: @[u8],
+    byte_index: u64,
+    last_slash: u64
+) -> u64
+    requires byte_index <= path_bytes.length && last_slash <= path_bytes.length
+    ensures result <= path_bytes.length
+    terminates by path_bytes.length - byte_index
+{
+    transition byte_index < path_bytes.length {
+        false -> last_slash,
+        true -> {
+            let next_slash: u64 = match path_bytes[byte_index] == 47u8 {
+                true -> byte_index,
+                false -> last_slash
+            };
+            find_last_slash(path_bytes, byte_index + 1u64, next_slash)
+        }
+    }
+}
+
+machine manifest_directory_slice(
+    manifest_path: @[u8]
+) -> @[u8] {
+    let slash_index: u64 = find_last_slash(manifest_path, 0u64, manifest_path.length);
+    transition slash_index < manifest_path.length {
+        true -> @manifest_path[0u64..slash_index],
+        false -> @manifest_path[0u64..0u64]
+    }
+}
+
+public data NormalizePathOutcome [copy] {
+    status: u8;
+    normalized_len: u64;
+    is_self_directory: bool;
+}
+
+machine find_next_slash(
+    path_bytes: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= path_bytes.length
+    ensures result >= byte_index && result <= path_bytes.length
+    terminates by path_bytes.length - byte_index
+{
+    transition byte_index < path_bytes.length {
+        false -> path_bytes.length,
+        true ->
+            match path_bytes[byte_index] == 47u8 {
+                true -> byte_index,
+                false -> find_next_slash(path_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine seed_base_components(
+    base_dir: @[u8],
+    byte_offset: u64,
+    starts: @mutable [u64],
+    lengths: @mutable [u64],
+    count: u64
+) -> u64
+    requires byte_offset <= base_dir.length
+    requires count <= MAX_PATH_COMPONENTS
+    requires starts.length == MAX_PATH_COMPONENTS && lengths.length == MAX_PATH_COMPONENTS
+    ensures result <= MAX_PATH_COMPONENTS
+    terminates by base_dir.length - byte_offset
+{
+    transition byte_offset < base_dir.length {
+        false -> count,
+        true -> {
+            let separator_pos: u64 = find_next_slash(base_dir, byte_offset);
+            let segment_len: u64 = separator_pos - byte_offset;
+            let next_count: u64 = match segment_len > 0u64 && count < MAX_PATH_COMPONENTS {
+                true -> {
+                    starts[count] = byte_offset;
+                    lengths[count] = segment_len;
+                    count + 1u64
+                },
+                false -> count
+            };
+            transition separator_pos < base_dir.length {
+                true -> {
+                    let next_offset: u64 = separator_pos + 1u64;
+                    transition next_offset <= base_dir.length && base_dir.length - next_offset < base_dir.length - byte_offset {
+                        true -> seed_base_components(base_dir, next_offset, starts, lengths, next_count),
+                        false -> next_count
+                    }
+                },
+                false -> next_count
+            }
+        }
+    }
+}
+
+machine has_forbidden_path_prefix_or_sep(
+    path_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= path_bytes.length
+    terminates by path_bytes.length - byte_index
+{
+    transition byte_index < path_bytes.length {
+        false -> false,
+        true -> {
+            let current_byte: u8 = path_bytes[byte_index];
+            transition current_byte == 0u8 || current_byte == 92u8 || current_byte == 58u8 {
+                true -> true,
+                false -> has_forbidden_path_prefix_or_sep(path_bytes, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+data ComponentStackEntry [copy] {
+    from_base: bool;
+    start_offset: u64;
+    segment_length: u64;
+}
+
+machine apply_relative_segments(
+    relative_path: @[u8],
+    byte_offset: u64,
+    stack: @mutable [ComponentStackEntry],
+    depth: u64,
+    extra_base_depth: u64
+) -> NormalizePathOutcome
+    requires byte_offset <= relative_path.length
+    requires depth <= MAX_PATH_COMPONENTS
+    requires stack.length == MAX_PATH_COMPONENTS
+    terminates by relative_path.length - byte_offset
+{
+    transition byte_offset < relative_path.length {
+        false -> NormalizePathOutcome {
+                status: PLAN_OK,
+                normalized_len: depth,
+                is_self_directory: false
+            },
+        true -> {
+            let separator_pos: u64 = find_next_slash(relative_path, byte_offset);
+            let segment_len: u64 = separator_pos - byte_offset;
+            let segment: @[u8] = @relative_path[byte_offset..separator_pos];
+            transition segment_len == 0u64 {
+                true -> NormalizePathOutcome {
+                        status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
+                        normalized_len: 0u64,
+                        is_self_directory: false
+                    },
+                false -> {
+                    let is_current_dir: bool = segment_len == 1u64 && segment[0u64] == 46u8;
+                    let is_parent_dir: bool = segment_len == 2u64 && segment[0u64] == 46u8 && segment[1u64] == 46u8;
+                    transition is_current_dir {
+                        true -> {
+                            transition separator_pos < relative_path.length {
+                                true -> {
+                                    let next_offset: u64 = separator_pos + 1u64;
+                                    transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
+                                        true -> apply_relative_segments(relative_path, next_offset, stack, depth, extra_base_depth),
+                                        false -> NormalizePathOutcome {
+                                                status: PLAN_OK,
+                                                normalized_len: depth,
+                                                is_self_directory: false
+                                            }
+                                    }
+                                },
+                                false -> NormalizePathOutcome {
+                                        status: PLAN_OK,
+                                        normalized_len: depth,
+                                        is_self_directory: false
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition is_parent_dir {
+                                true -> {
+                                    transition depth == 0u64 {
+                                        true -> {
+                                            transition extra_base_depth == 0u64 {
+                                                true ->
+                                                    NormalizePathOutcome {
+                                                        status: PLAN_ERR_DEPENDENCY_PATH_ESCAPE,
+                                                        normalized_len: 0u64,
+                                                        is_self_directory: false
+                                                    },
+                                                false -> {
+                                                    transition separator_pos < relative_path.length {
+                                                        true -> {
+                                                            let next_offset: u64 = separator_pos + 1u64;
+                                                            transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
+                                                                true ->
+                                                                    apply_relative_segments(relative_path, next_offset, stack, 0u64, extra_base_depth - 1u64),
+                                                                false ->
+                                                                    NormalizePathOutcome {
+                                                                        status: PLAN_OK,
+                                                                        normalized_len: 0u64,
+                                                                        is_self_directory: false
+                                                                    }
+                                                            }
+                                                        },
+                                                        false -> NormalizePathOutcome {
+                                                                status: PLAN_OK,
+                                                                normalized_len: 0u64,
+                                                                is_self_directory: false
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition separator_pos < relative_path.length {
+                                                true -> {
+                                                    let next_offset: u64 = separator_pos + 1u64;
+                                                    transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
+                                                        true -> apply_relative_segments(relative_path, next_offset, stack, depth - 1u64, extra_base_depth),
+                                                        false ->
+                                                            NormalizePathOutcome {
+                                                                status: PLAN_OK,
+                                                                normalized_len: depth - 1u64,
+                                                                is_self_directory: false
+                                                            }
+                                                    }
+                                                },
+                                                false -> NormalizePathOutcome {
+                                                        status: PLAN_OK,
+                                                        normalized_len: depth - 1u64,
+                                                        is_self_directory: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let comp_status: u8 = |portable_paths|::validate_portable_component(segment);
+                                    transition comp_status != |portable_paths|::PATH_OK {
+                                        true ->
+                                            NormalizePathOutcome {
+                                                status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
+                                                normalized_len: 0u64,
+                                                is_self_directory: false
+                                            },
+                                        false -> {
+                                            transition depth < MAX_PATH_COMPONENTS {
+                                                false ->
+                                                    NormalizePathOutcome {
+                                                        status: PLAN_ERR_CAPACITY_EXCEEDED,
+                                                        normalized_len: 0u64,
+                                                        is_self_directory: false
+                                                    },
+                                                true -> {
+                                                    stack[depth] = ComponentStackEntry {
+                                                        from_base: false,
+                                                        start_offset: byte_offset,
+                                                        segment_length: segment_len
+                                                    };
+                                                    transition separator_pos < relative_path.length {
+                                                        true -> {
+                                                            let next_offset: u64 = separator_pos + 1u64;
+                                                            transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
+                                                                true ->
+                                                                    apply_relative_segments(relative_path, next_offset, stack, depth + 1u64, extra_base_depth),
+                                                                false ->
+                                                                    NormalizePathOutcome {
+                                                                        status: PLAN_OK,
+                                                                        normalized_len: depth + 1u64,
+                                                                        is_self_directory: false
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            NormalizePathOutcome {
+                                                                status: PLAN_OK,
+                                                                normalized_len: depth + 1u64,
+                                                                is_self_directory: false
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_segment_at(
+    source_buf: @[u8],
+    start_offset: u64,
+    segment_length: u64,
+    output_buffer: @mutable [u8],
+    write_offset: u64
+) -> NormalizePathOutcome
+    requires start_offset <= source_buf.length && segment_length <= source_buf.length - start_offset
+    requires write_offset <= output_buffer.length
+{
+    transition segment_length <= output_buffer.length - write_offset {
+        false -> NormalizePathOutcome {
+                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                normalized_len: 0u64,
+                is_self_directory: false
+            },
+        true -> {
+            copy_bytes_into(output_buffer, write_offset, @source_buf[start_offset..start_offset + segment_length], 0u64);
+            NormalizePathOutcome {
+                status: PLAN_OK,
+                normalized_len: write_offset + segment_length,
+                is_self_directory: false
+            }
+        }
+    }
+}
+
+machine serialize_one_segment(
+    source_buf: @[u8],
+    start_offset: u64,
+    segment_length: u64,
+    needs_slash: bool,
+    output_buffer: @mutable [u8],
+    write_offset: u64
+) -> NormalizePathOutcome
+    requires write_offset <= output_buffer.length
+{
+    transition start_offset <= source_buf.length && segment_length <= source_buf.length - start_offset {
+        false -> NormalizePathOutcome {
+                status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
+                normalized_len: 0u64,
+                is_self_directory: false
+            },
+        true -> {
+            transition needs_slash {
+                true -> {
+                    transition write_offset < output_buffer.length {
+                        false -> NormalizePathOutcome {
+                                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                                normalized_len: 0u64,
+                                is_self_directory: false
+                            },
+                        true -> {
+                            output_buffer[write_offset] = 47u8;
+                            copy_segment_at(source_buf, start_offset, segment_length, output_buffer, write_offset + 1u64)
+                        }
+                    }
+                },
+                false -> copy_segment_at(source_buf, start_offset, segment_length, output_buffer, write_offset)
+            }
+        }
+    }
+}
+
+machine serialize_stack_components(
+    base_dir: @[u8],
+    relative_path: @[u8],
+    stack: @[ComponentStackEntry],
+    entry_index: u64,
+    entry_count: u64,
+    output_buffer: @mutable [u8],
+    write_offset: u64
+) -> NormalizePathOutcome
+    requires entry_count <= stack.length && entry_index <= entry_count
+    requires write_offset <= output_buffer.length
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> NormalizePathOutcome {
+                status: PLAN_OK,
+                normalized_len: write_offset,
+                is_self_directory: false
+            },
+        true -> {
+            let entry: ComponentStackEntry = stack[entry_index];
+            let needs_slash: bool = entry_index > 0u64;
+            let step: NormalizePathOutcome = match entry.from_base {
+                true -> serialize_one_segment(base_dir, entry.start_offset, entry.segment_length, needs_slash, output_buffer, write_offset),
+                false -> serialize_one_segment(relative_path, entry.start_offset, entry.segment_length, needs_slash, output_buffer, write_offset)
+            };
+            transition step.status != PLAN_OK || step.normalized_len > output_buffer.length {
+                true -> step,
+                false -> serialize_stack_components(base_dir, relative_path, stack, entry_index + 1u64, entry_count, output_buffer, step.normalized_len)
+            }
+        }
+    }
+}
+
+machine init_base_stack(
+    starts: @[u64],
+    lengths: @[u64],
+    count: u64,
+    stack: @mutable [ComponentStackEntry],
+    entry_index: u64
+)
+    requires count <= MAX_PATH_COMPONENTS && entry_index <= count
+    requires starts.length == MAX_PATH_COMPONENTS && lengths.length == MAX_PATH_COMPONENTS && stack.length == MAX_PATH_COMPONENTS
+    terminates by count - entry_index
+{
+    transition entry_index < count {
+        false -> {},
+        true -> {
+            stack[entry_index] = ComponentStackEntry {
+                from_base: true,
+                start_offset: starts[entry_index],
+                segment_length: lengths[entry_index]
+            };
+            init_base_stack(starts, lengths, count, stack, entry_index + 1u64)
+        }
+    }
+}
+
+// Normalizes a `Source::Path { location }` relative to `base_dir`, enforcing
+// portable components and rejecting relative escapes above workspace root.
+public machine normalize_relative_dependency_path(
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    relative_path: @[u8],
+    output_buffer: @mutable [u8]
+) -> NormalizePathOutcome {
+    transition relative_path.length == 0u64 || relative_path[0u64] == 47u8 || has_forbidden_path_prefix_or_sep(relative_path, 0u64) || !|build_decls|::is_valid_utf8(relative_path) {
+        true -> NormalizePathOutcome {
+                status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
+                normalized_len: 0u64,
+                is_self_directory: false
+            },
+        false -> {
+            mutable base_starts: [u64; MAX_PATH_COMPONENTS];
+            mutable base_lengths: [u64; MAX_PATH_COMPONENTS];
+            let base_count: u64 = seed_base_components(base_dir, 0u64, @mutable base_starts[..], @mutable base_lengths[..], 0u64);
+            mutable stack: [ComponentStackEntry; MAX_PATH_COMPONENTS];
+            init_base_stack(@base_starts[..], @base_lengths[..], base_count, @mutable stack[..], 0u64);
+            let applied: NormalizePathOutcome = apply_relative_segments(relative_path, 0u64, @mutable stack[..], base_count, extra_base_depth);
+            transition applied.status != PLAN_OK {
+                true -> applied,
+                false -> {
+                    transition applied.normalized_len > MAX_PATH_COMPONENTS {
+                        true -> NormalizePathOutcome {
+                                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                                normalized_len: 0u64,
+                                is_self_directory: false
+                            },
+                        false -> {
+                            let serialized: NormalizePathOutcome = serialize_stack_components(
+                                base_dir,
+                                relative_path,
+                                @stack[..],
+                                0u64,
+                                applied.normalized_len,
+                                output_buffer,
+                                0u64
+                            );
+                            transition serialized.status != PLAN_OK {
+                                true -> serialized,
+                                false -> {
+                                    transition serialized.normalized_len <= output_buffer.length {
+                                        false -> NormalizePathOutcome {
+                                                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                                                normalized_len: 0u64,
+                                                is_self_directory: false
+                                            },
+                                        true -> {
+                                            let same_as_base: bool = |target_prof|::bytes_eq(@output_buffer[0u64..serialized.normalized_len], base_dir);
+                                            NormalizePathOutcome {
+                                                status: PLAN_OK,
+                                                normalized_len: serialized.normalized_len,
+                                                is_self_directory: same_as_base
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Converts a path segment (e.g. `build-declarations-and-library`) into a
+// canonical snake_case default alias (`build_declarations_and_library`).
+machine sanitize_default_alias(
+    locator: @[u8],
+    output_buffer: @mutable [u8]
+) -> u64 {
+    let slash_pos: u64 = find_last_slash(locator, 0u64, locator.length);
+    let tail: @[u8] = match slash_pos < locator.length {
+        true -> @locator[slash_pos + 1u64..locator.length],
+        false -> locator
+    };
+    transition tail.length == 0u64 || tail.length > output_buffer.length {
+        true -> 0u64,
+        false -> rewrite_loop(tail, output_buffer, 0u64, 0u64, false)
+    }
+
+    machine rewrite_loop(
+        segment: @[u8],
+        destination: @mutable [u8],
+        read_index: u64,
+        write_index: u64,
+        previous_underscore: bool
+    ) -> u64
+        requires read_index <= segment.length && write_index <= destination.length
+        ensures result <= destination.length
+        terminates by segment.length - read_index
+    {
+        transition read_index < segment.length {
+            false -> write_index,
+            true -> {
+                let raw_byte: u8 = segment[read_index];
+                let lowered: u8 = match raw_byte >= 65u8 && raw_byte <= 90u8 {
+                    true -> raw_byte + 32u8,
+                    false -> raw_byte
+                };
+                let mapped: u8 = match lowered == 45u8 || lowered == 46u8 {
+                    true -> 95u8,
+                    false -> lowered
+                };
+                let is_sep: bool = mapped == 95u8;
+                let skip_sep: bool = is_sep && (write_index == 0u64 || previous_underscore);
+                transition skip_sep {
+                    true -> rewrite_loop(segment, destination, read_index + 1u64, write_index, true),
+                    false -> {
+                        transition write_index < destination.length {
+                            false -> 0u64,
+                            true -> {
+                                destination[write_index] = mapped;
+                                rewrite_loop(segment, destination, read_index + 1u64, write_index + 1u64, is_sep)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine derive_package_identity(
+    domain_label: @[u8],
+    locator_bytes: @[u8]
+) -> |dep_graph|::PackageKeyDigest {
+    mutable encoder: |digest_enc|::DomainDigestEncoder;
+    |digest_enc|::dde_init(@mutable encoder, domain_label);
+    |digest_enc|::dde_bytes(@mutable encoder, locator_bytes);
+    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@mutable encoder) }
+}
+
+machine check_duplicate_resolved_dep(
+    resolved: @[ResolvedDependencyPlan],
+    normalized_pool: @[u8],
+    count: u64,
+    candidate_digest: @|dep_graph|::PackageKeyDigest,
+    candidate_purpose: u8,
+    candidate_alias: @[u8],
+    entry_index: u64
+) -> bool
+    requires count <= resolved.length && entry_index <= count
+    terminates by count - entry_index
+{
+    transition entry_index < count {
+        false -> false,
+        true -> {
+            let existing: ResolvedDependencyPlan = resolved[entry_index];
+            let same_pkg: bool = |dep_graph|::digest_eq(@existing.package_digest, candidate_digest);
+            let same_alias: bool = match existing.purpose == candidate_purpose && span_is_valid(normalized_pool.length, existing.alias) {
+                true -> |target_prof|::bytes_eq(@normalized_pool[existing.alias.offset..existing.alias.offset + existing.alias.length], candidate_alias),
+                false -> false
+            };
+            transition same_pkg || same_alias {
+                true -> true,
+                false ->
+                    check_duplicate_resolved_dep(resolved, normalized_pool, count, candidate_digest, candidate_purpose, candidate_alias, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_manifest_dependencies(
+    manifest: @ParsedBuildManifest,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    plan: @mutable ValidatedBuildPlan,
+    dependency_index: u64
+) -> u8
+    requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES
+    requires manifest.dependency_count <= MAX_MANIFEST_DEPS && dependency_index <= manifest.dependency_count
+    terminates by manifest.dependency_count - dependency_index
+{
+    transition dependency_index < manifest.dependency_count {
+        false -> PLAN_OK,
+        true -> {
+            let row: ManifestDependencyRow = manifest.dependencies[dependency_index];
+            transition !span_is_valid(manifest.text_len, row.locator) || (row.has_explicit_alias && !span_is_valid(manifest.text_len, row.alias)) {
+                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                false -> {
+                    let raw_locator: @[u8] = @manifest.text_pool[row.locator.offset..row.locator.offset + row.locator.length];
+                    transition row.source_kind == DEP_SOURCE_PATH {
+                        true -> {
+                            mutable normalized_buf: [u8; 512];
+                            let norm_res: NormalizePathOutcome = normalize_relative_dependency_path(
+                                base_dir,
+                                extra_base_depth,
+                                raw_locator,
+                                @mutable normalized_buf[..]
+                            );
+                            transition norm_res.status != PLAN_OK {
+                                true -> norm_res.status,
+                                false -> {
+                                    transition norm_res.is_self_directory {
+                                        true -> PLAN_ERR_SELF_DEPENDENCY,
+                                        false -> {
+                                            transition norm_res.normalized_len <= normalized_buf.length {
+                                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                true -> {
+                                                    let norm_slice: @[u8] = @normalized_buf[0u64..norm_res.normalized_len];
+                                                    let pkg_digest: |dep_graph|::PackageKeyDigest = derive_package_identity(
+                                                        "OMEGA-PATH-PACKAGE-V1\0",
+                                                        norm_slice
+                                                    );
+                                                    mutable alias_buf: [u8; 256];
+                                                    let alias_len: u64 = match row.has_explicit_alias {
+                                                        true ->
+                                                            match span_is_valid(manifest.text_len, row.alias) && row.alias.length <= alias_buf.length {
+                                                                true -> {
+                                                                    copy_bytes_into(
+                                                                        @mutable alias_buf[..],
+                                                                        0u64,
+                                                                        @manifest.text_pool[row.alias.offset..row.alias.offset + row.alias.length],
+                                                                        0u64
+                                                                    );
+                                                                    row.alias.length
+                                                                },
+                                                                false -> 0u64
+                                                            },
+                                                        false -> sanitize_default_alias(norm_slice, @mutable alias_buf[..])
+                                                    };
+                                                    let safe_alias_len: u64 = match alias_len <= alias_buf.length {
+                                                        true -> alias_len,
+                                                        false -> 0u64
+                                                    };
+                                                    let alias_slice: @[u8] = @alias_buf[0u64..safe_alias_len];
+                                                    transition !|dep_graph|::is_snake_case(alias_slice) {
+                                                        true -> PLAN_ERR_CLOSURE_INVALID,
+                                                        false -> {
+                                                            transition plan.dependency_count > MAX_MANIFEST_DEPS || plan.normalized_pool_len > MAX_MANIFEST_TEXT_BYTES {
+                                                                true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                                false -> {
+                                                                    let is_dup: bool = check_duplicate_resolved_dep(
+                                                                        @plan.resolved_dependencies[..],
+                                                                        @plan.normalized_pool[0u64..plan.normalized_pool_len],
+                                                                        plan.dependency_count,
+                                                                        @pkg_digest,
+                                                                        row.purpose,
+                                                                        alias_slice,
+                                                                        0u64
+                                                                    );
+                                                                    transition is_dup {
+                                                                        true -> PLAN_ERR_DUPLICATE_DEPENDENCY,
+                                                                        false -> {
+                                                                            let stored_loc: TextAppendResult = append_plan_text(plan, norm_slice);
+                                                                            let stored_alias: TextAppendResult = append_plan_text(plan, alias_slice);
+                                                                            transition !stored_loc.ok || !stored_alias.ok || plan.dependency_count >= MAX_MANIFEST_DEPS
+                                                                                    || plan.path_dependency_count >= MAX_MANIFEST_DEPS {
+                                                                                true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                                                false -> {
+                                                                                    plan.resolved_dependencies[plan.dependency_count] = ResolvedDependencyPlan {
+                                                                                        source_kind: DEP_SOURCE_PATH,
+                                                                                        purpose: row.purpose,
+                                                                                        normalized_locator: stored_loc.span,
+                                                                                        alias: stored_alias.span,
+                                                                                        package_digest: pkg_digest
+                                                                                    };
+                                                                                    plan.dependency_count = plan.dependency_count + 1u64;
+                                                                                    plan.path_dependency_count = plan.path_dependency_count + 1u64;
+                                                                                    resolve_manifest_dependencies(
+                                                                                        manifest,
+                                                                                        base_dir,
+                                                                                        extra_base_depth,
+                                                                                        plan,
+                                                                                        dependency_index + 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition row.source_kind == DEP_SOURCE_BUNDLED {
+                                false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                                true -> {
+                                    transition !|build_decls|::project_name_is_valid(raw_locator) {
+                                        true -> PLAN_ERR_INVALID_BUNDLED_NAME,
+                                        false -> {
+                                            let pkg_digest: |dep_graph|::PackageKeyDigest = derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", raw_locator);
+                                            let alias_slice: @[u8] = match row.has_explicit_alias && span_is_valid(manifest.text_len, row.alias) {
+                                                true -> @manifest.text_pool[row.alias.offset..row.alias.offset + row.alias.length],
+                                                false -> raw_locator
+                                            };
+                                            transition !|dep_graph|::is_snake_case(alias_slice) {
+                                                true -> PLAN_ERR_CLOSURE_INVALID,
+                                                false -> {
+                                                    transition plan.dependency_count > MAX_MANIFEST_DEPS || plan.normalized_pool_len > MAX_MANIFEST_TEXT_BYTES {
+                                                        true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                        false -> {
+                                                            let is_dup: bool = check_duplicate_resolved_dep(
+                                                                @plan.resolved_dependencies[..],
+                                                                @plan.normalized_pool[0u64..plan.normalized_pool_len],
+                                                                plan.dependency_count,
+                                                                @pkg_digest,
+                                                                row.purpose,
+                                                                alias_slice,
+                                                                0u64
+                                                            );
+                                                            transition is_dup {
+                                                                true -> PLAN_ERR_DUPLICATE_DEPENDENCY,
+                                                                false -> {
+                                                                    let stored_loc: TextAppendResult = append_plan_text(plan, raw_locator);
+                                                                    let stored_alias: TextAppendResult = append_plan_text(plan, alias_slice);
+                                                                    transition !stored_loc.ok || !stored_alias.ok || plan.dependency_count >= MAX_MANIFEST_DEPS
+                                                                            || plan.bundled_dependency_count >= MAX_MANIFEST_DEPS {
+                                                                        true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                                        false -> {
+                                                                            plan.resolved_dependencies[plan.dependency_count] = ResolvedDependencyPlan {
+                                                                                source_kind: DEP_SOURCE_BUNDLED,
+                                                                                purpose: row.purpose,
+                                                                                normalized_locator: stored_loc.span,
+                                                                                alias: stored_alias.span,
+                                                                                package_digest: pkg_digest
+                                                                            };
+                                                                            plan.dependency_count = plan.dependency_count + 1u64;
+                                                                            plan.bundled_dependency_count = plan.bundled_dependency_count + 1u64;
+                                                                            resolve_manifest_dependencies(
+                                                                                manifest,
+                                                                                base_dir,
+                                                                                extra_base_depth,
+                                                                                plan,
+                                                                                dependency_index + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insertion-sort package digests into strict ascending order for `validate_canonical_closure`.
+machine insert_sorted_digest(
+    packages: @mutable [|dep_graph|::PackageKeyDigest],
+    count: u64,
+    candidate: |dep_graph|::PackageKeyDigest
+) -> u64
+    requires count < packages.length
+    ensures result <= count + 1u64
+{
+    let pos: u64 = find_insert_pos(packages, count, @candidate, 0u64);
+    transition pos < count && |dep_graph|::digest_eq(@packages[pos], @candidate) {
+        true -> count,
+        false -> {
+            shift_right(packages, pos, count);
+            packages[pos] = candidate;
+            count + 1u64
+        }
+    }
+
+    machine find_insert_pos(
+        items: @[|dep_graph|::PackageKeyDigest],
+        limit: u64,
+        key: @|dep_graph|::PackageKeyDigest,
+        scan_index: u64
+    ) -> u64
+        requires limit <= items.length && scan_index <= limit
+        ensures result <= limit
+        terminates by limit - scan_index
+    {
+        transition scan_index < limit {
+            false -> limit,
+            true ->
+                match |dep_graph|::digest_cmp(@items[scan_index], key) >= 0i8 {
+                    true -> scan_index,
+                    false -> find_insert_pos(items, limit, key, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_right(
+        items: @mutable [|dep_graph|::PackageKeyDigest],
+        target_pos: u64,
+        cursor: u64
+    )
+        requires target_pos <= cursor && cursor < items.length
+        terminates by cursor - target_pos
+    {
+        transition cursor > target_pos {
+            false -> {},
+            true -> {
+                items[cursor] = items[cursor - 1u64];
+                shift_right(items, target_pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+machine edge_less_than(
+    pool: @[u8],
+    left: |dep_graph|::PackageDependencyEdge,
+    right: |dep_graph|::PackageDependencyEdge
+) -> bool {
+    let req_cmp: i8 = |dep_graph|::digest_cmp(@left.requester, @right.requester);
+    match req_cmp < 0i8 {
+        true -> true,
+        false ->
+            match req_cmp > 0i8 {
+                true -> false,
+                false -> |dep_graph|::span_cmp(pool, left.alias_offset, left.alias_len, right.alias_offset, right.alias_len) < 0i8
+            }
+    }
+}
+
+machine insert_sorted_edge(
+    edges: @mutable [|dep_graph|::PackageDependencyEdge],
+    pool: @[u8],
+    count: u64,
+    candidate: |dep_graph|::PackageDependencyEdge
+) -> u64
+    requires count < edges.length
+    ensures result == count + 1u64
+{
+    let pos: u64 = find_edge_pos(edges, pool, count, candidate, 0u64);
+    shift_edges_right(edges, pos, count);
+    edges[pos] = candidate;
+    count + 1u64
+
+    machine find_edge_pos(
+        items: @[|dep_graph|::PackageDependencyEdge],
+        pool: @[u8],
+        limit: u64,
+        key: |dep_graph|::PackageDependencyEdge,
+        scan_index: u64
+    ) -> u64
+        requires limit <= items.length && scan_index <= limit
+        ensures result <= limit
+        terminates by limit - scan_index
+    {
+        transition scan_index < limit {
+            false -> limit,
+            true ->
+                match edge_less_than(pool, key, items[scan_index]) {
+                    true -> scan_index,
+                    false -> find_edge_pos(items, pool, limit, key, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_edges_right(
+        items: @mutable [|dep_graph|::PackageDependencyEdge],
+        target_pos: u64,
+        cursor: u64
+    )
+        requires target_pos <= cursor && cursor < items.length
+        terminates by cursor - target_pos
+    {
+        transition cursor > target_pos {
+            false -> {},
+            true -> {
+                items[cursor] = items[cursor - 1u64];
+                shift_edges_right(items, target_pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+machine validate_plan_closure(
+    plan: @ValidatedBuildPlan
+) -> u8 {
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; 33];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; MAX_MANIFEST_DEPS];
+    sorted_packages[0u64] = plan.root_package_digest;
+    let dep_count: u64 = plan.dependency_count;
+    transition dep_count > MAX_MANIFEST_DEPS || plan.normalized_pool_len > MAX_MANIFEST_TEXT_BYTES {
+        true -> PLAN_ERR_CAPACITY_EXCEEDED,
+        false -> {
+            let pkg_count: u64 = collect_sorted_packages(@plan.resolved_dependencies[..], dep_count, @mutable sorted_packages[..], 1u64, 0u64);
+            let edge_count: u64 = collect_sorted_edges(
+                plan.root_package_digest,
+                @plan.resolved_dependencies[..],
+                @plan.normalized_pool[0u64..plan.normalized_pool_len],
+                dep_count,
+                @mutable sorted_edges[..],
+                0u64,
+                0u64
+            );
+            mutable offsets: [u64; 34];
+            mutable targets: [u64; MAX_MANIFEST_DEPS];
+            mutable inbound: [u64; 33];
+            mutable visited: [bool; 33];
+            mutable stack: [u64; 33];
+            let closure_code: u8 = |dep_graph|::validate_canonical_closure(
+                @plan.root_package_digest,
+                plan.declaration_kind,
+                @sorted_packages[0u64..pkg_count],
+                @sorted_edges[0u64..edge_count],
+                @plan.normalized_pool[0u64..plan.normalized_pool_len],
+                @mutable offsets[..],
+                @mutable targets[..],
+                @mutable inbound[..],
+                @mutable visited[..],
+                @mutable stack[..]
+            );
+            match closure_code {
+                |dep_graph|::CLOSURE_OK -> PLAN_OK,
+                |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
+                |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
+                _ -> PLAN_ERR_CLOSURE_INVALID
+            }
+        }
+    }
+
+    machine collect_sorted_packages(
+        deps: @[ResolvedDependencyPlan],
+        limit: u64,
+        out_packages: @mutable [|dep_graph|::PackageKeyDigest],
+        pkg_count: u64,
+        dep_index: u64
+    ) -> u64
+        requires limit <= deps.length && dep_index <= limit && pkg_count <= out_packages.length
+        requires limit <= 32u64 && out_packages.length == 33u64 && pkg_count <= dep_index + 1u64
+        ensures result <= 33u64
+        terminates by limit - dep_index
+    {
+        transition dep_index < limit {
+            false -> pkg_count,
+            true -> {
+                let row: ResolvedDependencyPlan = deps[dep_index];
+                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && pkg_count < 33u64 {
+                    true -> {
+                        let next_count: u64 = insert_sorted_digest(out_packages, pkg_count, row.package_digest);
+                        collect_sorted_packages(deps, limit, out_packages, next_count, dep_index + 1u64)
+                    },
+                    false -> collect_sorted_packages(deps, limit, out_packages, pkg_count, dep_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_sorted_edges(
+        root_digest: |dep_graph|::PackageKeyDigest,
+        deps: @[ResolvedDependencyPlan],
+        pool: @[u8],
+        limit: u64,
+        out_edges: @mutable [|dep_graph|::PackageDependencyEdge],
+        edge_count: u64,
+        dep_index: u64
+    ) -> u64
+        requires limit <= deps.length && dep_index <= limit && edge_count <= dep_index
+        requires limit <= MAX_MANIFEST_DEPS && out_edges.length == MAX_MANIFEST_DEPS
+        ensures result <= MAX_MANIFEST_DEPS
+        terminates by limit - dep_index
+    {
+        transition dep_index < limit {
+            false -> edge_count,
+            true -> {
+                let row: ResolvedDependencyPlan = deps[dep_index];
+                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && edge_count < MAX_MANIFEST_DEPS {
+                    true -> {
+                        let edge: |dep_graph|::PackageDependencyEdge = |dep_graph|::PackageDependencyEdge {
+                            requester: root_digest,
+                            target: row.package_digest,
+                            purpose: |dep_graph|::PURPOSE_PRODUCT,
+                            alias_offset: row.alias.offset,
+                            alias_len: row.alias.length
+                        };
+                        let next_count: u64 = insert_sorted_edge(out_edges, pool, edge_count, edge);
+                        collect_sorted_edges(root_digest, deps, pool, limit, out_edges, next_count, dep_index + 1u64)
+                    },
+                    false -> collect_sorted_edges(root_digest, deps, pool, limit, out_edges, edge_count, dep_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Multi-package graph validation (catches transitive cycles, unreachable nodes,
+// and non-canonical aliases via canonical `validate_canonical_closure`).
+public machine plan_package_graph(
+    root_role: u8,
+    package_digests: @[|dep_graph|::PackageKeyDigest],
+    root_package_index: u64,
+    graph_edges: @[GraphEdgeInput],
+    alias_pool: @[u8]
+) -> GraphPlanOutcome {
+    transition package_digests.length == 0u64 || package_digests.length > MAX_GRAPH_PACKAGES || graph_edges.length > MAX_GRAPH_EDGES || root_package_index >= package_digests.length {
+        true ->
+            GraphPlanOutcome {
+                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
+                package_count: package_digests.length,
+                edge_count: graph_edges.length
+            },
+        false -> {
+            mutable sorted_packages: [|dep_graph|::PackageKeyDigest; MAX_GRAPH_PACKAGES];
+            let sorted_pkg_count: u64 = sort_packages(package_digests, @mutable sorted_packages[..], 0u64, 0u64);
+            mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; MAX_GRAPH_EDGES];
+            let edges_ok: u64 = sort_edges(package_digests, graph_edges, alias_pool, @mutable sorted_edges[..], 0u64, 0u64);
+            transition edges_ok > graph_edges.length {
+                true ->
+                    GraphPlanOutcome {
+                        status: PLAN_ERR_CLOSURE_INVALID,
+                        closure_code: |dep_graph|::CLOSURE_ERR_OPEN_EDGE,
+                        package_count: sorted_pkg_count,
+                        edge_count: 0u64
+                    },
+                false -> {
+                    mutable offsets: [u64; 17];
+                    mutable targets: [u64; MAX_GRAPH_EDGES];
+                    mutable inbound: [u64; MAX_GRAPH_PACKAGES];
+                    mutable visited: [bool; MAX_GRAPH_PACKAGES];
+                    mutable stack: [u64; MAX_GRAPH_PACKAGES];
+                    let closure_code: u8 = |dep_graph|::validate_canonical_closure(
+                        @package_digests[root_package_index],
+                        root_role,
+                        @sorted_packages[0u64..sorted_pkg_count],
+                        @sorted_edges[0u64..edges_ok],
+                        alias_pool,
+                        @mutable offsets[..],
+                        @mutable targets[..],
+                        @mutable inbound[..],
+                        @mutable visited[..],
+                        @mutable stack[..]
+                    );
+                    let status: u8 = match closure_code {
+                        |dep_graph|::CLOSURE_OK -> PLAN_OK,
+                        |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
+                        |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
+                        _ -> PLAN_ERR_CLOSURE_INVALID
+                    };
+                    GraphPlanOutcome {
+                        status: status,
+                        closure_code: closure_code,
+                        package_count: sorted_pkg_count,
+                        edge_count: edges_ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_packages(
+        input: @[|dep_graph|::PackageKeyDigest],
+        out_packages: @mutable [|dep_graph|::PackageKeyDigest],
+        count: u64,
+        scan_index: u64
+    ) -> u64
+        requires input.length <= MAX_GRAPH_PACKAGES && out_packages.length == MAX_GRAPH_PACKAGES
+        requires scan_index <= input.length && count <= scan_index
+        ensures result <= MAX_GRAPH_PACKAGES
+        terminates by input.length - scan_index
+    {
+        transition scan_index < input.length {
+            false -> count,
+            true -> {
+                transition count < MAX_GRAPH_PACKAGES {
+                    true -> {
+                        let next_count: u64 = insert_sorted_digest(out_packages, count, input[scan_index]);
+                        sort_packages(input, out_packages, next_count, scan_index + 1u64)
+                    },
+                    false -> count
+                }
+            }
+        }
+    }
+
+    machine sort_edges(
+        pkgs: @[|dep_graph|::PackageKeyDigest],
+        edges: @[GraphEdgeInput],
+        pool: @[u8],
+        out_edges: @mutable [|dep_graph|::PackageDependencyEdge],
+        count: u64,
+        scan_index: u64
+    ) -> u64
+        requires edges.length <= MAX_GRAPH_EDGES && out_edges.length == MAX_GRAPH_EDGES
+        requires scan_index <= edges.length && count <= scan_index
+        terminates by edges.length - scan_index
+    {
+        transition scan_index < edges.length {
+            false -> count,
+            true -> {
+                let raw_edge: GraphEdgeInput = edges[scan_index];
+                transition raw_edge.requester_index < pkgs.length && raw_edge.target_index < pkgs.length && count < MAX_GRAPH_EDGES {
+                    false -> edges.length + 1u64,
+                    true -> {
+                        let edge: |dep_graph|::PackageDependencyEdge = |dep_graph|::PackageDependencyEdge {
+                            requester: pkgs[raw_edge.requester_index],
+                            target: pkgs[raw_edge.target_index],
+                            purpose: |dep_graph|::PURPOSE_PRODUCT,
+                            alias_offset: raw_edge.alias_offset,
+                            alias_len: raw_edge.alias_length
+                        };
+                        let next_count: u64 = insert_sorted_edge(out_edges, pool, count, edge);
+                        sort_edges(pkgs, edges, pool, out_edges, next_count, scan_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_plan(
+    out_plan: @mutable ValidatedBuildPlan,
+    status: u8
+) {
+    out_plan.status = status;
+}
+
+// Primary canonical manifest planner: validates a `ParsedBuildManifest` against
+// all `compiler_build` rules and populates `out_plan`.
+public machine plan_build_manifest(
+    manifest: @ParsedBuildManifest,
+    manifest_relative_path: @[u8],
+    requested_target_name: @[u8],
+    request: BuildPlanRequest,
+    out_plan: @mutable ValidatedBuildPlan
+) {
+    out_plan.status = PLAN_OK;
+    out_plan.product_kind = PRODUCT_KIND_NONE;
+    out_plan.declaration_kind = |build_decls|::BUILD_DECL_PACKAGE;
+    out_plan.product_name = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    out_plan.entry_path = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    out_plan.package_root = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    out_plan.has_package_root = false;
+    out_plan.selected_target_profile = |target_prof|::PROFILE_NONE;
+    out_plan.evaluated_settings = |settings_norm|::evaluated_build_settings_default();
+    out_plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
+    out_plan.dependency_count = 0u64;
+    out_plan.path_dependency_count = 0u64;
+    out_plan.bundled_dependency_count = 0u64;
+    out_plan.test_group_count = manifest.test_group_count;
+    out_plan.normalized_pool_len = 0u64;
+
+    // 1. Fail closed on parser/extractor-flagged malformed constructs or capacity overflow.
+    transition {
+        manifest.has_capacity_overflow -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+        manifest.has_malformed_statement -> fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
+        manifest.has_invalid_product_kind -> fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
+        manifest.has_invalid_dependency -> fail_plan(out_plan, PLAN_ERR_INVALID_DEPENDENCY_SOURCE),
+        manifest.has_invalid_bound_target -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
+        manifest.has_invalid_optimization -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
+        manifest.text_len > MAX_MANIFEST_TEXT_BYTES || manifest.dependency_count > MAX_MANIFEST_DEPS -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+        !|build_decls|::build_entry_is_valid(manifest_relative_path) || |portable_paths|::validate_canonical_relative_path(manifest_relative_path) != |portable_paths|::PATH_OK ->
+            fail_plan(out_plan, PLAN_ERR_INVALID_MANIFEST_PATH),
+        _ -> continue_stage_selection(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+    }
+
+    machine continue_stage_selection(
+        manifest: @ParsedBuildManifest,
+        manifest_relative_path: @[u8],
+        requested_target_name: @[u8],
+        request: BuildPlanRequest,
+        out_plan: @mutable ValidatedBuildPlan
+    )
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
+    {
+        // 2. Canonical stage-root selection (`build_declarations.omg::select_stage_roots`).
+        let stage_input: |build_decls|::StageSelectionInput = |build_decls|::StageSelectionInput {
+            is_successor: request.is_successor,
+            root_is_dir: request.root_is_dir,
+            dir_has_build_omg: request.dir_has_build_omg,
+            same_canonical_spelling: true,
+            selected_is_regular_file: true,
+            free_build_machine_count: manifest.free_build_machine_count,
+            has_free_main_machine: manifest.has_free_main_machine,
+            candidate_main_differs_from_entry: true,
+            candidate_main_is_file: true
+        };
+        let stage_outcome: |build_decls|::StageSelectionOutcome = |build_decls|::select_stage_roots(stage_input);
+        out_plan.stage_selection = stage_outcome;
+        transition {
+            stage_outcome.status == |build_decls|::STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES -> fail_plan(out_plan, PLAN_ERR_MULTIPLE_BUILD_MACHINES),
+            stage_outcome.status != |build_decls|::STAGE_STATUS_OK || manifest.free_build_machine_count == 0u64 ->
+                fail_plan(out_plan, PLAN_ERR_MISSING_BUILD_MACHINE),
+            manifest.product_count == 0u64 -> fail_plan(out_plan, PLAN_ERR_MISSING_PRODUCT),
+            manifest.product_count > 1u64 -> fail_plan(out_plan, PLAN_ERR_DUPLICATE_PRODUCT),
+            manifest.product_kind == PRODUCT_KIND_WORKSPACE -> fail_plan(out_plan, PLAN_ERR_WORKSPACE_NO_PRODUCT),
+            manifest.product_kind == PRODUCT_KIND_NONE || manifest.product_kind > PRODUCT_KIND_INTERPRETED_BUILD ->
+                fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
+            _ -> continue_product_and_root(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+        }
+    }
+
+    machine continue_product_and_root(
+        manifest: @ParsedBuildManifest,
+        manifest_relative_path: @[u8],
+        requested_target_name: @[u8],
+        request: BuildPlanRequest,
+        out_plan: @mutable ValidatedBuildPlan
+    )
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
+    {
+        // 3. Validate product name / interpreted-build entry and `package_root`.
+        out_plan.product_kind = manifest.product_kind;
+        out_plan.declaration_kind = match {
+            manifest.product_kind == PRODUCT_KIND_PACKAGE -> |build_decls|::BUILD_DECL_PACKAGE,
+            manifest.product_kind == PRODUCT_KIND_APPLICATION -> |build_decls|::BUILD_DECL_APPLICATION,
+            manifest.product_kind == PRODUCT_KIND_SHARED_LIBRARY -> |build_decls|::BUILD_DECL_SHARED_LIBRARY,
+            manifest.product_kind == PRODUCT_KIND_WORKSPACE -> |build_decls|::BUILD_DECL_WORKSPACE,
+            _ -> |build_decls|::BUILD_DECL_PACKAGE
+        };
+        let product_valid_status: u8 = match manifest.product_kind == PRODUCT_KIND_INTERPRETED_BUILD {
+            true ->
+                match span_is_valid(manifest.text_len, manifest.entry_path) {
+                    false -> PLAN_ERR_INVALID_ENTRY_PATH,
+                    true -> {
+                        let entry_bytes: @[u8] = @manifest.text_pool[manifest.entry_path.offset..manifest.entry_path.offset + manifest.entry_path.length];
+                        match |build_decls|::build_entry_is_valid(entry_bytes) && |portable_paths|::validate_canonical_relative_path(entry_bytes) == |portable_paths|::PATH_OK {
+                            false -> PLAN_ERR_INVALID_ENTRY_PATH,
+                            true -> {
+                                let stored_entry: TextAppendResult = append_plan_text(out_plan, entry_bytes);
+                                match stored_entry.ok {
+                                    true -> {
+                                        out_plan.entry_path = stored_entry.span;
+                                        PLAN_OK
+                                    },
+                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                }
+                            }
+                        }
+                    }
+                },
+            false ->
+                match span_is_valid(manifest.text_len, manifest.product_name) {
+                    false -> PLAN_ERR_INVALID_PRODUCT_NAME,
+                    true -> {
+                        let name_bytes: @[u8] = @manifest.text_pool[manifest.product_name.offset..manifest.product_name.offset + manifest.product_name.length];
+                        match |build_decls|::project_name_is_valid(name_bytes) {
+                            false -> PLAN_ERR_INVALID_PRODUCT_NAME,
+                            true -> {
+                                let stored_name: TextAppendResult = append_plan_text(out_plan, name_bytes);
+                                match stored_name.ok {
+                                    true -> {
+                                        out_plan.product_name = stored_name.span;
+                                        PLAN_OK
+                                    },
+                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        transition product_valid_status != PLAN_OK {
+            true -> fail_plan(out_plan, product_valid_status),
+            false -> {
+                let package_root_status: u8 = match manifest.has_package_root {
+                    false -> PLAN_OK,
+                    true ->
+                        match span_is_valid(manifest.text_len, manifest.package_root) {
+                            false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
+                            true -> {
+                                let root_bytes: @[u8] = @manifest.text_pool[manifest.package_root.offset..manifest.package_root.offset + manifest.package_root.length];
+                                match |build_decls|::source_snapshot_relative_is_canonical(root_bytes, false) && |portable_paths|::validate_canonical_relative_path(root_bytes) == |portable_paths|::PATH_OK {
+                                    false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
+                                    true -> {
+                                        let stored_root: TextAppendResult = append_plan_text(out_plan, root_bytes);
+                                        match stored_root.ok {
+                                            true -> {
+                                                out_plan.has_package_root = true;
+                                                out_plan.package_root = stored_root.span;
+                                                PLAN_OK
+                                            },
+                                            false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                };
+                transition package_root_status != PLAN_OK {
+                    true -> fail_plan(out_plan, package_root_status),
+                    false -> continue_targets_and_settings(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+                }
+            }
+        }
+    }
+
+    machine continue_targets_and_settings(
+        manifest: @ParsedBuildManifest,
+        manifest_relative_path: @[u8],
+        requested_target_name: @[u8],
+        request: BuildPlanRequest,
+        out_plan: @mutable ValidatedBuildPlan
+    )
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
+    {
+        // 4. Target profile validation & CheckedProduct target partitioning.
+        let chosen_profile: u8 = match requested_target_name.length > 0u64 {
+            true -> |target_prof|::profile_from_target_name(requested_target_name),
+            false -> |target_prof|::PROFILE_LINUX_X64
+        };
+        transition {
+            chosen_profile == |target_prof|::PROFILE_NONE -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
+            !|target_prof|::profile_has_native_realization(chosen_profile) -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
+            _ -> {
+                out_plan.selected_target_profile = chosen_profile;
+                let checked_index: u8 = profile_to_checked_index(chosen_profile);
+                let requested_mask: u16 = match checked_index < 11u8 {
+                    true -> |checked_prod|::target_profile_bit(checked_index),
+                    false -> |checked_prod|::target_profile_bit(|prod_obs|::TARGET_PROFILE_LINUX_X64)
+                };
+                let stage_deployments_mask: u16 = manifest.bound_profiles_mask | requested_mask;
+                let is_app_or_lib: bool = manifest.product_kind == PRODUCT_KIND_APPLICATION || manifest.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
+                out_plan.target_check_plan = |checked_prod|::plan_checked_targets(
+                    stage_deployments_mask,
+                    requested_mask,
+                    manifest.bound_profiles_mask,
+                    manifest.bound_profiles_mask,
+                    is_app_or_lib
+                );
+                // 5. Decode settings through canonical `build-value` and `settings`.
+                mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
+                settings.tests_disabled = manifest.tests_disabled;
+                let subsys_ok: bool = match manifest.has_subsystem {
+                    false -> true,
+                    true ->
+                        match span_is_valid(manifest.text_len, manifest.subsystem_variant) {
+                            false -> false,
+                            true -> {
+                                let sub_bytes: @[u8] = @manifest.text_pool[manifest.subsystem_variant.offset..manifest.subsystem_variant.offset + manifest.subsystem_variant.length];
+                                let decoded: |build_config|::SubsystemDecodeResult = |build_config|::decode_subsystem(
+                                    sub_bytes,
+                                    manifest.has_subsystem_unspec_value,
+                                    manifest.subsystem_unspec_value
+                                );
+                                match decoded.status == |build_config|::CONFIG_OK {
+                                    true -> {
+                                        settings.application_intent = decoded.application_intent;
+                                        settings.subsystem = decoded.subsystem;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            }
+                        }
+                };
+                transition !subsys_ok {
+                    true -> fail_plan(out_plan, PLAN_ERR_INVALID_SUBSYSTEM),
+                    false -> {
+                        let ident_ok: bool = match manifest.has_identifier {
+                            false -> true,
+                            true ->
+                                match span_is_valid(manifest.text_len, manifest.identifier) {
+                                    false -> false,
+                                    true -> {
+                                        let id_bytes: @[u8] = @manifest.text_pool[manifest.identifier.offset..manifest.identifier.offset + manifest.identifier.length];
+                                        let decoded: |build_config|::IdentifierDecodeResult = |build_config|::decode_application_identifier(true, id_bytes);
+                                        match decoded.status == |build_config|::CONFIG_OK {
+                                            true -> {
+                                                settings.has_application_identifier = decoded.has_identifier;
+                                                settings.application_identifier_len = decoded.len;
+                                                true
+                                            },
+                                            false -> false
+                                        }
+                                    }
+                                }
+                        };
+                        transition !ident_ok {
+                            true -> fail_plan(out_plan, PLAN_ERR_INVALID_IDENTIFIER),
+                            false -> {
+                                let x86_ok: bool = match manifest.has_x86_claim {
+                                    false -> true,
+                                    true ->
+                                        match span_is_valid(manifest.text_len, manifest.x86_claim_variant) {
+                                            false -> false,
+                                            true -> {
+                                                let claim_bytes: @[u8] = @manifest.text_pool[manifest.x86_claim_variant.offset..manifest.x86_claim_variant.offset + manifest.x86_claim_variant.length];
+                                                let decoded: |build_config|::X86ClaimDecodeResult = |build_config|::decode_x86_deployment_claim(
+                                                    claim_bytes,
+                                                    false
+                                                );
+                                                match decoded.status == |build_config|::CONFIG_OK {
+                                                    true -> {
+                                                        settings.x86_deployment_claim = decoded.claim;
+                                                        true
+                                                    },
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                };
+                                transition !x86_ok {
+                                    true -> fail_plan(out_plan, PLAN_ERR_INVALID_X86_CLAIM),
+                                    false -> {
+                                        let proof_res: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_policy(
+                                            manifest.has_proof_terms,
+                                            manifest.proof_index_expansion_terms
+                                        );
+                                        transition proof_res.status != |build_config|::CONFIG_OK {
+                                            true -> fail_plan(out_plan, PLAN_ERR_INVALID_PROOF_POLICY),
+                                            false -> {
+                                                settings.proof_index_expansion_terms = proof_res.index_expansion_terms;
+                                                let opt_res: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_counters(
+                                                    manifest.optimization_counters.human_report,
+                                                    @manifest.optimization_counters.selected[..]
+                                                );
+                                                transition opt_res.status != |build_opt|::OPT_EXTRACT_OK {
+                                                    true -> fail_plan(out_plan, PLAN_ERR_DUPLICATE_OPTIMIZATION),
+                                                    false -> {
+                                                        let rollback: |settings_opt|::OptimizationRollback = match request.disable_all_optimizations {
+                                                            true -> |settings_opt|::rollback_disable_all(),
+                                                            false -> |settings_opt|::rollback_empty()
+                                                        };
+                                                        let settled_opt: |settings_opt|::OptimizationRollbackSettlement = |settings_opt|::rollback_settle(
+                                                            rollback,
+                                                            opt_res.selections
+                                                        );
+                                                        settings.optimizations = settled_opt.effective;
+                                                        out_plan.evaluated_settings = settings;
+                                                        out_plan.optimization_report_request = opt_res.report_request;
+                                                        continue_dependencies_and_owner(manifest, manifest_relative_path, request, out_plan)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine continue_dependencies_and_owner(
+        manifest: @ParsedBuildManifest,
+        manifest_relative_path: @[u8],
+        request: BuildPlanRequest,
+        out_plan: @mutable ValidatedBuildPlan
+    )
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
+    {
+        // 6. Derive root identity & anonymous owner digest, normalize dependencies, and check closure.
+        let base_dir: @[u8] = manifest_directory_slice(manifest_relative_path);
+        out_plan.root_package_digest = derive_package_identity("OMEGA-ROOT-PACKAGE-V1\0", manifest_relative_path);
+        let dep_status: u8 = resolve_manifest_dependencies(manifest, base_dir, request.base_directory_depth, out_plan, 0u64);
+        transition dep_status != PLAN_OK {
+            true -> fail_plan(out_plan, dep_status),
+            false -> {
+                let closure_status: u8 = validate_plan_closure(out_plan);
+                transition closure_status != PLAN_OK {
+                    true -> fail_plan(out_plan, closure_status),
+                    false -> {
+                        mutable owner_encoder: |digest_enc|::DomainDigestEncoder;
+                        let entry_row: [|staged_tree|::TreeEntryRef; 1] = [|staged_tree|::TreeEntryRef { path_start: 0u64, path_len: manifest_relative_path.length, kind: |staged_tree|::ENTRY_FILE, executable: false, payload_start: 0u64, payload_len: manifest_relative_path.length }];
+                        let owner_res: |anon_owner|::OwnerDigestResult = |anon_owner|::provisional_check_owner(
+                            @mutable owner_encoder,
+                            manifest_relative_path,
+                            @entry_row[..]
+                        );
+                        transition owner_res.status != |anon_owner|::ANON_OWNER_OK {
+                            true -> fail_plan(out_plan, PLAN_ERR_OWNER_DERIVATION_FAILED),
+                            false -> {
+                                out_plan.root_owner_digest = owner_res.digest;
+                                let current_measurement: |model_contracts|::EvaluationMeasurementIdentity = |model_contracts|::measurement_current();
+                                let measurement_ok: bool = |model_contracts|::measurement_is_supported(
+                                    current_measurement,
+                                    |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
+                                    |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER
+                                );
+                                let scalar_status: u8 = |build_scalars|::check_entry_supply_requirements(0u64, 0u64, 0u64);
+                                mutable completed_state: |pub_output|::CompletedProductState;
+                                completed_state.product_kind = out_plan.declaration_kind;
+                                out_plan.measurement_current = measurement_ok;
+                                out_plan.build_time_status = scalar_status;
+                                out_plan.can_retain_psi = |pub_output|::can_retain_psi_program(completed_state);
+                                transition !measurement_ok || scalar_status != |build_scalars|::SCALAR_OK {
+                                    true -> fail_plan(out_plan, PLAN_ERR_MEASUREMENT_MISMATCH),
+                                    false -> {
+                                        out_plan.status = PLAN_OK;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,401 @@
+// Positive and negative twin tests for the canonical `compiler_build`
+// manifest validation and build-planning driver (`manifest_planner.omg`).
+
+use manifest_planner.omg as planner;
+use {backend_target}/target_profile.omg as target_prof;
+use {build_inputs}/dependency_graph.omg as dep_graph;
+use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
+use {compiler_build_settings}/normalized_settings.omg as settings_norm;
+use {compiler_build_settings}/optimization_requests.omg as settings_opt;
+use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
+use {compiler_foundation}/optimization-selections/selections.omg as opt_sel;
+use {wire}/digest_encoder.omg as digest_enc;
+
+public trait ManifestPlannerTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine digest_is_nonzero(
+    digest_bytes: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        false -> false,
+        true ->
+            match digest_bytes[byte_index] != 0u8 {
+                true -> true,
+                false -> digest_is_nonzero(digest_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine make_test_digest(
+    label: @[u8]
+) -> |dep_graph|::PackageKeyDigest {
+    mutable encoder: |digest_enc|::DomainDigestEncoder;
+    |digest_enc|::dde_init(@mutable encoder, "OMEGA-TEST-PKG-V1\0");
+    |digest_enc|::dde_bytes(@mutable encoder, label);
+    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@mutable encoder) }
+}
+
+machine init_single_product_manifest(
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    product_kind: u8,
+    product_name: @[u8]
+)
+    crashes? Trap
+{
+    |planner|::manifest_init(manifest);
+    manifest.free_build_machine_count = 1u64;
+    manifest.product_count = 1u64;
+    manifest.product_kind = product_kind;
+    let appended: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, product_name);
+    require_true(appended.ok);
+    manifest.product_name = appended.span;
+}
+
+public machine test_positive_package_and_application_manifests()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    // 1. Package manifest with Path + Bundled dependencies, settings, optimizations, and tests.
+    mutable parsed_manifest: |planner|::ParsedBuildManifest;
+    mutable validated_plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "sample_library");
+    let root_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, "src");
+    require_true(root_span.ok);
+    parsed_manifest.has_package_root = true;
+    parsed_manifest.package_root = root_span.span;
+    parsed_manifest.has_proof_terms = true;
+    parsed_manifest.proof_index_expansion_terms = 128i64;
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        "../foundation",
+        false,
+        ""
+    ));
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_BUNDLED,
+        |build_decls|::PURPOSE_PRODUCT,
+        "system",
+        false,
+        ""
+    ));
+    require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
+    |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
+    parsed_manifest.test_group_count = 1u64;
+
+    |planner|::plan_build_manifest(@parsed_manifest, "source/subsystems/sample/build.omg", "windows_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_OK);
+    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
+    require_true(validated_plan.declaration_kind == |build_decls|::BUILD_DECL_PACKAGE);
+    require_true(validated_plan.has_package_root);
+    require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WINDOWS_X64);
+    require_true(validated_plan.dependency_count == 2u64);
+    require_true(validated_plan.path_dependency_count == 1u64);
+    require_true(validated_plan.bundled_dependency_count == 1u64);
+    require_true(validated_plan.test_group_count == 1u64);
+    require_true(validated_plan.evaluated_settings.proof_index_expansion_terms == 128u64);
+    require_true(|opt_sel|::opt_selections_contains(validated_plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_EMIT_HUMAN_TEXT);
+    require_true(digest_is_nonzero(@validated_plan.root_owner_digest, 0u64));
+
+    // 2. Application manifest with Build::bind targets, subsystem, identifier, and x86 claim.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_APPLICATION, "omega_tool");
+    let subsystem_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, "Gui");
+    require_true(subsystem_span.ok);
+    parsed_manifest.has_subsystem = true;
+    parsed_manifest.subsystem_variant = subsystem_span.span;
+    let identifier_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, "org.omega.tool");
+    require_true(identifier_span.ok);
+    parsed_manifest.has_identifier = true;
+    parsed_manifest.identifier = identifier_span.span;
+    let claim_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, "AvxFma3");
+    require_true(claim_span.ok);
+    parsed_manifest.has_x86_claim = true;
+    parsed_manifest.x86_claim_variant = claim_span.span;
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_BUNDLED,
+        |build_decls|::PURPOSE_PRODUCT,
+        "system",
+        false,
+        ""
+    ));
+    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, "linux_x86_64"));
+    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, "windows_x86_64"));
+
+    |planner|::plan_build_manifest(@parsed_manifest, "source/application/product.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_OK);
+    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION);
+    require_true(validated_plan.declaration_kind == |build_decls|::BUILD_DECL_APPLICATION);
+    require_true(validated_plan.evaluated_settings.application_intent == |target_prof|::INTENT_GUI);
+    require_true(validated_plan.evaluated_settings.subsystem == 2u16);
+    require_true(validated_plan.evaluated_settings.has_application_identifier);
+    require_true(validated_plan.evaluated_settings.x86_deployment_claim == |settings_norm|::X86_CLAIM_AVX_FMA3);
+    require_true(validated_plan.target_check_plan.publishes_shared_psi);
+
+    // 3. InterpretedBuild manifest (same pattern as `source/application/build.omg`).
+    |planner|::manifest_init(@mutable parsed_manifest);
+    parsed_manifest.free_build_machine_count = 1u64;
+    parsed_manifest.product_count = 1u64;
+    parsed_manifest.product_kind = |planner|::PRODUCT_KIND_INTERPRETED_BUILD;
+    let entry_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, "product.omg");
+    require_true(entry_span.ok);
+    parsed_manifest.entry_path = entry_span.span;
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_BUNDLED,
+        |build_decls|::PURPOSE_PRODUCT,
+        "system",
+        false,
+        ""
+    ));
+    |planner|::plan_build_manifest(@parsed_manifest, "source/application/build.omg", "wasm32_wasi", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_OK);
+    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD);
+    require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WASM32_WASI);
+    require_true(validated_plan.target_check_plan.status == 0u8);
+
+    // 4. 32-bit Wasm application manifest verifies 32-bit CheckedProduct partitioning.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_APPLICATION, "wasm_guest");
+    |planner|::plan_build_manifest(@parsed_manifest, "source/guest/build.omg", "wasm32_wasi", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_OK);
+    require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WASM32_WASI);
+    require_true(validated_plan.target_check_plan.checked_32_mask != 0u16);
+    require_true(validated_plan.target_check_plan.publishes_shared_psi);
+}
+
+public machine test_negative_malformed_and_missing_product_twins()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable parsed_manifest: |planner|::ParsedBuildManifest;
+    mutable validated_plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+
+    // Malformed syntax flagged by upstream Stage 00/01 parser.
+    |planner|::manifest_init(@mutable parsed_manifest);
+    parsed_manifest.has_malformed_statement = true;
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
+
+    // Missing free `build` machine.
+    |planner|::manifest_init(@mutable parsed_manifest);
+    parsed_manifest.has_free_main_machine = true;
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_MISSING_BUILD_MACHINE);
+
+    // Duplicate free `build` machines.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_build");
+    parsed_manifest.free_build_machine_count = 2u64;
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
+
+    // Missing `builder.product`.
+    |planner|::manifest_init(@mutable parsed_manifest);
+    parsed_manifest.free_build_machine_count = 1u64;
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_MISSING_PRODUCT);
+
+    // Duplicate `builder.product`.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "first_pkg");
+    parsed_manifest.product_count = 2u64;
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_PRODUCT);
+
+    // Invalid (non-snake_case) product name.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "Bad-Name");
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PRODUCT_NAME);
+
+    // Workspace root cannot be built as a single product.
+    |planner|::manifest_init(@mutable parsed_manifest);
+    parsed_manifest.free_build_machine_count = 1u64;
+    parsed_manifest.product_count = 1u64;
+    parsed_manifest.product_kind = |planner|::PRODUCT_KIND_WORKSPACE;
+    |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_WORKSPACE_NO_PRODUCT);
+}
+
+public machine test_negative_targets_paths_and_settings_twins()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable parsed_manifest: |planner|::ParsedBuildManifest;
+    mutable validated_plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+
+    // Invalid target name.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "clean_pkg");
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "mars_riscv64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
+
+    // Non-realizable target profile (`alpha_bootstrap`).
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "alpha_bootstrap", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_TARGET_NOT_REALIZABLE);
+
+    // Disallowed relative path escape above workspace root.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "escape_pkg");
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        "../../outside",
+        false,
+        ""
+    ));
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE);
+
+    // Non-portable Windows reserved device name in path dependency.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "dos_pkg");
+    require_true(|planner|::manifest_add_dependency(@mutable parsed_manifest, |planner|::DEP_SOURCE_PATH, |build_decls|::PURPOSE_PRODUCT, "CON", false, ""));
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+
+    // Disallowed `package_root` escape.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "root_escape");
+    let bad_root: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, "../secret");
+    require_true(bad_root.ok);
+    parsed_manifest.has_package_root = true;
+    parsed_manifest.package_root = bad_root.span;
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PACKAGE_ROOT);
+
+    // Self-dependency (`Source::Path { location: "." }`).
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "self_dep");
+    require_true(|planner|::manifest_add_dependency(@mutable parsed_manifest, |planner|::DEP_SOURCE_PATH, |build_decls|::PURPOSE_PRODUCT, ".", false, ""));
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_SELF_DEPENDENCY);
+
+    // Duplicate dependency registration.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_dep");
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_BUNDLED,
+        |build_decls|::PURPOSE_PRODUCT,
+        "system",
+        false,
+        ""
+    ));
+    require_true(|planner|::manifest_add_dependency(
+        @mutable parsed_manifest,
+        |planner|::DEP_SOURCE_BUNDLED,
+        |build_decls|::PURPOSE_PRODUCT,
+        "system",
+        false,
+        ""
+    ));
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+
+    // Invalid optimization rule.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_opt");
+    require_true(!|planner|::manifest_enable_optimization(@mutable parsed_manifest, "NotARealPass"));
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_OPTIMIZATION);
+
+    // Duplicate optimization rule.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_opt");
+    require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
+    require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_OPTIMIZATION);
+
+    // Zero proof index expansion terms rejected.
+    init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_proof");
+    parsed_manifest.has_proof_terms = true;
+    parsed_manifest.proof_index_expansion_terms = 0i64;
+    |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PROOF_POLICY);
+}
+
+public machine test_package_graph_acyclic_and_cyclic_twins()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    let digest_root: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_root");
+    let digest_mid: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_mid");
+    let digest_leaf: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_leaf");
+    let packages: [|dep_graph|::PackageKeyDigest; 3] = [digest_root, digest_mid, digest_leaf];
+    let alias_pool: @[u8] = "mid_dep_leaf_dep_back_dep";
+
+    // Positive: acyclic chain root -> mid -> leaf.
+    let acyclic_edges: [|planner|::GraphEdgeInput; 2] = [
+        |planner|::GraphEdgeInput {
+            requester_index: 0u64,
+            target_index: 1u64,
+            alias_offset: 0u64,
+            alias_length: 7u64
+        },
+        |planner|::GraphEdgeInput {
+            requester_index: 1u64,
+            target_index: 2u64,
+            alias_offset: 8u64,
+            alias_length: 8u64
+        }
+    ];
+    let acyclic_outcome: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
+        |build_decls|::BUILD_DECL_APPLICATION,
+        @packages[..],
+        0u64,
+        @acyclic_edges[..],
+        alias_pool
+    );
+    require_true(acyclic_outcome.status == |planner|::PLAN_OK);
+    require_true(acyclic_outcome.package_count == 3u64 && acyclic_outcome.edge_count == 2u64);
+
+    // Negative twin: cycle root -> mid -> leaf -> mid.
+    let cyclic_edges: [|planner|::GraphEdgeInput; 3] = [
+        |planner|::GraphEdgeInput {
+            requester_index: 0u64,
+            target_index: 1u64,
+            alias_offset: 0u64,
+            alias_length: 7u64
+        },
+        |planner|::GraphEdgeInput {
+            requester_index: 1u64,
+            target_index: 2u64,
+            alias_offset: 8u64,
+            alias_length: 8u64
+        },
+        |planner|::GraphEdgeInput {
+            requester_index: 2u64,
+            target_index: 1u64,
+            alias_offset: 17u64,
+            alias_length: 8u64
+        }
+    ];
+    let cyclic_outcome: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
+        |build_decls|::BUILD_DECL_APPLICATION,
+        @packages[..],
+        0u64,
+        @cyclic_edges[..],
+        alias_pool
+    );
+    require_true(cyclic_outcome.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
+    require_true(cyclic_outcome.closure_code == |dep_graph|::CLOSURE_ERR_CYCLE);
+}
