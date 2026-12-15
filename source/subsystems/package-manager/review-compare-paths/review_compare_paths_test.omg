@@ -322,6 +322,40 @@ public machine test_path_limits_unreachable_and_step_reversal()
     };
     assert_true(|bpr|::reconstruct_shortest_path(cyc_table, @full_pkgs, @chain, 3u64, 2u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
     assert_true(|bpr|::reconstruct_shortest_path_precomputed(cyc_table, @full_pkgs, @chain, 3u64, 2u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    // Unsorted pkg_keys and unsorted edges fail closed in build_bfs_parents and reconstructors.
+    let unsorted_pkgs: [u64; 16] = [
+        20u64,
+        10u64,
+        30u64,
+        40u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|bpr|::build_bfs_parents(@unsorted_pkgs, 4u64, @chain, 3u64, 10u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path(tc, @unsorted_pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed(tc, @unsorted_pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    mutable unsorted_edges: [|bpr|::EdgeRow; 32] = chain;
+    unsorted_edges[0u64] = chain[1u64];
+    unsorted_edges[1u64] = chain[0u64];
+    assert_true(|bpr|::build_bfs_parents(@pkgs, 5u64, @unsorted_edges, 3u64, 10u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    // Forged parent edge pointing to an unrelated edge row fails closed.
+    mutable forged_edge_table: |bpr|::BfsTable = tc;
+    forged_edge_table.parents[1u64] = |bpr|::ParentLink { requester_idx: 0u64, edge_idx: 2u64 };
+    assert_true(|bpr|::reconstruct_shortest_path(forged_edge_table, @pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed(forged_edge_table, @pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 }
 
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
