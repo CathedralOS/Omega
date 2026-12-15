@@ -560,6 +560,35 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
                   "call_statements", "match_results", "array_elements", "scalar_comparisons"):
         cases.extend((249, row) for row in fixture_rows(directory / suite))
+    # Numeric addresses admit unsuffixed literals and explicit conversions.
+    addresses = {
+        "zero", "literal", "store", "high", "max", "compare", "high-order", "order", "equal-pair",
+        "word-return", "default-zero", "constvalue", "u32", "upperload", "constmax",
+        "high-cmp", "value-name", "narrow", "signed", "reference-cast", "signed-min",
+        "ceiling", "boolcast", "implicit", "count", "boolean", "compareref",
+        "narrow-implicit", "shadow", "add", "cmp",
+    }
+    cases.extend((248 if row[0] == "shadow" else 249, row)
+                 for row in fixture_rows(directory / "address_values") if row[0] in addresses)
+    for result, expression, status in (
+        ("address", "r.base", 0), ("u64", "r.base as u64", 0),
+        ("address", "r.length", 249), ("u64", "r.base", 249),
+    ):
+        source = f"""
+data Region {{base:address; length:u64;}}
+machine read(r:@Region)->{result} {{ {expression} }}
+machine main()->u8 {{42}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
+    for value, status in (("18446744073709551615", 0), ("c as address", 0),
+                          ("42u8 as address", 0), ("42u8", 249),
+                          ("c", 249), ("1 + 2", 249), ("count()", 249)):
+        entry = f"machine main()->u8 {{ let c:u64=42; let x:u8=take(9); take({value}) }}"
+        helpers = "machine take(v:address)->u8{42} machine count()->u64{42}"
+        for source in (entry + helpers, helpers + entry):
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
     cases.extend((247, row) for row in fixture_rows(directory / "blocking_calls"))
     # The uninhabited result uses a data predicate outside this parser.
     cases.extend((250 if row[0] == "uninhabited-result-cycle" else 247, row)
