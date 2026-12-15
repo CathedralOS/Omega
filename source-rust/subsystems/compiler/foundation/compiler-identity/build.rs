@@ -35,16 +35,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
         .map(|file| root.join(file))
         .to_vec();
-    collect_inputs(
-        &root.join("source-rust"),
-        &cargo_outputs,
-        InputTree::Rust,
-        &mut paths,
-    )?;
+    // Cargo watches a directory recursively. Listing every descendant again
+    // makes both Cargo and mbx walk overlapping trees. Keep the sorted file
+    // list for the digest separate from the roots that trigger collection.
+    for file in &paths {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    let rust = root.join("source-rust");
+    println!("cargo:rerun-if-changed={}", rust.display());
+    collect_inputs(&rust, &cargo_outputs, InputTree::Rust, &mut paths)?;
     // The library loader keys the selected library separately. These bytes
     // also include declarations embedded directly into the Rust executable.
     for directory in [root.join("source/library"), root.join(".cargo")] {
         if directory.is_dir() {
+            println!("cargo:rerun-if-changed={}", directory.display());
             collect_inputs(&directory, &cargo_outputs, InputTree::Other, &mut paths)?;
         }
     }
@@ -61,7 +65,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             Cow::Borrowed(raw_relative)
         };
-        println!("cargo:rerun-if-changed={}", path.display());
         digest.bytes(relative.as_bytes());
         contents.clear();
         File::open(path)?.read_to_end(&mut contents)?;
@@ -115,9 +118,6 @@ fn collect_inputs(
     tree: InputTree,
     paths: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
-    // Watch the directories even where the identity filters files. Cargo
-    // must rerun input collection when the source roster gains or loses a file.
-    println!("cargo:rerun-if-changed={}", directory.display());
     let cargo_package = !matches!(tree, InputTree::Other) && directory.join("Cargo.toml").is_file();
     let tree = if cargo_package { InputTree::Rust } else { tree };
     for entry in fs::read_dir(directory)? {
