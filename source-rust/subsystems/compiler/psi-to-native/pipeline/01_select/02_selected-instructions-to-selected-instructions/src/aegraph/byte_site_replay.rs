@@ -836,6 +836,7 @@ impl Coverage {
                 &self.functions,
                 &self.passes,
                 &self.sealed,
+                &self.source,
                 self.outputs.as_mut().map(|outputs| &mut outputs.incoming),
             );
         }

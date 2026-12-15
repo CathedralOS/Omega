@@ -143,7 +143,7 @@ mod tests {
             },
             target: format!("Machine(MachineId({target}))"),
             payload: [0; 32],
-            stack: None,
+            arguments: None,
         }
     }
 

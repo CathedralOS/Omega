@@ -420,6 +420,31 @@ Ambiguous roots, missing private slots and unsupported shapes fail the
 strict audit. An eliminated pointer needs separate evidence. Old captures
 without private store geometry cannot qualify this case.
 
+### Check an eliminated pointer slot
+
+An omitted callee can receive a borrowed pointer on the stack and pass
+it on in a register. Cleanup can remove both private slot accesses.
+For x86 calls with sealed Psi, the final operand audit follows each
+original caller back to a surviving incoming stack load. It follows
+the borrowed parameter forward through a unique direct call at each
+omitted function until it reaches a surviving call. At each step the
+audit checks the invocation position, callee, whole place, access,
+type and ABI placement. It checks the resulting path against both
+the visit and the published call.
+
+For each path, walk the selected call operand back to that entry load.
+Every intermediate register must have one dominating copy, one use,
+the enclosing operation and the expected local place. Two paths cannot
+claim the same operand. The `DAG inline stack pointers` line counts
+original stack formals, pairs of matching paths and register copy links
+per pair, counting each link once across the two observations.
+
+This check covers forwarding through integer argument registers to a
+unit call. It refuses ambiguous forwarding, projections, missing links
+and unsupported origins. It proves transport to the selected operand.
+Pointee contents, effects of the called function and allocation to
+physical registers require independent checks.
+
 ### Check complete visits
 
 For a full pass, replay checks opcode, ordered uses and definitions,
