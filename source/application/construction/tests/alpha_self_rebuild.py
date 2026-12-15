@@ -1583,6 +1583,49 @@ def verify_ordered_returns(native: Path, rebuilt: Path) -> None:
                 check_resolution(native, rebuilt, packet, 0, 42, source)
 
 
+def verify_forwarded_order(native: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/parameter_order"
+    names = {
+        "order-scalar-forward", "order-scalar-reverse-spelling",
+        "order-scalar-strict-implies-inclusive", "order-scalar-reflexive",
+        "order-scalar-reversed-actuals", "order-scalar-unproved",
+        "order-scalar-negative-guard", "order-scalar-wrong-direction",
+        "order-scalar-inclusive-is-not-strict", "order-scalar-effectful-argument",
+        "order-cross-file", "order-cross-file-swapped",
+        "order-u32-unit-limit", "order-u32-wrong-pair", "order-u8-unit-limit", "order-u8-wrong-pair",
+    }
+    for name, packet, outcome, value in fixture_rows(directory):
+        if name in names:
+            names.remove(name)
+            if outcome == "exit":
+                check_resolution(native, rebuilt, packet, 0, value, name)
+            else:
+                check_resolution(native, rebuilt, packet, 247, None, name)
+    assert not names, names
+
+    for kind in ("u8", "u32", "u64"):
+        for guard, arm, requirement, args, status in (
+            ("x<y", "true", "a<=b", "x,y", 0),
+            ("y>x", "true", "b>a", "x,y", 0),
+            ("x>=y", "false", "a<b", "x,y", 0),
+            ("x>y", "false", "a<b", "x,y", 247),
+            ("x>y", "false", "a<=b", "x,y", 0),
+            ("x<y", "true", "a<=b", "x,x", 0),
+            ("x<y", "true", "a<b", "x,x", 247),
+            ("x<y", "true", "a<b", "x,copy(y)", 247),
+            ("x<y", "true", "a<b", "copy(x),y", 247),
+        ):
+            source = (
+                f"machine pass(x:{kind},y:{kind})->u8 {{ "
+                f"transition {guard} {{ {arm} -> take({args}), _ -> 7 }} "
+                f"machine take(a:{kind},b:{kind})->u8 requires {requirement} {{42}} "
+                f"machine copy(i:{kind})->{kind} {{i}} }} "
+                "machine main()->u8 { pass(0,1) }"
+            )
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+
 def verify_byte_casts(native: Path, rebuilt: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/boolean_integer_casts"
     packet = next(packet for name, packet, _, _ in fixture_rows(directory) if name == "unproved")
@@ -1605,6 +1648,7 @@ def verify_byte_casts(native: Path, rebuilt: Path) -> None:
 
 def verify_word_returns(native: Path, rebuilt: Path) -> None:
     verify_ordered_returns(native, rebuilt)
+    verify_forwarded_order(native, rebuilt)
     verify_byte_casts(native, rebuilt)
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     for suite, names in (
