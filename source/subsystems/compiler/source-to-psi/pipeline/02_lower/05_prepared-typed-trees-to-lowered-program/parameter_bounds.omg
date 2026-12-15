@@ -51,7 +51,7 @@ public machine lower(
                 let complete: bool = match page.facts[slot] {
                     |machines|::ProofFact::Expression { value } -> {
                         let term: |rel|::PageHandle = typed.fact_values[slot];
-                        transition term.arena_index == value.arena_index && term.generation == value.generation {
+                        match term.arena_index == value.arena_index && term.generation == value.generation {
                             true -> constrain(tables, resolved, typed, prepared, target, term, program),
                             false -> {
                                 |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
