@@ -101,7 +101,36 @@ machine visit_shift_right(
     }
 }
 
-// Returns 0 = newly inserted, 1 = duplicate (loop-carried cycle), 2 = capacity exceeded.
+machine is_strictly_sorted_visits(
+    xs: @[VisitKey],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= xs.length
+    reaches none
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        false -> true,
+        true ->
+            match visit_key_cmp(xs[idx - 1u64], xs[idx]) < 0i8 {
+                true -> is_strictly_sorted_visits(xs, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine visits_sorted(
+    xs: @[VisitKey]
+) -> bool
+    reaches none
+{
+    match xs.length <= 1u64 {
+        true -> true,
+        false -> is_strictly_sorted_visits(xs, 1u64)
+    }
+}
+
+// Returns 0 = newly inserted, 1 = duplicate (loop-carried cycle), 2 = capacity exceeded or corrupt table.
 public machine visit_table_enter(
     tbl: @mutable SortedVisitTable,
     key: VisitKey
@@ -110,26 +139,30 @@ public machine visit_table_enter(
 {
     let len: u64 = tbl.len;
     match len <= FT_MAX_ROWS {
-        true -> {
-            let pos: u64 = visit_lower_bound(@tbl.entries[0u64..len], 0u64, len, key);
-            let hit: bool = match pos < len {
-                true -> visit_key_cmp(tbl.entries[pos], key) == 0i8,
-                _ -> false
-            };
-            match hit {
-                true -> 1u8,
-                false ->
-                    match len < FT_MAX_ROWS && pos <= len {
-                        true -> {
-                            visit_shift_right(tbl, pos, len);
-                            tbl.entries[pos] = key;
-                            tbl.len = len + 1u64;
-                            0u8
-                        },
-                        false -> 2u8
+        true ->
+            match visits_sorted(@tbl.entries[0u64..len]) {
+                false -> 2u8,
+                true -> {
+                    let pos: u64 = visit_lower_bound(@tbl.entries[0u64..len], 0u64, len, key);
+                    let hit: bool = match pos < len {
+                        true -> visit_key_cmp(tbl.entries[pos], key) == 0i8,
+                        _ -> false
+                    };
+                    match hit {
+                        true -> 1u8,
+                        false ->
+                            match len < FT_MAX_ROWS && pos <= len {
+                                true -> {
+                                    visit_shift_right(tbl, pos, len);
+                                    tbl.entries[pos] = key;
+                                    tbl.len = len + 1u64;
+                                    0u8
+                                },
+                                false -> 2u8
+                            }
                     }
-            }
-        },
+                }
+            },
         false -> 2u8
     }
 }
@@ -176,6 +209,35 @@ machine subst_lower_bound(
                 false -> lo
             }
         }
+    }
+}
+
+machine is_strictly_sorted_substs_step(
+    rows: @[PlaceSubstEntry],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> true,
+        true ->
+            match rows[idx - 1u64].source_id < rows[idx].source_id {
+                true -> is_strictly_sorted_substs_step(rows, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine substs_sorted(
+    rows: @[PlaceSubstEntry]
+) -> bool
+    reaches none
+{
+    match rows.length <= 1u64 {
+        true -> true,
+        false -> is_strictly_sorted_substs_step(rows, 1u64)
     }
 }
 
@@ -228,18 +290,23 @@ public machine boundary_subst_insert(
     let len: u64 = tbl.len;
     transition len <= FT_MAX_ROWS {
         true -> {
-            let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
-            transition pos < len {
+            transition substs_sorted(@tbl.entries[0u64..len]) {
+                false -> false,
                 true -> {
-                    transition tbl.entries[pos].source_id == source_id {
+                    let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
+                    transition pos < len {
                         true -> {
-                            tbl.entries[pos].target_id = target_id;
-                            true
+                            transition tbl.entries[pos].source_id == source_id {
+                                true -> {
+                                    tbl.entries[pos].target_id = target_id;
+                                    true
+                                },
+                                false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
+                            }
                         },
                         false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
                     }
-                },
-                false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
+                }
             }
         },
         false -> false
@@ -276,32 +343,13 @@ public machine boundary_subst_finalize(
     transition count > 1u64 && count <= FT_MAX_ROWS {
         false -> {},
         true ->
-            match is_strictly_increasing_subst(@tbl.entries[0u64..count], count, 1u64) {
+            match substs_sorted(@tbl.entries[0u64..count]) {
                 true -> {},
                 false -> {
                     stable_sort_subst(tbl, count, 1u64);
                     tbl.len = compact_last_wins_subst(tbl, count, 1u64, 1u64);
                 }
             }
-    }
-
-    machine is_strictly_increasing_subst(
-        rows: @[PlaceSubstEntry],
-        limit: u64,
-        row_index: u64
-    ) -> bool
-        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
-        reaches none
-        terminates by limit - row_index
-    {
-        transition row_index < limit {
-            true ->
-                match rows[row_index - 1u64].source_id < rows[row_index].source_id {
-                    true -> is_strictly_increasing_subst(rows, limit, row_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
     }
 
     machine shift_subst_entry(
@@ -388,19 +436,23 @@ public machine boundary_subst_get(
 {
     let len: u64 = tbl.len;
     match len <= FT_MAX_ROWS {
-        true -> {
-            let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
-            match pos < len {
+        true ->
+            match substs_sorted(@tbl.entries[0u64..len]) {
+                false -> SubstLookup { found: false, target_id: 0u64 },
                 true -> {
-                    let e: PlaceSubstEntry = tbl.entries[pos];
-                    match e.source_id == source_id {
-                        true -> SubstLookup { found: true, target_id: e.target_id },
+                    let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
+                    match pos < len {
+                        true -> {
+                            let e: PlaceSubstEntry = tbl.entries[pos];
+                            match e.source_id == source_id {
+                                true -> SubstLookup { found: true, target_id: e.target_id },
+                                false -> SubstLookup { found: false, target_id: 0u64 }
+                            }
+                        },
                         false -> SubstLookup { found: false, target_id: 0u64 }
                     }
-                },
-                false -> SubstLookup { found: false, target_id: 0u64 }
-            }
-        },
+                }
+            },
         false -> SubstLookup { found: false, target_id: 0u64 }
     }
 }
@@ -410,6 +462,45 @@ public data OwnedFrontierMatcher [copy] {
     claims: [u64; 16];
     len: u64;
     matched: u64;
+}
+
+machine is_strictly_sorted_claims_step(
+    xs: @[u64],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= xs.length
+    reaches none
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        false -> true,
+        true ->
+            match xs[idx - 1u64] < xs[idx] {
+                true -> is_strictly_sorted_claims_step(xs, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine claims_sorted(
+    xs: @[u64]
+) -> bool
+    reaches none
+{
+    match xs.length <= 1u64 {
+        true -> true,
+        false -> is_strictly_sorted_claims_step(xs, 1u64)
+    }
+}
+
+machine frontier_mask_valid(
+    matched: u64,
+    count: u64
+) -> bool
+    requires count <= FT_MAX_ROWS
+    reaches none
+{
+    (matched & ~((1u64 << count) - 1u64)) == 0u64
 }
 
 machine u64_claim_lower_bound(
@@ -469,22 +560,26 @@ public machine frontier_register_claim(
     let count: u64 = frontier.len;
     match count < FT_MAX_ROWS {
         false -> false,
-        true -> {
-            let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
-            transition {
-                slot > count -> false,
-                slot < count && frontier.claims[slot] == claim_id -> false,
-                _ -> {
-                    let prefix: u64 = (1u64 << slot) - 1u64;
-                    let suffix: u64 = frontier.matched & ~prefix & ((1u64 << FT_MAX_ROWS) - 1u64);
-                    frontier.matched = (frontier.matched & prefix) | (suffix << 1u64);
-                    frontier_shift_right(frontier, slot, count);
-                    frontier.claims[slot] = claim_id;
-                    frontier.len = count + 1u64;
-                    true
+        true ->
+            match claims_sorted(@frontier.claims[..count]) && frontier_mask_valid(frontier.matched, count) {
+                false -> false,
+                true -> {
+                    let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
+                    transition {
+                        slot > count -> false,
+                        slot < count && frontier.claims[slot] == claim_id -> false,
+                        _ -> {
+                            let prefix: u64 = (1u64 << slot) - 1u64;
+                            let suffix: u64 = frontier.matched & ~prefix & ((1u64 << FT_MAX_ROWS) - 1u64);
+                            frontier.matched = (frontier.matched & prefix) | (suffix << 1u64);
+                            frontier_shift_right(frontier, slot, count);
+                            frontier.claims[slot] = claim_id;
+                            frontier.len = count + 1u64;
+                            true
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
@@ -497,19 +592,23 @@ public machine frontier_consume_claim(
     let count: u64 = frontier.len;
     match count <= FT_MAX_ROWS {
         false -> false,
-        true -> {
-            let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
-            transition {
-                slot >= count -> false,
-                frontier.claims[slot] != claim_id -> false,
-                _ -> {
-                    let bit: u64 = 1u64 << slot;
-                    let fresh: bool = (frontier.matched & bit) == 0u64;
-                    frontier.matched = frontier.matched | bit;
-                    fresh
+        true ->
+            match claims_sorted(@frontier.claims[..count]) && frontier_mask_valid(frontier.matched, count) {
+                false -> false,
+                true -> {
+                    let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
+                    transition {
+                        slot >= count -> false,
+                        frontier.claims[slot] != claim_id -> false,
+                        _ -> {
+                            let bit: u64 = 1u64 << slot;
+                            let fresh: bool = (frontier.matched & bit) == 0u64;
+                            frontier.matched = frontier.matched | bit;
+                            fresh
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
@@ -518,5 +617,9 @@ public machine frontier_all_matched(
 ) -> bool
     reaches none
 {
-    frontier.len <= FT_MAX_ROWS && frontier.matched == (1u64 << frontier.len) - 1u64
+    let count: u64 = frontier.len;
+    match count <= FT_MAX_ROWS {
+        false -> false,
+        true -> claims_sorted(@frontier.claims[..count]) && frontier.matched == (1u64 << count) - 1u64
+    }
 }
