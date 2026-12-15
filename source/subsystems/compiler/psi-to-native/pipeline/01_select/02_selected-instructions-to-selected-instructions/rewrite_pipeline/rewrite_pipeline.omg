@@ -2542,7 +2542,43 @@ machine rewrite_block_instructions_loop(
                                 false -> {}
                             };
                         },
-                        false -> {}
+                        false -> {
+                            // x86-64: fuse wrapping `ADD_RR(base, SHL_RI(index, 1..=3))` (either operand order) into
+                            // `SEL_OP_SHIFTED_ALU_RR` (aux=1, shift=1..=3) for single-instruction 4B `LEA dst, [base + index*scale]`.
+                            let x64_lea_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            match x64_lea_cand.opcode == |selected_ir|::SEL_OP_ADD_RR && x64_lea_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
+                                    && !x64_lea_cand.writes_flags {
+                                true -> {
+                                    let lea_lhs: u64 = x64_lea_cand.source_left_vreg;
+                                    let lea_rhs: u64 = x64_lea_cand.source_right_vreg;
+                                    let rhs_is_scale: bool = lea_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[lea_rhs] && constants.imm_def_opcode[lea_rhs] == |selected_ir|::SEL_OP_SHL_RI
+                                        && constants.imm_def_shift[lea_rhs] >= 1u8 && constants.imm_def_shift[lea_rhs] <= 3u8;
+                                    let lhs_is_scale: bool = lea_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[lea_lhs] && constants.imm_def_opcode[lea_lhs] == |selected_ir|::SEL_OP_SHL_RI
+                                        && constants.imm_def_shift[lea_lhs] >= 1u8 && constants.imm_def_shift[lea_lhs] <= 3u8;
+                                    match {
+                                        rhs_is_scale && lea_rhs < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lea_rhs];
+                                            program.instructions[cursor].auxiliary_kind = 1u8;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lea_rhs];
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        lhs_is_scale && lea_lhs < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_left_vreg = lea_rhs;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lea_lhs];
+                                            program.instructions[cursor].auxiliary_kind = 1u8;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lea_lhs];
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
                     };
                     // 3. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
                     mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
