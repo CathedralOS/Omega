@@ -1093,24 +1093,30 @@ machine push_stmt_handles_rev(
     }
 }
 
-machine checked_shl_u64(
+// Both exact shifts require the count to fit the value's carrier. Keep the
+// u64 guard for the evaluator itself, even for wider or unlanded carriers.
+machine checked_shift(
+    left_shift: bool,
+    limits: IntegerRange,
     left_value: u64,
     shift_amount: u64,
     span_start: u64,
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue {
-    transition shift_amount >= 64u64 {
-        true -> {
+    transition {
+        shift_amount >= 64u64 || shift_amount >= (limits.width as u64) -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
             |pside|::const_none()
         },
-        false -> shift_step(left_value, shift_amount, span_start, span_end, prepared)
+        !left_shift -> |pside|::const_uint(left_value >> shift_amount),
+        _ -> shift_step(left_value, shift_amount, limits, span_start, span_end, prepared)
     }
 
     machine shift_step(
         accumulator: u64,
         remaining: u64,
+        limits: IntegerRange,
         span_start: u64,
         span_end: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -1118,14 +1124,14 @@ machine checked_shl_u64(
         terminates by remaining
     {
         transition remaining == 0u64 {
-            true -> |pside|::const_uint(accumulator),
+            true -> integer_result(false, accumulator, limits, |numeric|::ARITH_EXACT, span_start, span_end, prepared),
             false -> {
                 transition accumulator > MAX_U64 - accumulator {
                     true -> {
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
                         |pside|::const_none()
                     },
-                    false -> shift_step(accumulator + accumulator, remaining - 1u64, span_start, span_end, prepared)
+                    false -> shift_step(accumulator + accumulator, remaining - 1u64, limits, span_start, span_end, prepared)
                 }
             }
         }
@@ -1136,6 +1142,7 @@ machine checked_shl_u64(
 // i64. A landed operation constrains both operands and the result. Anonymous
 // operands keep the full prepared range until an actual destination is known.
 data IntegerRange [copy] {
+    width: u32;
     positive: u64;
     negative: u64;
     anonymous: bool;
@@ -1146,24 +1153,29 @@ machine integer_range(
     type_id: u32
 ) -> IntegerRange {
     let kind: u8 = |tside|::type_kind(@typed.pool, type_id);
-    let width: u32 = |tside|::type_data_b(@typed.pool, type_id);
-    let mask: u64 = match kind == |tside|::TY_KIND_INT && width > 0 && width < 64 {
+    let width: u32 = match kind == |tside|::TY_KIND_INT {
+        true -> |tside|::type_data_b(@typed.pool, type_id),
+        false -> 64
+    };
+    let mask: u64 = match width > 0 && width < 64 {
         true -> (1u64 << (width as u64)) - 1u64,
         false -> MAX_U64
     };
     match {
         kind == |tside|::TY_KIND_UNTYPED_INT -> IntegerRange {
+                width: width,
                 positive: MAX_U64,
                 negative: MIN_I64_MAGNITUDE,
                 anonymous: true
             },
         kind == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, type_id) == 1 ->
             IntegerRange {
+                width: width,
                 positive: mask >> 1,
                 negative: (mask >> 1) + 1,
                 anonymous: false
             },
-        _ -> IntegerRange { positive: mask, negative: 0, anonymous: false }
+        _ -> IntegerRange { width: width, positive: mask, negative: 0, anonymous: false }
     }
 }
 
@@ -1431,15 +1443,8 @@ machine eval_binary_const(
                                 |exprs|::BinaryOperator::BitwiseAnd -> |pside|::const_uint(left_value & right_value),
                                 |exprs|::BinaryOperator::BitwiseOr -> |pside|::const_uint(left_value | right_value),
                                 |exprs|::BinaryOperator::BitwiseXor -> |pside|::const_uint(left_value ^ right_value),
-                                |exprs|::BinaryOperator::ShiftLeft -> checked_shl_u64(left_value, right_value, span_start, span_end, prepared),
-                                |exprs|::BinaryOperator::ShiftRight ->
-                                    match right_value < 64u64 {
-                                        true -> |pside|::const_uint(left_value >> right_value),
-                                        false -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        }
-                                    },
+                                |exprs|::BinaryOperator::ShiftLeft -> checked_shift(true, limits, left_value, right_value, span_start, span_end, prepared),
+                                |exprs|::BinaryOperator::ShiftRight -> checked_shift(false, limits, left_value, right_value, span_start, span_end, prepared),
                                 _ -> {
                                     match require_const {
                                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
