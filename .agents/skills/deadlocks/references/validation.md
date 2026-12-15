@@ -160,7 +160,7 @@ A successful run of the source measurement means its inventory matches the expec
 
 Matching dispatch reports can describe the wrong provider. Check the Build selection, the executable and the receiving installation separately. Start with the same reviewed SDK as the successful run. Compare the entire library inventory, including support files. An unrelated addition can change the package key and every derived service contract even when the provider sources match. Reproduce the reviewed inputs in a fresh directory. Keep the installed SDK unchanged and never copy a lock to authorize a different deployment.
 
-For a quick check of a saved image, set `IMAGE` to its absolute path and `PROFILE` to `exit` or `console`. The profile is the expected shape for this diagnostic. The full checker derives it from the Build. Use a proofs revision with `PsiServiceWire.lean`. This reads the actual bytes without compiling Omega or launching a guest.
+Set `IMAGE` to a saved image's absolute path and `PROFILE` to `exit`, `console` or `output`. Use a proofs revision where `PsiServiceWire.Profile` includes `output`. For several images with the same expected profile, pass all their paths together. This builds the two readers once and reports the first refusal per file. No guest runs. The full checker derives the required profile from the Build.
 
 ```bash
 inspect_psi_service() (
@@ -175,28 +175,48 @@ inspect_psi_service() (
 import PsiServiceWire
 open Omega.Synchronization.Compiler.ServiceWire
 def main (args : List String) : IO Unit := do
-  let [kind, path] := args | throw (IO.userError "Expected profile and image")
+  let kind :: path :: rest := args | throw (IO.userError "Expected a profile and images")
   let p : Profile ← match kind with
     | "exit" => pure .exit
     | "console" => pure .console
+    | "output" => pure .output
     | _ => throw (IO.userError "Unknown profile")
-  let b ← IO.FS.readBinFile path
-  match (observe p).run ⟨b,0,b.size,0⟩ with
-  | .error problem => throw (IO.userError problem)
-  | .ok (r,_) =>
-    unless decide (Fits p r) do throw (IO.userError "Unexpected service declarations")
-    IO.println s!"entry={r.entry} boundaries={r.declarations.length} candidates={r.candidates.length}"
+  let mut failed := false
+  for file in path :: rest do
+    try
+      let b ← IO.FS.readBinFile file
+      match (observe p).run ⟨b,0,b.size,0⟩ with
+      | .error problem => throw (IO.userError problem)
+      | .ok (r,_) =>
+        unless decide (Fits p r) do throw (IO.userError "Unexpected service declarations")
+        IO.println s!"{file} prefix-only entry={r.entry} boundaries={r.declarations.length} candidates={r.candidates.length}"
+    catch e =>
+      failed := true
+      IO.eprintln s!"{file} refused {e}"
+  if failed then throw (IO.userError "One or more service prefixes failed")
 LEAN
-  timeout 90 lean -DwarningAsError=true --run "$trial/Inspect.lean" "$1" "$2" </dev/null
+  timeout 180 lean -DwarningAsError=true --run "$trial/Inspect.lean" "$@" </dev/null
 )
 inspect_psi_service "$PROFILE" "$IMAGE"
 ```
+
+Group the first refusals by field, then test one representative from each group against the full checker. An extension only earns coverage when the same Build, image and both installations pass. Keep every unprocessed file in the denominator if the diagnostic times out.
 
 Use a matching exit image as a positive control. Check that requesting the console profile for it fails. For a console witness follow `examples/construction-host/README.md` in the proofs synchronization directory. A successful prefix read says nothing about the remaining body, selected provider or host authority.
 
 To test an accepted pair, list each copy of a provider identity by field. Include the semantic declaration, callable, evaluation header, published name, offered target and installed target. Alter one field at a time, preserving its length. Within that trial make the same edit to **every** retained image. Keep other copies of the field and the reports unchanged. A first-match string replacement can hit a different field entirely. Verify that the failing check identifies the intended disagreement. Repeat for a dormant offer and a changed Build with unchanged images.
 
 Run `--psi-mandatory` with the compiler for the coordinated substitutions. Use `--psi-workload` on the real root for both installations. Record the first unsupported field, publication agreement, direct and saved outcomes, then the precise theorem. A Build selection count gives no Product source or launch credit.
+
+## Test a narrower service grant
+
+An output-only Build can publish the same console candidates as an interactive application. Removing the input root must also remove permission to read. Use `samples/programs/algorithms/topological_order` with the reviewed library as the positive case. In omega-proofs follow `PsiOutputExamples.lean` and `service_fixture` in `psi_compiler.py`.
+
+1. Derive the roots from the Build. Read each boundary's required service from the image. Check that every input method demands a service outside those roots. Preserve the actual provider offers.
+2. In copies of **both** dispatch reports, rebind the dormant read to the host. Change its fact in the instruction rows too. Hold the Build, VM and images fixed. First show the typed graphs still agree. Then require the service check to refuse the pair. A malformed graph would test the wrong property.
+3. Prove every input slot resolves to an unbound action. Exclude direct calls to the input provider machines from the certified closure. Apply the stack invariant to the current frame and every saved continuation. An empty observed read trace leaves these obligations open.
+
+A similar distinction applies to scalar output. Try a decoded body with no explicit write frame and one with a trapping shift followed by a neutral operation. Require refusal before emission. Check whether target selection narrowed the body list. Keep the full synchronization scan and the selected-body check separate in the result.
 
 ## Avoid expensive false starts
 
