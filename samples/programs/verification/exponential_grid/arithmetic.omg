@@ -49,22 +49,22 @@ public machine accepts(
     let wide_upper: u128 = upper as u128;
     transition {
         !audit_terms -> check_range(wide_lower, wide_upper, answer as u128),
-        !encloses(lower0 * index, upper0 * index, 512, lower1, upper1) -> false,
-        !encloses(lower1 * index, upper1 * index, 1024, lower2, upper2) -> false,
-        !encloses(lower2 * index, upper2 * index, 1536, lower3, upper3) -> false,
-        !encloses(lower3 * index, upper3 * index, 2048, lower4, upper4) -> false,
-        !encloses(lower4 * index, upper4 * index, 2560, lower5, upper5) -> false,
-        !encloses(lower5 * index, upper5 * index, 3072, lower6, upper6) -> false,
-        !encloses(lower6 * index, upper6 * index, 3584, lower7, upper7) -> false,
-        !encloses(lower7 * index, upper7 * index, 4096, lower8, upper8) -> false,
-        !encloses(lower8 * index, upper8 * index, 4608, lower9, upper9) -> false,
-        !encloses(lower9 * index, upper9 * index, 5120, lower10, upper10) -> false,
-        !encloses(lower10 * index, upper10 * index, 5632, lower11, upper11) -> false,
-        !encloses(lower11 * index, upper11 * index, 6144, lower12, upper12) -> false,
-        !encloses(lower12 * index, upper12 * index, 6656, lower13, upper13) -> false,
-        !encloses(lower13 * index, upper13 * index, 7168, lower14, upper14) -> false,
-        !encloses(lower14 * index, upper14 * index, 7680, lower15, upper15) -> false,
-        !encloses(lower15 * index, upper15 * index, 8192, lower16, upper16) -> false,
+        !encloses(lower0, upper0, index, 512, lower1, upper1) -> false,
+        !encloses(lower1, upper1, index, 1024, lower2, upper2) -> false,
+        !encloses(lower2, upper2, index, 1536, lower3, upper3) -> false,
+        !encloses(lower3, upper3, index, 2048, lower4, upper4) -> false,
+        !encloses(lower4, upper4, index, 2560, lower5, upper5) -> false,
+        !encloses(lower5, upper5, index, 3072, lower6, upper6) -> false,
+        !encloses(lower6, upper6, index, 3584, lower7, upper7) -> false,
+        !encloses(lower7, upper7, index, 4096, lower8, upper8) -> false,
+        !encloses(lower8, upper8, index, 4608, lower9, upper9) -> false,
+        !encloses(lower9, upper9, index, 5120, lower10, upper10) -> false,
+        !encloses(lower10, upper10, index, 5632, lower11, upper11) -> false,
+        !encloses(lower11, upper11, index, 6144, lower12, upper12) -> false,
+        !encloses(lower12, upper12, index, 6656, lower13, upper13) -> false,
+        !encloses(lower13, upper13, index, 7168, lower14, upper14) -> false,
+        !encloses(lower14, upper14, index, 7680, lower15, upper15) -> false,
+        !encloses(lower15, upper15, index, 8192, lower16, upper16) -> false,
         _ -> check_range(wide_lower, wide_upper, answer as u128)
     }
 }
@@ -98,18 +98,21 @@ public machine complete(
 
 // Cross-multiply each proposed pair of outward roundings.
 machine encloses(
-    low_product: u64,
-    high_product: u64,
+    previous_low: u64,
+    previous_high: u64,
+    index: u64,
     divisor: u64,
     low: u64,
     high: u64
 ) -> bool
-    requires divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000
-    ensures !result || low * divisor <= low_product, !result || high_product <= high * divisor
+    requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000
+    ensures !result
+        || embed(low) * embed(divisor) <= embed(previous_low) * embed(index), !result
+        || embed(previous_high) * embed(index) <= embed(high) * embed(divisor)
 {
     transition {
-        low * divisor > low_product -> false,
-        high_product > high * divisor -> false,
+        low * divisor > previous_low * index -> false,
+        previous_high * index > high * divisor -> false,
         _ -> true
     }
 }
@@ -124,15 +127,15 @@ machine inside(
     requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000
     ensures !result
         || lower <= upper, !result
-        || answer * 1000000000000000000000 < lower * lower + 500000000000000000000, !result
-        || upper * upper < answer * 1000000000000000000000 + 500000000000000000000
+        || embed(answer) * 1000000000000000000000 + 1 <= embed(lower) * embed(lower) + 500000000000000000000, !result
+        || embed(upper) * embed(upper) + 1 <= embed(answer) * 1000000000000000000000 + 500000000000000000000
 {
     let center: u128 = answer * 1000000000000000000000;
     let half: u128 = 500000000000000000000;
     transition {
         lower > upper -> false,
-        center >= lower * lower + half -> false,
-        upper * upper >= center + half -> false,
+        center + 1 > lower * lower + half -> false,
+        upper * upper + 1 > center + half -> false,
         _ -> true
     }
 }

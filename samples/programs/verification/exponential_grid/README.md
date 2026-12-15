@@ -57,14 +57,17 @@ natural-number identities with nonnegative remainders to express inequalities.
 For the executable scale S = 10^15, the center in the squared identities
 is answer × 10^6 × S and half is 500000 × S. A common denominator for
 the exact partial sum and term multiplies both by its square. The check
-in `inside` uses the squared scale directly. Its contract proves both strict
-comparisons by exact u128 arithmetic. The accepted endpoint limit of 10^17
+in `inside` uses the squared scale directly. Its contract expresses both strict
+comparisons as a gap of at least one in mathematical integers. The accepted endpoint limit of 10^17
 keeps each square below 10^34 + 1, well inside u128.
 
-The sequence of squared partial sums stays inside the same closed interval,
-so its limit does too. This last passage to a real limit and the connection
-between the u64 checks and the abstract identities are mathematical arguments
-here. Omega checks the identities and runs the concrete tests separately.
+Both `encloses` and `inside` use `embed` on the individual executable inputs
+before multiplication. Omega checks that successful u64 and u128 comparisons
+imply the corresponding unbounded integer inequalities. In particular,
+`encloses` ties the previous term to the index and `inside` excludes ties
+on both sides. The remaining mathematical argument interprets the integer
+gaps as the natural witnesses above and passes the uniform bounds to the
+real limit of the squared partial sums.
 The independent theorem below covers the real-valued error of the full grid.
 
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the
