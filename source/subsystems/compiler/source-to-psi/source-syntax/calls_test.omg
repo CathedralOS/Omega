@@ -1046,3 +1046,95 @@ public machine test_static_integer_values_rewind_the_expression_probe()
     check(|syntax|::parse_text("machine m() { f::<A, g::<T>(), U>() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 4 && file.roots.tables.type_references.count == 1);
 }
+
+public machine test_uninvoked_static_arguments_retain_values_and_selected_members()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine m() { Outer::<f(x)>::Inner::<g(y), @u8>::Value }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 5 && file.roots.tables.type_references.count == 4);
+    check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::ConstExpression);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::ConstExpression);
+    check(file.roots.tables.expressions.static_arguments[0] in |values|::StaticMachineArgument::TypeReference);
+    check(file.roots.tables.expressions.static_arguments[1] in |values|::StaticMachineArgument::TypeReference);
+    check(file.roots.tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::TypeReference);
+    match file.roots.tables.expressions.static_arguments[3] {
+        |values|::StaticMachineArgument::Name { application,.. } -> {
+            check(application.arguments.start.arena_index == 2 && application.arguments.count == 2);
+            check(application.member.arena_index == 5);
+        },
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.static_arguments[4] in |values|::StaticMachineArgument::Name);
+    check(file.roots.tables.expressions.count == 7);
+    match file.roots.tables.expressions.nodes[6] {
+        |values|::ExpressionNode::Name { application,.. } -> {
+            check(application.arguments.start.arena_index == 1 && application.arguments.count == 1);
+            check(application.member.arena_index == 4);
+        },
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.spans[6].span.start == 14 && file.roots.tables.expressions.spans[6].span.end == 54);
+}
+
+public machine test_uninvoked_values_keep_their_expression_slots_in_literals_and_patterns()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine m() { Packet::<f(x)>::Data { value: 7 } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 5 && file.roots.tables.type_references.count == 2);
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 3),
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Call && file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::Integer);
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::StructLiteral { value } -> check(value.application_type.arena_index == 2 && value.fields.count == 1),
+        _ -> check(false)
+    };
+    let pattern: @[u8] = "machine m() { match x { Packet::<N + 1>::Data { value } -> value, _ -> 0 } }";
+    check(|syntax|::parse_text(pattern, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::ConstExpression);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::ConstructorCarrier);
+    check(file.roots.tables.expressions.patterns[0] in |values|::MatchPattern::Destructure);
+}
+
+public machine test_uninvoked_value_argument_failure_rewinds_the_owner_chain()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine m() { Outer::<f(x)>::Inner::<g(y), 4 + >::Value }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0);
+    let proof: @[u8] = "use proof.omg; data Regular requires |proof|::Squash::<Positive(samples)>, |proof|::Squash::<Regularity(samples)> { samples: T; }";
+    check(|syntax|::parse_text(proof, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 2 && file.roots.tables.expressions.static_count == 2);
+}
+
+public machine test_rejected_member_arguments_identify_the_unconsumed_separator()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine m() { Outer::<2>::Inner::<x +> }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 31 && error.end == 33),
+        _ -> check(false)
+    };
+    match |syntax|::parse_text("machine m() { Outer::<2>::Inner::<x +>() }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 19 && error.end == 21),
+        _ -> check(false)
+    };
+    match |syntax|::parse_text("machine m() { Outer::<2>::Inner::<@> }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 19 && error.end == 21),
+        _ -> check(false)
+    };
+    match |syntax|::parse_text("machine m() { Outer::<2>::Inner::<[> }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 31 && error.end == 33),
+        _ -> check(false)
+    };
+}

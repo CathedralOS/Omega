@@ -111,7 +111,7 @@ data TypeFrame [copy] {
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
     case StaticType(base: u64, target: StaticTarget, fallback: CallFallback);
     case ZeroValue(base: u64, level: u64);
-    case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
+    case AppliedRequirement(base: u64, level: u64, separator: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
     case Application(call: |args|::Application);
     case BracketElement;
@@ -728,7 +728,7 @@ machine unwind(
         TypeFrame::StaticType { base, target,.. } -> {
             stack.expressions.base = base;
             let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::TypeReference { type_reference: current };
-            resume_operand(source, stream, @mutable tables.expressions, @mutable stack.expressions, target, argument, current.generation, cursor)
+            resume_operand(source, stream, tables, @mutable stack.expressions, target, argument, current.generation, cursor)
         },
         TypeFrame::TypePrimary { probe, level, fallback } -> {
             stack.expressions.base = probe.base;
@@ -759,7 +759,7 @@ machine unwind(
                 next: |expressions|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor)
             }
         },
-        TypeFrame::AppliedRequirement { base, level, target, after_member,.. } -> {
+        TypeFrame::AppliedRequirement { base, level, separator, target, after_member,.. } -> {
             stack.expressions.base = base;
             let index: u64 = current.arena_index as u64;
             transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && (tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic
@@ -771,10 +771,12 @@ machine unwind(
                             source,
                             stream,
                             @mutable tables.expressions,
+                            @mutable tables.type_references,
                             @mutable stack.expressions,
                             level,
                             current,
                             cursor.end - 1,
+                            separator,
                             target,
                             after_member
                         )
@@ -1010,7 +1012,7 @@ machine symbol_step(
 machine resume_operand(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    table: @mutable |values|::ExpressionTable,
+    tables: @mutable |trees|::SyntaxTreeTables,
     expressions: @mutable |expressions|::ExpressionStack,
     target: StaticTarget,
     argument: |values|::StaticMachineArgument,
@@ -1020,20 +1022,30 @@ machine resume_operand(
     transition target {
         StaticTarget::Call { call } ->
             Step::Expression {
-                next: |expressions|::resume_static_operand(source, stream, table, expressions, call, argument, generation, rest)
+                next: |expressions|::resume_static_operand(
+                    source,
+                    stream,
+                    @mutable tables.expressions,
+                    @mutable tables.type_references,
+                    expressions,
+                    call,
+                    argument,
+                    generation,
+                    rest
+                )
             },
         StaticTarget::Symbol { path, separator, operand } -> {
             let next: |generic|::Result = |generic|::finish_operand(
                 source,
                 stream,
                 @mutable expressions.static_lists,
-                table,
+                @mutable tables.expressions,
                 operand,
                 argument,
                 generation,
                 rest
             );
-            symbol_step(table, generation, path, separator, next)
+            symbol_step(@mutable tables.expressions, generation, path, separator, next)
         }
     }
 }
@@ -1301,7 +1313,7 @@ machine finish_call_value(
                                     rewind_probe(stack, tables, probe);
                                     stack.depth = depth - 1;
                                     stack.expressions.base = base;
-                                    resume_operand(source, stream, @mutable tables.expressions, @mutable stack.expressions, target, argument, generation, after)
+                                    resume_operand(source, stream, tables, @mutable stack.expressions, target, argument, generation, after)
                                 },
                                 _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
@@ -1583,7 +1595,7 @@ machine advance_type(
                         }
                     }
                 },
-                |expressions|::Step::AppliedRequirement { cursor, head_end, target, rest, depth as level } -> {
+                |expressions|::Step::AppliedRequirement { cursor, separator, head_end, target, rest, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level <= stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
@@ -1591,6 +1603,7 @@ machine advance_type(
                             stack.expressions.base = level + 1;
                             Step::Enter {
                                 frame: TypeFrame::AppliedRequirement {
+                                    separator: separator,
                                     base: base,
                                     head_end: head_end,
                                     level: level,
@@ -1820,7 +1833,7 @@ machine run(
                                     stack.depth = depth - 1;
                                     stack.expressions.base = base;
                                     match target {
-                                        StaticTarget::Call { call } -> invalid_arguments(call.separator),
+                                        StaticTarget::Call { call } -> invalid_arguments(|generic|::rejected_operand_site(stream, call.operand, call.separator)),
                                         StaticTarget::Symbol { separator, operand,.. } ->
                                             match operand.as_value {
                                                 true -> invalid_arguments(separator),
