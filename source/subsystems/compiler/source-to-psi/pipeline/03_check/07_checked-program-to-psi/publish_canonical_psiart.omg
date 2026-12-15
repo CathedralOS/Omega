@@ -833,7 +833,7 @@ machine emit_field(
     }
 }
 
-machine creates_record(
+machine establishes_storage(
     op: u8
 ) -> bool {
     op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT
@@ -859,20 +859,22 @@ machine emit_place(
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
         inst.op == |lowered_ir|::OP_FIELD_READ || inst.op == |lowered_ir|::OP_FIELD_WRITE -> emit_field(typed, program, slot, state, workspace),
-        creates_record(inst.op) -> {
+        establishes_storage(inst.op) -> {
             let ty: u32 = inst.type_id;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let zero: bool = inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+            let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
+            let array: bool = zero && kind == |typed_table|::TY_KIND_ARRAY && |typed_table|::scalar_array_extent(@typed.pool, ty) in |typed_table|::FixedArrayLength::Literal;
             transition {
-                |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_DATA -> invalid,
-                zero && (!|lowered_ir|::can_zero_record(program, owner) || a != 0 || b != 0 || inst.imm_u64 != 0) -> invalid,
+                !array && kind != |typed_table|::TY_KIND_DATA -> invalid,
+                zero && ((!array && !|lowered_ir|::can_zero_record(program, owner)) || a != 0 || b != 0 || inst.imm_u64 != 0) -> invalid,
                 _ ->
                     match |storage|::declare(resolved, typed, program, ty, false, @mutable workspace.storage_types, @mutable workspace.input) {
                         |storage|::Declaration::Unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                         |storage|::Declaration::Full -> block_state_error(CANONICAL_PUB_CAPACITY),
                         |storage|::Declaration::Ready { id } -> {
                             let place: u64 = match zero {
-                                true -> |canonical_publish|::push_zeroed_record(@mutable workspace.input, state.next_op_id, id),
+                                true -> |canonical_publish|::push_zeroed_storage(@mutable workspace.input, state.next_op_id, id),
                                 false ->
                                     |constructors|::establish(
                                         program,
@@ -958,7 +960,8 @@ machine emit_place(
                 local.type_id != inst.type_id -> invalid,
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && local.is_mutable && |typed_table|::type_kind(@typed.pool, local.type_id) != |typed_table|::TY_KIND_DATA -> invalid,
+                !local.is_param && local.is_mutable && |typed_table|::type_kind(@typed.pool, local.type_id) != |typed_table|::TY_KIND_DATA && !(local.defaulted && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY) ->
+                    invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {
                         b == 0 || b > slot -> invalid,
@@ -966,7 +969,12 @@ machine emit_place(
                             let source: u64 = b - 1;
                             let place: u64 = workspace.value_places[source];
                             let record: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_DATA;
-                            let fresh: bool = !record || (b == slot && creates_record(program.insts[source].op));
+                            let producer: u8 = program.insts[source].op;
+                            let fresh: bool = match {
+                                record -> b == slot && establishes_storage(producer),
+                                local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+                                _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+                            };
                             transition fresh && program.insts[source].type_id == local.type_id && place != 0 && workspace.local_places[a - 1] == 0 {
                                 false -> invalid,
                                 true -> {
@@ -1789,7 +1797,7 @@ public machine publish_for_entry(
                     false -> 0u8
                 };
                 match {
-                    creates_record(opcode) || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true -> emit_block_ops(resolved, typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),

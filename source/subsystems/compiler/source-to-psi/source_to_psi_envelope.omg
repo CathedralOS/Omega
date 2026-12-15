@@ -593,10 +593,14 @@ machine supported_default(
         true -> {
             let local: |lpir|::LoweredLocal = workspace.lowered.locals[id - 1];
             let ty: u32 = local.type_id;
-            local.defaulted && !local.is_param && (ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty) || (|tside|::type_kind(
-                @workspace.typed.pool,
-                ty
-            ) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(@workspace.lowered, |tside|::type_data_a(@workspace.typed.pool, ty))))
+            let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
+            let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
+            local.defaulted && !local.is_param && match {
+                kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
+                kind == |tside|::TY_KIND_ARRAY ->
+                    scalar_value(element) && |tside|::scalar_array_extent(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal,
+                _ -> ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty)
+            }
         }
     }
 }

@@ -2648,7 +2648,7 @@ public machine push_fixed_scalar_array(
 
 // Zeroed structural storage has a place and an operation identity,
 // with neither a scalar result nor a list of constructor operands.
-public machine push_zeroed_record(
+public machine push_zeroed_storage(
     input: @mutable CanonicalPublishInput,
     producer: u64,
     storage: u64
@@ -2659,7 +2659,21 @@ public machine push_zeroed_record(
         true -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[index];
             let nonlinear: bool = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
-            transition nonlinear && row.id == storage && row.shape_tag == |stype|::TAG_RECORD_PACKED && row.field_count > 0 {
+            let plain: bool = match row.shape_tag {
+                |stype|::TAG_RECORD_PACKED -> row.field_count > 0,
+                |stype|::TAG_FIXED_ARRAY -> {
+                    let target: u64 = row.target_type;
+                    match row.array_length > 0 && target > 0 && target < storage && target <= input.structural_types.length {
+                        false -> false,
+                        true -> {
+                            let element: PublishedStructuralTypeSpec = input.structural_types[target -| 1];
+                            element.id == target && element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && element.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+                        }
+                    }
+                },
+                _ -> false
+            };
+            transition nonlinear && row.id == storage && plain {
                 true -> push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0, 0, 0),
                 false -> 0
             }
