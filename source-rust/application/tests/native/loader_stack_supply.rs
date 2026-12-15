@@ -96,6 +96,76 @@ fn a_windows_image_reserves_the_stack_its_frames_need() {
     }
 }
 
+/// Linux child-process calls only need syscalls. A libc import just to get
+/// an argument buffer address would force the caller onto the loader stack.
+#[test]
+fn linux_child_process_calls_keep_the_owned_stack() {
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/program_launch.omg;
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "linux_child_stack" };
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|program_launch|::ProgramLaunch>(builder)];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let main = r#"use {omega}/language/core/process/program_launch.omg;
+use {system}/console_process.omg as process;
+public machine main()
+    reaches |program_launch|::ProgramLaunch
+    blocks?
+{
+    mutable input: [u8; 9000000];
+    input[8999999] = 65;
+    let arguments: [@[u8]; 1] = [@input[8999999..9000000]];
+    let environment: [@[u8]; 0] = [];
+    let child: |process|::SpawnOutcome = blocks? |process|::ConsoleProcessService::spawn(
+        "/bin/true",
+        @arguments[..],
+        "",
+        @environment[..],
+        |process|::stdio_inherit()
+    );
+    match child {
+        |process|::SpawnOutcome::Ok { child as spawned } -> {
+            _ = |process|::ConsoleProcessService::close_writer(move spawned.stdin);
+            _ = |process|::ConsoleProcessService::close_reader(move spawned.stdout);
+            _ = |process|::ConsoleProcessService::close_reader(move spawned.stderr);
+            _ = blocks? |process|::ConsoleProcessService::wait(move spawned.process);
+        },
+        |process|::SpawnOutcome::Error { .. } -> {}
+    };
+}
+"#;
+    let scratch = project::stage(
+        "linux-child-stack",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                &format!("out-{target}"),
+                "build.omg",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 #[test]
 fn a_frame_larger_than_the_macos_main_thread_stack_is_refused() {
     let (status, report, _) = build("loader-stack-overflow", "macos_arm64", 9_000_000);
