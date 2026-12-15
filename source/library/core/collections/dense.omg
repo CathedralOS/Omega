@@ -3,15 +3,15 @@ public data Id<Tag> [copy] {
     index: u64;
 }
 
-// Append-only word table. The live rows are 0..count in insertion order.
-public data Table<Tag, const Capacity: u64> {
-    rows: [u64; Capacity];
+// Append-only dense table. The live rows are 0..count in insertion order.
+public data Table<Tag, Value [copy], const Capacity: u64> {
+    rows: [Value; Capacity];
     count: u64;
 }
 
-public machine append<Tag, const Capacity: u64>(
-    table: @mutable Table<Tag, Capacity>,
-    value: u64
+public machine append<Tag, Value [copy], const Capacity: u64>(
+    table: @mutable Table<Tag, Value, Capacity>,
+    value: Value
 ) -> Id<Tag>
     reaches none
     requires table.count < table.rows.length
@@ -22,20 +22,20 @@ public machine append<Tag, const Capacity: u64>(
     Id { index: index }
 }
 
-public machine get<Tag, const Capacity: u64>(
-    table: @Table<Tag, Capacity>,
+public machine get<Tag, Value [copy], const Capacity: u64>(
+    table: @Table<Tag, Value, Capacity>,
     id: Id<Tag>
-) -> u64
+) -> Value
     reaches none
     requires id.index < table.count, table.count <= table.rows.length
 {
     table.rows[id.index]
 }
 
-public machine set<Tag, const Capacity: u64>(
-    table: @mutable Table<Tag, Capacity>,
+public machine set<Tag, Value [copy], const Capacity: u64>(
+    table: @mutable Table<Tag, Value, Capacity>,
     id: Id<Tag>,
-    value: u64
+    value: Value
 )
     reaches none
     requires id.index < table.count, table.count <= table.rows.length

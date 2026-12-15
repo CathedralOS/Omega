@@ -752,7 +752,7 @@ impl DescriptorSlotInventory {
 pub enum UnknownContentsKind {
     Value,
     Referent,
-    /// The shared input supplies an array whose length is a parameter. Its
+    /// The caller supplies an array whose length is a parameter. Its
     /// elements cannot be enumerated when the machine starts.
     SymbolicArray,
 }
@@ -1241,6 +1241,55 @@ fn slot_inventory_template_indexed<'t>(
         .as_deref()
 }
 
+// A mutable input of [T; N] where T is a copy parameter keeps the
+// caller's storage. Each selected element carries its own loan packet.
+// Only inline fields are transparent here: never cross a pointer or view.
+impl crate::descriptor_lifetimes::StructuralTypeIndex<'_> {
+    pub(crate) fn symbolic_copy_array(
+        &self,
+        root: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> bool {
+        if !path
+            .iter()
+            .all(|step| matches!(step, DescriptorPathSegment::Field(_)))
+        {
+            return false;
+        }
+        let Some(array) = self
+            .descriptor_location_type(root, path)
+            .and_then(|id| self.find(id))
+        else {
+            return false;
+        };
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Parameter { .. },
+        } = array.shape
+        else {
+            return false;
+        };
+        self.find(element).is_some_and(|row| {
+            matches!(row.shape, StructuralTypeShape::TypeParameter) && row.is_copyable()
+        })
+    }
+
+    fn supports_input_packet(
+        &self,
+        root: StructuralTypeId,
+        access: StructuralAccess,
+        path: &[DescriptorPathSegment],
+        kind: UnknownContentsKind,
+    ) -> bool {
+        kind != UnknownContentsKind::SymbolicArray
+            || access == StructuralAccess::SharedBorrow
+            || (access == StructuralAccess::MutableBorrow
+                && path
+                    .strip_suffix(&[DescriptorPathSegment::UnknownContents])
+                    .is_some_and(|parent| self.symbolic_copy_array(root, parent)))
+    }
+}
+
 fn slot_inventory_indexed(
     kind: DescriptorSlotKind,
     scope: DescriptorStorageScope,
@@ -1379,6 +1428,33 @@ impl DescriptorSlotKind {
         .fully_enumerated()
     }
 
+    pub(crate) fn handback_inventory(
+        self,
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root: PlaceId,
+        structural_type: StructuralTypeId,
+        access: StructuralAccess,
+    ) -> Option<DescriptorSlotInventory> {
+        let inventory = slot_inventory_indexed(
+            self,
+            DescriptorStorageScope::Reachable,
+            types,
+            root,
+            structural_type,
+        )?;
+        for packet in &inventory.unknown_contents {
+            if !types.supports_input_packet(
+                structural_type,
+                access,
+                &packet.location.path,
+                packet.kind,
+            ) {
+                return None;
+            }
+        }
+        Some(inventory)
+    }
+
     pub fn slots_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
@@ -1415,29 +1491,21 @@ impl DescriptorSlotKind {
         structural_type: StructuralTypeId,
         definition: &DescriptorDefinition,
     ) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
-        let shared_input = matches!(
-            definition,
-            DescriptorDefinition::Parameter {
-                access: StructuralAccess::SharedBorrow,
-                ..
-            }
-        );
+        let access = match definition {
+            DescriptorDefinition::Parameter { access, .. } => *access,
+            _ => StructuralAccess::Owned,
+        };
         let scope = if self.tracks_references() {
             DescriptorStorageScope::Owned
         } else {
             DescriptorStorageScope::Reachable
         };
         let template = slot_inventory_template_indexed(self, scope, types, structural_type)?;
-        if shared_input
-            || template
-                .unknown_contents
-                .iter()
-                .all(|(_, kind)| *kind != UnknownContentsKind::SymbolicArray)
-        {
-            Some(template)
-        } else {
-            None
-        }
+        template
+            .unknown_contents
+            .iter()
+            .all(|(path, kind)| types.supports_input_packet(structural_type, access, path, *kind))
+            .then_some(template)
     }
 
     pub(crate) fn owned_inventory_template_indexed<'t>(
@@ -1583,12 +1651,26 @@ impl DescriptorSlotKind {
             types,
             structural_type,
         )?;
-        if template
-            .unknown_contents
-            .iter()
-            .any(|(_, kind)| *kind != UnknownContentsKind::Value)
-        {
-            return None;
+        // There are no fixed slots to kill for a symbolic array. Require
+        // the transfer of its selected element's entire loan packet.
+        for (path, kind) in &template.unknown_contents {
+            if *kind == UnknownContentsKind::Value {
+                continue;
+            }
+            let parent = path.strip_suffix(&[DescriptorPathSegment::UnknownContents])?;
+            if *kind != UnknownContentsKind::SymbolicArray
+                || !types.symbolic_copy_array(structural_type, parent)
+            {
+                return None;
+            }
+            let resident = types.descriptor_path(structural_type, parent)?;
+            if destination.starts_with(&resident)
+                && !transfers
+                    .iter()
+                    .any(|transfer| transfer.destination.selects_packet(root, parent))
+            {
+                return None;
+            }
         }
         if template.slots.is_empty() && template.unknown_contents.is_empty() {
             return Some(Vec::new());
@@ -1727,7 +1809,17 @@ impl DescriptorSlotKind {
         {
             return Some(());
         }
-        let template = self.inventory_template_indexed(types, structural_type)?;
+        let template = slot_inventory_template_indexed(
+            self,
+            DescriptorStorageScope::Reachable,
+            types,
+            structural_type,
+        )?;
+        for (path, kind) in &template.unknown_contents {
+            if !types.supports_input_packet(structural_type, access, path, *kind) {
+                return None;
+            }
+        }
         let writable = |path: &[DescriptorPathSegment]| -> Option<bool> {
             let mut external = access != StructuralAccess::Owned;
             let mut permission = access;
