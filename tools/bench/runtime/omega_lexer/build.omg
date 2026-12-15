@@ -42,6 +42,8 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, harness);
     let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi" });
     _ = |dependency|::add(builder, compiler);
+    let representations: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi/representations" });
+    _ = |dependency|::add(builder, representations);
 
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
