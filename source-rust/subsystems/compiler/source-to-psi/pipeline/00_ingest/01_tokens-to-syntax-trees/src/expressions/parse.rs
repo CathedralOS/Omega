@@ -1765,7 +1765,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                             "outcome proof selector `{output_name}` is bound more than once in this arm"
                         )));
                     }
-                    repeated_binding |= selector.binding.as_str(syntax_trees) == binding_name;
+                    repeated_binding =
+                        repeated_binding || selector.binding.as_str(syntax_trees) == binding_name;
                 }
                 if binding_name == "_" {
                     return Err(input.error_here(

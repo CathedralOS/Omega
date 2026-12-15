@@ -896,9 +896,13 @@ fn outcome_proof_selectors_keep_field_and_binding_diagnostics_distinct() {
             "first: payload",
             "pattern binding `payload` is introduced more than once in this arm",
         ),
+        (
+            "first: status, second: payload",
+            "pattern binding `payload` is introduced more than once in this arm",
+        ),
     ] {
         let source = format!(
-            "machine inspect(result: Outcome) {{ transition result {{ Outcome::Success {{ payload; {selectors} }} -> {{}} }} }}"
+            "machine inspect(result: Outcome) {{ transition result {{ Outcome::Success {{ payload, status; {selectors} }} -> {{}} }} }}"
         );
         let error = crate::tests::parse_error(&source);
         assert!(error.message.contains(diagnostic), "{}", error.message);

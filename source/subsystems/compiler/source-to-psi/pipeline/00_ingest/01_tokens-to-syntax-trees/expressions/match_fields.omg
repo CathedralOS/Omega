@@ -226,16 +226,42 @@ public machine bind_name(
             transition start <= end && end <= pending.bindings.length {
                 false -> false,
                 true -> {
-                    let prior: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(source, false, 1, name, @pending.bindings[start..end]);
-                    match prior.kind != |bindings|::REWRITE_IDENTITY && frame.duplicate.end == 0 {
+                    let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
+                    // patterns/rows.rs::into_pattern reports conflicts in field
+                    // order, even if the selectors name those fields in reverse.
+                    let conflict: |tokens|::TokenSpan = match saved.arena_index == 0 {
+                        true -> prior,
+                        false -> name
+                    };
+                    match prior.end != 0 && (frame.duplicate.end == 0 || conflict.start < frame.duplicate.start) {
                         true -> {
-                            frame.duplicate = name;
+                            frame.duplicate = conflict;
                         },
                         false -> {}
                     };
                     // Evidence names hide outer captures but have no projection.
                     (saved.arena_index == 0 && base == 0) || |arms|::introduce(pending, name, saved, member_id)
                 }
+            }
+        }
+    }
+}
+
+// The pending stack grows backwards. Start at the oldest binding in this arm.
+machine first_binding(
+    source: @[u8],
+    name: |tokens|::TokenSpan,
+    prior: @[|bindings|::BoundFieldDescriptor]
+) -> |tokens|::TokenSpan
+    terminates by prior.length
+{
+    transition prior.length == 0 {
+        true -> |tokens|::TokenSpan { .. },
+        false -> {
+            let last: u64 = prior.length - 1;
+            transition |tokens|::same_spelling(source, name, prior[last].binding) {
+                true -> prior[last].binding,
+                false -> first_binding(source, name, @prior[..last])
             }
         }
     }

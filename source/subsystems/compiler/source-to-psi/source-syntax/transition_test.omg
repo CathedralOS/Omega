@@ -362,6 +362,11 @@ public machine test_transition_proof_selector_errors_roll_back()
     );
     rejected(
         @mutable file,
+        "machine inspect() { transition result { Success { payload, status; first: status, second: payload } -> {} } }",
+        "pattern binding `payload` is introduced more than once in this arm"
+    );
+    rejected(
+        @mutable file,
         "machine inspect() { transition (result, flag) { (Success { ; selected }, true) -> {} } }",
         "outcome proof selectors are only allowed on a single exact result-case arm"
     );
