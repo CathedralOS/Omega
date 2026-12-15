@@ -1,6 +1,9 @@
 // Declaration lookup for source-backed names. Qualified references are
 // confined to the file selected by the importing source.
 use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/relocation.omg as rel;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
@@ -52,9 +55,108 @@ public machine imported_member(
     }
 }
 
-// names/bodies/statements.rs::resolve_ranking_view. The view is chosen
-// without signature filtering. Ambiguity blocks builtin fallback.
-public machine select_view(
+// Probing the full spelling of a member expression must not populate
+// the name pool with every path that might instead select a case.
+public machine identifier_name(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    name: |ids|::Identifier,
+    insert: bool,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let span: |rel|::SyntaxSpan = name.source_span.span;
+    let base: u64 = name.owned_start;
+    transition {
+        name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->
+            select_name(@source[span.start..span.end], span, insert, resolved),
+        name.kind == |ids|::IDENT_KIND_OWNED && base <= arena.owned_bytes.length && name.owned_len <= arena.owned_bytes.length - base ->
+            select_name(@arena.owned_bytes[base..(base + name.owned_len)], span, insert, resolved),
+        name.kind == |ids|::IDENT_KIND_MISSING -> |rside|::SYMBOL_NONE,
+        _ -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            |rside|::SYMBOL_NONE
+        }
+    }
+
+    machine select_name(
+        spelling: @[u8],
+        span: |rel|::SyntaxSpan,
+        insert: bool,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    ) -> u32 {
+        // An imported value includes its file selector. The name pool
+        // otherwise holds only the spelling in the defining module.
+        transition insert || (resolved.has_file_selection && spelling.length > 0 && spelling[0] == 124u8) {
+            false -> |rside|::lookup_name_id(@resolved.names, spelling),
+            true -> {
+                let id: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
+                match id == 0 {
+                    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, span.start, span.end, 0, 0),
+                    false -> {}
+                };
+                id
+            }
+        }
+    }
+}
+
+public machine ranking_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32
+    requires members.length > 0
+{
+    // File-qualified heads may already own text in this arena.
+    mutable scratch: |ids|::IdentifierTextArena;
+    match members[0].kind == |ids|::IDENT_KIND_OWNED {
+        true -> {
+            scratch.owned_len = tables.expressions.path_text.owned_len;
+            scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+        },
+        false -> {}
+    };
+    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+    identifier_name(source, @scratch, name, true, resolved)
+}
+
+// names/bodies/statements.rs::resolve_ranking_view. An ambiguous lexical
+// scope shadows its parents just as a unique declaration does.
+public machine resolve_ranking_view(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    path: |rel|::PageHandleSpan,
+    owner: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    let first: u64 = path.start.arena_index as u64;
+    let end: u64 = first + (path.count as u64);
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        path.count == 0 || !|rside|::is_ok(resolved) -> {},
+        owner == 0 || owner > resolved.symbol_count || (owner as u64) > |rside|::MAX_SYMBOLS || generation == 0 || path.start.generation != generation || first == 0 || end <= first || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length ->
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+        _ -> {
+            let members: @[|ids|::Identifier] = @tables.expressions.path_members[first - 1..end - 1];
+            match members.length > 0 {
+                true -> {
+                    let name: u32 = ranking_name(source, tables, members, resolved);
+                    match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
+                        true -> {
+                            let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id, name);
+                            resolved.ranking_views[(owner - 1) as u64] = selected;
+                        },
+                        false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, owner, 0)
+                    };
+                },
+                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+            };
+        }
+    }
+}
+
+machine select_view(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
     source_id: u64,
