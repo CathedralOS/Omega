@@ -354,19 +354,24 @@ public machine collect_package_field_moves(
     declared_fields: @[RecordFieldMeta],
     out_moves: @mutable [PairedFieldMove]
 ) -> PackageFieldMoveOutcome {
-    match from_type == to_type {
-        true -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: 0u64 },
-        false -> {
-            let concrete: u64 = match event_kind == PKG_EVENT_CONSTRUCT {
-                true -> from_type,
-                false -> to_type
-            };
-            let carrier_ok: bool = checked_field_type == concrete && left_decl_identity != 0u64 && left_decl_identity == right_decl_identity && supplied_fields.length == declared_fields.length;
-            match carrier_ok {
-                false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: 0u64 },
-                true -> pair_record_fields_step(supplied_fields, declared_fields, out_moves, 0u64, 0u64)
+    match event_kind == PKG_EVENT_CONSTRUCT || event_kind == PKG_EVENT_PROJECT {
+        false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: 0u64 },
+        true ->
+            match from_type == to_type {
+                true -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: 0u64 },
+                false -> {
+                    let concrete: u64 = match event_kind == PKG_EVENT_CONSTRUCT {
+                        true -> from_type,
+                        false -> to_type
+                    };
+                    let carrier_ok: bool = checked_field_type == concrete && left_decl_identity != 0u64 && left_decl_identity == right_decl_identity
+                        && supplied_fields.length == declared_fields.length;
+                    match carrier_ok {
+                        false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: 0u64 },
+                        true -> pair_record_fields_step(supplied_fields, declared_fields, out_moves, 0u64, 0u64)
+                    }
+                }
             }
-        }
     }
 }
 

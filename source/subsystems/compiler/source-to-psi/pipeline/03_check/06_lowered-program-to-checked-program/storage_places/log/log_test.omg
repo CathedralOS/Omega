@@ -360,4 +360,42 @@ public machine test_package_field_moves_and_call_identity_transfers()
         @mutable out_moves[..]
     );
     assert_true(bad.status == |tp|::PKG_MOVE_FOREIGN);
+
+    // Non-construct/non-project event_kind fails closed with PKG_MOVE_FOREIGN even if to_type matches.
+    let bad_ev: |tp|::PackageFieldMoveOutcome = |tp|::collect_package_field_moves(
+        |tp|::PKG_EVENT_OTHER,
+        100u64,
+        101u64,
+        101u64,
+        777u64,
+        777u64,
+        @supplied[..],
+        @declared[..],
+        @mutable out_moves[..]
+    );
+    assert_true(bad_ev.status == |tp|::PKG_MOVE_FOREIGN);
+
+    // Unknown PlaceRow.origin_kind fails places_are_interned instead of being treated as ORIGIN_PROJECTION.
+    let roots_bad: [|idx|::RootEntry; 1] = [|idx|::RootEntry { root_id: 10u64, place_id: 0u64 }];
+    let places_bad_kind: [|idx|::PlaceRow; 2] = [
+        |idx|::PlaceRow {
+            origin_kind: |idx|::ORIGIN_ROOT,
+            origin_root_or_parent: 10u64,
+            seg_kind: 0u64,
+            seg_payload: 0u64,
+            child_offset: 0u64,
+            child_len: 0u64
+        },
+        |idx|::PlaceRow {
+            origin_kind: 99u64,
+            origin_root_or_parent: 0u64,
+            seg_kind: 0u64,
+            seg_payload: 0u64,
+            child_offset: 0u64,
+            child_len: 0u64
+        }
+    ];
+    let empty_children: [u64; 1] = [0u64];
+    mutable scratch_bad: [bool; 2] = [false, false];
+    assert_true(|idx|::places_are_interned(@roots_bad[..], @places_bad_kind[..], @empty_children[0u64..0u64], @mutable scratch_bad[..]) == |idx|::INTERN_UNLISTED_PLACE);
 }

@@ -449,4 +449,13 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
     assert_true(|cjr|::returned_structural_read_policy(false, true, |base|::ACCESS_SHARED) == |cjr|::RET_ROUTE_INPUT_COMPLETION_OR_ENTRY);
     assert_true(|cjr|::returned_byte_predicate_policy(false, true, |base|::ACCESS_SHARED) == |cjr|::RET_ROUTE_INPUT_ENTRY);
     assert_true(|cjr|::returned_byte_predicate_policy(false, true, |base|::ACCESS_WRITE_ONLY) == |cjr|::RET_ROUTE_INPUT_COMPLETION);
+
+    // Unknown access and version tags fail closed instead of matching or routing as valid.
+    assert_true(!|cjr|::structural_access_covers(99u64, 99u64));
+    assert_true(|cjr|::returned_field_policy(true, false, 0u64, 99u64) == |cjr|::RET_ROUTE_REFUSED);
+    assert_true(|cjr|::returned_field_policy(false, true, 99u64, |base|::VERSION_CURRENT) == |cjr|::RET_ROUTE_REFUSED);
+    assert_true(|cjr|::returned_field_policy(false, true, |base|::ACCESS_MUTABLE, 99u64) == |cjr|::RET_ROUTE_REFUSED);
+    assert_true(|cjr|::returned_structural_read_policy(false, true, 99u64) == |cjr|::RET_ROUTE_REFUSED);
+    assert_true(|cjr|::returned_byte_predicate_policy(false, true, 99u64) == |cjr|::RET_ROUTE_REFUSED);
+    assert_true(|cjr|::returned_extent_or_case_policy(false, true, 99u64) == |cjr|::RET_ROUTE_REFUSED);
 }

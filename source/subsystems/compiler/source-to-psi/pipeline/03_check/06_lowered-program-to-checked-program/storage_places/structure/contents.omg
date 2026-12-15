@@ -221,10 +221,11 @@ machine segments_bound_at_entry_step(
     seg_len: u64,
     step: u64
 ) -> bool
+    requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
     terminates by seg_len - step
 {
-    match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
+    match step < seg_len {
         false -> true,
         true ->
             match segments[seg_off + step].kind == |sh|::SEG_RUNTIME_INDEX {
@@ -246,7 +247,10 @@ public machine authenticate_entry_content_snapshot(
     expected_scalar_id: u64
 ) -> SnapshotAuthResult {
     let scalar_ok: bool = leaf_shape.valid && leaf_shape.kind == |sh|::SHAPE_SCALAR && leaf_shape.id == expected_scalar_id;
-    let bound_ok: bool = segments_bound_at_entry_step(segments, seg_off, seg_len, 0u64);
+    let bound_ok: bool = match seg_off <= segments.length && seg_len <= segments.length - seg_off {
+        false -> false,
+        true -> segments_bound_at_entry_step(segments, seg_off, seg_len, 0u64)
+    };
     match !scalar_ok || !bound_ok {
         true -> SnapshotAuthResult {
                 valid: false,
