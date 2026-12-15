@@ -178,10 +178,10 @@ fn addresses(text: &[u8]) -> (Vec<Reference>, Vec<Instruction>) {
 pub(super) fn check(image: &[u8], literals: &[Literal]) {
     let text = text_section(image);
     let (mut references, rows) = addresses(text);
-    let flow = index::Flow::new(&rows);
+    let mut flow = index::Flow::new(&rows);
     let ordered = ordered_runs(text, &rows, literals, &references);
     let total = references.len();
-    references.sort_unstable_by_key(|reference| reference.offset);
+    references.sort_unstable_by_key(|reference| (reference.offset, reference.start));
     let mut covered = vec![false; literals.len()];
     let mut cursor = references[0].offset;
     let code = &text[..cursor];
@@ -203,19 +203,16 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
             .unwrap_or_else(|| panic!("unmatched literal at text offset {offset}"));
         assert!(!covered[index], "duplicate literal storage");
         covered[index] = true;
-        let mut required = 1;
+        let mut calculations = vec![first.calculation];
         let mut alignment = first.alignment;
         for (other, literal) in matches {
             assert_eq!(literal.bytes, first.bytes, "ambiguous literal prefix");
-            assert_eq!(
-                literal.calculation, first.calculation,
-                "mixed literal index calculations"
-            );
+            calculations.push(literal.calculation);
             assert_eq!(literal.consumer, first.consumer, "mixed literal consumers");
             covered[other] = true;
             alignment = alignment.max(literal.alignment);
-            required += 1;
         }
+        let required = calculations.len();
         assert!(count >= required, "missing selected literal use");
         match first.consumer {
             Consumer::Loop { .. } => {
@@ -230,8 +227,9 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
                 let live = group
                     .iter()
                     .filter_map(|address| consumers::check(code, address, first))
-                    .inspect(|&end| {
-                        if let Some(calculation) = first.calculation {
+                    .enumerate()
+                    .inspect(|&(ordinal, end)| {
+                        if let Some(calculation) = calculations[ordinal] {
                             flow.check(end, calculation);
                         }
                     })
