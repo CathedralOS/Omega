@@ -7745,3 +7745,26 @@ public machine judge_signature_laws(
             }
     }
 }
+
+// Mirrors `proofs/laws/proving.rs::Proving::check` strict-goal standalone
+// pointwise fast path (bb1f501e9): a stored squash can supply a premise only
+// inside strict elimination (`TERM_SQUASH` or `TERM_BOX`). Admit checking the
+// pointwise statement directly under the strict goal only when the entire
+// script is a single non-recursive statement-evidence citation with no split.
+public machine can_check_standalone_pointwise_under_strict_goal(
+    has_split: bool,
+    citation_count: u64,
+    citation_has_descent: bool,
+    citation_is_statement_evidence: bool,
+    nodes: @[LawTermNode],
+    arena_length: u64,
+    goal_handle: u64
+) -> bool {
+    match !has_split && citation_count == 1u64 && !citation_has_descent && citation_is_statement_evidence && goal_handle < arena_length && goal_handle < nodes.length {
+        false -> false,
+        true -> {
+            let goal_kind: u8 = nodes[goal_handle].kind;
+            goal_kind == TERM_SQUASH || goal_kind == TERM_BOX
+        }
+    }
+}

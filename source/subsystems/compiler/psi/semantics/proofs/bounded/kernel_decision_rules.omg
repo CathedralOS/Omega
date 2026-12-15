@@ -886,3 +886,470 @@ public machine decide_quotient_or_remainder_implication(
             }
     }
 }
+
+// ============================================================================
+// 4. Quotient Reconstruction Shape & Closed Nonzero Divisor (7f6a2837f)
+// Mirrors `kernel/quotient_remainder.rs::reconstruction_parts` & `reconstruction`.
+// ============================================================================
+
+public const IMT_ATOM: u8 = 0u8;
+public const IMT_LIT: u8 = 1u8;
+public const IMT_ADD: u8 = 2u8;
+public const IMT_SUB: u8 = 3u8;
+public const IMT_NEG: u8 = 4u8;
+public const IMT_MUL: u8 = 5u8;
+public const IMT_QUOT: u8 = 6u8;
+public const IMT_REM: u8 = 7u8;
+
+public data IntMathTermNode [copy] {
+    kind: u8;
+    left: u16;
+    right: u16;
+    atom_id: u32;
+    lit_val: i64;
+}
+
+public data QuotientReconstruction [copy] {
+    matched: bool;
+    dividend: u16;
+    divisor: u16;
+    dividend_first: bool;
+    remainder_first: bool;
+    divisor_first: bool;
+}
+
+data ClosedEvalResult [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine no_reconstruction(
+) -> QuotientReconstruction {
+    QuotientReconstruction {
+        matched: false,
+        dividend: 0u16,
+        divisor: 0u16,
+        dividend_first: false,
+        remainder_first: false,
+        divisor_first: false
+    }
+}
+
+machine imt_equal(
+    nodes: @[IntMathTermNode],
+    a: u16,
+    b: u16,
+    max_steps: u64
+) -> bool {
+    mutable stack_a: [u16; 32];
+    mutable stack_b: [u16; 32];
+    stack_a[0u64] = a;
+    stack_b[0u64] = b;
+    step(nodes, @mutable stack_a[..], @mutable stack_b[..], 1u64, max_steps)
+
+    machine step(
+        nodes: @[IntMathTermNode],
+        sa: @mutable [u16],
+        sb: @mutable [u16],
+        sp: u64,
+        steps_left: u64
+    ) -> bool
+        requires sa.length == 32u64 && sb.length == 32u64
+        requires sp <= 32u64
+        terminates by steps_left
+    {
+        transition sp == 0u64 {
+            true -> true,
+            false -> {
+                transition steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let ca: u16 = sa[top];
+                        let cb: u16 = sb[top];
+                        let ai: u64 = ca as u64;
+                        let bi: u64 = cb as u64;
+                        match ai < nodes.length && bi < nodes.length {
+                            false -> false,
+                            true ->
+                                match ca == cb {
+                                    true -> step(nodes, sa, sb, top, steps_left - 1u64),
+                                    false -> {
+                                        let na: IntMathTermNode = nodes[ai];
+                                        let nb: IntMathTermNode = nodes[bi];
+                                        match na.kind == nb.kind {
+                                            false -> false,
+                                            true ->
+                                                match na.kind == IMT_ATOM {
+                                                    true ->
+                                                        match na.atom_id == nb.atom_id {
+                                                            true -> step(nodes, sa, sb, top, steps_left - 1u64),
+                                                            false -> false
+                                                        },
+                                                    false ->
+                                                        match na.kind == IMT_LIT {
+                                                            true ->
+                                                                match na.lit_val == nb.lit_val {
+                                                                    true -> step(nodes, sa, sb, top, steps_left - 1u64),
+                                                                    false -> false
+                                                                },
+                                                            false ->
+                                                                match na.kind == IMT_NEG {
+                                                                    true -> {
+                                                                        sa[top] = na.left;
+                                                                        sb[top] = nb.left;
+                                                                        step(nodes, sa, sb, top + 1u64, steps_left - 1u64)
+                                                                    },
+                                                                    false ->
+                                                                        match (na.kind == IMT_ADD || na.kind == IMT_SUB || na.kind == IMT_MUL
+                                                                                || na.kind == IMT_QUOT || na.kind == IMT_REM) && top + 2u64 <= 32u64 {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                sa[top] = na.left;
+                                                                                sb[top] = nb.left;
+                                                                                sa[top + 1u64] = na.right;
+                                                                                sb[top + 1u64] = nb.right;
+                                                                                step(nodes, sa, sb, top + 2u64, steps_left - 1u64)
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_add_i64(
+    a: i64,
+    b: i64
+) -> ClosedEvalResult {
+    let min_safe: i64 = -9223372036854775807i64;
+    let max_safe: i64 = 9223372036854775807i64;
+    match a < min_safe || b < min_safe {
+        true -> ClosedEvalResult { ok: false, value: 0i64 },
+        false ->
+            match b > 0i64 && a > max_safe - b {
+                true -> ClosedEvalResult { ok: false, value: 0i64 },
+                false ->
+                    match b < 0i64 && a < min_safe - b {
+                        true -> ClosedEvalResult { ok: false, value: 0i64 },
+                        false -> ClosedEvalResult { ok: true, value: a + b }
+                    }
+            }
+    }
+}
+
+machine checked_sub_i64(
+    a: i64,
+    b: i64
+) -> ClosedEvalResult {
+    let min_safe: i64 = -9223372036854775807i64;
+    match b < min_safe {
+        true -> ClosedEvalResult { ok: false, value: 0i64 },
+        false -> checked_add_i64(a, 0i64 - b)
+    }
+}
+
+machine checked_mul_i64(
+    a: i64,
+    b: i64
+) -> ClosedEvalResult {
+    let min_safe: i64 = -9223372036854775807i64;
+    let max_safe_u: u64 = 9223372036854775807u64;
+    match a < min_safe || b < min_safe {
+        true -> ClosedEvalResult { ok: false, value: 0i64 },
+        false ->
+            match a == 0i64 || b == 0i64 {
+                true -> ClosedEvalResult { ok: true, value: 0i64 },
+                false -> {
+                    let neg: bool = (a < 0i64) != (b < 0i64);
+                    let abs_a_i: i64 = match a < 0i64 {
+                        true -> 0i64 - a,
+                        false -> a
+                    };
+                    let abs_b_i: i64 = match b < 0i64 {
+                        true -> 0i64 - b,
+                        false -> b
+                    };
+                    let abs_a: u64 = abs_a_i as u64;
+                    let abs_b: u64 = abs_b_i as u64;
+                    match abs_b == 0u64 || abs_a > max_safe_u / abs_b {
+                        true -> ClosedEvalResult { ok: false, value: 0i64 },
+                        false -> {
+                            let prod_u: u64 = abs_a *% abs_b;
+                            match prod_u <= max_safe_u {
+                                false -> ClosedEvalResult { ok: false, value: 0i64 },
+                                true -> {
+                                    let prod_i: i64 = prod_u as i64;
+                                    match neg {
+                                        true -> ClosedEvalResult { ok: true, value: 0i64 - prod_i },
+                                        false -> ClosedEvalResult { ok: true, value: prod_i }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine eval_closed_imt(
+    nodes: @[IntMathTermNode],
+    root: u16,
+    max_steps: u64
+) -> ClosedEvalResult {
+    mutable frame_node: [u16; 32];
+    mutable frame_stage: [u8; 32];
+    mutable frame_lhs: [i64; 32];
+    frame_node[0u64] = root;
+    frame_stage[0u64] = 0u8;
+    frame_lhs[0u64] = 0i64;
+    step(nodes, @mutable frame_node[..], @mutable frame_stage[..], @mutable frame_lhs[..], 1u64, false, 0i64, max_steps)
+
+    machine step(
+        nodes: @[IntMathTermNode],
+        fnodes: @mutable [u16],
+        fstages: @mutable [u8],
+        flhs: @mutable [i64],
+        sp: u64,
+        has_child_val: bool,
+        child_val: i64,
+        steps_left: u64
+    ) -> ClosedEvalResult
+        requires fnodes.length == 32u64 && fstages.length == 32u64 && flhs.length == 32u64
+        requires sp <= 32u64
+        terminates by steps_left
+    {
+        transition sp == 0u64 {
+            true -> ClosedEvalResult { ok: has_child_val, value: child_val },
+            false -> {
+                transition steps_left == 0u64 {
+                    true -> ClosedEvalResult { ok: false, value: 0i64 },
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let idx: u64 = fnodes[top] as u64;
+                        match idx < nodes.length {
+                            false -> ClosedEvalResult { ok: false, value: 0i64 },
+                            true -> {
+                                let node: IntMathTermNode = nodes[idx];
+                                let stage: u8 = fstages[top];
+                                match stage == 0u8 {
+                                    true ->
+                                        match node.kind == IMT_LIT {
+                                            true -> step(nodes, fnodes, fstages, flhs, top, true, node.lit_val, steps_left - 1u64),
+                                            false ->
+                                                match (node.kind == IMT_NEG || node.kind == IMT_ADD || node.kind == IMT_SUB || node.kind == IMT_MUL
+                                                        || node.kind == IMT_QUOT || node.kind == IMT_REM) && sp < 32u64 {
+                                                    false -> ClosedEvalResult { ok: false, value: 0i64 },
+                                                    true -> {
+                                                        fstages[top] = 1u8;
+                                                        fnodes[sp] = node.left;
+                                                        fstages[sp] = 0u8;
+                                                        flhs[sp] = 0i64;
+                                                        step(nodes, fnodes, fstages, flhs, sp + 1u64, false, 0i64, steps_left - 1u64)
+                                                    }
+                                                }
+                                        },
+                                    false ->
+                                        match !has_child_val {
+                                            true -> ClosedEvalResult { ok: false, value: 0i64 },
+                                            false ->
+                                                match stage == 1u8 {
+                                                    true ->
+                                                        match node.kind == IMT_NEG {
+                                                            true ->
+                                                                match child_val >= -9223372036854775807i64 {
+                                                                    true -> step(nodes, fnodes, fstages, flhs, top, true, 0i64 - child_val, steps_left - 1u64),
+                                                                    false -> ClosedEvalResult { ok: false, value: 0i64 }
+                                                                },
+                                                            false ->
+                                                                match sp < 32u64 {
+                                                                    false -> ClosedEvalResult { ok: false, value: 0i64 },
+                                                                    true -> {
+                                                                        flhs[top] = child_val;
+                                                                        fstages[top] = 2u8;
+                                                                        fnodes[sp] = node.right;
+                                                                        fstages[sp] = 0u8;
+                                                                        flhs[sp] = 0i64;
+                                                                        step(nodes, fnodes, fstages, flhs, sp + 1u64, false, 0i64, steps_left - 1u64)
+                                                                    }
+                                                                }
+                                                        },
+                                                    false -> {
+                                                        let lhs: i64 = flhs[top];
+                                                        let rhs: i64 = child_val;
+                                                        let res: ClosedEvalResult = match node.kind == IMT_ADD {
+                                                            true -> checked_add_i64(lhs, rhs),
+                                                            false ->
+                                                                match node.kind == IMT_SUB {
+                                                                    true -> checked_sub_i64(lhs, rhs),
+                                                                    false ->
+                                                                        match node.kind == IMT_MUL {
+                                                                            true -> checked_mul_i64(lhs, rhs),
+                                                                            false ->
+                                                                                match rhs == 0i64 || lhs < -9223372036854775807i64 || rhs < -9223372036854775807i64 {
+                                                                                    true -> ClosedEvalResult { ok: false, value: 0i64 },
+                                                                                    false ->
+                                                                                        match node.kind == IMT_QUOT {
+                                                                                            true -> ClosedEvalResult { ok: true, value: lhs / rhs },
+                                                                                            false -> ClosedEvalResult { ok: true, value: lhs % rhs }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        };
+                                                        match res.ok {
+                                                            true -> step(nodes, fnodes, fstages, flhs, top, true, res.value, steps_left - 1u64),
+                                                            false -> ClosedEvalResult { ok: false, value: 0i64 }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_match_product_and_remainder(
+    nodes: @[IntMathTermNode],
+    dividend: u16,
+    product: u16,
+    remainder: u16,
+    dividend_first: bool,
+    remainder_first: bool
+) -> QuotientReconstruction {
+    let pi: u64 = product as u64;
+    let ri: u64 = remainder as u64;
+    match pi < nodes.length && ri < nodes.length {
+        false -> no_reconstruction(),
+        true -> {
+            let rem_node: IntMathTermNode = nodes[ri];
+            let prod_node: IntMathTermNode = nodes[pi];
+            match rem_node.kind == IMT_REM && prod_node.kind == IMT_MUL && imt_equal(nodes, rem_node.left, dividend, 32u64) {
+                false -> no_reconstruction(),
+                true -> {
+                    let divisor: u16 = rem_node.right;
+                    let fi: u64 = prod_node.left as u64;
+                    let si: u64 = prod_node.right as u64;
+                    let match_quot_first: bool = match fi < nodes.length {
+                        false -> false,
+                        true -> {
+                            let qn: IntMathTermNode = nodes[fi];
+                            qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, rem_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
+                                && imt_equal(nodes, prod_node.right, divisor, 32u64)
+                        }
+                    };
+                    match match_quot_first {
+                        true ->
+                            QuotientReconstruction {
+                                matched: true,
+                                dividend: dividend,
+                                divisor: divisor,
+                                dividend_first: dividend_first,
+                                remainder_first: remainder_first,
+                                divisor_first: false
+                            },
+                        false -> {
+                            let match_div_first: bool = match si < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let qn: IntMathTermNode = nodes[si];
+                                    qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, rem_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
+                                        && imt_equal(nodes, prod_node.left, divisor, 32u64)
+                                }
+                            };
+                            match match_div_first {
+                                true ->
+                                    QuotientReconstruction {
+                                        matched: true,
+                                        dividend: dividend,
+                                        divisor: divisor,
+                                        dividend_first: dividend_first,
+                                        remainder_first: remainder_first,
+                                        divisor_first: true
+                                    },
+                                false -> no_reconstruction()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_match_reconstruction_side(
+    nodes: @[IntMathTermNode],
+    dividend: u16,
+    expression: u16,
+    dividend_first: bool
+) -> QuotientReconstruction {
+    let ei: u64 = expression as u64;
+    match ei < nodes.length {
+        false -> no_reconstruction(),
+        true -> {
+            let expr_node: IntMathTermNode = nodes[ei];
+            match expr_node.kind == IMT_ADD {
+                false -> no_reconstruction(),
+                true -> {
+                    let first_try: QuotientReconstruction = try_match_product_and_remainder(
+                        nodes,
+                        dividend,
+                        expr_node.left,
+                        expr_node.right,
+                        dividend_first,
+                        false
+                    );
+                    match first_try.matched {
+                        true -> first_try,
+                        false -> try_match_product_and_remainder(nodes, dividend, expr_node.right, expr_node.left, dividend_first, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Preserves the written orientation of `a == (a / d) * d + a % d` across all
+// 8 symmetric/commutative orientations for elaboration (`quotient_remainder.rs::reconstruction_parts`).
+public machine match_quotient_reconstruction_parts(
+    nodes: @[IntMathTermNode],
+    left_root: u16,
+    right_root: u16
+) -> QuotientReconstruction {
+    let direct: QuotientReconstruction = try_match_reconstruction_side(nodes, left_root, right_root, true);
+    match direct.matched {
+        true -> direct,
+        false -> try_match_reconstruction_side(nodes, right_root, left_root, false)
+    }
+}
+
+// Mirrors `kernel/quotient_remainder.rs::reconstruction`: matches the quotient
+// reconstruction identity and requires a closed, provably nonzero divisor.
+public machine decide_quotient_reconstruction(
+    nodes: @[IntMathTermNode],
+    left_root: u16,
+    right_root: u16
+) -> bool {
+    let parts: QuotientReconstruction = match_quotient_reconstruction_parts(nodes, left_root, right_root);
+    match parts.matched {
+        false -> false,
+        true -> {
+            let eval: ClosedEvalResult = eval_closed_imt(nodes, parts.divisor, 32u64);
+            eval.ok && eval.value != 0i64
+        }
+    }
+}
