@@ -771,7 +771,7 @@ public machine append_program_entry(
         input.interfaces.schema_count > input.interfaces.schemas.length || schema_index >= input.interfaces.schema_count -> false,
         count >= input.interfaces.entries.length || target.length == 0 || used > input.name_pool.length || target.length > input.name_pool.length - used ->
             false,
-        !|pub_entry|::digest_is_nonzero(@physical_source_digest) || !available(@input.interfaces.entries[..count], @input.name_pool[..used], target, 0) -> false,
+        !|pub_entry|::digest_is_nonzero(@physical_source_digest) || !program_target_available(@input, target) -> false,
         _ -> {
             let start: u64 = push_name_bytes(input, target);
             transition start == used {
@@ -789,6 +789,18 @@ public machine append_program_entry(
             }
         }
     }
+}
+
+// Call before projecting an installed contract and again when committing
+// a row, since callers can also append an already projected entry.
+public machine program_target_available(
+    input: @CanonicalPublishInput,
+    target: @[u8]
+) -> bool {
+    let count: u64 = input.interfaces.entry_count;
+    let used: u64 = input.name_len;
+    count < input.interfaces.entries.length && target.length > 0 && used <= input.name_pool.length && target.length <= input.name_pool.length - used
+        && available(@input.interfaces.entries[..count], @input.name_pool[..used], target, 0)
 
     machine available(
         entries: @[|interfaces|::EntryContract],

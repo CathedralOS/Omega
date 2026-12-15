@@ -37,21 +37,26 @@ public machine append_installed_target(
 ) -> bool
     crashes? Trap
 {
-    let binding: |vocabulary|::Binding = project_installed_entry(
-        slot,
-        sources,
-        bytes,
-        generation,
-        @mutable workspace.candidates,
-        @mutable workspace.surface,
-        @mutable workspace.calling_page,
-        @mutable workspace.helpers,
-        @mutable workspace.storage,
-        @mutable workspace.names
-    );
-    transition binding in |vocabulary|::Binding::Bound {
+    transition |publisher|::program_target_available(@input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
-        true -> append_projection(slot, generation, workspace.surface.selection, @workspace.names, input)
+        true -> {
+            let binding: |vocabulary|::Binding = project_installed_entry(
+                slot,
+                sources,
+                bytes,
+                generation,
+                @mutable workspace.candidates,
+                @mutable workspace.surface,
+                @mutable workspace.calling_page,
+                @mutable workspace.helpers,
+                @mutable workspace.storage,
+                @mutable workspace.names
+            );
+            transition binding in |vocabulary|::Binding::Bound {
+                false -> false,
+                true -> append_projection(slot, generation, workspace.surface.selection, @workspace.names, input)
+            }
+        }
     }
 }
 

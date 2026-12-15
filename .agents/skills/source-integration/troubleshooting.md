@@ -124,6 +124,12 @@ without a result. `build --tests` can schedule both engines. Use a scoped
 `build --no-opt` executable for diagnosis and rerun the unchanged acceptance
 through `build --compare-tests` after the fix.
 
+If native passes and Psi exhausts its work budget, inspect repeated source
+projection and publication before splitting the test. Reject duplicate
+targets before projection. For a separate Psi measurement use
+`omega run --tests --psi-work-budget <units>`. The build command does not
+accept this flag. Report an incomplete comparison until both engines agree.
+
 For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check
 the stage that refused each one. A later publication error can conceal an
