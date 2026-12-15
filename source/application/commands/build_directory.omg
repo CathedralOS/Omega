@@ -203,7 +203,7 @@ public machine publish(
         _ -> false
     };
     match !installed {
-        true -> |err|::ErrorConsole::write_line("omega: could not publish native output"),
+        true -> |err|::ErrorConsole::write_line("omega: could not publish build output"),
         false -> {}
     };
     installed
@@ -221,9 +221,11 @@ machine install(
 {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
-    let leaf: @[u8] = match target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 {
-        true -> "omega-program.exe",
-        false -> "omega-program"
+    let alpha: bool = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
+    let leaf: @[u8] = match {
+        alpha -> "omega-program.tape",
+        target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> "omega-program.exe",
+        _ -> "omega-program"
     };
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
@@ -233,12 +235,13 @@ machine install(
         false -> false,
         true -> {
             let path: @[u8] = @destination[..final_name.len];
-            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows, image);
+            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows && !alpha, image);
             match installed {
                 true -> {
-                    match from_saved {
-                        true -> |out|::Console::write("executable "),
-                        false -> |out|::Console::write("published native output to ")
+                    match {
+                        alpha -> |out|::Console::write("published Alpha tape to "),
+                        from_saved -> |out|::Console::write("executable "),
+                        _ -> |out|::Console::write("published native output to ")
                     };
                     |out|::Console::write_line(path);
                 },

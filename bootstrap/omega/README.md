@@ -18,8 +18,9 @@ That compiler can emit Alpha bytecode for a [subset of Omega](SUBSET.md).
 
 The [hosted Build replay](../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build)
 resolved the Build graph on macOS ARM64. Compiling the full product from the
-seed remains open. The product recognizes `alpha_bootstrap` but still needs
-Alpha emission. Earlier self-rebuilds used a separate application and only
+seed remains open. The hosted product can emit [Alpha tapes from scalar Psi](../../source/subsystems/compiler/psi-to-alpha/README.md).
+Compiling the CLI itself still requires package builds, richer values and
+runtime services. Earlier self-rebuilds used a separate application and only
 established reproducibility for that application.
 
 [Open work](../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting) · [Acceptance criteria](../CONTRACT.md)

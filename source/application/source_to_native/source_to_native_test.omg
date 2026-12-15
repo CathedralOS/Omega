@@ -855,3 +855,74 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
     require_ok(windows_arm64.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
 }
+
+public machine test_checked_alpha_application(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
+    require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::check_default_application(@buffers.workspace.frontend, slot));
+    buffers.image_output[0] = 77;
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..1]
+    ) in |application|::Outcome::ImageBufferTooSmall);
+    require_ok(buffers.image_output[0] == 77);
+    match |application|::emit_default_application(
+            @buffers.workspace.frontend,
+            slot,
+            false,
+            @mutable buffers.application_workspace,
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::Ready { length } -> {
+            // The first instruction of main follows two immediates, a call and halt.
+            require_ok(length == 42 && buffers.image_output[0] == 1 && buffers.image_output[20] == 19 && buffers.image_output[21] == 31);
+            require_ok(buffers.image_output[29] == 0 && buffers.image_output[30] == 0 && buffers.image_output[31] == 1 && buffers.image_output[41] == 20);
+        },
+        _ -> require_ok(false)
+    };
+    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
+public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
+    let source: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    buffers.image_output[0] = 77;
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::UnsupportedAlpha);
+    require_ok(buffers.image_output[0] == 77);
+    retain_saved_targets(buffers);
+    require_ok(|application|::emit_saved_application(
+        retained_bytes(@buffers.retained),
+        buffers.retained.manifest,
+        slot.owner,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::MissingEntryContract);
+}
