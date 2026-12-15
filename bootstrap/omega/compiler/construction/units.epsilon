@@ -133,6 +133,7 @@ data OmegaConstructionDirectory {
     file_heads: [i32; 16384];
     file_links: [i32; 16384];
     file_count: i32;
+    build_bucket: i32;
 }
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {

@@ -5,13 +5,34 @@
 machine OmegaScalarCompiler::reset_demand(@mutable self, source: @[u8]) {
     self.parser.sources.demand_active = 1;
     self.construction.demand_head = 0;
-    self.construction.demand_tail = 0;
-    self.construction.file_count = 0;
-    transition true { true -> clear(0) }
+    let count: i32 = self.parser.sources.unit_count;
+    let staged: i32 = (self.construction.preflight_units > 0) && (count == self.construction.preflight_units + 1);
+    self.reset_file_index(source, count, staged);
+}
+
+machine OmegaScalarCompiler::reset_file_index(@mutable self, source: @[u8], count: i32, staged: i32) {
+    transition (staged == 1) && (self.construction.file_count == count) {
+        true -> detach()
+        _ -> clear(0)
+    }
+    // The temporary Build was inserted last, at the head of its bucket.
+    // Its source row already describes the next Build. Use the saved bucket.
+    machine detach() {
+        self.construction.file_heads[self.construction.build_bucket] = self.construction.file_links[count - 1];
+        transition true { true -> drain(self.construction.demand_tail) }
+    }
+    // Each set bit has one queue entry, including any unvisited suffix.
+    machine drain(remaining: i32) {
+        transition remaining > 0 { true -> forget(remaining - 1) _ -> ready() }
+    }
+    machine forget(index: i32) {
+        self.parser.sources.unit_demanded[self.construction.demand_queue[index]] = 0;
+        transition true { true -> drain(index) }
+    }
     machine clear(index: i32) {
-        transition index < self.parser.sources.unit_count {
+        transition index < count {
             true -> zero(index)
-            _ -> link(index)
+            _ -> link(count - staged)
         }
     }
     machine zero(index: i32) {
@@ -19,8 +40,8 @@ machine OmegaScalarCompiler::reset_demand(@mutable self, source: @[u8]) {
         self.construction.file_heads[index] = 0;
         transition true { true -> clear(index + 1) }
     }
-    // Insert backwards so candidates retain source order. Include every
-    // unit, even before it is demanded: duplicate paths must stay ambiguous.
+    // Insert every Product in reverse order, even before it is demanded.
+    // Duplicate paths remain ambiguous, including collisions with the Build.
     machine link(remaining: i32) {
         transition remaining > 0 {
             true -> add(remaining - 1, self.parser.sources.units[remaining - 1])
@@ -28,14 +49,24 @@ machine OmegaScalarCompiler::reset_demand(@mutable self, source: @[u8]) {
         }
     }
     machine add(index: i32, unit: OmegaSourceUnit) {
-        let bucket: i32 = omega_file_bucket(source, unit.package, unit.path, self.parser.sources.unit_count);
-        self.construction.file_links[index] = self.construction.file_heads[bucket];
-        self.construction.file_heads[bucket] = index + 1;
+        self.link_file(index, omega_file_bucket(source, unit.package, unit.path, count));
         transition true { true -> link(index) }
     }
     machine ready() {
-        self.construction.file_count = self.parser.sources.unit_count;
+        self.construction.demand_tail = 0;
+        self.construction.file_count = count;
+        transition staged { 1 -> attach(count - 1, self.parser.sources.units[count - 1]) _ -> return }
     }
+    machine attach(index: i32, unit: OmegaSourceUnit) {
+        let bucket: i32 = omega_file_bucket(source, unit.package, unit.path, count);
+        self.construction.build_bucket = bucket;
+        self.link_file(index, bucket);
+    }
+}
+
+machine OmegaScalarCompiler::link_file(@mutable self, index: i32, bucket: i32) {
+    self.construction.file_links[index] = self.construction.file_heads[bucket];
+    self.construction.file_heads[bucket] = index + 1;
 }
 
 machine OmegaScalarCompiler::enqueue_demanded_unit(@mutable self, unit: i32, limit: i32) {
@@ -65,6 +96,8 @@ machine OmegaScalarCompiler::enqueue_demanded_span(@mutable self, span: OmegaRel
 // negative end means unchecked. Zero imports still records a successful
 // whole-file lexical check, with the end at the unit's first byte.
 machine OmegaScalarCompiler::begin_build_preflight(@mutable self) {
+    // A new arena can have the same unit count and different owners or paths.
+    self.construction.file_count = 0;
     self.construction.preflight_units = 0;
     transition true { true -> clear(0) }
     machine clear(unit: i32) {
