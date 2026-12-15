@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -420,6 +421,28 @@ public machine boundary_signature(
             }
         }
     }
+}
+
+public machine accepts_call_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    types_compatible(pool, formal, actual) || lends_shared_argument(pool, formal, actual)
+}
+
+// read/invocations/calls/loans.rs checks the access granted to the callee.
+// Preserve the caller's reference type and any explicit borrow for loan checking.
+machine lends_shared_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    let referent: u32 = type_data_a(pool, formal);
+    let access: u32 = type_data_b(pool, actual);
+    type_kind(pool, formal) == TY_KIND_REFERENCE && type_kind(pool, actual) == TY_KIND_REFERENCE && referent != TYPE_NONE && referent <= pool.count
+        && referent == type_data_a(pool, actual) && type_data_b(pool, formal) == REF_ACCESS_SHARED && access != REF_ACCESS_SHARED && access <= (|semantics|::REF_WRITE_ONLY as u32)
+        && |semantics|::ref_access_forms(access as u8, |semantics|::REF_SHARED)
 }
 
 public machine types_compatible(

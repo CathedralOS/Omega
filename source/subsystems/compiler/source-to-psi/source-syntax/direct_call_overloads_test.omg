@@ -158,3 +158,16 @@ public machine test_boundary_requirement_retains_its_argument_and_result()
     check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == requirement && call.imm_u64 == 1 && call.type_id == |types|::TYPE_U64);
     check(workspace.lowered.machine_count == 1);
 }
+
+public machine test_boundary_argument_lends_shared_access_only()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Reader { machine read(x: @u64) -> u64 reaches none; } machine fetch(x: @mutable u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refused(
+        "boundary trait Writer { machine write(x: @mutable u64) -> u64 reaches none; } machine store(x: @u64) -> u64 reaches Writer invokes Writer { Writer::write(x) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}

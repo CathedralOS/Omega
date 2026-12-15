@@ -1189,7 +1189,7 @@ machine valid_case_init(
         !|tside|::is_variant(typed, variant as u32) || inst.arg_b != typed.variant_arity[variant - 1] -> false,
         inst.type_id != typed.sym_types[variant - 1] || |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_DATA -> false,
         typed.variant_owner[variant - 1] != |tside|::type_data_a(@typed.pool, inst.type_id) -> false,
-        _ -> arguments_match(program, typed, base, @typed.sym_types[variant..variant + count], 0)
+        _ -> arguments_match(program, typed, base, @typed.sym_types[variant..variant + count], false, 0)
     }
 }
 
@@ -1208,7 +1208,7 @@ machine valid_boundary_call(
         signature == |tside|::TYPE_NONE || inst.type_id != |tside|::type_data_c(@typed.pool, signature) || count != inst.imm_u64 -> false,
         limit > program.args.length || base > limit || count > limit - base -> false,
         first > end || end > typed.pool.args.length || end >(typed.pool.args_count as u64) -> false,
-        _ -> arguments_match(program, typed, base, @typed.pool.args[first..end], 0)
+        _ -> arguments_match(program, typed, base, @typed.pool.args[first..end], true, 0)
     }
 }
 
@@ -1219,6 +1219,7 @@ machine arguments_match(
     typed: @|tside|::TypedSyntaxSideTable,
     base: u64,
     expected: @[u32],
+    call: bool,
     offset: u64
 ) -> bool
     requires offset <= expected.length
@@ -1235,8 +1236,16 @@ machine arguments_match(
             };
             transition {
                 slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
-                !|tside|::types_compatible(@typed.pool, expected[offset], program.insts[slot].type_id) -> false,
-                _ -> arguments_match(program, typed, base, expected, offset + 1)
+                _ -> {
+                    let actual: u32 = program.insts[slot].type_id;
+                    // Only a parameter can borrow the argument for the duration
+                    // of a call. A constructor stores the supplied field.
+                    let accepted: bool = match call {
+                        true -> |tside|::accepts_call_argument(@typed.pool, expected[offset], actual),
+                        false -> |tside|::types_compatible(@typed.pool, expected[offset], actual)
+                    };
+                    accepted && arguments_match(program, typed, base, expected, call, offset + 1)
+                }
             }
         }
     }
