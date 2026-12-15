@@ -72,9 +72,27 @@ public machine scan_ambiguous_outcome_ensures_guard(
                                 }
                             }
                         },
-                    1u32 -> scan_tokens(token_classes, next_index, nesting_depth +% 1u32, saw_equal_equal, true),
-                    3u32 -> scan_tokens(token_classes, next_index, nesting_depth +% 1u32, saw_equal_equal, saw_group_open),
-                    5u32 -> scan_tokens(token_classes, next_index, nesting_depth +% 1u32, saw_equal_equal, true),
+                    1u32 -> {
+                        let next_depth: u32 = match nesting_depth < 4294967295u32 {
+                            true -> nesting_depth + 1u32,
+                            false -> nesting_depth
+                        };
+                        scan_tokens(token_classes, next_index, next_depth, saw_equal_equal, true)
+                    },
+                    3u32 -> {
+                        let next_depth: u32 = match nesting_depth < 4294967295u32 {
+                            true -> nesting_depth + 1u32,
+                            false -> nesting_depth
+                        };
+                        scan_tokens(token_classes, next_index, next_depth, saw_equal_equal, saw_group_open)
+                    },
+                    5u32 -> {
+                        let next_depth: u32 = match nesting_depth < 4294967295u32 {
+                            true -> nesting_depth + 1u32,
+                            false -> nesting_depth
+                        };
+                        scan_tokens(token_classes, next_index, next_depth, saw_equal_equal, true)
+                    },
                     2u32 -> {
                         let next_depth: u32 = match nesting_depth > 0u32 {
                             true -> nesting_depth - 1u32,

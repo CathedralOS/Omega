@@ -702,6 +702,26 @@ public machine test_graph_dag_fast_path_and_self_dominance()
     );
     assert_eq_u8(l_cyc[0u64], 1u8);
 
+    // Out-of-range entry in ordered plus stale rank buffer must still trigger Kosaraju instead of skipping cycle detection.
+    let bad_ord: [u64; 4] = [0u64, 99u64, 2u64, 3u64];
+    mutable stale_comp: [u64; 4] = [100u64, 200u64, 300u64, 400u64];
+    mutable bad_assigned: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
+    mutable bad_pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable bad_cyclic: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    |g|::cyclic_blocks(
+        4u64,
+        @succ_off[..],
+        @succ_tgt[..],
+        @pred_off[..],
+        @pred_src[..],
+        @bad_ord[..],
+        @mutable bad_assigned[..],
+        @mutable stale_comp[..],
+        @mutable bad_pending[..],
+        @mutable bad_cyclic[..]
+    );
+    assert_eq_u8(bad_assigned[0u64], 1u8);
+
     // Equal-point dominance returns DOM_OK_TRUE for valid point and DOM_ERR_FOREIGN for foreign point.
     let ops: [|g|::OpLocation; 1] = [|g|::OpLocation { present: true, block_slot: 0u64, pos: 0u64 }];
     let cleanups: [u64; 1] = [0u64];

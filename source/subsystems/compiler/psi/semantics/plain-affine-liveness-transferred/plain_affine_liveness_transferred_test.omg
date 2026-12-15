@@ -179,7 +179,7 @@ public machine test_live_entries_and_borrowed_address_liveness()
     ];
     let succs: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
     mutable live: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    |palt|::live_entries_fixpoint(@transfers[..], @succs[..], @mutable live[..], 16u64);
+    require_true(|palt|::live_entries_fixpoint(@transfers[..], @succs[..], @mutable live[..], 16u64));
     // B3 live = {3} = 8
     // B2 live = {1,2} | B1 = {0,1,2,3} = 15 (since B1 live = {0,2,3} = 13)
     // B1 live = (({0,1,2,3} | {3}) \ {1}) | {0} = {0,2,3} = 13
@@ -188,6 +188,13 @@ public machine test_live_entries_and_borrowed_address_liveness()
     require_true(live[1u64] == 13u64);
     require_true(live[2u64] == 15u64);
     require_true(live[0u64] == 12u64);
+
+    // Exhausted fuel or out-of-range successor must fail closed and fill live_out with U64_MAX.
+    require_true(!|palt|::live_entries_fixpoint(@transfers[..], @succs[..], @mutable live[..], 1u64));
+    require_true(live[0u64] == |palt|::U64_MAX && live[3u64] == |palt|::U64_MAX);
+    let bad_succs: [u64; 4] = [1u64, 99u64, 3u64, 1u64];
+    require_true(!|palt|::live_entries_fixpoint(@transfers[..], @bad_succs[..], @mutable live[..], 16u64));
+    require_true(live[0u64] == |palt|::U64_MAX);
 
     // Borrowed address last-use queries.
     let last_uses: [|palt|::LastUseRow; 2] = [
@@ -247,7 +254,7 @@ public machine test_worklist_live_entries_and_binary_last_use()
     mutable queued: [bool; 4] = [false, false, false, false];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    |palt|::live_entries_worklist(
+    require_true(|palt|::live_entries_worklist(
         @transfers[..],
         @succs[..],
         @incoming_offsets[..],
@@ -257,11 +264,38 @@ public machine test_worklist_live_entries_and_binary_last_use()
         @mutable queued[..],
         @mutable worklist[..],
         32u64
-    );
+    ));
     require_true(live_out[3u64] == 8u64);
     require_true(live_out[1u64] == 13u64);
     require_true(live_out[2u64] == 15u64);
     require_true(live_out[0u64] == 12u64);
+
+    // Exhausted worklist step budget or OOB predecessor must fail closed with U64_MAX live sets.
+    require_true(!|palt|::live_entries_worklist(
+        @transfers[..],
+        @succs[..],
+        @incoming_offsets[..],
+        @incoming_slots[..],
+        4u64,
+        @mutable live_out[..],
+        @mutable queued[..],
+        @mutable worklist[..],
+        2u64
+    ));
+    require_true(live_out[0u64] == |palt|::U64_MAX && live_out[3u64] == |palt|::U64_MAX);
+    let bad_incoming: [u64; 4] = [0u64, 99u64, 1u64, 1u64];
+    require_true(!|palt|::live_entries_worklist(
+        @transfers[..],
+        @succs[..],
+        @incoming_offsets[..],
+        @bad_incoming[..],
+        4u64,
+        @mutable live_out[..],
+        @mutable queued[..],
+        @mutable worklist[..],
+        32u64
+    ));
+    require_true(live_out[0u64] == |palt|::U64_MAX);
 
     // Binary search last-use queries over a 5-entry sorted table.
     let sorted_uses: [|palt|::LastUseRow; 5] = [

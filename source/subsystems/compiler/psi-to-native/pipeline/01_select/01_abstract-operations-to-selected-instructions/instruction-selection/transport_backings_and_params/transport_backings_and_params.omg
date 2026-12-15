@@ -63,24 +63,32 @@ public machine is_pooled_scalar_array(
 }
 
 // Dense 256-bit set for ValueIds 0..255 (O(1) insert and O(1) membership).
+// When `all_required` is true (capacity overflow or sparse value ID >= 256),
+// membership conservatively returns true so dead-scalar elision fails closed.
 public data RequiredValueSet [copy] {
     w0: u64;
     w1: u64;
     w2: u64;
     w3: u64;
+    all_required: bool;
 }
 
 public machine required_set_empty(
 ) -> RequiredValueSet {
-    RequiredValueSet { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
+    RequiredValueSet { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64, all_required: false }
+}
+
+public machine required_set_all(
+) -> RequiredValueSet {
+    RequiredValueSet { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64, all_required: true }
 }
 
 public machine required_set_contains(
     set: RequiredValueSet,
     value_id: u64
 ) -> bool {
-    match value_id >= 256u64 {
-        true -> false,
+    match set.all_required || value_id >= 256u64 {
+        true -> true,
         false -> {
             let word: u64 = value_id / 64u64;
             let bit: u64 = 1u64 << (value_id % 64u64);
@@ -104,20 +112,44 @@ public machine required_set_insert(
     set: RequiredValueSet,
     value_id: u64
 ) -> RequiredValueSet {
-    match value_id >= 256u64 {
-        true -> set,
+    match set.all_required || value_id >= 256u64 {
+        true -> required_set_all(),
         false -> {
             let word: u64 = value_id / 64u64;
             let bit: u64 = 1u64 << (value_id % 64u64);
             match word == 0u64 {
-                true -> RequiredValueSet { w0: set.w0 | bit, w1: set.w1, w2: set.w2, w3: set.w3 },
+                true -> RequiredValueSet {
+                        w0: set.w0 | bit,
+                        w1: set.w1,
+                        w2: set.w2,
+                        w3: set.w3,
+                        all_required: false
+                    },
                 false ->
                     match word == 1u64 {
-                        true -> RequiredValueSet { w0: set.w0, w1: set.w1 | bit, w2: set.w2, w3: set.w3 },
+                        true -> RequiredValueSet {
+                                w0: set.w0,
+                                w1: set.w1 | bit,
+                                w2: set.w2,
+                                w3: set.w3,
+                                all_required: false
+                            },
                         false ->
                             match word == 2u64 {
-                                true -> RequiredValueSet { w0: set.w0, w1: set.w1, w2: set.w2 | bit, w3: set.w3 },
-                                false -> RequiredValueSet { w0: set.w0, w1: set.w1, w2: set.w2, w3: set.w3 | bit }
+                                true -> RequiredValueSet {
+                                        w0: set.w0,
+                                        w1: set.w1,
+                                        w2: set.w2 | bit,
+                                        w3: set.w3,
+                                        all_required: false
+                                    },
+                                false -> RequiredValueSet {
+                                        w0: set.w0,
+                                        w1: set.w1,
+                                        w2: set.w2,
+                                        w3: set.w3 | bit,
+                                        all_required: false
+                                    }
                             }
                     }
             }
@@ -152,6 +184,12 @@ public data ValueDepEdge [copy] {
 public data CollectCounts [copy] {
     pending_len: u64;
     edge_len: u64;
+    overflow: bool;
+}
+
+data PushLenResult [copy] {
+    len: u64;
+    overflow: bool;
 }
 
 public machine is_dead_elidable_scalar(
@@ -165,15 +203,16 @@ machine push_pending_value(
     pending: @mutable [u64],
     pending_len: u64,
     value: u64
-) -> u64
+) -> PushLenResult
     requires pending_len <= pending.length
+    ensures result.len <= pending.length
 {
     match pending_len < pending.length {
         true -> {
             pending[pending_len] = value;
-            pending_len + 1u64
+            PushLenResult { len: pending_len + 1u64, overflow: false }
         },
-        false -> pending_len
+        false -> PushLenResult { len: pending_len, overflow: true }
     }
 }
 
@@ -182,15 +221,16 @@ machine push_dep_edge(
     edge_len: u64,
     dependent: u64,
     source: u64
-) -> u64
+) -> PushLenResult
     requires edge_len <= edges.length
+    ensures result.len <= edges.length
 {
     match edge_len < edges.length {
         true -> {
             edges[edge_len] = ValueDepEdge { dependent: dependent, source: source };
-            edge_len + 1u64
+            PushLenResult { len: edge_len + 1u64, overflow: false }
         },
-        false -> edge_len
+        false -> PushLenResult { len: edge_len, overflow: true }
     }
 }
 
@@ -199,17 +239,18 @@ machine seed_pinned_loop(
     idx: u64,
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> PushLenResult
     requires idx <= pinned.length && pending_len <= pending.length
+    ensures result.len <= pending.length
     terminates by pinned.length - idx
 {
     match idx >= pinned.length {
-        true -> pending_len,
+        true -> PushLenResult { len: pending_len, overflow: false },
         false -> {
-            let next_len: u64 = push_pending_value(pending, pending_len, pinned[idx]);
-            match next_len <= pending.length {
-                true -> seed_pinned_loop(pinned, idx + 1u64, pending, next_len),
-                false -> pending.length
+            let next: PushLenResult = push_pending_value(pending, pending_len, pinned[idx]);
+            match next.overflow {
+                true -> next,
+                false -> seed_pinned_loop(pinned, idx + 1u64, pending, next.len)
             }
         }
     }
@@ -224,10 +265,15 @@ machine collect_inst_deps_loop(
     edge_len: u64
 ) -> CollectCounts
     requires idx <= insts.length && pending_len <= pending.length && edge_len <= edges.length
+    ensures result.pending_len <= pending.length && result.edge_len <= edges.length
     terminates by insts.length - idx
 {
     match idx >= insts.length {
-        true -> CollectCounts { pending_len: pending_len, edge_len: edge_len },
+        true -> CollectCounts {
+                pending_len: pending_len,
+                edge_len: edge_len,
+                overflow: false
+            },
         false -> {
             let inst: TransportInst = insts[idx];
             match is_pooled_scalar_array(inst.kind, inst.has_byte_literal) || inst.is_aliased_array {
@@ -236,31 +282,41 @@ machine collect_inst_deps_loop(
                     let pure: bool = is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind);
                     match (pure || inst.is_elidable_read) && inst.has_result {
                         true -> {
-                            let e1: u64 = match inst.op_count >= 1u64 {
+                            let e1: PushLenResult = match inst.op_count >= 1u64 {
                                 true -> push_dep_edge(edges, edge_len, inst.result_value, inst.op0),
-                                false -> edge_len
+                                false -> PushLenResult { len: edge_len, overflow: false }
                             };
-                            let e2: u64 = match inst.op_count >= 2u64 && e1 <= edges.length {
-                                true -> push_dep_edge(edges, e1, inst.result_value, inst.op1),
-                                false -> e1
-                            };
-                            match e2 <= edges.length {
-                                true -> collect_inst_deps_loop(insts, idx + 1u64, pending, pending_len, edges, e2),
-                                false -> CollectCounts { pending_len: pending_len, edge_len: edges.length }
+                            match e1.overflow {
+                                true -> CollectCounts { pending_len: pending_len, edge_len: e1.len, overflow: true },
+                                false -> {
+                                    let e2: PushLenResult = match inst.op_count >= 2u64 {
+                                        true -> push_dep_edge(edges, e1.len, inst.result_value, inst.op1),
+                                        false -> e1
+                                    };
+                                    match e2.overflow {
+                                        true -> CollectCounts { pending_len: pending_len, edge_len: e2.len, overflow: true },
+                                        false -> collect_inst_deps_loop(insts, idx + 1u64, pending, pending_len, edges, e2.len)
+                                    }
+                                }
                             }
                         },
                         false -> {
-                            let p1: u64 = match inst.op_count >= 1u64 {
+                            let p1: PushLenResult = match inst.op_count >= 1u64 {
                                 true -> push_pending_value(pending, pending_len, inst.op0),
-                                false -> pending_len
+                                false -> PushLenResult { len: pending_len, overflow: false }
                             };
-                            let p2: u64 = match inst.op_count >= 2u64 && p1 <= pending.length {
-                                true -> push_pending_value(pending, p1, inst.op1),
-                                false -> p1
-                            };
-                            match p2 <= pending.length {
-                                true -> collect_inst_deps_loop(insts, idx + 1u64, pending, p2, edges, edge_len),
-                                false -> CollectCounts { pending_len: pending.length, edge_len: edge_len }
+                            match p1.overflow {
+                                true -> CollectCounts { pending_len: p1.len, edge_len: edge_len, overflow: true },
+                                false -> {
+                                    let p2: PushLenResult = match inst.op_count >= 2u64 {
+                                        true -> push_pending_value(pending, p1.len, inst.op1),
+                                        false -> p1
+                                    };
+                                    match p2.overflow {
+                                        true -> CollectCounts { pending_len: p2.len, edge_len: edge_len, overflow: true },
+                                        false -> collect_inst_deps_loop(insts, idx + 1u64, pending, p2.len, edges, edge_len)
+                                    }
+                                }
                             }
                         }
                     }
@@ -275,18 +331,19 @@ machine collect_edge_bindings_loop(
     idx: u64,
     edges: @mutable [ValueDepEdge],
     edge_len: u64
-) -> u64
+) -> PushLenResult
     requires idx <= bindings.length && edge_len <= edges.length
+    ensures result.len <= edges.length
     terminates by bindings.length - idx
 {
     match idx >= bindings.length {
-        true -> edge_len,
+        true -> PushLenResult { len: edge_len, overflow: false },
         false -> {
             let b: EdgeValueBinding = bindings[idx];
-            let next_len: u64 = push_dep_edge(edges, edge_len, b.parameter, b.argument);
-            match next_len <= edges.length {
-                true -> collect_edge_bindings_loop(bindings, idx + 1u64, edges, next_len),
-                false -> edges.length
+            let next: PushLenResult = push_dep_edge(edges, edge_len, b.parameter, b.argument);
+            match next.overflow {
+                true -> next,
+                false -> collect_edge_bindings_loop(bindings, idx + 1u64, edges, next.len)
             }
         }
     }
@@ -299,21 +356,22 @@ machine enqueue_matching_edges_loop(
     target_val: u64,
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> PushLenResult
     requires edge_len <= edges.length && idx <= edge_len && pending_len <= pending.length
+    ensures result.len <= pending.length
     terminates by edge_len - idx
 {
     match idx >= edge_len {
-        true -> pending_len,
+        true -> PushLenResult { len: pending_len, overflow: false },
         false -> {
             let e: ValueDepEdge = edges[idx];
-            let next_len: u64 = match e.dependent == target_val {
+            let next: PushLenResult = match e.dependent == target_val {
                 true -> push_pending_value(pending, pending_len, e.source),
-                false -> pending_len
+                false -> PushLenResult { len: pending_len, overflow: false }
             };
-            match next_len <= pending.length {
-                true -> enqueue_matching_edges_loop(edges, edge_len, idx + 1u64, target_val, pending, next_len),
-                false -> pending.length
+            match next.overflow {
+                true -> next,
+                false -> enqueue_matching_edges_loop(edges, edge_len, idx + 1u64, target_val, pending, next.len)
             }
         }
     }
@@ -335,20 +393,29 @@ machine propagate_required_loop(
         false -> {
             let top_idx: u64 = pending_len - 1u64;
             let val: u64 = pending[top_idx];
-            match val >= 256u64 || required_set_contains(required, val) {
-                true -> propagate_required_loop(edges, edge_len, pending, top_idx, required, rem_unvisited),
+            match val >= 256u64 {
+                true -> required_set_all(),
                 false ->
-                    match rem_unvisited == 0u64 {
-                        true -> required,
-                        false -> {
-                            let next_req: RequiredValueSet = required_set_insert(required, val);
-                            let next_len: u64 = enqueue_matching_edges_loop(edges, edge_len, 0u64, val, pending, top_idx);
-                            let next_rem: u64 = rem_unvisited - 1u64;
-                            match next_len <= pending.length && 1048577u64 * next_rem + next_len < 1048577u64 * rem_unvisited + pending_len {
-                                true -> propagate_required_loop(edges, edge_len, pending, next_len, next_req, next_rem),
-                                false -> next_req
+                    match required_set_contains(required, val) {
+                        true -> propagate_required_loop(edges, edge_len, pending, top_idx, required, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> required_set_all(),
+                                false -> {
+                                    let next_req: RequiredValueSet = required_set_insert(required, val);
+                                    let enq: PushLenResult = enqueue_matching_edges_loop(edges, edge_len, 0u64, val, pending, top_idx);
+                                    match enq.overflow {
+                                        true -> required_set_all(),
+                                        false -> {
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            match 1048577u64 * next_rem + enq.len < 1048577u64 * rem_unvisited + pending_len {
+                                                true -> propagate_required_loop(edges, edge_len, pending, enq.len, next_req, next_rem),
+                                                false -> required_set_all()
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
             }
         }
@@ -363,20 +430,20 @@ public machine compute_required_values(
     edge_buf: @mutable [ValueDepEdge]
 ) -> RequiredValueSet {
     match pending_buf.length > 1048576u64 {
-        true -> required_set_empty(),
+        true -> required_set_all(),
         false -> {
-            let p0: u64 = seed_pinned_loop(pinned, 0u64, pending_buf, 0u64);
-            match p0 <= pending_buf.length {
-                false -> required_set_empty(),
-                true -> {
-                    let counts: CollectCounts = collect_inst_deps_loop(insts, 0u64, pending_buf, p0, edge_buf, 0u64);
-                    match counts.pending_len <= pending_buf.length && counts.edge_len <= edge_buf.length {
-                        false -> required_set_empty(),
-                        true -> {
-                            let e_total: u64 = collect_edge_bindings_loop(bindings, 0u64, edge_buf, counts.edge_len);
-                            match e_total <= edge_buf.length {
-                                false -> required_set_empty(),
-                                true -> propagate_required_loop(edge_buf, e_total, pending_buf, counts.pending_len, required_set_empty(), 256u64)
+            let p0: PushLenResult = seed_pinned_loop(pinned, 0u64, pending_buf, 0u64);
+            match p0.overflow {
+                true -> required_set_all(),
+                false -> {
+                    let counts: CollectCounts = collect_inst_deps_loop(insts, 0u64, pending_buf, p0.len, edge_buf, 0u64);
+                    match counts.overflow {
+                        true -> required_set_all(),
+                        false -> {
+                            let e_total: PushLenResult = collect_edge_bindings_loop(bindings, 0u64, edge_buf, counts.edge_len);
+                            match e_total.overflow {
+                                true -> required_set_all(),
+                                false -> propagate_required_loop(edge_buf, e_total.len, pending_buf, counts.pending_len, required_set_empty(), 256u64)
                             }
                         }
                     }
@@ -1053,8 +1120,7 @@ machine propagate_grounded_worklist(
     terminates by 2u64 * rem_ungrounded + work_len
 {
     match work_len == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let top: u64 = work_len - 1u64;
             let dep_node: u64 = worklist[top];
@@ -1065,12 +1131,10 @@ machine propagate_grounded_worklist(
                     let next_rem: u64 = rem_ungrounded - pushed;
                     match 2u64 * next_rem + next_len < 2u64 * rem_ungrounded + work_len {
                         true -> propagate_grounded_worklist(rev_edges, edge_len, grounded, worklist, next_len, next_rem),
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
