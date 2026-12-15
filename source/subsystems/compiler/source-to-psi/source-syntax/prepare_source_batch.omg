@@ -126,6 +126,7 @@ public machine prepare_typed_file(
         true -> {
             prepare_roots(roots, resolved, typed, @single[..], Pass::Declarations, 0, prepared);
             prepare_roots(roots, resolved, typed, @single[..], Pass::Bodies, 0, prepared);
+            |stage04_prepare|::close_applications(resolved, prepared);
         }
     }
 }
@@ -239,7 +240,19 @@ public machine prepare_with_entry(
             |typing|::load_page(@prior, typed);
             let empty: PreparedPage = PreparedPage { .. };
             load_page(@empty, prepared);
-            result
+            transition result in ModuleResult::Complete {
+                false -> result,
+                true -> {
+                    |stage04_prepare|::close_applications(resolved, prepared);
+                    match |pside|::is_ok(prepared) {
+                        true -> ModuleResult::Complete,
+                        false -> ModuleResult::Refused {
+                                source_id: entry.source_id,
+                                start: prepared.refusal.span_start
+                            }
+                    }
+                }
+            }
         }
     }
 

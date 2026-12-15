@@ -109,7 +109,29 @@ public machine machine_spec(
     }
 }
 
+// During preparation each open source call belongs to a single template.
+// Each generated copy can in turn select a different callee for that slot.
+public data OpenCall [copy] {
+    caller: u32;
+    site: u32;
+    target: u32;
+    first: u32;
+    count: u32;
+}
+
+public data ClosedCall [copy] {
+    caller_spec: u32;
+    site: u32;
+    target_spec: u32;
+}
+
 public data PreparedSyntaxSideTable {
+    open_calls: [OpenCall; MAX_SPEC_ARGS];
+    open_count: u32;
+    open_arguments: [u32; MAX_SPEC_ARGS];
+    open_argument_count: u32;
+    closed_calls: [ClosedCall; MAX_PREPARED_EXPRS];
+    closed_count: u32;
     sym_const: [ConstValue; MAX_PREPARED_SYMS];
     expr_const: [ConstValue; MAX_PREPARED_EXPRS];
     sym_field_offset: [u32; MAX_PREPARED_SYMS];
@@ -210,6 +232,9 @@ public machine init_prepared_side_table(
     prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.spec_hashes = zero_value::<[u64; MAX_SPECS]>();
+    prepared.open_count = 0;
+    prepared.open_argument_count = 0;
+    prepared.closed_count = 0;
     prepared.specs.count = 0;
     prepared.specs.type_args_count = 0;
     prepared.refusal = PrepareRefusal { .. };
@@ -703,6 +728,41 @@ public machine get_sym_field_offset(
             transition slot < MAX_PREPARED_SYMS {
                 true -> prepared.sym_field_offset[slot],
                 false -> 0u32
+            }
+        }
+    }
+}
+
+// Source slots restart per page. The generated caller identifies the
+// owning declaration even when two pages use the same expression slot.
+public machine closed_call_spec(
+    prepared: @PreparedSyntaxSideTable,
+    owner_spec: u32,
+    expr_slot: u64
+) -> u32 {
+    transition {
+        expr_slot >= MAX_PREPARED_EXPRS -> SPEC_NONE,
+        owner_spec == SPEC_NONE || owner_spec > prepared.specs.count -> SPEC_NONE,
+        _ -> find(prepared, owner_spec, expr_slot, 0)
+    }
+
+    machine find(
+        prepared: @PreparedSyntaxSideTable,
+        caller: u32,
+        site: u64,
+        cursor: u64
+    ) -> u32
+        requires cursor <= MAX_PREPARED_EXPRS
+        terminates by MAX_PREPARED_EXPRS - cursor
+    {
+        transition cursor < (prepared.closed_count as u64) && cursor < MAX_PREPARED_EXPRS {
+            false -> SPEC_NONE,
+            true -> {
+                let row: ClosedCall = prepared.closed_calls[cursor];
+                transition row.caller_spec == caller && (row.site as u64) == site {
+                    true -> row.target_spec,
+                    false -> find(prepared, caller, site, cursor + 1)
+                }
             }
         }
     }

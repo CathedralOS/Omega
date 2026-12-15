@@ -252,3 +252,26 @@ public machine test_decoded_bytes_from_distinct_pages()
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
     check(program.literal_count == 0 && program.inst_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_forwarded_call_uses_the_current_specialization()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool { relay::<bool>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
+    mutable work: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.open_count == 1 && work.prepared.closed_count == 2);
+    check(work.lowered.machine_count == 6 && work.verdict.checked_machine_count == 6 && work.lowered.inst_count == 14);
+    let boolean: |ir|::LoweredMachine = work.lowered.machines[0];
+    let unsigned: |ir|::LoweredMachine = work.lowered.machines[1];
+    check(boolean.sym_id == unsigned.sym_id && boolean.spec_id != unsigned.spec_id);
+    check(boolean.return_type == |types|::TYPE_BOOL && unsigned.return_type == |types|::TYPE_U64);
+    let a: |ir|::LoweredMachine = work.lowered.machines[2];
+    let b: |ir|::LoweredMachine = work.lowered.machines[3];
+    check(a.sym_id == b.sym_id && a.sym_id != boolean.sym_id && a.spec_id != b.spec_id);
+    check(a.return_type == boolean.return_type && b.return_type == unsigned.return_type);
+    check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == boolean.spec_id && work.lowered.insts[6].type_id == |types|::TYPE_BOOL);
+    check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == unsigned.spec_id && work.lowered.insts[9].type_id == |types|::TYPE_U64);
+    check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == a.spec_id);
+    check(work.lowered.insts[13].op == |ir|::OP_CALL && work.lowered.insts[13].arg_a == b.spec_id);
+}
