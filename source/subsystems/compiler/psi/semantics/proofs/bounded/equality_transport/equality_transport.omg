@@ -14,6 +14,8 @@ public const INVALID_U32: u32 = 4294967295u32;
 public const CARRIER_TWO: u8 = 0u8;
 public const CARRIER_INT: u8 = 1u8;
 
+public const CARRIER_FLOAT: u8 = 2u8;
+
 public const TK_TWO_ZERO: u8 = 0u8;
 public const TK_TWO_ONE: u8 = 1u8;
 public const TK_ATOM: u8 = 2u8;
@@ -32,7 +34,8 @@ public const TK_EMPTY: u8 = 14u8;
 public const TK_LAM: u8 = 15u8;
 public const TK_FST: u8 = 16u8;
 public const TK_FLOAT_LITERAL: u8 = 17u8;
-public const CARRIER_FLOAT: u8 = 2u8;
+// Values above i64::MAX use the same row size and store the low 63 bits.
+public const TK_HIGH_UNSIGNED: u8 = 18u8;
 
 public const SAT_OPEN: u8 = 0u8;
 public const SAT_REFUTED_EMPTY: u8 = 1u8;
@@ -561,29 +564,50 @@ machine record_rw_memo(
     };
 }
 
+public machine intern_unsigned(
+    arena: @mutable TransportArena,
+    value: u64
+) -> u32
+    reaches none
+{
+    let kind: u8 = match value > 9223372036854775807u64 {
+        true -> TK_HIGH_UNSIGNED,
+        false -> TK_INT_LIT
+    };
+    let low: u64 = value & 9223372036854775807u64;
+    arena_intern(arena, TermRow { kind: kind, carrier: CARRIER_INT, a: 0u32, b: 0u32, c: 0u32, int_val: low as i64 })
+}
+
+machine is_integer_literal(
+    row: TermRow
+) -> bool {
+    row.carrier == CARRIER_INT && (row.kind == TK_INT_LIT || (row.kind == TK_HIGH_UNSIGNED && row.int_val >= 0i64))
+}
+
 // Float literals carry a raw integer term in a and the meaning in b.
 // Only the raw component can reduce a bits projection after substitution.
-public machine closed_float_bits(
-    a: @TransportArena,
+public machine closed_integer(
+    arena: @TransportArena,
     term: u32
 ) -> u32
     reaches none
 {
     transition {
-        term >= a.term_count || term >= 128u32 -> INVALID_U32,
+        term >= arena.term_count || term >= 128u32 -> INVALID_U32,
         _ -> {
-            let projection: TermRow = a.terms[term as u64];
+            let projection: TermRow = arena.terms[term as u64];
             let source: u32 = projection.a;
             transition {
-                projection.kind != TK_FST || projection.carrier != CARRIER_INT || source >= a.term_count || source >= 128u32 -> INVALID_U32,
+                is_integer_literal(projection) -> term,
+                projection.kind != TK_FST || projection.carrier != CARRIER_INT || source >= arena.term_count || source >= 128u32 -> INVALID_U32,
                 _ -> {
-                    let literal: TermRow = a.terms[source as u64];
+                    let literal: TermRow = arena.terms[source as u64];
                     let bits: u32 = literal.a;
                     transition {
-                        literal.kind != TK_FLOAT_LITERAL || literal.carrier != CARRIER_FLOAT || bits >= a.term_count || bits >= 128u32 -> INVALID_U32,
+                        literal.kind != TK_FLOAT_LITERAL || literal.carrier != CARRIER_FLOAT || bits >= arena.term_count || bits >= 128u32 -> INVALID_U32,
                         _ -> {
-                            let first: TermRow = a.terms[bits as u64];
-                            match first.kind == TK_INT_LIT && first.carrier == CARRIER_INT {
+                            let first: TermRow = arena.terms[bits as u64];
+                            match is_integer_literal(first) && first.int_val >= 0i64 {
                                 true -> bits,
                                 false -> INVALID_U32
                             }
@@ -595,34 +619,58 @@ public machine closed_float_bits(
     }
 }
 
+machine closed_order_contradicts(
+    arena: @TransportArena,
+    left: u32,
+    right: u32,
+    strict: bool
+) -> bool
+    reaches none
+{
+    let lower: u32 = closed_integer(arena, left);
+    let upper: u32 = closed_integer(arena, right);
+    transition {
+        lower >= 128u32 || upper >= 128u32 -> false,
+        _ -> {
+            let first: TermRow = arena.terms[lower as u64];
+            let last: TermRow = arena.terms[upper as u64];
+            transition {
+                first.kind != last.kind -> first.kind == TK_HIGH_UNSIGNED,
+                strict -> first.int_val >= last.int_val,
+                _ -> first.int_val > last.int_val
+            }
+        }
+    }
+}
+
 // Rebuild the rewritten term and its one-hole context using the same
 // child order. Unary projections leave the unused fields intact.
 machine rebuild_children(
-    a: @mutable TransportArena,
+    arena: @mutable TransportArena,
     row: TermRow,
-    done: @[u32],
-    idx: u64,
+    children: @[u32],
+    start: u64,
     arity: u32
 ) -> u32
-    requires idx <= 65536u64
+    requires start <= 65536u64
     reaches none
 {
     transition {
-        arity == 0u32 || arity > 3u32 || idx >= done.length -> INVALID_U32,
+        arity == 0u32 || arity > 3u32 || start >= children.length -> INVALID_U32,
         _ -> {
             mutable rebuilt: TermRow = row;
-            rebuilt.a = done[idx];
+            rebuilt.a = children[start];
             transition {
-                arity == 1u32 -> arena_intern(a, rebuilt),
-                idx + 1u64 >= done.length -> INVALID_U32,
+                arity == 1u32 -> arena_intern(arena, rebuilt),
+                start + 1u64 >= children.length -> INVALID_U32,
                 _ -> {
-                    rebuilt.b = done[idx + 1u64];
+                    rebuilt.b = children[start + 1u64];
                     transition {
-                        arity == 2u32 -> arena_intern(a, rebuilt),
-                        idx + 2u64 >= done.length -> INVALID_U32,
+                        arity == 2u32 -> arena_intern(arena, rebuilt),
+                        start + 2u64 >= children.length -> INVALID_U32,
                         _ -> {
-                            rebuilt.c = done[idx + 2u64];
-                            arena_intern(a, rebuilt)
+                            rebuilt.c = children[start + 2u64];
+                            arena_intern(arena, rebuilt)
                         }
                     }
                 }
@@ -671,24 +719,24 @@ machine replacement_context_stack(
                     let item: RwWorkItem = work[top_w as u64];
                     match item.is_close {
                         true -> {
-                            let ar: u32 = item.arity as u32;
-                            match item.orig >= a.term_count || item.orig >= 128u32 || done_len < ar {
+                            let arity: u32 = item.arity as u32;
+                            match item.orig >= a.term_count || item.orig >= 128u32 || done_len < arity {
                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                 _ -> {
-                                    let base: u32 = done_len - ar;
+                                    let base: u32 = done_len - arity;
                                     let row: TermRow = a.terms[item.orig as u64];
-                                    let idx: u64 = base as u64;
-                                    match base > 65536u32 || idx >= done_rw.length || idx >= done_ctx.length {
+                                    let start: u64 = base as u64;
+                                    match base > 65536u32 || start >= done_rw.length || start >= done_ctx.length {
                                         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                         false -> {
-                                            let rw: u32 = rebuild_children(a, row, done_rw, idx, ar);
-                                            let ct: u32 = rebuild_children(a, row, done_ctx, idx, ar);
-                                            match rw == INVALID_U32 || ct == INVALID_U32 {
+                                            let rewritten: u32 = rebuild_children(a, row, done_rw, start, arity);
+                                            let context: u32 = rebuild_children(a, row, done_ctx, start, arity);
+                                            match rewritten == INVALID_U32 || context == INVALID_U32 {
                                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                 _ -> {
-                                                    record_rw_memo(memo, memo_len, item.orig, item.depth, rw, ct);
-                                                    done_rw[idx] = rw;
-                                                    done_ctx[idx] = ct;
+                                                    record_rw_memo(memo, memo_len, item.orig, item.depth, rewritten, context);
+                                                    done_rw[start] = rewritten;
+                                                    done_ctx[start] = context;
                                                     replacement_context_stack(
                                                         a,
                                                         from,
@@ -842,18 +890,23 @@ machine replacement_context_stack(
                                                             }
                                                         },
                                                         16u8 -> {
-                                                            let w0: u64 = top_w as u64;
-                                                            let w1: u64 = w0 + 1u64;
-                                                            match w1 >= work.length || top_w > 62u32 || rem_expands == 0u32 {
+                                                            let close_index: u64 = top_w as u64;
+                                                            let child_index: u64 = close_index + 1u64;
+                                                            match child_index >= work.length || top_w > 62u32 || rem_expands == 0u32 {
                                                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                                 _ -> {
-                                                                    work[w0] = RwWorkItem {
+                                                                    work[close_index] = RwWorkItem {
                                                                         is_close: true,
                                                                         orig: item.orig,
                                                                         depth: item.depth,
                                                                         arity: 1u8
                                                                     };
-                                                                    work[w1] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
+                                                                    work[child_index] = RwWorkItem {
+                                                                        is_close: false,
+                                                                        orig: row.a,
+                                                                        depth: item.depth,
+                                                                        arity: 0u8
+                                                                    };
                                                                     replacement_context_stack(
                                                                         a,
                                                                         from,
@@ -1323,16 +1376,8 @@ machine check_order_pair_inner(
                                     match strict && x == r2.b {
                                         true -> SAT_REFUTED_ORDER_CYCLE,
                                         _ ->
-                                            match x < a.term_count && x < 128u32 && r2.b < a.term_count && r2.b < 128u32 {
-                                                true -> {
-                                                    let rx: TermRow = a.terms[x as u64];
-                                                    let rd: TermRow = a.terms[r2.b as u64];
-                                                    match rx.kind == TK_INT_LIT && rd.kind == TK_INT_LIT && ((strict && rx.int_val >= rd.int_val)
-                                                            || (!strict && rx.int_val > rd.int_val)) {
-                                                        true -> SAT_REFUTED_CLOSED_ORDER,
-                                                        _ -> SAT_OPEN
-                                                    }
-                                                },
+                                            match closed_order_contradicts(a, x, r2.b, strict) {
+                                                true -> SAT_REFUTED_CLOSED_ORDER,
                                                 _ -> SAT_OPEN
                                             }
                                     },

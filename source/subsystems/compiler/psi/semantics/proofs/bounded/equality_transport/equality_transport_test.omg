@@ -77,10 +77,10 @@ public machine test_substitution_preserves_raw_float_projection()
     satisfies EqualityTransportTests::run
     crashes? Trap
 {
-    mutable a: |et|::TransportArena;
-    |et|::arena_init(@mutable a);
+    mutable arena: |et|::TransportArena;
+    |et|::arena_init(@mutable arena);
     let source: u32 = |et|::arena_intern(
-        @mutable a,
+        @mutable arena,
         |et|::TermRow {
             kind: |et|::TK_ATOM,
             carrier: |et|::CARRIER_FLOAT,
@@ -91,7 +91,7 @@ public machine test_substitution_preserves_raw_float_projection()
         }
     );
     let projected: u32 = |et|::arena_intern(
-        @mutable a,
+        @mutable arena,
         |et|::TermRow {
             kind: |et|::TK_FST,
             carrier: |et|::CARRIER_INT,
@@ -101,20 +101,12 @@ public machine test_substitution_preserves_raw_float_projection()
             int_val: 0i64
         }
     );
-    let raw: u32 = |et|::arena_intern(
-        @mutable a,
-        |et|::TermRow {
-            kind: |et|::TK_INT_LIT,
-            carrier: |et|::CARRIER_INT,
-            a: 0u32,
-            b: 0u32,
-            c: 0u32,
-            int_val: 2143289345i64
-        }
-    );
-    let meaning: u32 = a.two_zero;
+    // A negative quiet f64 NaN has its sign bit set. Its unsigned
+    // representation must sort above every signed integer.
+    let raw: u32 = |et|::intern_unsigned(@mutable arena, 0xfff8000000000001u64);
+    let meaning: u32 = arena.two_zero;
     let literal: u32 = |et|::arena_intern(
-        @mutable a,
+        @mutable arena,
         |et|::TermRow {
             kind: |et|::TK_FLOAT_LITERAL,
             carrier: |et|::CARRIER_FLOAT,
@@ -124,13 +116,23 @@ public machine test_substitution_preserves_raw_float_projection()
             int_val: 0i64
         }
     );
-    let res: |et|::RewritePair = |et|::replacement_context(@mutable a, projected, source, literal, 1u32);
-    require_true(res.ok && |et|::closed_float_bits(@a, res.rewritten) == raw);
-    require_true(|et|::closed_float_bits(@a, projected) == |et|::INVALID_U32);
-    require_true(|et|::closed_float_bits(@a, res.context) == |et|::INVALID_U32);
-    let hole: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_VAR, carrier: |et|::CARRIER_FLOAT, a: 1u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let replacement: |et|::RewritePair = |et|::replacement_context(@mutable arena, projected, source, literal, 1u32);
+    require_true(replacement.ok && |et|::closed_integer(@arena, replacement.rewritten) == raw);
+    require_true(|et|::closed_integer(@arena, projected) == |et|::INVALID_U32);
+    require_true(|et|::closed_integer(@arena, replacement.context) == |et|::INVALID_U32);
+    let hole: u32 = |et|::arena_intern(
+        @mutable arena,
+        |et|::TermRow {
+            kind: |et|::TK_VAR,
+            carrier: |et|::CARRIER_FLOAT,
+            a: 1u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
     let expected: u32 = |et|::arena_intern(
-        @mutable a,
+        @mutable arena,
         |et|::TermRow {
             kind: |et|::TK_FST,
             carrier: |et|::CARRIER_INT,
@@ -140,9 +142,49 @@ public machine test_substitution_preserves_raw_float_projection()
             int_val: 0i64
         }
     );
-    require_true(res.context == expected);
-    let erased: |et|::RewritePair = |et|::replacement_context(@mutable a, projected, source, meaning, 0u32);
-    require_true(|et|::closed_float_bits(@a, erased.rewritten) == |et|::INVALID_U32);
+    require_true(replacement.context == expected);
+    let erased: |et|::RewritePair = |et|::replacement_context(@mutable arena, projected, source, meaning, 0u32);
+    require_true(|et|::closed_integer(@arena, erased.rewritten) == |et|::INVALID_U32);
+
+    let middle: u32 = |et|::arena_intern(
+        @mutable arena,
+        |et|::TermRow {
+            kind: |et|::TK_ATOM,
+            carrier: |et|::CARRIER_INT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let signed_max: u32 = |et|::intern_unsigned(@mutable arena, 9223372036854775807u64);
+    let next_payload: u32 = |et|::intern_unsigned(@mutable arena, 0xfff8000000000002u64);
+    let sign_bit: u32 = |et|::intern_unsigned(@mutable arena, 0x8000000000000000u64);
+    require_true(order_status(@mutable arena, signed_max, middle, sign_bit) == |et|::SAT_OPEN);
+    require_true(order_status(@mutable arena, sign_bit, middle, signed_max) == |et|::SAT_REFUTED_CLOSED_ORDER);
+    require_true(order_status(@mutable arena, projected, middle, signed_max) == |et|::SAT_OPEN);
+    require_true(order_status(@mutable arena, replacement.rewritten, middle, signed_max) == |et|::SAT_REFUTED_CLOSED_ORDER);
+    require_true(order_status(@mutable arena, replacement.rewritten, middle, next_payload) == |et|::SAT_OPEN);
+    require_true(order_status(@mutable arena, next_payload, middle, replacement.rewritten) == |et|::SAT_REFUTED_CLOSED_ORDER);
+}
+
+machine order_status(
+    arena: @mutable |et|::TransportArena,
+    left: u32,
+    middle: u32,
+    right: u32
+) -> u8
+    reaches none
+{
+    let lower: u32 = |et|::arena_intern(arena, |et|::TermRow { kind: |et|::TK_LT, carrier: |et|::CARRIER_INT, a: left, b: middle, c: 0u32, int_val: 0i64 });
+    let upper: u32 = |et|::arena_intern(arena, |et|::TermRow { kind: |et|::TK_LE, carrier: |et|::CARRIER_INT, a: middle, b: right, c: 0u32, int_val: 0i64 });
+    let hypotheses: [|et|::CtxEntry; 2] = [
+        |et|::CtxEntry { ty: lower, ev: 1u32 },
+        |et|::CtxEntry { ty: upper, ev: 2u32 }
+    ];
+    mutable context: [|et|::CtxEntry; 64];
+    let outcome: |et|::SaturateOutcome = |et|::saturate_ctx(arena, @hypotheses[..], 2u32, @mutable context[..]);
+    outcome.status
 }
 
 public machine test_replacement_context_binder_depth_shift()
