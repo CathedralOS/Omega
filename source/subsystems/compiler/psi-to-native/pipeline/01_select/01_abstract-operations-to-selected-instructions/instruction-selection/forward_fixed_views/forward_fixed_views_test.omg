@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -346,4 +345,140 @@ public machine test_clobber_and_normalized_foreign_call_guards()
         @mutable prefix[..]
     );
     assert_true(nfc_res.rewritten == 0u64 && nfc_res.new_len == 4u64);
+}
+
+public machine test_multi_view_dst_invalidation_and_no_view_guard()
+    satisfies ForwardFixedViewsTests::run
+    crashes? Trap
+{
+    // NO_VIEW must not conflict with NO_VIEW when both masks are zero.
+    assert_true(!|ffv|::views_conflict(|ffv|::NO_VIEW, 0u64, |ffv|::NO_VIEW, 0u64));
+    assert_true(|ffv|::views_conflict(10u64, 0u64, 10u64, 0u64));
+    assert_true(|ffv|::views_conflict(|ffv|::NO_VIEW, 2u64, |ffv|::NO_VIEW, 2u64));
+
+    // v0: entry param in x0 (view=10, mask=1).
+    // v1: entry param in x1 (view=11, mask=2).
+    // inst0: v2 = copy v0 (saves x0)
+    // inst1: v3 = copy v1 (saves x1)
+    // inst2: v4 = copy v2 (forwarded to x0, AND v4 also carries fixed_view_mask = 1 | 2 -> must invalidate x1 alias!)
+    // inst3: v5 = copy v3 (would forward x1 if x1 alias survived inst2, MUST NOT forward!)
+    // inst4: call(v4 in x0) -> v6
+    mutable vregs: [|ffv|::VregInfo; 7] = [
+        |ffv|::VregInfo {
+            class_id: 1u64,
+            scalar_type: 1u64,
+            entry_fixed_view: 10u64,
+            entry_view_mask: 1u64,
+            total_defs: 0u64,
+            total_uses: 1u64,
+            single_block: true,
+            used_in_term: false,
+            use_ambiguous: true,
+            single_use_idx: |ffv|::NO_IDX,
+            single_use_view: |ffv|::NO_VIEW,
+            max_non_term_use_idx: 0u64,
+            fixed_view_mask: 1u64
+        },
+        |ffv|::VregInfo {
+            class_id: 1u64,
+            scalar_type: 1u64,
+            entry_fixed_view: 11u64,
+            entry_view_mask: 2u64,
+            total_defs: 0u64,
+            total_uses: 1u64,
+            single_block: true,
+            used_in_term: false,
+            use_ambiguous: true,
+            single_use_idx: |ffv|::NO_IDX,
+            single_use_view: |ffv|::NO_VIEW,
+            max_non_term_use_idx: 1u64,
+            fixed_view_mask: 2u64
+        },
+        |ffv|::VregInfo {
+            class_id: 1u64,
+            scalar_type: 1u64,
+            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_view_mask: 0u64,
+            total_defs: 1u64,
+            total_uses: 1u64,
+            single_block: true,
+            used_in_term: false,
+            use_ambiguous: true,
+            single_use_idx: |ffv|::NO_IDX,
+            single_use_view: |ffv|::NO_VIEW,
+            max_non_term_use_idx: 2u64,
+            fixed_view_mask: 0u64
+        },
+        |ffv|::VregInfo {
+            class_id: 1u64,
+            scalar_type: 1u64,
+            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_view_mask: 0u64,
+            total_defs: 1u64,
+            total_uses: 1u64,
+            single_block: true,
+            used_in_term: false,
+            use_ambiguous: true,
+            single_use_idx: |ffv|::NO_IDX,
+            single_use_view: |ffv|::NO_VIEW,
+            max_non_term_use_idx: 3u64,
+            fixed_view_mask: 0u64
+        },
+        |ffv|::VregInfo {
+            class_id: 1u64,
+            scalar_type: 1u64,
+            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_view_mask: 0u64,
+            total_defs: 1u64,
+            total_uses: 1u64,
+            single_block: true,
+            used_in_term: false,
+            use_ambiguous: false,
+            single_use_idx: 4u64,
+            single_use_view: 10u64,
+            max_non_term_use_idx: 4u64,
+            fixed_view_mask: 3u64
+        },
+        |ffv|::VregInfo {
+            class_id: 1u64,
+            scalar_type: 1u64,
+            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_view_mask: 0u64,
+            total_defs: 1u64,
+            total_uses: 1u64,
+            single_block: true,
+            used_in_term: false,
+            use_ambiguous: false,
+            single_use_idx: 4u64,
+            single_use_view: 11u64,
+            max_non_term_use_idx: 4u64,
+            fixed_view_mask: 2u64
+        },
+        empty_vreg()
+    ];
+    mutable insts: [|ffv|::InstEntry; 5] = [
+        make_copy(0u64, 2u64),
+        make_copy(1u64, 3u64),
+        make_copy(2u64, 4u64),
+        make_copy(3u64, 5u64),
+        make_call_using(4u64, 10u64, 1u64, 6u64, 10u64, 1u64, false)
+    ];
+    mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
+    mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
+    mutable dead_copies: [bool; 5] = [false, false, false, false, false];
+    mutable prefix: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+        true,
+        @mutable insts[..],
+        5u64,
+        @mutable vregs[..],
+        @mutable sources[..],
+        @mutable aliases[..],
+        @mutable dead_copies[..],
+        @mutable prefix[..]
+    );
+    // Only inst2 (x0) forwards; inst3 (x1) must NOT forward because inst2's dst touched mask bit 2.
+    assert_true(res.rewritten == 1u64 && res.removed_copies == 1u64 && res.new_len == 4u64);
+    assert_true(insts[2u64].src_reg == 3u64 && insts[2u64].dst_reg == 5u64);
 }
