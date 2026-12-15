@@ -100,8 +100,12 @@ public data ProviderSelectionRow [copy] {
     provider_identity: u32;
     has_provider_application: bool;
     provider_application: u32;
+    // Offsets point to the first digest byte within the semantic slice.
+    // A provider and its custodian can name different packages.
     has_provider_package: bool;
+    provider_package_offset: u64;
     provider_custody_tag: u8;
+    custody_package_offset: u64;
 }
 
 public data ProviderExportRow [copy] {
@@ -173,6 +177,7 @@ public data ProviderCandidateRow [copy] {
     candidate_identity: u32;
     source_candidate_identity: u32;
     has_source_candidate_package: bool;
+    source_candidate_package_offset: u64;
     candidate: u64;
     signature_parameter_count: u64;
     positional_parameter_count: u64;
@@ -213,6 +218,12 @@ public data ProviderAndSchemaCatalogResult [copy] {
 data OptionalPackageResult [copy] {
     status: u8;
     present: bool;
+    digest_offset: u64;
+}
+
+data CustodyResult [copy] {
+    status: u8;
+    tag: u8;
     digest_offset: u64;
 }
 
@@ -491,23 +502,38 @@ machine compare_optional_package(
     }
 }
 
+machine custody_error(
+    status: u8
+) -> CustodyResult {
+    CustodyResult { status: status, tag: 0u8, digest_offset: 0u64 }
+}
+
 machine read_custody(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> |wire|::ReadU8Result {
+) -> CustodyResult {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
     transition {
-        tag.status != |codec|::CODEC_OK -> fail_u8(tag.status),
+        tag.status != |codec|::CODEC_OK -> custody_error(tag.status),
         tag.value == CUSTODY_PACKAGE -> {
             let package_read: OptionalPackageResult = read_optional_package(wire_reader, bytes);
             transition {
-                package_read.status != |codec|::CODEC_OK -> fail_u8(package_read.status),
-                !package_read.present -> fail_u8(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
-                _ -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: CUSTODY_PACKAGE }
+                package_read.status != |codec|::CODEC_OK -> custody_error(package_read.status),
+                !package_read.present -> custody_error(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
+                _ -> CustodyResult {
+                        status: |codec|::CODEC_OK,
+                        tag: CUSTODY_PACKAGE,
+                        digest_offset: package_read.digest_offset
+                    }
             }
         },
-        tag.value >= CUSTODY_TOOLCHAIN && tag.value <= CUSTODY_TOOLCHAIN_CONTRACT -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: tag.value },
-        _ -> fail_u8(|codec|::CODEC_ERR_INVALID_TAG)
+        tag.value >= CUSTODY_TOOLCHAIN && tag.value <= CUSTODY_TOOLCHAIN_CONTRACT ->
+            CustodyResult {
+                status: |codec|::CODEC_OK,
+                tag: tag.value,
+                digest_offset: 0u64
+            },
+        _ -> custody_error(|codec|::CODEC_ERR_INVALID_TAG)
     }
 }
 
@@ -877,9 +903,9 @@ machine decode_provider_selection_row(
                         digest_offset: 0u64
                     }
             };
-            let provider_custody: |wire|::ReadU8Result = match provider_package.status == |codec|::CODEC_OK {
+            let provider_custody: CustodyResult = match provider_package.status == |codec|::CODEC_OK {
                 true -> read_custody(wire_reader, bytes),
-                false -> fail_u8(provider_package.status)
+                false -> custody_error(provider_package.status)
             };
             match provider_custody.status == |codec|::CODEC_OK {
                 false -> provider_custody.status,
@@ -895,7 +921,9 @@ machine decode_provider_selection_row(
                     row.has_provider_application = has_application.value;
                     row.provider_application = provider_application.value;
                     row.has_provider_package = provider_package.present;
-                    row.provider_custody_tag = provider_custody.value;
+                    row.provider_package_offset = provider_package.digest_offset;
+                    row.provider_custody_tag = provider_custody.tag;
+                    row.custody_package_offset = provider_custody.digest_offset;
                     |codec|::CODEC_OK
                 }
             }
@@ -2045,6 +2073,7 @@ machine decode_provider_candidate_row(
             row.candidate_identity = candidate_identity.value;
             row.source_candidate_identity = source_candidate_identity.value;
             row.has_source_candidate_package = source_package.present;
+            row.source_candidate_package_offset = source_package.digest_offset;
             row.candidate = candidate.value;
             row.signature_parameter_count = signature_parameters.count;
             row.positional_parameter_count = positional_parameters.count;
