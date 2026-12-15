@@ -1,0 +1,84 @@
+// Read a field projection from its leaf back to the declaration's implicit
+// subject. This is the same order in which a store names its destination.
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public machine retain(
+    program: @mutable |ir|::LoweredProgram,
+    bound: |ir|::FieldBound
+) {
+    let index: u64 = program.field_bound_count;
+    transition index < program.field_bounds.length {
+        true -> {
+            program.field_bounds[index] = bound;
+            program.field_bound_count = index + 1;
+        },
+        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, bound.owner)
+    }
+}
+
+public machine projection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    subject: u32,
+    bound: @mutable |ir|::FieldBound
+) -> bool
+    terminates by slot
+{
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
+            false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            transition node {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let symbol: u32 = resolved.expr_syms[slot];
+                    transition {
+                        symbol == subject -> subject != 0 && bound.depth > 0,
+                        symbol == 0 || (symbol as u64) > resolved.symbol_parent.length -> false,
+                        _ -> resolved.symbol_parent[(symbol - 1) as u64] == bound.owner && append(resolved, prepared, symbol, bound)
+                    }
+                },
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let receiver: u64 = value.receiver.arena_index as u64;
+                    transition receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
+                            resolved,
+                            prepared,
+                            typed.member_fields[slot],
+                            bound
+                        ) {
+                        true -> projection(tables, resolved, typed, prepared, receiver - 1, subject, bound),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine append(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    field: u32,
+    bound: @mutable |ir|::FieldBound
+) -> bool {
+    let depth: u64 = bound.depth;
+    transition {
+        field == 0 || field > resolved.symbol_count || (field as u64) > resolved.symbol_kind.length || (field as u64) > prepared.sym_field_offset.length || depth >= bound.offsets.length ->
+            false,
+        resolved.symbol_kind[(field - 1) as u64] != |rside|::KIND_FIELD -> false,
+        _ -> {
+            bound.offsets[depth] = |pside|::get_sym_field_offset(prepared, field);
+            bound.depth = depth + 1;
+            true
+        }
+    }
+}

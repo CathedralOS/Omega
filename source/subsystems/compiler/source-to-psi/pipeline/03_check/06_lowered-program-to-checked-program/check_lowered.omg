@@ -17,6 +17,7 @@
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
 use branch_bounds.omg;
+use field_restoration.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -62,6 +63,7 @@ data MachineCheckWorkspace {
     unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
+    pending_fields: |field_restoration|::Pending;
     contracts: [CrashContract; |lpir|::MAX_LOWERED_MACHINES];
     cfg_edges: [|s6_cf|::EdgeRow; MAX_MACHINE_EDGES];
     succ_offsets: [u64; 33];
@@ -2077,6 +2079,7 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
+            |field_restoration|::write(program, typed, inst, inst_id, @mutable workspace.pending_fields, verdict);
         },
         op == |lpir|::OP_INDEX_READ -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
@@ -2434,12 +2437,17 @@ machine check_block(
     let blk: |lpir|::LoweredBlock = program.blocks[block_slot];
     let ibase: u64 = blk.inst_start as u64;
     let icount: u64 = blk.inst_count as u64;
+    workspace.pending_fields.count = 0;
     workspace.loan_count = 0u64;
     workspace.loan_segment_count = 0u64;
 
     match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
         true -> loop_insts(program, typed, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32)
+    };
+    match blk.terminator_kind != |lpir|::TERM_CRASH {
+        true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
+        false -> {}
     };
     match |cverdict|::is_ok(verdict) {
         true -> {
@@ -2588,7 +2596,28 @@ machine check_block(
     {
         transition offset < icount && |cverdict|::is_ok(verdict) {
             true -> {
-                check_instruction(program, typed, machine_idx, block_id, block_local_slot, ibase + offset, local_start, local_count, states, workspace, verdict);
+                let op: u8 = program.insts[ibase + offset].op;
+                match op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_BORROW || op == |lpir|::OP_STORE_LOCAL {
+                    true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
+                    false -> {}
+                };
+                match |cverdict|::is_ok(verdict) {
+                    true ->
+                        check_instruction(
+                            program,
+                            typed,
+                            machine_idx,
+                            block_id,
+                            block_local_slot,
+                            ibase + offset,
+                            local_start,
+                            local_count,
+                            states,
+                            workspace,
+                            verdict
+                        ),
+                    false -> {}
+                };
                 match verdict.checked_inst_count < 4294967295u32 {
                     true -> {
                         verdict.checked_inst_count = verdict.checked_inst_count + 1u32;

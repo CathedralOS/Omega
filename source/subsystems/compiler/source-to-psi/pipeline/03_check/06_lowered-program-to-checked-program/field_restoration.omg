@@ -1,0 +1,206 @@
+// A partial update may temporarily violate a data predicate. Keep the
+// outstanding stores until the same place is repaired or custody is handed
+// back. The lowered receiver chain already names every enclosing record.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+
+public data Pending {
+    stores: [u32; |ir|::MAX_LOWERED_INSTS];
+    count: u64;
+}
+
+public machine finish(
+    pending: @Pending,
+    machine_id: u32,
+    block: u32,
+    verdict: @mutable |checks|::CheckedProgramVerdict
+) {
+    transition pending.count != 0 && |checks|::is_ok(verdict) {
+        true -> |checks|::record_refusal(verdict, |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_id, block, pending.stores[0], 0),
+        false -> {}
+    }
+}
+
+public machine write(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    store: |ir|::LoweredInst,
+    id: u32,
+    pending: @mutable Pending,
+    verdict: @|checks|::CheckedProgramVerdict
+)
+    requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS
+{
+    transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
+        true -> {
+            let valid: bool = restored(program, @typed.pool, store, verdict, 0);
+            let index: u64 = find_store(program, pending, store, 0);
+            let count: u64 = pending.count;
+            transition {
+                valid && index < count && count <= pending.stores.length -> {
+                    pending.stores[index] = pending.stores[count - 1];
+                    pending.count = count - 1;
+                },
+                !valid && index == count && count < pending.stores.length -> {
+                    pending.stores[count] = id;
+                    pending.count = count + 1;
+                },
+                _ -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine find_store(
+    program: @|ir|::LoweredProgram,
+    pending: @Pending,
+    store: |ir|::LoweredInst,
+    index: u64
+) -> u64
+    requires index <= |ir|::MAX_LOWERED_INSTS
+    terminates by |ir|::MAX_LOWERED_INSTS - index
+{
+    transition {
+        index >= pending.count || index >= pending.stores.length -> index,
+        _ -> {
+            let id: u64 = pending.stores[index] as u64;
+            transition id > 0 && id <= program.insts.length {
+                true -> {
+                    let old: |ir|::LoweredInst = program.insts[id - 1];
+                    transition store.imm_u64 == old.imm_u64 && same_place(program, store.arg_a, old.arg_a, |ir|::MAX_LOWERED_INSTS) {
+                        true -> index,
+                        false -> find_store(program, pending, store, index + 1)
+                    }
+                },
+                false -> pending.count
+            }
+        }
+    }
+}
+
+machine same_place(
+    program: @|ir|::LoweredProgram,
+    first: u32,
+    second: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let a: u64 = first as u64;
+    let b: u64 = second as u64;
+    transition {
+        a == 0 || b == 0 || a > program.insts.length || b > program.insts.length -> false,
+        a == b -> true,
+        _ -> {
+            let x: |ir|::LoweredInst = program.insts[a - 1];
+            let y: |ir|::LoweredInst = program.insts[b - 1];
+            transition {
+                x.op != y.op || x.type_id != y.type_id -> false,
+                x.op == |ir|::OP_LOAD_LOCAL -> x.arg_a != 0 && x.arg_a == y.arg_a,
+                remaining > 0 && x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b && x.arg_a < first && y.arg_a < second ->
+                    same_place(program, x.arg_a, y.arg_a, remaining - 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine restored(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    store: |ir|::LoweredInst,
+    verdict: @|checks|::CheckedProgramVerdict,
+    index: u64
+) -> bool
+    requires index <= |ir|::MAX_FIELD_BOUNDS
+    terminates by |ir|::MAX_FIELD_BOUNDS - index
+{
+    transition {
+        index == program.field_bound_count -> true,
+        index >= program.field_bounds.length -> false,
+        _ -> {
+            let bound: |ir|::FieldBound = program.field_bounds[index];
+            transition affected(program, pool, store, bound, store.arg_a as u64, 1) && !proves(bound, store.arg_b as u64, verdict) {
+                true -> false,
+                false -> restored(program, pool, store, verdict, index + 1)
+            }
+        }
+    }
+}
+
+machine proves(
+    bound: |ir|::FieldBound,
+    value: u64,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    transition {
+        bound.depth == 0 || value == 0 || value > verdict.value_has_bounds.length -> false,
+        !verdict.value_has_bounds[value - 1] -> false,
+        _ -> {
+            let low: u64 = verdict.value_min[value - 1];
+            let high: u64 = verdict.value_max[value - 1];
+            low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint)) && (!bound.upper || high < bound.endpoint
+                || (!bound.strict && high == bound.endpoint))
+        }
+    }
+}
+
+machine affected(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    store: |ir|::LoweredInst,
+    bound: |ir|::FieldBound,
+    receiver: u64,
+    depth: u64
+) -> bool
+    requires depth <= |ir|::MAX_LOWERED_INSTS
+    terminates by |ir|::MAX_LOWERED_INSTS - depth
+{
+    transition {
+        receiver == 0 || receiver > program.insts.length -> false,
+        _ -> {
+            let node: |ir|::LoweredInst = program.insts[receiver - 1];
+            let ty: u32 = match |types|::type_kind(pool, node.type_id) == |types|::TY_KIND_REFERENCE {
+                true -> |types|::type_data_a(pool, node.type_id),
+                false -> node.type_id
+            };
+            let kind: u8 = |types|::type_kind(pool, ty);
+            let owner: bool = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(pool, ty) == bound.owner;
+            transition {
+                owner && bound.depth == 0 -> true,
+                owner && depth <= bound.depth && bound.depth <= |ir|::MAX_LOWERED_INSTS && path_matches(program, bound, bound.depth - depth, store.imm_u64, store.arg_a as u64) ->
+                    true,
+                node.op == |ir|::OP_FIELD_READ && (node.arg_a as u64) < receiver && depth < |ir|::MAX_LOWERED_INSTS ->
+                    affected(program, pool, store, bound, node.arg_a as u64, depth + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Replacing a whole subrecord also touches its constrained descendants.
+machine path_matches(
+    program: @|ir|::LoweredProgram,
+    bound: |ir|::FieldBound,
+    index: u64,
+    offset: u64,
+    receiver: u64
+) -> bool
+    requires index <= |ir|::MAX_LOWERED_INSTS
+    terminates by |ir|::MAX_LOWERED_INSTS - index
+{
+    transition {
+        index >= |ir|::MAX_LOWERED_INSTS || index >= bound.offsets.length || (bound.offsets[index] as u64) != offset -> false,
+        index + 1 == bound.depth -> true,
+        receiver == 0 || receiver > program.insts.length -> false,
+        _ -> {
+            let node: |ir|::LoweredInst = program.insts[receiver - 1];
+            transition node.op == |ir|::OP_FIELD_READ && (node.arg_a as u64) < receiver {
+                true -> path_matches(program, bound, index + 1, node.arg_b as u64, node.arg_a as u64),
+                false -> false
+            }
+        }
+    }
+}

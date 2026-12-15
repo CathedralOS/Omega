@@ -163,6 +163,59 @@ machine identity(
     }
 }
 
+public machine test_field_bounds_retain_their_owners()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let source: @[u8] = "data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } data Middle [copy] requires 60 >= cell.value { cell: Cell; } data Cell [copy] { other: i32; value: i32; } machine main() {}";
+    expect(source, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.field_bound_count == 2);
+    let outer: |ir|::FieldBound = workspace.lowered.field_bounds[0];
+    let middle: |ir|::FieldBound = workspace.lowered.field_bounds[1];
+    check(outer.owner != 0 && middle.owner != 0 && outer.owner != middle.owner);
+    check(outer.depth == 3 && middle.depth == 2);
+    check(outer.upper && !outer.lower && !outer.strict && outer.endpoint == 20);
+    check(middle.upper && !middle.lower && !middle.strict && middle.endpoint == 60);
+    check(outer.offsets[0] == middle.offsets[0] && outer.offsets[1] == middle.offsets[1]);
+    expect("data Never requires false {} machine main() {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.field_bound_count == 1 && workspace.lowered.field_bounds[0].depth == 0);
+    expect("machine main() {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.field_bound_count == 0);
+}
+
+public machine test_enclosing_record_predicates_at_handback()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.cell.value <= 60 { cell: Cell; } machine corrupt(e: @write Envelope) { e.cell.value = 61; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Middle [copy] requires self.cell.value <= 60 { cell: Cell; } data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } machine corrupt(e: @write Outer) { e.middle.cell.value = 30; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.cell.value <= 60 { cell: Cell; } machine repair(e: @write Envelope) { e.cell.value = 61; e.cell.value = 60; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.left.value <= 60 { left: Cell; right: Cell; } machine other(e: @write Envelope) { e.left.value = 61; e.right.value = 60; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.left.value <= 60 { left: Cell; right: Cell; } machine other(e: @write Envelope) { e.right.value = 61; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
 machine check(
     ok: bool
 )
