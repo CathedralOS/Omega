@@ -340,7 +340,8 @@ machine select_single_operation(
                                         is_negative: operation.immediate_negative,
                                         magnitude: operation.immediate_magnitude
                                     };
-                                    let use_imm: bool = operation.has_immediate && immediate_fits_add_sub(target_arch, constant_spec);
+                                    let inline_imm: bool = operation.has_immediate && immediate_fits_add_sub(target_arch, constant_spec);
+                                    let use_imm: bool = inline_imm || (operation.has_immediate && operation.right_value_id == 0u64 && !operation.immediate_negative);
                                     let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
                                     let right_ok: bool = match use_imm {
                                         true -> true,
@@ -361,7 +362,7 @@ machine select_single_operation(
                                                         false -> |selected_ir|::SEL_OP_SUB_RR
                                                     }
                                             };
-                                            match use_imm {
+                                            match inline_imm {
                                                 true -> {
                                                     out_selected.immediate_folds = saturating_inc_u64(out_selected.immediate_folds);
                                                 },
@@ -428,6 +429,7 @@ machine select_single_operation(
                                                     mutable logical_bits: u32 = 0u32;
                                                     mutable mask_width: u8 = 0u8;
                                                     mutable uses_immediate: bool = false;
+                                                    mutable inline_folded: bool = false;
                                                     match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND {
                                                         true -> {
                                                             match operation.has_immediate {
@@ -447,6 +449,7 @@ machine select_single_operation(
                                                                             logical_encoded = a64_enc.present;
                                                                             logical_bits = a64_enc.value;
                                                                             uses_immediate = true;
+                                                                            inline_folded = true;
                                                                         },
                                                                         false ->
                                                                             match a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
@@ -456,10 +459,18 @@ machine select_single_operation(
                                                                                     logical_encoded = a64_enc.present;
                                                                                     logical_bits = a64_enc.value;
                                                                                     uses_immediate = true;
+                                                                                    inline_folded = true;
                                                                                 },
-                                                                                false -> {
-                                                                                    opcode = |selected_ir|::SEL_OP_AND_RR;
-                                                                                }
+                                                                                false ->
+                                                                                    match operation.right_value_id == 0u64 {
+                                                                                        true -> {
+                                                                                            opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                                                            uses_immediate = true;
+                                                                                        },
+                                                                                        false -> {
+                                                                                            opcode = |selected_ir|::SEL_OP_AND_RR;
+                                                                                        }
+                                                                                    }
                                                                             }
                                                                     };
                                                                 },
@@ -473,11 +484,13 @@ machine select_single_operation(
                                                                 true -> |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
                                                                 false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                                                             };
-                                                            let use_imm: bool = operation.has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                            let inline_imm: bool = operation.has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
                                                                 && operation.immediate_magnitude <= X86_IMM32_MAX));
+                                                            let use_imm: bool = inline_imm || (operation.has_immediate && operation.right_value_id == 0u64);
                                                             logical_encoded = a64_enc.present;
                                                             logical_bits = a64_enc.value;
                                                             uses_immediate = use_imm;
+                                                            inline_folded = inline_imm;
                                                             opcode = match op_kind == |abstract_ir|::ADMIT_OP_BIT_OR {
                                                                 true ->
                                                                     match use_imm {
@@ -501,7 +514,7 @@ machine select_single_operation(
                                                         false ->
                                                             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                                         true -> {
-                                                            match uses_immediate {
+                                                            match inline_folded {
                                                                 true -> {
                                                                     out_selected.immediate_folds = saturating_inc_u64(out_selected.immediate_folds);
                                                                 },
