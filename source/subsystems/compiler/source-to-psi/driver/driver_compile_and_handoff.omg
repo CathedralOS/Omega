@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
 use {compiler_driver_advisories}/advisories.omg;
 use {compiler_driver_compile_build}/compile_build.omg;
 use {compiler_driver_compile_product}/compile_product.omg;
@@ -146,7 +148,9 @@ machine failure_outcome(
 public machine orchestrate_build_compilation(
     input: BuildOrchestrationInput,
     calling_targets: @[u64],
-    selected_build_files: @[|compile_build|::BuildSelectedFile],
+    build_files: @[|custody|::SourceFile],
+    build_bytes: @[u8],
+    build_selection: @|sources|::SourceSelection,
     override_choices: @[|compile_build|::BuildProviderChoice],
     default_choices: @[|compile_build|::BuildProviderChoice],
     override_provider_ids: @[u64],
@@ -171,8 +175,10 @@ public machine orchestrate_build_compilation(
             },
         false -> {
             mutable subject_files: |compile_build|::BuildIdList;
-            let subjects_ok: bool = |compile_build|::collect_build_subject_files(
-                selected_build_files,
+            let subject_status: u8 = |compile_build|::collect_build_subject_files(
+                build_files,
+                build_bytes,
+                build_selection,
                 input.entry_source_id,
                 input.check_entry_file,
                 @mutable subject_files
@@ -180,9 +186,10 @@ public machine orchestrate_build_compilation(
             mutable conformances: |compile_build|::BuildIdList;
             let conformances_ok: bool = |compile_build|::collect_build_provider_conformances(override_choices, default_choices, @mutable conformances);
             mutable invocation_roots: |compile_build|::BuildIdList;
-            let invocation_status: u8 = match subjects_ok && conformances_ok {
-                false -> |compile_build|::BUILD_INVOCATION_CAPACITY,
-                true ->
+            let invocation_status: u8 = match {
+                subject_status != |compile_build|::BUILD_INVOCATION_OK -> subject_status,
+                !conformances_ok -> |compile_build|::BUILD_INVOCATION_CAPACITY,
+                _ ->
                     |compile_build|::collect_build_invocation_roots(
                         input.entry_has_source_span,
                         input.entry_symbol_id,
@@ -271,7 +278,9 @@ public machine orchestrate_build_compilation(
 public machine orchestrate_compile_judge_and_handoff(
     summary: CompileHandoffSummary,
     build_calling_targets: @[u64],
-    build_selected_files: @[|compile_build|::BuildSelectedFile],
+    build_files: @[|custody|::SourceFile],
+    build_bytes: @[u8],
+    build_selection: @|sources|::SourceSelection,
     build_override_choices: @[|compile_build|::BuildProviderChoice],
     build_default_choices: @[|compile_build|::BuildProviderChoice],
     build_override_provider_ids: @[u64],
@@ -313,8 +322,10 @@ public machine orchestrate_compile_judge_and_handoff(
         true -> failure_outcome(COMPILE_HANDOFF_ERR_BUILD_INPUTS, build_provider_status as u64),
         false -> {
             mutable build_subjects: |compile_build|::BuildIdList;
-            let subjects_ok: bool = |compile_build|::collect_build_subject_files(
-                build_selected_files,
+            let subject_status: u8 = |compile_build|::collect_build_subject_files(
+                build_files,
+                build_bytes,
+                build_selection,
                 summary.build_entry_source_id,
                 summary.build_check_entry_file,
                 @mutable build_subjects
@@ -326,9 +337,10 @@ public machine orchestrate_compile_judge_and_handoff(
                 @mutable build_conformances
             );
             mutable build_roots: |compile_build|::BuildIdList;
-            let build_roots_status: u8 = match subjects_ok && conformances_ok {
-                false -> |compile_build|::BUILD_INVOCATION_CAPACITY,
-                true ->
+            let build_roots_status: u8 = match {
+                subject_status != |compile_build|::BUILD_INVOCATION_OK -> subject_status,
+                !conformances_ok -> |compile_build|::BUILD_INVOCATION_CAPACITY,
+                _ ->
                     |compile_build|::collect_build_invocation_roots(
                         summary.build_entry_has_source_span,
                         summary.build_entry_symbol_id,
