@@ -180,12 +180,34 @@ An absent row cannot rule out another incoming argument. Set
 `OMEGA_DAG_INVOCATIONS=1` when capturing with `dag-bytes` to retain the
 execution summaries and both selected call inventories. Keep
 `OMEGA_DAG_CALLS=1` and `OMEGA_DAG_COVERAGE=1` for the existing argument
-and pass records. This diagnostic does not change the replay verdict.
+and pass records.
+
+With both `OMEGA_DAG_REQUIRE_SEALED=1` and `OMEGA_DAG_REQUIRE_VISITS=1`,
+a changed set of bodies requires a complete DAGBODY1 record. The verifier
+compares the original and published machine IDs, checks the entry against
+the sealed bytes and protects roots and indirect targets from every scope.
+An omitted machine must have an ABI, no entry or publication protection,
+at least one original direct caller and no surviving direct calls. The
+omitted machines must form an acyclic subgraph. Missing evidence, unresolved
+targets and new machines fail the check.
+
+`DAG body liveness` counts omitted machines and their original direct call
+sites. This check establishes when the published graph can dispense with
+the original entry points under the supplied ABI and publication facts.
+It does not prove the replacement computations or discharge obligations
+in their copies. The incoming stack and region coverage checks still
+require their own evidence.
 
 Join each record to DAGSTAGE1 by serial within a single capture. Read the
 space-separated prefix before the first tab. Subsequent fields are
 revision-specific Rust debug output. Preserve empty lists and duplicate IDs.
 
+* DAGBODY1 records the input serial and entry, followed by one field per
+  input machine in machine order. Each field contains the machine ID and
+  five colon-separated bits for entry normalization, ABI availability,
+  assembly return, hardware entry and a published callable descriptor.
+  These are selected contract inputs. The record carries no decision on
+  which bodies to remove.
 * DAGEXEC1 records the input serial, independent entry count and byte
   count, followed by the execution identity and target. DAGSEALED1 records
   the serial, zero-based chunk index and hex-encoded native execution

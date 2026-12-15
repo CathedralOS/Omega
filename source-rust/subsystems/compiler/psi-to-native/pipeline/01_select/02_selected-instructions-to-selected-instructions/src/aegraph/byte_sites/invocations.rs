@@ -8,6 +8,33 @@ pub(super) fn input(plan: &SelectedInstructionPlan, serial: usize) {
         eprintln!("DAGEXEC1 {serial} unavailable");
         return;
     };
+    // Keep the protection inputs separate from the inliner's decisions.
+    // The consumer derives missing machines from the two stage rosters.
+    let contracts = &plan.contracts;
+    let mut bodies = format!("DAGBODY1 {serial} {}", plan.entry.get());
+    for function in &plan.functions {
+        let machine = function.machine;
+        let abi = contracts.function_abi(machine);
+        let described = contracts
+            .publication()
+            .code_catalogs()
+            .callables()
+            .descriptors
+            .iter()
+            .any(|descriptor| descriptor.machine == machine);
+        write!(
+            bodies,
+            " {}:{}:{}:{}:{}:{}",
+            machine.get(),
+            u8::from(contracts.requires_entry_integer_normalization(machine)),
+            u8::from(abi.is_some()),
+            u8::from(abi.is_some_and(|row| row.assembly_return.is_some())),
+            u8::from(abi.is_some_and(|row| row.assembly_hardware_entry.is_some())),
+            u8::from(described)
+        )
+        .unwrap();
+    }
+    eprintln!("{bodies}");
     let entries = execution.entry_callable_invocations();
     // Include the sealed bytes as well as the searchable projection.
     // These are the optimized unit's execution facts, before selected rewrites.
