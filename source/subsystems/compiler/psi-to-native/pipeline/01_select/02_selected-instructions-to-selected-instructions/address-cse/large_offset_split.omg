@@ -164,7 +164,7 @@ machine is_multi_def_at(
 ) -> bool {
     transition v < is_multi_def.length {
         true -> is_multi_def[v],
-        false -> false
+        false -> true
     }
 }
 
@@ -185,8 +185,8 @@ machine collect_candidates_loop(
             let ins: InstRec = insts[inst_index];
             let hi: u32 = ins.byte_offset & PAGE_HI_MASK;
             let lo: u32 = ins.byte_offset & PAGE_LO_MASK;
-            let eligible: bool = ins.kind == INST_ADDR_OFFSET && ins.op_count == 2u8 && hi > 0u32 && lo > 0u32 && ins.unprotected && ins.op1 < cands.length
-                && !is_multi_def_at(is_multi_def, ins.op1);
+            let eligible: bool = ins.kind == INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == ACCESS_USE && ins.op1_access == ACCESS_DEF
+                && ins.op0 != ins.op1 && hi > 0u32 && lo > 0u32 && ins.unprotected && ins.op1 < cands.length && !is_multi_def_at(is_multi_def, ins.op1);
             let next_found: bool = set_cand_if(eligible, cands, ins.op1, inst_index, ins.byte_offset, found);
             collect_candidates_loop(insts, inst_count, is_multi_def, cands, inst_index + 1u64, next_found)
         }
@@ -203,15 +203,31 @@ machine set_cand_if(
 ) -> bool {
     transition eligible && dst < cands.length {
         true -> {
-            cands[dst] = CandState {
-                active: true,
-                def_inst: def_idx,
-                off1: off1,
-                has_hi: false,
-                target_hi: 0u32,
-                user_count: 0u64
-            };
-            true
+            let existing: CandState = cands[dst];
+            transition existing.def_inst != EMPTY_IDX {
+                true -> {
+                    cands[dst] = CandState {
+                        active: false,
+                        def_inst: existing.def_inst,
+                        off1: existing.off1,
+                        has_hi: false,
+                        target_hi: 0u32,
+                        user_count: 0u64
+                    };
+                    prev_found
+                },
+                false -> {
+                    cands[dst] = CandState {
+                        active: true,
+                        def_inst: def_idx,
+                        off1: off1,
+                        has_hi: false,
+                        target_hi: 0u32,
+                        user_count: 0u64
+                    };
+                    true
+                }
+            }
         },
         false -> prev_found
     }
@@ -256,7 +272,7 @@ machine check_operand_use(
                 true -> user_len,
                 false -> {
                     let spec: ScalarMemSpec = scalar_mem_spec(ins.kind, ins.byte_offset, ins.byte_size);
-                    let mem_ok: bool = op_pos == 0u8 && ins.op_count == 2u8 && ins.unprotected && spec.valid && spec.scale >= 1u32;
+                    let mem_ok: bool = access == ACCESS_USE && op_pos == 0u8 && ins.op_count == 2u8 && ins.unprotected && spec.valid && spec.scale >= 1u32;
                     let rem: u32 = 4294967295u32 - st.off1;
                     let no_ovf: bool = spec.byte_offset <= rem;
                     transition mem_ok && no_ovf {
@@ -448,7 +464,7 @@ public machine split_aarch64_large_address_offsets(
     cands: @mutable [CandState],
     users: @mutable [SplitUser]
 ) -> bool {
-    transition arch != ARCH_AARCH64 {
+    transition arch != ARCH_AARCH64 || inst_count > insts.length || term_and_edge_count > term_and_edge_uses.length {
         true -> false,
         false -> {
             let any_large: bool = has_any_large_offset(insts, inst_count, 0u64);

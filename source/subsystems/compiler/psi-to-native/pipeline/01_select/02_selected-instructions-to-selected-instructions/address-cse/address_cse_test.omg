@@ -368,3 +368,90 @@ public machine test_same_block_cse_fails_closed_on_buffer_limits(
     );
     require_true(cap_res.changed && cap_res.kept_len == 4u64 && cap_res.prov_move_count == 1u64);
 }
+
+public machine test_large_offset_split_and_cse_fail_closed_hardening(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap
+{
+    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
+
+    // 1. OOB is_multi_def fails closed in split_aarch64_large_address_offsets.
+    bufs.insts[0u64] = make_addr(0u64, 5u64, 98312u32, 0u64);
+    bufs.insts[1u64] = make_load64(5u64, 10u64, 0u32, 0u64);
+    require_true(!|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        2u64,
+        @bufs.is_multi_def[0u64..2u64],
+        @bufs.term_edges[..],
+        0u64,
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+
+    // 2. Oversized term_and_edge_count fails closed rather than truncating disqualification.
+    require_true(!|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        2u64,
+        @bufs.is_multi_def[..],
+        @bufs.term_edges[0u64..1u64],
+        2u64,
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+
+    // 3. ACCESS_USE_DEF on scalar load pointer disqualifies candidate.
+    bufs.insts[0u64] = make_addr(0u64, 1u64, 98312u32, 0u64);
+    bufs.insts[1u64] = make_load64(1u64, 10u64, 0u32, 0u64);
+    bufs.insts[1u64].op0_access = |los|::ACCESS_USE_DEF;
+    require_true(!|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        2u64,
+        @bufs.is_multi_def[..],
+        @bufs.term_edges[..],
+        0u64,
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+
+    // 4. Duplicate AddressOffset def of same dst disqualifies even if is_multi_def is unset.
+    bufs.insts[0u64] = make_addr(0u64, 1u64, 98312u32, 0u64);
+    bufs.insts[1u64] = make_addr(0u64, 1u64, 98320u32, 0u64);
+    bufs.insts[2u64] = make_load64(1u64, 10u64, 0u32, 0u64);
+    require_true(!|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.is_multi_def[..],
+        @bufs.term_edges[..],
+        0u64,
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+
+    // 5. same_block_cse: UseDef / unknown access tag in compute_use_scopes marks vreg nonlocal.
+    bufs.insts[0u64] = make_mat(1u64, 55u64, 0u64);
+    bufs.insts[1u64] = make_mat(2u64, 55u64, 0u64);
+    bufs.insts[2u64] = make_load64(2u64, 3u64, 0u32, 0u64);
+    bufs.insts[2u64].op0_access = |los|::ACCESS_USE_DEF;
+    _ = |cse|::compute_use_scopes(@bufs.insts[..], 3u64, @bufs.term_edges[..], 0u64, @mutable bufs.use_scope[..], @mutable bufs.use_block[..]);
+    let ud_res: |cse|::CseResult = |cse|::cse_same_block(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.is_multi_def[..],
+        @bufs.vreg_meta[..],
+        @bufs.use_scope[..],
+        @bufs.use_block[..],
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(!ud_res.changed && ud_res.kept_len == 3u64);
+}

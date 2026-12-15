@@ -176,19 +176,27 @@ machine record_one_use(
     transition access == |los|::ACCESS_NONE || access == |los|::ACCESS_DEF || v >= use_scope.length || v >= use_block.length {
         true -> 0u64,
         false -> {
-            let cur: u8 = use_scope[v];
-            transition cur == SCOPE_UNUSED {
+            transition access != |los|::ACCESS_USE {
                 true -> {
-                    use_scope[v] = SCOPE_LOCAL;
-                    use_block[v] = b_idx;
+                    use_scope[v] = SCOPE_NONLOCAL;
                     1u64
                 },
                 false -> {
-                    transition cur == SCOPE_LOCAL && use_block[v] == b_idx {
-                        true -> 1u64,
-                        false -> {
-                            use_scope[v] = SCOPE_NONLOCAL;
+                    let cur: u8 = use_scope[v];
+                    transition cur == SCOPE_UNUSED {
+                        true -> {
+                            use_scope[v] = SCOPE_LOCAL;
+                            use_block[v] = b_idx;
                             1u64
+                        },
+                        false -> {
+                            transition cur == SCOPE_LOCAL && use_block[v] == b_idx {
+                                true -> 1u64,
+                                false -> {
+                                    use_scope[v] = SCOPE_NONLOCAL;
+                                    1u64
+                                }
+                            }
                         }
                     }
                 }
@@ -278,7 +286,10 @@ machine extract_pure_key(
                     let base: u64 = resolve_vreg(repl_map, ins.op0);
                     let dst: u64 = ins.op1;
                     let m: VregMeta = vreg_meta_at(vreg_meta, dst);
-                    transition base != dst && !is_multi_def_at(is_multi_def, base) && !is_multi_def_at(is_multi_def, dst) && m.valid {
+                    transition base != dst && base != |los|::EMPTY_IDX && dst != |los|::EMPTY_IDX && !is_multi_def_at(is_multi_def, base) && !is_multi_def_at(
+                            is_multi_def,
+                            dst
+                        ) && m.valid {
                         true ->
                             ExtractedKey {
                                 key: PureKey {
@@ -300,7 +311,7 @@ machine extract_pure_key(
                         true -> {
                             let dst: u64 = ins.op0;
                             let m: VregMeta = vreg_meta_at(vreg_meta, dst);
-                            transition !is_multi_def_at(is_multi_def, dst) && m.valid {
+                            transition dst != |los|::EMPTY_IDX && !is_multi_def_at(is_multi_def, dst) && m.valid {
                                 true ->
                                     ExtractedKey {
                                         key: PureKey {
@@ -623,7 +634,7 @@ machine rewrite_op_if_use(
     v: u64,
     access: u8
 ) -> u64 {
-    transition access == |los|::ACCESS_USE || access == |los|::ACCESS_USE_DEF {
+    transition access == |los|::ACCESS_USE {
         true -> resolve_vreg(repl_map, v),
         false -> v
     }
