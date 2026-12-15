@@ -737,6 +737,44 @@ public machine emit_slot_addr(
     emit_offset(st, OP_ADD, dst, off);
 }
 
+// The next invocation can reuse the same frame. Establish a default
+// value at the declaration, including every word of an owned record.
+public machine emit_default_local(
+    st: @mutable CompilerState,
+    offset: u64,
+    size: u64
+) {
+    transition size > 0 {
+        true -> {
+            emit_slot_addr(st, 1, offset);
+            transition {
+                size == 8 -> emit_rr(st, OP_STORE, 1, REG_ZERO),
+                size % 8 == 0 -> clear(st, size, OP_STORE, REG_WORD),
+                _ -> {
+                    // A packed byte array may end partway through a word.
+                    st.need_one = 1;
+                    clear(st, size, OP_STOREB, REG_ONE);
+                }
+            }
+        },
+        _ -> {}
+    }
+
+    machine clear(
+        st: @mutable CompilerState,
+        bytes: u64,
+        store: u8,
+        step: u8
+    ) {
+        emit_imm(st, 2, bytes);
+        let again: u64 = st.out_len;
+        emit_rr(st, store, 1, REG_ZERO);
+        emit_rr(st, OP_ADD, 1, step);
+        emit_rr(st, OP_SUB, 2, step);
+        _ = emit_jcc(st, OP_JNZ, 2, again);
+    }
+}
+
 public machine emit_struct_base(
     st: @mutable CompilerState,
     dst: u8,

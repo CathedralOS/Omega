@@ -1611,6 +1611,35 @@ def verify_call_storage(native: Path, rebuilt: Path) -> None:
         check_resolution(native, rebuilt, packet, status, 42 if not status else None, result)
 
 
+def verify_default_locals(native: Path, rebuilt: Path) -> None:
+    # Two calls in one expression reuse the frame. The second call
+    # reads its own default value before doing any writes.
+    for kind, place, value in (
+        ("u8", "x", "7"), ("bool", "x", "true"), ("u64", "x", "7"),
+        ("Pair", "x.last", "7"), ("Buffer", "x.bytes[12]", "7"),
+    ):
+        source = f"""
+data Pair {{ first: u8; last: u64; }}
+data Buffer {{ bytes: [u8; 13]; }}
+machine read(fill: bool) -> bool {{
+    mutable x: {kind};
+    match fill {{ true -> {{ {place} = {value}; }}, _ -> {{}} }};
+    {place} == {value}
+}}
+machine main() -> u8 {{
+    transition read(true) && !read(false) {{ true -> 42, _ -> 7 }}
+}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, source)
+
+    # The byte loop must terminate for packed sizes and skip empty arrays.
+    for size in (0, 1, 7, 8, 9, 257):
+        source = f"machine main()->u8 {{ let keep:u8=42; mutable scratch:[u8; {size}]; keep }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, source)
+
+
 def verify_field_limits(native: Path, rebuilt: Path) -> None:
     """Keep field offsets and owners distinct at the end of the shared table."""
     for count in (129, 256, 257):
@@ -1828,6 +1857,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_byte_guarantees(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
         verify_call_storage(binary, g2_exe)
+        verify_default_locals(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)

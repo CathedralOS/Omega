@@ -2058,6 +2058,7 @@ machine compile_let(
         },
         _ -> {
             require_write(st, !exclusive && kind != 1);
+            |acor|::emit_default_local(st, off, size);
             |acor|::expect(st, |acor|::TK_SEMI);
             |acor|::finish_binding(st);
         }
