@@ -345,6 +345,62 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
 }
 
+public machine test_wide_scalar_limbs_survive_comparison_and_clone(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    reset_scalar_arena(@mutable buffers.scalars_b);
+    let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 257u16).value;
+    // The Rust comparison suite uses 2^200 and its two signed neighbors.
+    let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
+    let adjacent: [u64; 4] = [1u64, 0u64, 0u64, 256u64];
+    let higher: [u64; 4] = [0u64, 0u64, 1u64, 256u64];
+    let positive: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @power[..]);
+    let same: u16 = push_limbs(@mutable buffers.scalars_a, signed, false, @power[..]);
+    let larger: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @adjacent[..]);
+    let negative: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
+    let smaller: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @adjacent[..]);
+    let greatest: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @higher[..]);
+    let shorter: u16 = push_wide(@mutable buffers.scalars_a, unsigned, false, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, positive, same, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, same, larger, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, smaller, negative, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, unsigned, larger, greatest, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL, unsigned, positive, shorter, false);
+    require_true(|expression_ops|::scalar_term_cmp(@buffers.scalars_a, smaller, @buffers.scalars_a, negative, @mutable buffers.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
+    let original: u64 = |expression_ops|::scalar_term_hash(@buffers.scalars_a, positive, @mutable buffers.expr_scratch);
+    require_true(original != |expression_ops|::scalar_term_hash(@buffers.scalars_a, greatest, @mutable buffers.expr_scratch));
+    // Force every copied limb range to move.
+    require_true(push_limbs(@mutable buffers.scalars_b, unsigned, false, @higher[..]) == 0u16);
+    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
+        @buffers.scalars_a,
+        @mutable buffers.scalars_b,
+        @mutable buffers.expr_scratch,
+        false,
+        0u64,
+        0u16
+    ) == |scalar_terms|::SCALAR_OK);
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, positive, @buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
+    require_true(original == |expression_ops|::scalar_term_hash(@buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
+}
+
+machine push_limbs(
+    arena: @mutable |scalar_terms|::FullScalarArena,
+    carrier: |integer_types|::IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> u16
+    crashes? Trap
+{
+    let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer(arena, carrier, negative, limbs);
+    require_true(literal.status == |scalar_terms|::SCALAR_OK);
+    literal.node_index
+}
+
 public machine test_wide_integer_comparisons_keep_the_mathematical_order(
     buffers: @mutable PropositionsTestBufs
 )
