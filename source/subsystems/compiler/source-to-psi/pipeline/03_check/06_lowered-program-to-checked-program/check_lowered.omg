@@ -1497,6 +1497,40 @@ machine exact_interval(
     }
 }
 
+// For nonnegative operands the quotient increases with the dividend and
+// decreases with the divisor. With a fixed quotient the remainder has the
+// same monotonicity. Otherwise it can wrap back to zero.
+machine division_interval(
+    operation: u8,
+    dividend: |branch_bounds|::Interval,
+    divisor: |branch_bounds|::Interval
+) -> |branch_bounds|::Interval {
+    transition {
+        !dividend.known || !divisor.known || dividend.minimum > dividend.maximum || divisor.minimum > divisor.maximum -> |branch_bounds|::Interval { .. },
+        divisor.minimum > 0 && divisor.maximum > 0 -> {
+            let lower: u64 = dividend.minimum / divisor.maximum;
+            let upper: u64 = dividend.maximum / divisor.minimum;
+            match {
+                operation == |lpir|::OP_DIV -> |branch_bounds|::Interval { known: true, minimum: lower, maximum: upper },
+                lower == upper ->
+                    |branch_bounds|::Interval {
+                        known: true,
+                        minimum: dividend.minimum % divisor.maximum,
+                        maximum: dividend.maximum % divisor.minimum
+                    },
+                _ -> {
+                    let maximum: u64 = match dividend.maximum < divisor.maximum {
+                        true -> dividend.maximum,
+                        false -> divisor.maximum - 1
+                    };
+                    |branch_bounds|::Interval { known: true, maximum: maximum, .. }
+                }
+            }
+        },
+        _ -> |branch_bounds|::Interval { .. }
+    }
+}
+
 machine known_signed_arithmetic(
     operation: u8,
     width: u32,
@@ -1838,34 +1872,27 @@ machine check_instruction(
         op == |lpir|::OP_DIV || op == |lpir|::OP_MOD -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
-            match |cverdict|::is_ok(verdict) && inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
-                true -> {
-                    let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
-                    let divisor_nonzero: bool = verdict.value_has_bounds[rhs_slot] && verdict.value_min[rhs_slot] > 0u64;
-                    match divisor_nonzero {
+            match {
+                !|cverdict|::is_ok(verdict) -> {},
+                inst.imm_u64 > 3 -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0),
+                inst.arg_a > 0 && inst.arg_b > 0 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
+                    let divisor: |branch_bounds|::Interval = interval(verdict, (inst.arg_b - 1u32) as u64, |branch_bounds|::Interval { .. });
+                    match divisor.known && divisor.minimum > 0 && divisor.minimum <= divisor.maximum {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO, machine_idx, block_idx, inst_id, inst.arg_b),
                         true -> {
                             record_discharged_obligation(verdict);
-                            match inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
-                                true -> {
-                                    let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
-                                    let rhs_min: u64 = verdict.value_min[rhs_slot];
-                                    let rhs_max: u64 = verdict.value_max[rhs_slot];
-                                    match verdict.value_has_bounds[lhs_slot] && op == |lpir|::OP_DIV && rhs_min > 0u64 && rhs_max > 0u64 {
-                                        true -> {
-                                            let quot_min: u64 = verdict.value_min[lhs_slot] / rhs_max;
-                                            let quot_max: u64 = verdict.value_max[lhs_slot] / rhs_min;
-                                            |cverdict|::set_value_bounds(verdict, inst_id, quot_min, quot_max);
-                                        },
-                                        false -> {}
-                                    };
-                                },
+                            verdict.exact_arithmetic_proved[inst_slot] = inst.imm_u64 == 0;
+                            let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
+                            let dividend: |branch_bounds|::Interval = interval(verdict, (inst.arg_a - 1u32) as u64, left.range);
+                            let range: |branch_bounds|::Interval = division_interval(op, dividend, divisor);
+                            match range.known {
+                                true -> |cverdict|::set_value_bounds(verdict, inst_id, range.minimum, range.maximum),
                                 false -> {}
                             };
                         }
                     };
                 },
-                false -> {}
+                _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, 0)
             };
         },
         op == |lpir|::OP_ADD || op == |lpir|::OP_SUB || op == |lpir|::OP_MUL -> {

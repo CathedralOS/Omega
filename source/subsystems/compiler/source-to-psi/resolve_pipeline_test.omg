@@ -2340,6 +2340,73 @@ public machine test_boolean_decisions_preserve_captures_and_opposite_edges()
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 }
 
+public machine test_closed_division_is_decided_in_preparation()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "machine compute(x: u64, y: u64) -> u64 { 1u64 / (10u64 % 3u64) }";
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.discharged_obligations == 0);
+    require_ok(workspace.lowered.inst_count == 3);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_PARAM && workspace.lowered.insts[1].op == |lpir|::OP_PARAM);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[2].imm_u64 == 1);
+    let invalid: @[u8] = "machine compute(x: u64, y: u64) -> u64 { 1u64 / (12u64 % 3u64) }";
+    match |envelope|::parse_through_check_text(invalid, @mutable workspace) {
+        |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_quotient_and_remainder_bounds_reach_later_operations()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    prove("machine compute(x: u64, y: u64) -> u64 { (x / 2u64) * 2u64 }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { transition y >= 2u64 { true -> (x / y) * 2u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { (x % 18446744073709551615u64) + 1u64 }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { transition y != 0u64 { true -> (x % y) + 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { transition x >= 10u64 && x <= 11u64 { true -> 12u64 / (x % 7u64), false -> 0u64 } }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { (x /% 2u64) + 1u64 }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { (x /| 2u64) + 1u64 }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { (x %% 2u64) + 1u64 }", @mutable workspace);
+    prove("machine compute(x: u64, y: u64) -> u64 { (x %| 2u64) + 1u64 }", @mutable workspace);
+
+    machine prove(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        require_ok(workspace.verdict.discharged_obligations == 2);
+    }
+}
+
+public machine test_division_bounds_keep_zero_and_overflow_obligations()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    refuse("machine compute(x: u64, y: u64) -> u64 { transition y >= 1u64 { true -> (x / y) * 2u64, false -> 0u64 } }", @mutable workspace);
+    refuse("machine compute(x: u64, y: u64) -> u64 { (x % 2u64) + 18446744073709551615u64 }", @mutable workspace);
+    refuse("machine compute(x: u64, y: u64) -> u64 { transition y != 0u64 { true -> (x % y) + 2u64, false -> 0u64 } }", @mutable workspace);
+    refuse("machine compute(x: u64, y: u64) -> u64 { transition x >= 7u64 && x <= 11u64 { true -> 12u64 / (x % 7u64), false -> 0u64 } }", @mutable workspace);
+    refuse("machine compute(x: u64, y: u64) -> u64 { transition y == 0u64 { true -> (x % y) + 1u64, false -> 0u64 } }", @mutable workspace);
+    refuse("machine compute(x: u64, y: u64) -> u64 { x /% 0u64 }", @mutable workspace);
+    refuse("machine compute(x: u64, y: u64) -> u64 { x /| 0u64 }", @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    }
+}
+
 public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     satisfies ResolvePipelineTests::run
     crashes? Trap
