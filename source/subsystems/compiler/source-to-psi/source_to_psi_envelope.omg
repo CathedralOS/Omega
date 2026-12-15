@@ -1175,7 +1175,7 @@ public machine compile_source_to_canonical_psiart_v4(
 }
 
 // The single-file path has no package resolver or service bindings. Keep
-// declarations and bodies outside the straight-line publisher's coverage
+// declarations and bodies outside the scalar publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
     roots: @|parser|::ParsedRootItems,
@@ -1193,12 +1193,42 @@ machine direct_application(
             let supported: bool = match root {
                 |parser|::Root::Machine { declaration } ->
                     !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
-                        && declaration.satisfies_clause.arena_index == 0 && declaration.clauses.count == 0 && declaration.generics.type_parameters.count == 0
-                        && declaration.generics.lifetime_parameters.count == 0 && declaration.nested_machines.count == 0,
+                        && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
+                        @roots.clauses,
+                        declaration.clauses.start.arena_index as u64,
+                        declaration.clauses.count as u64
+                    ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 && declaration.nested_machines.count == 0,
                 _ -> false
             };
             transition supported {
                 true -> direct_application(roots, typed, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// Only unguarded possible crashes have a complete application contract.
+// Stage 06 has already checked the exits and calls against these clauses.
+machine supported_clauses(
+    page: @|machine_decl|::ClausePage,
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        first == 0 || first > page.used as u64 || first > page.items.length -> false,
+        _ -> {
+            let clause: |machine_decl|::OperationalClause = page.items[first - 1];
+            let supported: bool = match clause.kind {
+                |machine_decl|::ClauseKind::Crashes { cause, modality } ->
+                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
+                _ -> false
+            };
+            transition supported {
+                true -> supported_clauses(page, first + 1, count - 1),
                 false -> false
             }
         }
@@ -1222,13 +1252,16 @@ machine supported_statements(
                 |flow|::StatementNode::Call { .. } -> true,
                 |flow|::StatementNode::Expression { .. } -> true,
                 |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0,
+                // Stage 05 refuses dispatches outside its two-arm terminal form.
+                |flow|::StatementNode::Dispatch { .. } -> true,
                 // A bare tail value is stored as an unconditional transition.
                 |flow|::StatementNode::Transition { value } -> {
                     let target: u64 = value.target.arena_index as u64;
                     match target > 0 && target <= roots.tables.statements.targets.length && target <= roots.tables.statements.target_count as u64 {
                         true ->
-                            value.exit in |flow|::TransitionExit::Ordinary && value.guard in |flow|::TransitionGuardNode::Always && value.patterns.count == 0
-                                && value.continuation.arena_index == 0 && value.proof_selectors.count == 0 && roots.tables.statements.targets[target -1] in |flow|::TransitionTargetNode::Value,
+                            value.guard in |flow|::TransitionGuardNode::Always && value.patterns.count == 0 && value.continuation.arena_index == 0
+                                && value.proof_selectors.count == 0 && ((value.exit in |flow|::TransitionExit::Ordinary && roots.tables.statements.targets[target -1] in |flow|::TransitionTargetNode::Value)
+                                || (value.exit in |flow|::TransitionExit::Crash && roots.tables.statements.targets[target -1] in |flow|::TransitionTargetNode::Terminal)),
                         false -> false
                     }
                 },
@@ -1238,6 +1271,54 @@ machine supported_statements(
                 true -> supported_statements(roots, typed, index + 1),
                 false -> false
             }
+        }
+    }
+}
+
+machine crash_arm(
+    table: @|flow|::StatementTable,
+    value: |values|::TableBlockExpression
+) -> bool {
+    let start: u64 = value.statements.start.arena_index as u64;
+    transition {
+        value.tail.arena_index != 0 || value.statements.count != 1 || start == 0 || start > table.block_count as u64 || start > table.block_statements.length ->
+            false,
+        _ -> {
+            let id: u64 = table.block_statements[start - 1].arena_index as u64;
+            transition id > 0 && id <= table.count as u64 {
+                false -> false,
+                true -> {
+                    let slot: u64 = id - 1;
+                    transition slot < table.statements.length {
+                        false -> false,
+                        true -> {
+                            let statement: |flow|::StatementNode = table.statements[slot];
+                            match statement {
+                                |flow|::StatementNode::Transition { value as exit_stmt } -> exit_stmt.exit in |flow|::TransitionExit::Crash,
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine supported_equality(
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |values|::TableBinaryExpression
+) -> bool {
+    let left: u64 = expression.left.arena_index as u64;
+    let right: u64 = expression.right.arena_index as u64;
+    transition {
+        !(expression.operator in |values|::BinaryOperator::Equal) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
+        left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
+        _ -> {
+            let lhs: u32 = typed.expr_types[left - 1];
+            let rhs: u32 = typed.expr_types[right - 1];
+            (lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL) || (lhs == |tside|::TYPE_U64 || lhs == |tside|::TYPE_UNTYPED_INT) && (rhs == |tside|::TYPE_U64
+                || rhs == |tside|::TYPE_UNTYPED_INT)
         }
     }
 }
@@ -1257,9 +1338,11 @@ machine supported_expressions(
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
                 |values|::ExpressionNode::Binary { expression } ->
-                    index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64 && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT
+                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_equality(typed, expression))
+                        || (typed.expr_types[index] == |tside|::TYPE_U64 && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT
                         || expression.policy == |numeric|::ARITH_WRAPPING) && (expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
-                        || expression.operator in |values|::BinaryOperator::Multiply),
+                        || expression.operator in |values|::BinaryOperator::Multiply))),
+                |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
