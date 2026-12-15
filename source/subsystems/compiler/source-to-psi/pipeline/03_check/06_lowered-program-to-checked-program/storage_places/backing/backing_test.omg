@@ -78,6 +78,19 @@ public machine test_enclosing_allocation_single_inline_and_competing_indices()
 
     assert_true(|br|::single_inline_pair_matches(@pool[..], r_a, r_b));
     assert_true(!|br|::single_inline_pair_matches(@pool[..], r_ref, r_a));
+    // Out-of-bounds segment slices must fail closed instead of passing `!segments_contains_kind`.
+    let r_oob: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 10u64,
+        seg_offset: 8u64,
+        seg_len: 5u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    assert_true(!|br|::single_inline_pair_matches(@pool[..], r_oob, r_b));
+    assert_true(!|br|::single_inline_pair_matches(@pool[..], r_a, r_oob));
 
     let cmp: |br|::CompetingIndicesResult = |br|::competing_indices_pair(@pool[..], r_a, r_b, false);
     assert_true(cmp.found && cmp.diff_pos == 1u64 && cmp.left_seg.payload == 2u64 && cmp.right_seg.payload == 5u64);
@@ -127,10 +140,13 @@ public machine test_region_contains_whole_storage_and_current_subject()
     let children: [|br|::CapturedRegion; 1] = [c_rt];
     assert_true(|br|::covers_whole_storage(@pool[..], @parents[..], @children[..]));
     assert_true(|br|::region_contains(@pool[..], p_whole, c_rt, |br|::COMPARE_INDEPENDENT, false));
+    // Unrecognized comparison tag must fail closed.
+    assert_true(!|br|::region_contains(@pool[..], p_whole, c_rt, 99u64, true));
 
     // Reentry-changing runtime index parent fails Independent, succeeds CheckedReborrow without origin.
     assert_true(!|br|::region_contains(@pool[..], c_rt, c_rt, |br|::COMPARE_INDEPENDENT, false));
     assert_true(|br|::region_contains(@pool[..], c_rt, c_rt, |br|::COMPARE_CHECKED_REBORROW, false));
+    assert_true(!|br|::region_contains(@pool[..], c_rt, c_rt, 99u64, true));
 
     // Current subject contains strips leading Referent and respects crossed_entries[owner].
     let crossed: [bool; 2] = [false, true];

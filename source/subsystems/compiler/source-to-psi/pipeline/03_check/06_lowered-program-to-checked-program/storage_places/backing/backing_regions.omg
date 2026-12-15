@@ -160,6 +160,7 @@ public machine single_inline_pair_matches(
     b: CapturedRegion
 ) -> bool {
     a.place_is_exact && b.place_is_exact && a.root == b.root && a.has_origin == b.has_origin && (!a.has_origin || a.origin_id == b.origin_id)
+        && a.seg_offset <= pool.length && a.seg_len <= pool.length - a.seg_offset && b.seg_offset <= pool.length && b.seg_len <= pool.length - b.seg_offset
         && !segments_contains_kind(pool, a.seg_offset, a.seg_len, SEG_REFERENT) && !segments_contains_kind(pool, b.seg_offset, b.seg_len, SEG_REFERENT)
 }
 
@@ -372,31 +373,35 @@ public machine region_contains(
     comparison: u64,
     origin_capture_prefix_ok: bool
 ) -> bool {
-    match !parent.place_is_exact {
+    match comparison == COMPARE_INDEPENDENT || comparison == COMPARE_CHECKED_REBORROW {
+        false -> false,
         true ->
-            comparison == COMPARE_CHECKED_REBORROW && !child.place_is_exact && child.native_storage == parent.native_storage && child.root == parent.root
-                && child.seg_len == parent.seg_len && segments_starts_with(pool, child.seg_offset, child.seg_len, parent.seg_offset, parent.seg_len)
-                && parent.has_origin && child.has_origin && parent.origin_id == child.origin_id,
-        false -> {
-            let prefix_ok: bool = !(comparison == COMPARE_INDEPENDENT && !child.place_is_exact) && child.native_storage == parent.native_storage
-                && child.root == parent.root && segments_starts_with(pool, child.seg_offset, child.seg_len, parent.seg_offset, parent.seg_len);
-            match prefix_ok {
-                false -> false,
+            match !parent.place_is_exact {
                 true ->
-                    match !segments_contains_kind(pool, parent.seg_offset, parent.seg_len, SEG_RUNTIME_INDEX) {
-                        true -> true,
-                        false ->
-                            match parent.index_can_change_on_reentry && comparison == COMPARE_INDEPENDENT {
-                                true -> false,
+                    comparison == COMPARE_CHECKED_REBORROW && !child.place_is_exact && child.native_storage == parent.native_storage && child.root == parent.root
+                        && child.seg_len == parent.seg_len && segments_starts_with(pool, child.seg_offset, child.seg_len, parent.seg_offset, parent.seg_len)
+                        && parent.has_origin && child.has_origin && parent.origin_id == child.origin_id,
+                false -> {
+                    let prefix_ok: bool = !(comparison == COMPARE_INDEPENDENT && !child.place_is_exact) && child.native_storage == parent.native_storage
+                        && child.root == parent.root && segments_starts_with(pool, child.seg_offset, child.seg_len, parent.seg_offset, parent.seg_len);
+                    match prefix_ok {
+                        false -> false,
+                        true ->
+                            match !segments_contains_kind(pool, parent.seg_offset, parent.seg_len, SEG_RUNTIME_INDEX) {
+                                true -> true,
                                 false ->
-                                    match comparison == COMPARE_CHECKED_REBORROW && !parent.has_origin && !child.has_origin {
-                                        true -> true,
-                                        false -> origin_capture_prefix_ok
+                                    match parent.index_can_change_on_reentry && comparison == COMPARE_INDEPENDENT {
+                                        true -> false,
+                                        false ->
+                                            match comparison == COMPARE_CHECKED_REBORROW && !parent.has_origin && !child.has_origin {
+                                                true -> true,
+                                                false -> origin_capture_prefix_ok
+                                            }
                                     }
                             }
                     }
+                }
             }
-        }
     }
 }
 

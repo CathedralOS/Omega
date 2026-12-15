@@ -170,6 +170,23 @@ public machine test_entry_cell_frozen_crossings_and_unwritten_observation_domina
     let out_unfrozen: |ec|::EntryCellOutcome = |ec|::evaluate_entry_cell(mut_written_in, @steps_unfrozen[..], 2u64);
     assert_true(out_unfrozen.admitted && !out_unfrozen.frozen && !out_unfrozen.stable_for_entry_read);
 
+    // Unrecognized crossing_kind fails closed as an exclusive crossing; unrecognized contents_mode is refused.
+    let steps_bad_crossing: [|ec|::ProjectionStepInfo; 1] = [|ec|::ProjectionStepInfo { is_extent: false, is_runtime_extent: false, crossing_kind: 99u64 }];
+    let out_bad_crossing: |ec|::EntryCellOutcome = |ec|::evaluate_entry_cell(mut_written_in, @steps_bad_crossing[..], 1u64);
+    assert_true(!out_bad_crossing.admitted);
+
+    let bad_contents_in: |ec|::EntryCellInput = |ec|::EntryCellInput {
+        is_formal_parameter: true,
+        input_access: |est|::ACCESS_SHARED_BORROW,
+        is_shared_view: false,
+        storage_ever_written: false,
+        contents_mode: 99u64,
+        expected_ty: 7u64,
+        actual_ty: 7u64
+    };
+    let out_bad_contents: |ec|::EntryCellOutcome = |ec|::evaluate_entry_cell(bad_contents_in, @steps_frozen[..], 0u64);
+    assert_true(!out_bad_contents.admitted);
+
     // Unwritten entry observation: overlapping write strictly after read in same block + dominated block -> allowed.
     let later_writes: [|ec|::WriteDominanceRow; 2] = [
         |ec|::WriteDominanceRow {
