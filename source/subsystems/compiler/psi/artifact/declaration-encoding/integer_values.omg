@@ -18,6 +18,27 @@ public data IntegerRange [copy] {
     maximum: IntegerValue;
 }
 
+public machine write_value(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    value: IntegerValue
+) -> u8 {
+    transition value.sign_tag != 1u8 && value.sign_tag != 2u8 {
+        true -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let tag: u8 = |wire|::write_u8(writer, bytes, value.sign_tag);
+            let low: u8 = match tag == |codec|::CODEC_OK {
+                true -> |wire|::write_u64(writer, bytes, value.low),
+                _ -> tag
+            };
+            match low == |codec|::CODEC_OK {
+                true -> |wire|::write_u64(writer, bytes, value.high),
+                _ -> low
+            }
+        }
+    }
+}
+
 public machine read_value(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],

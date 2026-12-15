@@ -8797,25 +8797,7 @@ machine encode_semantic_module(
             false -> w3,
             true ->
                 match {
-                    op.kind == |scalar|::INTEGER_CONSTANT -> {
-                        let lit_tag: u8 = match op.result.scalar_type.signed {
-                            true -> 1u8,
-                            _ -> 2u8
-                        };
-                        let high: u64 = match op.result.scalar_type.signed && op.constant > 9223372036854775807u64 {
-                            true -> 18446744073709551615u64,
-                            _ -> 0u64
-                        };
-                        let a0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, w3.next_pos, lit_tag);
-                        let a1: |codec_bytes|::WriteResult = match a0.ok {
-                            true -> |codec_bytes|::write_u64(out, a0.next_pos, op.constant),
-                            _ -> a0
-                        };
-                        match a1.ok {
-                            true -> |codec_bytes|::write_u64(out, a1.next_pos, high),
-                            _ -> a1
-                        }
-                    },
+                    op.kind == |scalar|::INTEGER_CONSTANT -> |scalar|::write_integer_constant(out, w3.next_pos, op),
                     op.kind == |scalar|::BOOLEAN_CONSTANT && op.constant <= 1u64 && |scalar|::is_boolean(op.result.scalar_type) ->
                         |codec_bytes|::write_byte(out, w3.next_pos, op.constant as u8),
                     |scalar|::leaf_arity(op.kind) == 1u8 && op.left != 0u64 -> |codec_bytes|::write_u64(out, w3.next_pos, op.left),
