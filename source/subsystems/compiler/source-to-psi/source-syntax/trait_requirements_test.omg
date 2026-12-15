@@ -27,7 +27,7 @@ public machine test_requirement_signatures_keep_their_declaring_scope()
     satisfies TraitRequirementTests::run
     crashes? Trap
 {
-    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool; machine read(x: u64) -> u32; } trait Other { machine read(x: bool) -> u64; }";
+    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool) -> u64; }";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
