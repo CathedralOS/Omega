@@ -3198,3 +3198,47 @@ public machine test_signed_division_rejects_overflow_after_truncation()
     require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { (x % -3i8) + 126i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
+
+public machine test_source_publishes_trapping_division_and_remainder()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine div(x: i64, y: i64) -> i64 crashes? Trap { let q: i64 = x /! y; let r: i64 = x %! y; q +% r } machine main() crashes? Trap { let a: i64 = div(15i64, 2i64); }";
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(result.ok && result.machine_count == 2 && result.written > 0 && result.written <= bytes.length);
+    // Rust --emit-psi for the same source, offsets 99789 and 99839.
+    // TrappingInteger, primitive, left ValueId, right ValueId.
+    require_ok(has_row(@bytes[..result.written], "\x5b\x04\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0", 0));
+    require_ok(has_row(@bytes[..result.written], "\x5b\x05\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0", 0));
+    let missing: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        "machine div(x: i64, y: i64) -> i64 { x /! y } machine main() {}",
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(!missing.ok && missing.written == 0 && workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    machine has_row(
+        artifact: @[u8],
+        row: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= artifact.length
+        terminates by artifact.length - offset
+    {
+        transition {
+            offset == artifact.length || row.length > artifact.length - offset -> false,
+            |text|::source_bytes_eq(artifact, |text|::SourceByteRange { start: offset, end: offset + row.length }, row, |text|::SourceByteRange { start: 0, end: row.length }) ->
+                true,
+            _ -> has_row(artifact, row, offset + 1)
+        }
+    }
+}

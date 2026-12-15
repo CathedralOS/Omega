@@ -631,6 +631,8 @@ machine trapping_primitive(
         opcode == |lowered_ir|::OP_ADD -> |structural|::TRAPPING_ADD,
         opcode == |lowered_ir|::OP_SUB -> |structural|::TRAPPING_SUBTRACT,
         opcode == |lowered_ir|::OP_MUL -> |structural|::TRAPPING_MULTIPLY,
+        opcode == |lowered_ir|::OP_DIV -> |structural|::TRAPPING_DIVIDE,
+        opcode == |lowered_ir|::OP_MOD -> |structural|::TRAPPING_REMAINDER,
         opcode == |lowered_ir|::OP_SHL -> |structural|::TRAPPING_SHIFT_LEFT,
         opcode == |lowered_ir|::OP_SHR -> |structural|::TRAPPING_SHIFT_RIGHT,
         _ -> 0u8
