@@ -60,4 +60,10 @@ public machine test_publish_admitted_program_and_refuse_unadmitted()
     // 3. Tampering with a payload byte invalidates round-trip verification.
     artifact.bytes[10] = artifact.bytes[10] ^ 1u8;
     require_ok(!|pubpsi|::verify_published_psi_bytes(@artifact));
+
+    // 4. Stage 05 lowering refusal MUST be refused even if verdict.admitted is true.
+    program.refusal.kind = |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
+    |publisher|::publish_checked_program(@program, @bad_verdict, @mutable artifact);
+    require_ok(!|publisher|::is_published(@artifact));
+    require_ok(artifact.refusal.kind == |pubpsi|::PUB_REFUSAL_NOT_ADMITTED && artifact.byte_len == 0u32);
 }

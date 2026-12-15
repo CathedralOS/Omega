@@ -779,3 +779,148 @@ public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4(
         _ -> require_ok(false)
     };
 }
+
+public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_call_signature(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    |resolved_table|::init_side_table(@mutable resolved);
+    let helper_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "helper");
+    let helper_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        helper_name,
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let main_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "main");
+    let main_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        main_name,
+        true,
+        1u32,
+        10u64,
+        14u64
+    );
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    |typed_table|::init_typed_side_table(@mutable typed);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+
+    mutable program: |lowered_ir|::LoweredProgram;
+    |lowered_ir|::init_lowered_program(@mutable program);
+    let h_param: u32 = |lowered_ir|::append_local(@mutable program, 100u32, |typed_table|::TYPE_U64, true, false);
+    let m_local: u32 = |lowered_ir|::append_local(@mutable program, 101u32, |typed_table|::TYPE_U64, false, true);
+
+    let b_helper: u32 = |lowered_ir|::append_block(@mutable program);
+    let v_param: u32 = |lowered_ir|::append_inst(@mutable program, b_helper, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, h_param, 0u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b_helper, |lowered_ir|::TERM_RETURN, v_param, 0u32, 0u32, 0u32);
+
+    let b_main: u32 = |lowered_ir|::append_block(@mutable program);
+    let v_arg: u32 = |lowered_ir|::append_inst(@mutable program, b_main, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 42u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b_main, |lowered_ir|::OP_STORE_LOCAL, |typed_table|::TYPE_U64, m_local, v_arg, 0u64);
+    let v_loaded: u32 = |lowered_ir|::append_inst(@mutable program, b_main, |lowered_ir|::OP_LOAD_LOCAL, |typed_table|::TYPE_U64, m_local, 0u32, 0u64);
+    let call_arg_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program, v_loaded));
+    let v_call: u32 = |lowered_ir|::append_inst(@mutable program, b_main, |lowered_ir|::OP_CALL, |typed_table|::TYPE_U64, 10u32, call_arg_start, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b_main, |lowered_ir|::TERM_RETURN, v_call, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: helper_sym,
+        spec_id: 10u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |typed_table|::TYPE_U64,
+        entry_block: b_helper,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: main_sym,
+        spec_id: 20u32,
+        param_start: 1u32,
+        param_count: 0u32,
+        return_type: |typed_table|::TYPE_U64,
+        entry_block: b_main,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    program.machine_count = 2u32;
+
+    // Positive twin publishes cleanly.
+    let ok_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_res.ok && ok_res.written > 0u64);
+
+    // 1. Negative twin: missing/zero machine sym_id must fail closed instead of publishing "root::".
+    program.machines[0].sym_id = 0u32;
+    let bad_sym: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.machines[0].sym_id = helper_sym;
+    require_ok(!bad_sym.ok && bad_sym.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && bad_sym.written == 0u64);
+
+    // 2. Negative twin: OP_STORE_LOCAL targeting another machine's local fails closed.
+    program.insts[2].arg_a = h_param;
+    let bad_local: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.insts[2].arg_a = m_local;
+    require_ok(!bad_local.ok && bad_local.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && bad_local.written == 0u64);
+
+    // 3. Negative twin: OP_CALL with mismatched argument count fails closed.
+    program.insts[4].imm_u64 = 0u64;
+    let bad_arity: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.insts[4].imm_u64 = 1u64;
+    require_ok(!bad_arity.ok && bad_arity.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && bad_arity.written == 0u64);
+
+    // 4. Negative twin: OP_CALL with mismatched return type fails closed.
+    program.insts[4].type_id = |typed_table|::TYPE_U32;
+    let bad_ret: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    require_ok(!bad_ret.ok && bad_ret.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && bad_ret.written == 0u64);
+}
