@@ -79,14 +79,14 @@ public machine test_proof_integer_is_not_a_runtime_scalar()
     let declaration: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), .. };
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f x", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, owner, @mutable program);
+    |lowerer|::lower_machine("f x", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, owner, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.machine_count == 0);
     require_ok(|pside|::register_monomorphic_spec(@mutable prepared, owner, 0, false) != |pside|::SPEC_NONE);
-    |lowerer|::lower_machine("f x", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, owner, @mutable program);
+    |lowerer|::lower_machine("f x", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, owner, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == owner);
     set_sym_type(@mutable typed, owner, fixed_result);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f x", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, owner, @mutable program);
+    |lowerer|::lower_machine("f x", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, owner, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == param);
     require_ok(program.inst_count == 0);
 }
@@ -166,7 +166,7 @@ public machine test_lower_add_machine_to_ssa()
 
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     require_ok(program.machine_count == 1u32);
     require_ok(program.local_count == 2u32);
@@ -182,7 +182,7 @@ public machine test_lower_add_machine_to_ssa()
     typed.expr_types[1] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
     prepared.expr_const[1] = |pside|::const_int(1);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     // An unsigned runtime operand still supplies the carrier when folding
@@ -191,7 +191,7 @@ public machine test_lower_add_machine_to_ssa()
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
     prepared.expr_const[1] = |pside|::const_int(-1);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     require_ok(program.refusal.related_symbol == |literals|::LAND_OUT_OF_RANGE as u32);
 }
@@ -303,7 +303,7 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
 
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     require_ok(program.machine_count == 1u32);
     require_ok(program.block_count == 4u32);
@@ -327,7 +327,7 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
         value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 3u64) }
     };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
 
@@ -559,7 +559,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
 
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, demo_decl, demo_sym, @mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, demo_decl, demo_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     // 4 blocks: entry (branch) -> true_block (jump) / false_block (jump) -> join_block (return)
     require_ok(program.block_count == 4u32);
@@ -649,7 +649,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
 
     mutable prog_bnot: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable prog_bnot);
-    |lowerer|::lower_machine(source, @tables_bnot, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_bnot);
+    |lowerer|::lower_machine(source, "", @tables_bnot, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_bnot);
     require_ok(!|lowerer|::is_ok(@prog_bnot) && prog_bnot.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
 
     // 2. Negative twin: Wrapping policy on Equal operator refused via policy classification.
@@ -677,7 +677,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
 
     mutable prog_eq: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable prog_eq);
-    |lowerer|::lower_machine(source, @tables_eq_pol, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_eq);
+    |lowerer|::lower_machine(source, "", @tables_eq_pol, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_eq);
     require_ok(!|lowerer|::is_ok(@prog_eq) && prog_eq.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
 
     // 3. Negative twin: Field write through shared reference refused via stage05_statements_and_transitions.
@@ -724,7 +724,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
 
     mutable prog_shared: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable prog_shared);
-    |lowerer|::lower_machine(source, @tables_shared, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_shared);
+    |lowerer|::lower_machine(source, "", @tables_shared, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_shared);
     require_ok(!|lowerer|::is_ok(@prog_shared) && prog_shared.refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE);
 
     // 4. Negative twin: Incomplete boolean match (missing false/default arm) refused via stage05_lower_conditions_content_joins.
@@ -770,7 +770,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
 
     mutable prog_match: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable prog_match);
-    |lowerer|::lower_machine(source, @tables_match, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_match);
+    |lowerer|::lower_machine(source, "", @tables_match, @resolved, @typed, @prepared, @params, @clauses, decl, bad_sym, @mutable prog_match);
     require_ok(!|lowerer|::is_ok(@prog_match) && prog_match.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     require_ok(field_name != 0u32);
 }
@@ -856,7 +856,7 @@ public machine test_lower_terminal_boolean_dispatch()
     mutable clauses: |machines|::ClausePage;
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     require_ok(program.block_count == 3 && program.inst_count == 1 && program.insts[0].op == |lpir|::OP_CONST_BOOL);
     require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_BRANCH && program.blocks[0].term_val_a == 1);
@@ -866,37 +866,37 @@ public machine test_lower_terminal_boolean_dispatch()
 
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
 
     tables.statements.dispatches.items[0].arms.count = 1;
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     tables.statements.dispatches.items[0].arms.count = 2;
 
     let scalar_result: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_U64);
     set_sym_type(@mutable typed, sym, scalar_result);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     set_sym_type(@mutable typed, sym, fn_type);
 
     tables.statements.dispatches.arms[0].guard = |flow|::TransitionGuardNode::When { condition: make_handle(0) };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 
     // A plain terminal crash also carries the cause through Stage 05.
     tables.statements.handles[0] = make_handle(0);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.block_count == 1 && program.blocks[0].terminator_kind == |lpir|::TERM_CRASH && program.blocks[0].term_val_a == 2);
 
     tables.statements.targets[0] = |flow|::TransitionTargetNode::Value { expression: make_handle(3) };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
 
@@ -949,7 +949,7 @@ public machine test_prepared_integer_lands_only_at_its_destination()
     prepared.expr_const[1] = |pside|::const_uint(1);
     prepared.expr_const[2] = |pside|::const_uint(255);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("result 256 - 1", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |lowerer|::lower_machine("result 256 - 1", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     require_ok(program.inst_count == 1 && program.insts[0].imm_u64 == 255 && program.insts[0].type_id == |tside|::TYPE_U8);
 
@@ -957,7 +957,7 @@ public machine test_prepared_integer_lands_only_at_its_destination()
     prepared.expr_const[1] = |pside|::const_uint(0);
     prepared.expr_const[2] = |pside|::const_uint(256);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("result 256 - 0", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |lowerer|::lower_machine("result 256 - 0", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     require_ok(program.refusal.span_start == 7 && program.refusal.span_end == 14);
     require_ok(program.refusal.related_symbol == |literals|::LAND_OUT_OF_RANGE as u32);
@@ -973,13 +973,13 @@ public machine test_prepared_integer_lands_only_at_its_destination()
     prepared.expr_const[1] = |pside|::const_uint(1);
     prepared.expr_const[2] = |pside|::const_int(-1);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("result 0 - 1", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |lowerer|::lower_machine("result 0 - 1", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count == 1);
     require_ok(program.insts[0].op == |lpir|::OP_CONST_INT && program.insts[0].type_id == |tside|::TYPE_I8);
     require_ok(program.insts[0].imm_u64 == 18446744073709551615u64);
     set_sym_type(@mutable typed, symbol, signature);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("result 0 - 1", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |lowerer|::lower_machine("result 0 - 1", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(program.refusal.related_symbol == |literals|::LAND_OUT_OF_RANGE as u32);
 
     let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "amount");
@@ -993,12 +993,12 @@ public machine test_prepared_integer_lands_only_at_its_destination()
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(127), .. };
     prepared.expr_const[0] = |pside|::const_uint(127);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("amount 127", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |lowerer|::lower_machine("amount 127", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(128), .. };
     prepared.expr_const[0] = |pside|::const_uint(128);
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("amount 128", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |lowerer|::lower_machine("amount 128", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     require_ok(program.refusal.related_symbol == |literals|::LAND_OUT_OF_RANGE as u32);
 }
@@ -1025,7 +1025,7 @@ public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
     mutable clauses: |machines|::ClausePage;
     mutable program: |lpir|::LoweredProgram;
 
-    // 1. Unsupported expression node (String) fails closed instead of producing VALUE_NONE.
+    // 1. A quoted literal cannot inhabit unit, even when the byte range is empty.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 0u32, byte_end: 0u32 };
     tables.expressions.count = 1u64;
     typed.expr_types[0] = |tside|::TYPE_UNIT;
@@ -1035,13 +1035,26 @@ public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
     tables.statements.handle_count = 1u32;
     let body_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, sym, @mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    typed.expr_types[0] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_SHARED, 0);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 1, byte_end: 4 };
+    let decoded: [u8; 4] = [33, 0, 255, 10];
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("f", @decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.literal_count == 3);
+    require_ok(program.insts[0].op == |lpir|::OP_CONST_BYTES && program.insts[0].arg_a == 0 && program.insts[0].arg_b == 3);
+    require_ok(program.literal_bytes[0] == 0 && program.literal_bytes[1] == 255 && program.literal_bytes[2] == 10);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("f", @decoded[..3], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE && program.literal_count == 0);
 
     // 2. Unsupported statement node (AuthoredAssembly) fails closed instead of being skipped.
     tables.statements.statements[0] = |flow|::StatementNode::AuthoredAssembly { handle: |rel|::PageHandle { .. } };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, sym, @mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     // 3. Non-empty parameter span with zero arena_index fails closed.
@@ -1051,18 +1064,18 @@ public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
     };
     let bad_params_decl: |machines|::Machine = |machines|::Machine { parameters: bad_span, .. };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_params_decl, sym, @mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_params_decl, sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 
     // 4. Non-empty statement span with zero arena_index fails closed.
     let bad_stmts_decl: |machines|::Machine = |machines|::Machine { statements: bad_span, .. };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_stmts_decl, sym, @mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_stmts_decl, sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 
     // 5. Non-empty nested_machines span with zero arena_index fails closed.
     let bad_nested_decl: |machines|::Machine = |machines|::Machine { nested_machines: bad_span, .. };
     |lowerer|::init_lowered_program(@mutable program);
-    |lowerer|::lower_machine("f", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_nested_decl, sym, @mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_nested_decl, sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }

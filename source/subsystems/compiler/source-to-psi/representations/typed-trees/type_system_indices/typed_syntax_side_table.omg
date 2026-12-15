@@ -715,3 +715,23 @@ public machine init_typed_side_table(
     _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
     _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
 }
+
+// A literal owns exactly its decoded bytes or lends them as a shared slice.
+public machine accepts_byte_literal(
+    pool: @TypePool,
+    id: u32,
+    length: u64
+) -> bool {
+    let kind: u8 = type_kind(pool, id);
+    let inner: u32 = type_data_a(pool, id);
+    transition {
+        kind == TY_KIND_REFERENCE ->
+            type_data_b(pool, id) == REF_ACCESS_SHARED && type_kind(pool, inner) == TY_KIND_SLICE && type_data_a(pool, inner) == TYPE_U8,
+        kind == TY_KIND_ARRAY && inner == TYPE_U8 ->
+            match array_length(pool, id) {
+                FixedArrayLength::Literal { value } -> value == length,
+                _ -> false
+            },
+        _ -> false
+    }
+}
