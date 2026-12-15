@@ -106,6 +106,40 @@ public machine test_bitwise_and_binary_bridge_layers_emit_with_zero_assumptions(
     let bad_decl: u32 = |bol|::bpush_checked_def(@mutable buffers.arena, int_term, bad_ref, |bol|::LAYER_BINARY_DIV_SQRT, 0u8, |bol|::CONCL_VALUE_TYPE);
     let bad_report: |bol|::BridgeVerifyReport = |bbds|::verify_bitwise_bridge_signature(@buffers.arena, @buffers.theory);
     require_true(bad_report.status == |bol|::BRIDGE_STATUS_UNBOUND_REFERENCE && bad_report.failing_declaration == bad_decl);
+
+    // Negative twin: definition without body or unknown declaration kind fails with shape mismatch.
+    let bad_idx: u64 = bad_decl as u64;
+    match bad_idx < |bol|::BRIDGE_DECL_CAPACITY {
+        true -> {
+            buffers.arena.declarations[bad_idx] = |bol|::BridgeDeclaration {
+                level_arity: 0u32,
+                type_term: int_term,
+                has_body: false,
+                body_term: 0u32,
+                kind: |bol|::DECL_DEFINITION,
+                layer_tag: |bol|::LAYER_BINARY_DIV_SQRT,
+                expected_binder_count: 0u8,
+                conclusion_kind: |bol|::CONCL_VALUE_TYPE
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let missing_body_report: |bol|::BridgeVerifyReport = |bbds|::verify_bitwise_bridge_signature(@buffers.arena, @buffers.theory);
+    require_true(missing_body_report.status == |bol|::BRIDGE_STATUS_SHAPE_MISMATCH && missing_body_report.failing_declaration == bad_decl);
+
+    // Negative twin: declaration_count exceeding capacity fails closed with BRIDGE_STATUS_DECL_FULL.
+    let saved_decl_count: u64 = buffers.arena.declaration_count;
+    buffers.arena.declaration_count = |bol|::BRIDGE_DECL_CAPACITY + 1u64;
+    let over_decl_report: |bol|::BridgeVerifyReport = |bbds|::verify_bitwise_bridge_signature(@buffers.arena, @buffers.theory);
+    require_true(over_decl_report.status == |bol|::BRIDGE_STATUS_DECL_FULL);
+    buffers.arena.declaration_count = saved_decl_count;
+
+    // Negative twin: non-OK arena status fails closed immediately instead of returning BRIDGE_STATUS_OK.
+    buffers.arena.status = |bol|::BRIDGE_STATUS_ARENA_FULL;
+    let err_arena_report: |bol|::BridgeVerifyReport = |bbds|::verify_bitwise_bridge_signature(@buffers.arena, @buffers.theory);
+    require_true(err_arena_report.status == |bol|::BRIDGE_STATUS_ARENA_FULL);
 }
 
 public machine test_executable_twos_complement_bitwise_laws_and_split_pow2(

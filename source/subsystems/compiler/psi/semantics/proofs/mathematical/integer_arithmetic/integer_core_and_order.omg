@@ -22,6 +22,7 @@ public const INTEGER_DECL_CAPACITY: u64 = 256u64;
 public const INTEGER_WORK_STACK_CAPACITY: u64 = 128u64;
 public const U32_MAXIMUM: u32 = 4294967295u32;
 public const U64_MAXIMUM: u64 = 18446744073709551615u64;
+public const INTEGER_ASSUMPTION_ERR: u64 = U64_MAXIMUM;
 public const U64_MUL_SAFE_BOUND: u64 = 4294967295u64;
 
 // Proof-term AST tags matching mathematical-kernel `Term` variants 1:1.
@@ -3713,46 +3714,43 @@ machine struct_eq_step(
                     let next_depth: u64 = stack_depth - 1u64;
                     let left_handle: u32 = left_stack[next_depth];
                     let right_handle: u32 = right_stack[next_depth];
-                    transition left_handle == right_handle {
-                        true -> struct_eq_step(arena, left_stack, right_stack, next_depth, remaining_steps - 1u64),
-                        false -> {
-                            let left_index: u64 = left_handle as u64;
-                            let right_index: u64 = right_handle as u64;
-                            transition left_index < arena.term_count && left_index < INTEGER_TERM_CAPACITY && right_index < arena.term_count && right_index < INTEGER_TERM_CAPACITY {
+                    let left_index: u64 = left_handle as u64;
+                    let right_index: u64 = right_handle as u64;
+                    transition left_index < arena.term_count && left_index < INTEGER_TERM_CAPACITY && right_index < arena.term_count && right_index < INTEGER_TERM_CAPACITY {
+                        false -> false,
+                        true -> {
+                            let left_node: ProofTermNode = arena.terms[left_index];
+                            let right_node: ProofTermNode = arena.terms[right_index];
+                            let valid_tags: bool = left_node.tag != PROOF_TERM_DUMMY && left_node.tag <= PROOF_TERM_CONSTANT && right_node.tag != PROOF_TERM_DUMMY
+                                && right_node.tag <= PROOF_TERM_CONSTANT;
+                            let head_match: bool = valid_tags && left_node.tag == right_node.tag && left_node.payload == right_node.payload;
+                            let const_levels_match: bool = match left_node.tag == PROOF_TERM_CONSTANT {
+                                true -> left_node.first_child == right_node.first_child && left_node.second_child == right_node.second_child,
+                                false -> true
+                            };
+                            transition head_match && const_levels_match {
                                 false -> false,
                                 true -> {
-                                    let left_node: ProofTermNode = arena.terms[left_index];
-                                    let right_node: ProofTermNode = arena.terms[right_index];
-                                    let head_match: bool = left_node.tag == right_node.tag && left_node.payload == right_node.payload;
-                                    let const_levels_match: bool = match left_node.tag == PROOF_TERM_CONSTANT {
-                                        true -> left_node.first_child == right_node.first_child && left_node.second_child == right_node.second_child,
-                                        false -> true
-                                    };
-                                    transition head_match && const_levels_match {
-                                        false -> false,
-                                        true -> {
-                                            let child_count: u64 = proof_term_child_count(left_node.tag);
-                                            transition child_count == 0u64 {
-                                                true -> struct_eq_step(arena, left_stack, right_stack, next_depth, remaining_steps - 1u64),
-                                                false -> {
-                                                    transition next_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
-                                                        true -> {
-                                                            let pushed_depth: u64 = push_eq_children(
-                                                                left_node,
-                                                                right_node,
-                                                                child_count,
-                                                                left_stack,
-                                                                right_stack,
-                                                                next_depth
-                                                            );
-                                                            transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
-                                                                true -> struct_eq_step(arena, left_stack, right_stack, pushed_depth, remaining_steps - 1u64),
-                                                                false -> false
-                                                            }
-                                                        },
+                                    let child_count: u64 = proof_term_child_count(left_node.tag);
+                                    transition child_count == 0u64 {
+                                        true -> struct_eq_step(arena, left_stack, right_stack, next_depth, remaining_steps - 1u64),
+                                        false -> {
+                                            transition next_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
+                                                true -> {
+                                                    let pushed_depth: u64 = push_eq_children(
+                                                        left_node,
+                                                        right_node,
+                                                        child_count,
+                                                        left_stack,
+                                                        right_stack,
+                                                        next_depth
+                                                    );
+                                                    transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
+                                                        true -> struct_eq_step(arena, left_stack, right_stack, pushed_depth, remaining_steps - 1u64),
                                                         false -> false
                                                     }
-                                                }
+                                                },
+                                                false -> false
                                             }
                                         }
                                     }
@@ -3968,7 +3966,7 @@ machine verify_closed_step(
                         false -> ARITH_STATUS_INVALID_HANDLE,
                         true -> {
                             let current_node: ProofTermNode = arena.terms[handle_index];
-                            transition current_node.tag == PROOF_TERM_DUMMY {
+                            transition current_node.tag == PROOF_TERM_DUMMY || current_node.tag > PROOF_TERM_CONSTANT {
                                 true -> ARITH_STATUS_INVALID_HANDLE,
                                 false -> {
                                     transition current_node.tag == PROOF_TERM_VARIABLE {
@@ -4108,40 +4106,66 @@ machine collect_term_constants_step(
 ) -> u64
     requires term_depth <= INTEGER_WORK_STACK_CAPACITY
     requires decl_depth <= INTEGER_DECL_CAPACITY
-    ensures result <= INTEGER_DECL_CAPACITY
+    ensures result <= INTEGER_DECL_CAPACITY || result == INTEGER_ASSUMPTION_ERR
     terminates by remaining_steps
 {
-    transition term_depth == 0u64 || remaining_steps == 0u64 {
+    transition term_depth == 0u64 {
         true -> decl_depth,
         false -> {
-            let next_term_depth: u64 = term_depth - 1u64;
-            let current_handle: u32 = term_stack[next_term_depth];
-            let handle_index: u64 = current_handle as u64;
-            transition handle_index < arena.term_count && handle_index < INTEGER_TERM_CAPACITY {
-                false -> collect_term_constants_step(arena, term_stack, next_term_depth, visited_decls, decl_stack, decl_depth, remaining_steps - 1u64),
-                true -> {
-                    let current_node: ProofTermNode = arena.terms[handle_index];
-                    transition current_node.tag == PROOF_TERM_CONSTANT {
+            transition remaining_steps == 0u64 {
+                true -> INTEGER_ASSUMPTION_ERR,
+                false -> {
+                    let next_term_depth: u64 = term_depth - 1u64;
+                    let current_handle: u32 = term_stack[next_term_depth];
+                    let handle_index: u64 = current_handle as u64;
+                    transition handle_index < arena.term_count && handle_index < INTEGER_TERM_CAPACITY {
+                        false -> INTEGER_ASSUMPTION_ERR,
                         true -> {
-                            let target_decl: u64 = current_node.payload as u64;
-                            transition target_decl < arena.declaration_count && target_decl < INTEGER_DECL_CAPACITY {
-                                true -> {
-                                    transition !visited_decls[target_decl] {
-                                        true ->
-                                            match decl_depth < INTEGER_DECL_CAPACITY {
+                            let current_node: ProofTermNode = arena.terms[handle_index];
+                            transition current_node.tag == PROOF_TERM_DUMMY || current_node.tag > PROOF_TERM_CONSTANT {
+                                true -> INTEGER_ASSUMPTION_ERR,
+                                false -> {
+                                    transition current_node.tag == PROOF_TERM_CONSTANT {
+                                        true -> {
+                                            let target_decl: u64 = current_node.payload as u64;
+                                            transition target_decl < arena.declaration_count && target_decl < INTEGER_DECL_CAPACITY {
+                                                false -> INTEGER_ASSUMPTION_ERR,
                                                 true -> {
-                                                    decl_stack[decl_depth] = current_node.payload;
-                                                    collect_term_constants_step(
-                                                        arena,
-                                                        term_stack,
-                                                        next_term_depth,
-                                                        visited_decls,
-                                                        decl_stack,
-                                                        decl_depth + 1u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                },
-                                                false ->
+                                                    transition !visited_decls[target_decl] {
+                                                        true ->
+                                                            match decl_depth < INTEGER_DECL_CAPACITY {
+                                                                true -> {
+                                                                    decl_stack[decl_depth] = current_node.payload;
+                                                                    collect_term_constants_step(
+                                                                        arena,
+                                                                        term_stack,
+                                                                        next_term_depth,
+                                                                        visited_decls,
+                                                                        decl_stack,
+                                                                        decl_depth + 1u64,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                },
+                                                                false -> INTEGER_ASSUMPTION_ERR
+                                                            },
+                                                        false ->
+                                                            collect_term_constants_step(
+                                                                arena,
+                                                                term_stack,
+                                                                next_term_depth,
+                                                                visited_decls,
+                                                                decl_stack,
+                                                                decl_depth,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let child_count: u64 = proof_term_child_count(current_node.tag);
+                                            transition child_count == 0u64 {
+                                                true ->
                                                     collect_term_constants_step(
                                                         arena,
                                                         term_stack,
@@ -4150,61 +4174,37 @@ machine collect_term_constants_step(
                                                         decl_stack,
                                                         decl_depth,
                                                         remaining_steps - 1u64
-                                                    )
-                                            },
-                                        false ->
-                                            collect_term_constants_step(
-                                                arena,
-                                                term_stack,
-                                                next_term_depth,
-                                                visited_decls,
-                                                decl_stack,
-                                                decl_depth,
-                                                remaining_steps - 1u64
-                                            )
+                                                    ),
+                                                false -> {
+                                                    transition next_term_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
+                                                        true -> {
+                                                            let pushed_depth: u64 = push_term_children_only(
+                                                                current_node,
+                                                                child_count,
+                                                                term_stack,
+                                                                next_term_depth
+                                                            );
+                                                            transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
+                                                                true ->
+                                                                    collect_term_constants_step(
+                                                                        arena,
+                                                                        term_stack,
+                                                                        pushed_depth,
+                                                                        visited_decls,
+                                                                        decl_stack,
+                                                                        decl_depth,
+                                                                        remaining_steps - 1u64
+                                                                    ),
+                                                                false -> INTEGER_ASSUMPTION_ERR
+                                                            }
+                                                        },
+                                                        false -> INTEGER_ASSUMPTION_ERR
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                },
-                                false ->
-                                    collect_term_constants_step(
-                                        arena,
-                                        term_stack,
-                                        next_term_depth,
-                                        visited_decls,
-                                        decl_stack,
-                                        decl_depth,
-                                        remaining_steps - 1u64
-                                    )
-                            }
-                        },
-                        false -> {
-                            let child_count: u64 = proof_term_child_count(current_node.tag);
-                            transition child_count > 0u64 && next_term_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
-                                true -> {
-                                    let pushed_depth: u64 = push_term_children_only(current_node, child_count, term_stack, next_term_depth);
-                                    transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
-                                        true ->
-                                            collect_term_constants_step(
-                                                arena,
-                                                term_stack,
-                                                pushed_depth,
-                                                visited_decls,
-                                                decl_stack,
-                                                decl_depth,
-                                                remaining_steps - 1u64
-                                            ),
-                                        false -> decl_depth
-                                    }
-                                },
-                                false ->
-                                    collect_term_constants_step(
-                                        arena,
-                                        term_stack,
-                                        next_term_depth,
-                                        visited_decls,
-                                        decl_stack,
-                                        decl_depth,
-                                        remaining_steps - 1u64
-                                    )
+                                }
                             }
                         }
                     }
@@ -4222,7 +4222,7 @@ machine collect_body_constants(
     decl_depth: u64
 ) -> u64
     requires decl_depth <= INTEGER_DECL_CAPACITY
-    ensures result <= INTEGER_DECL_CAPACITY
+    ensures result <= INTEGER_DECL_CAPACITY || result == INTEGER_ASSUMPTION_ERR
 {
     mutable term_stack: [u32; 128];
     term_stack[0u64] = body_term;
@@ -4241,42 +4241,66 @@ machine assumption_closure_step(
     requires assumption_count <= INTEGER_DECL_CAPACITY
     terminates by remaining_steps
 {
-    transition decl_depth == 0u64 || remaining_steps == 0u64 {
+    transition decl_depth == 0u64 {
         true -> assumption_count,
         false -> {
-            let next_decl_depth: u64 = decl_depth - 1u64;
-            let current_decl: u32 = decl_stack[next_decl_depth];
-            let decl_index: u64 = current_decl as u64;
-            transition decl_index < arena.declaration_count && decl_index < INTEGER_DECL_CAPACITY {
-                false -> assumption_closure_step(arena, visited_decls, decl_stack, next_decl_depth, assumption_count, remaining_steps - 1u64),
-                true -> {
-                    transition visited_decls[decl_index] {
-                        true -> assumption_closure_step(arena, visited_decls, decl_stack, next_decl_depth, assumption_count, remaining_steps - 1u64),
-                        false -> {
-                            visited_decls[decl_index] = true;
-                            let decl_record: ProofDeclaration = arena.declarations[decl_index];
-                            let next_assumptions: u64 = match decl_record.kind == PROOF_DECL_ASSUMPTION && assumption_count < INTEGER_DECL_CAPACITY {
-                                true -> assumption_count + 1u64,
-                                false -> assumption_count
-                            };
-                            mutable term_stack: [u32; 128];
-                            term_stack[0u64] = decl_record.type_term;
-                            let after_type_depth: u64 = collect_term_constants_step(
-                                arena,
-                                @mutable term_stack,
-                                1u64,
-                                visited_decls,
-                                decl_stack,
-                                next_decl_depth,
-                                4096u64
-                            );
-                            let after_body_depth: u64 = match decl_record.has_body {
-                                true -> collect_body_constants(arena, decl_record.body_term, visited_decls, decl_stack, after_type_depth),
-                                false -> after_type_depth
-                            };
-                            transition after_body_depth <= INTEGER_DECL_CAPACITY && next_assumptions <= INTEGER_DECL_CAPACITY {
-                                true -> assumption_closure_step(arena, visited_decls, decl_stack, after_body_depth, next_assumptions, remaining_steps - 1u64),
-                                false -> next_assumptions
+            transition remaining_steps == 0u64 {
+                true -> INTEGER_ASSUMPTION_ERR,
+                false -> {
+                    let next_decl_depth: u64 = decl_depth - 1u64;
+                    let current_decl: u32 = decl_stack[next_decl_depth];
+                    let decl_index: u64 = current_decl as u64;
+                    transition decl_index < arena.declaration_count && decl_index < INTEGER_DECL_CAPACITY {
+                        false -> INTEGER_ASSUMPTION_ERR,
+                        true -> {
+                            transition visited_decls[decl_index] {
+                                true -> assumption_closure_step(arena, visited_decls, decl_stack, next_decl_depth, assumption_count, remaining_steps - 1u64),
+                                false -> {
+                                    visited_decls[decl_index] = true;
+                                    let decl_record: ProofDeclaration = arena.declarations[decl_index];
+                                    transition decl_record.kind > PROOF_DECL_ASSUMPTION {
+                                        true -> INTEGER_ASSUMPTION_ERR,
+                                        false -> {
+                                            let next_assumptions: u64 = match decl_record.kind == PROOF_DECL_ASSUMPTION && assumption_count < INTEGER_DECL_CAPACITY {
+                                                true -> assumption_count + 1u64,
+                                                false -> assumption_count
+                                            };
+                                            mutable term_stack: [u32; 128];
+                                            term_stack[0u64] = decl_record.type_term;
+                                            let after_type_depth: u64 = collect_term_constants_step(
+                                                arena,
+                                                @mutable term_stack,
+                                                1u64,
+                                                visited_decls,
+                                                decl_stack,
+                                                next_decl_depth,
+                                                4096u64
+                                            );
+                                            transition after_type_depth <= INTEGER_DECL_CAPACITY {
+                                                false -> INTEGER_ASSUMPTION_ERR,
+                                                true -> {
+                                                    let after_body_depth: u64 = match decl_record.has_body {
+                                                        true ->
+                                                            collect_body_constants(arena, decl_record.body_term, visited_decls, decl_stack, after_type_depth),
+                                                        false -> after_type_depth
+                                                    };
+                                                    transition after_body_depth <= INTEGER_DECL_CAPACITY && next_assumptions <= INTEGER_DECL_CAPACITY {
+                                                        true ->
+                                                            assumption_closure_step(
+                                                                arena,
+                                                                visited_decls,
+                                                                decl_stack,
+                                                                after_body_depth,
+                                                                next_assumptions,
+                                                                remaining_steps - 1u64
+                                                            ),
+                                                        false -> INTEGER_ASSUMPTION_ERR
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -4287,15 +4311,21 @@ machine assumption_closure_step(
 }
 
 // Mirrors `judgment_assumption_closure` / `assumption_closure_count_checked`:
-// returns the number of reachable assumption declarations from `root_declaration`.
+// returns the number of reachable assumption declarations from `root_declaration`,
+// or `INTEGER_ASSUMPTION_ERR` on malformed arenas, handles, tags, or limit exhaustion.
 public machine count_reachable_assumptions(
     arena: @IntegerProofArena,
     root_declaration: u32
 ) -> u64 {
-    mutable visited_decls: [bool; 256];
-    mutable decl_stack: [u32; 256];
-    decl_stack[0u64] = root_declaration;
-    assumption_closure_step(arena, @mutable visited_decls, @mutable decl_stack, 1u64, 0u64, 512u64)
+    match arena.status != ARITH_STATUS_OK {
+        true -> INTEGER_ASSUMPTION_ERR,
+        false -> {
+            mutable visited_decls: [bool; 256];
+            mutable decl_stack: [u32; 256];
+            decl_stack[0u64] = root_declaration;
+            assumption_closure_step(arena, @mutable visited_decls, @mutable decl_stack, 1u64, 0u64, 512u64)
+        }
+    }
 }
 
 machine verify_signature_step(
@@ -4327,8 +4357,8 @@ machine verify_signature_step(
                         failing_declaration: decl_id
                     },
                 false -> {
-                    let missing_def_body: bool = decl_record.kind == PROOF_DECL_DEFINITION && !decl_record.has_body;
-                    transition missing_def_body {
+                    let invalid_decl_shape: bool = decl_record.kind > PROOF_DECL_ASSUMPTION || (decl_record.kind == PROOF_DECL_DEFINITION && !decl_record.has_body);
+                    transition invalid_decl_shape {
                         true ->
                             VerificationReport {
                                 status: ARITH_STATUS_SHAPE_MISMATCH,
@@ -4422,11 +4452,11 @@ public machine verify_declaration_against_expected_type(
     expected_type_term: u32
 ) -> bool {
     let slot_index: u64 = declaration_index as u64;
-    match slot_index < arena.declaration_count && slot_index < INTEGER_DECL_CAPACITY {
+    match arena.status == ARITH_STATUS_OK && slot_index < arena.declaration_count && slot_index < INTEGER_DECL_CAPACITY {
         false -> false,
         true -> {
             let decl_record: ProofDeclaration = arena.declarations[slot_index];
-            match decl_record.kind == PROOF_DECL_ASSUMPTION {
+            match decl_record.kind >= PROOF_DECL_ASSUMPTION {
                 true -> false,
                 false -> terms_structurally_equal(arena, decl_record.type_term, expected_type_term)
             }

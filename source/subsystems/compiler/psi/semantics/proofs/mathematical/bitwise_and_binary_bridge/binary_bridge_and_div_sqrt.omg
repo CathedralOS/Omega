@@ -860,7 +860,7 @@ machine verify_bridge_sig_step(
     requires assumption_count <= 1000000u64
     terminates by remaining_steps
 {
-    match cursor >= arena.declaration_count || cursor >= |bol|::BRIDGE_DECL_CAPACITY || remaining_steps == 0u64 {
+    match cursor >= arena.declaration_count {
         true ->
             |bol|::BridgeVerifyReport {
                 status: |bol|::BRIDGE_STATUS_OK,
@@ -868,57 +868,82 @@ machine verify_bridge_sig_step(
                 assumption_count: assumption_count,
                 failing_declaration: |bol|::BRIDGE_U32_SENTINEL
             },
-        false -> {
-            let decl_index: u32 = cursor as u32;
-            let entry: |bol|::BridgeDeclaration = |bol|::bridge_get_decl(arena, decl_index);
-            let next_assumptions: u64 = match entry.kind == |bol|::DECL_ASSUMPTION && assumption_count < 1000000u64 {
-                true -> assumption_count + 1u64,
-                false -> assumption_count
-            };
-            let ty_status: u8 = bridge_verify_term_closed(arena, entry.type_term, decl_index);
-            match ty_status != |bol|::BRIDGE_STATUS_OK {
+        false ->
+            match cursor >= |bol|::BRIDGE_DECL_CAPACITY || remaining_steps == 0u64 {
                 true ->
                     |bol|::BridgeVerifyReport {
-                        status: ty_status,
+                        status: |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
                         checked_declarations: cursor,
-                        assumption_count: next_assumptions,
-                        failing_declaration: decl_index
+                        assumption_count: assumption_count,
+                        failing_declaration: match cursor < |bol|::BRIDGE_DECL_CAPACITY {
+                            true -> cursor as u32,
+                            false -> |bol|::BRIDGE_U32_SENTINEL
+                        }
                     },
                 false -> {
-                    let body_status: u8 = match entry.has_body {
-                        true -> bridge_verify_term_closed(arena, entry.body_term, decl_index),
-                        false -> |bol|::BRIDGE_STATUS_OK
-                    };
-                    match body_status != |bol|::BRIDGE_STATUS_OK {
+                    let decl_index: u32 = cursor as u32;
+                    let entry: |bol|::BridgeDeclaration = |bol|::bridge_get_decl(arena, decl_index);
+                    let invalid_decl_shape: bool = entry.kind > |bol|::DECL_ASSUMPTION || (entry.kind == |bol|::DECL_DEFINITION && !entry.has_body);
+                    match invalid_decl_shape {
                         true ->
                             |bol|::BridgeVerifyReport {
-                                status: body_status,
+                                status: |bol|::BRIDGE_STATUS_SHAPE_MISMATCH,
                                 checked_declarations: cursor,
-                                assumption_count: next_assumptions,
+                                assumption_count: assumption_count,
                                 failing_declaration: decl_index
                             },
                         false -> {
-                            let stripped: |bol|::BridgePiStripResult = bridge_peel_pi_binders(arena, entry.type_term);
-                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_bridge_conclusion(
-                                arena,
-                                theory,
-                                stripped.conclusion_term
-                            ) == entry.conclusion_kind;
-                            match shape_ok {
-                                false ->
+                            let next_assumptions: u64 = match entry.kind == |bol|::DECL_ASSUMPTION && assumption_count < 1000000u64 {
+                                true -> assumption_count + 1u64,
+                                false -> assumption_count
+                            };
+                            let ty_status: u8 = bridge_verify_term_closed(arena, entry.type_term, decl_index);
+                            match ty_status != |bol|::BRIDGE_STATUS_OK {
+                                true ->
                                     |bol|::BridgeVerifyReport {
-                                        status: |bol|::BRIDGE_STATUS_SHAPE_MISMATCH,
+                                        status: ty_status,
                                         checked_declarations: cursor,
                                         assumption_count: next_assumptions,
                                         failing_declaration: decl_index
                                     },
-                                true -> verify_bridge_sig_step(arena, theory, cursor + 1u64, next_assumptions, remaining_steps - 1u64)
+                                false -> {
+                                    let body_status: u8 = match entry.has_body {
+                                        true -> bridge_verify_term_closed(arena, entry.body_term, decl_index),
+                                        false -> |bol|::BRIDGE_STATUS_OK
+                                    };
+                                    match body_status != |bol|::BRIDGE_STATUS_OK {
+                                        true ->
+                                            |bol|::BridgeVerifyReport {
+                                                status: body_status,
+                                                checked_declarations: cursor,
+                                                assumption_count: next_assumptions,
+                                                failing_declaration: decl_index
+                                            },
+                                        false -> {
+                                            let stripped: |bol|::BridgePiStripResult = bridge_peel_pi_binders(arena, entry.type_term);
+                                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_bridge_conclusion(
+                                                arena,
+                                                theory,
+                                                stripped.conclusion_term
+                                            ) == entry.conclusion_kind;
+                                            match shape_ok {
+                                                false ->
+                                                    |bol|::BridgeVerifyReport {
+                                                        status: |bol|::BRIDGE_STATUS_SHAPE_MISMATCH,
+                                                        checked_declarations: cursor,
+                                                        assumption_count: next_assumptions,
+                                                        failing_declaration: decl_index
+                                                    },
+                                                true -> verify_bridge_sig_step(arena, theory, cursor + 1u64, next_assumptions, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -926,5 +951,24 @@ public machine verify_bitwise_bridge_signature(
     arena: @|bol|::BitwiseBridgeArena,
     theory: @|bol|::BitwiseBridgeTheory
 ) -> |bol|::BridgeVerifyReport {
-    verify_bridge_sig_step(arena, theory, 0u64, 0u64, |bol|::BRIDGE_DECL_CAPACITY)
+    match arena.status != |bol|::BRIDGE_STATUS_OK {
+        true ->
+            |bol|::BridgeVerifyReport {
+                status: arena.status,
+                checked_declarations: 0u64,
+                assumption_count: 0u64,
+                failing_declaration: |bol|::BRIDGE_U32_SENTINEL
+            },
+        false ->
+            match arena.declaration_count > |bol|::BRIDGE_DECL_CAPACITY {
+                true ->
+                    |bol|::BridgeVerifyReport {
+                        status: |bol|::BRIDGE_STATUS_DECL_FULL,
+                        checked_declarations: 0u64,
+                        assumption_count: 0u64,
+                        failing_declaration: |bol|::BRIDGE_U32_SENTINEL
+                    },
+                false -> verify_bridge_sig_step(arena, theory, 0u64, 0u64, |bol|::BRIDGE_DECL_CAPACITY)
+            }
+    }
 }

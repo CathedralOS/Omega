@@ -304,6 +304,70 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     require_true(|ico|::verify_term_closed_before(@buffers.arena, cong_proof, decl_limit) == |ico|::ARITH_STATUS_OK);
     require_true(|ico|::verify_term_closed_before(@buffers.arena, transport_proof, decl_limit) == |ico|::ARITH_STATUS_OK);
     require_true(|ico|::verify_term_closed_before(@buffers.arena, disc_lambda, decl_limit) == |ico|::ARITH_STATUS_OK);
+
+    // Negative twins: identical OOB handles, dummy nodes, and unknown term tags must fail closed.
+    require_true(!|ico|::terms_structurally_equal(@buffers.arena, 9999u32, 9999u32));
+    let dummy_term: u32 = |ico|::arena_push_term(
+        @mutable buffers.arena,
+        |ico|::ProofTermNode {
+            tag: |ico|::PROOF_TERM_DUMMY,
+            payload: 0u32,
+            first_child: 0u32,
+            second_child: 0u32,
+            third_child: 0u32,
+            fourth_child: 0u32
+        }
+    );
+    let unknown_tag_term: u32 = |ico|::arena_push_term(
+        @mutable buffers.arena,
+        |ico|::ProofTermNode {
+            tag: 99u8,
+            payload: 0u32,
+            first_child: 0u32,
+            second_child: 0u32,
+            third_child: 0u32,
+            fourth_child: 0u32
+        }
+    );
+    require_true(!|ico|::terms_structurally_equal(@buffers.arena, dummy_term, dummy_term));
+    require_true(!|ico|::terms_structurally_equal(@buffers.arena, unknown_tag_term, unknown_tag_term));
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, unknown_tag_term, decl_limit) == |ico|::ARITH_STATUS_INVALID_HANDLE);
+
+    // Negative twins: assumption closure fails closed on OOB root and unknown term tag.
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, 999u32) == |ico|::INTEGER_ASSUMPTION_ERR);
+    let bad_tag_decl: u32 = |ico|::arena_push_declaration(
+        @mutable buffers.arena,
+        |ico|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: unknown_tag_term,
+            has_body: false,
+            body_term: 0u32,
+            kind: |ico|::PROOF_DECL_INDUCTIVE,
+            layer_tag: |ico|::LAYER_INTEGER_CORE,
+            expected_binder_count: 0u8,
+            conclusion_kind: |ico|::CONCLUSION_GENERIC
+        }
+    );
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, bad_tag_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
+
+    // Negative twin: unknown declaration kind is rejected by signature and expected-type checks.
+    let bad_kind_decl: u32 = |ico|::arena_push_declaration(
+        @mutable buffers.arena,
+        |ico|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: int_term,
+            has_body: false,
+            body_term: 0u32,
+            kind: 99u8,
+            layer_tag: |ico|::LAYER_INTEGER_CORE,
+            expected_binder_count: 0u8,
+            conclusion_kind: |ico|::CONCLUSION_VALUE_TYPE
+        }
+    );
+    require_true(!|ico|::verify_declaration_against_expected_type(@buffers.arena, bad_kind_decl, int_term));
+    require_true(|ico|::count_reachable_assumptions(@buffers.arena, bad_kind_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
+    let bad_sig_report: |ico|::VerificationReport = |ico|::verify_theorem_signature(@buffers.arena, core_table);
+    require_true(bad_sig_report.status == |ico|::ARITH_STATUS_INVALID_HANDLE && bad_sig_report.failing_declaration == bad_tag_decl);
 }
 
 public machine test_kernel_int_arithmetic_compare_clamp_mul_and_pow2_laws(
