@@ -121,22 +121,80 @@ pub(crate) enum Parsed {
     DestructureFields(DestructureFields),
 }
 
-pub(crate) fn run<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
+fn with_machine<'tokens, 'source, Output>(
     input: Input<'tokens, 'source>,
-    goal: Goal,
-) -> Result<(Parsed, Input<'tokens, 'source>), ParseError> {
+    parse: impl FnOnce(&mut Machine<'tokens, 'source>) -> ParseResult<'tokens, 'source, Output>,
+) -> ParseResult<'tokens, 'source, Output> {
     let mut machine = input
         .file
         .map(|file| file.expression.take())
         .unwrap_or_default();
+    let result = parse(&mut machine)?;
+    if let Some(file) = input.file {
+        debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
+        debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
+        debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
+        debug_assert!(
+            machine.pending_match_fields.is_empty() && machine.pending_bindings.is_empty()
+        );
+        debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
+        file.expression.set(machine);
+    }
+    Ok(result)
+}
+
+pub(crate) fn run<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    goal: Goal,
+) -> ParseResult<'tokens, 'source, Parsed> {
+    with_machine(input, |machine| {
+        run_with_machine(machine, syntax_trees, input, goal)
+    })
+}
+
+// Parenthesized ranking subjects and view arguments share pending values
+// with calls and arrays. Nested lists finish above the preceding siblings.
+pub(crate) fn parse_ranking_list<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, HandleSpan<ExpressionHandle>> {
+    let mut input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
+    with_machine(input, |machine| {
+        loop {
+            let goal = Goal::Expression(ExpressionContext::NoStructLiteral);
+            let (Parsed::Expression(value), rest) =
+                run_with_machine(machine, syntax_trees, input, goal)?
+            else {
+                unreachable!("a ranking operand is an expression");
+            };
+            if rest.at_punctuation(PunctuationKind::Comma) {
+                machine.pending_values.push(value);
+                input = rest.take_punctuation(PunctuationKind::Comma, ",")?;
+                continue;
+            }
+            let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
+            let handles = syntax_trees
+                .expressions
+                .insert_expression_handles(machine.pending_values.drain(..).chain([value]));
+            return Ok((handles, rest));
+        }
+    })
+}
+
+fn run_with_machine<'tokens, 'source>(
+    machine: &mut Machine<'tokens, 'source>,
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    goal: Goal,
+) -> ParseResult<'tokens, 'source, Parsed> {
     let descent = match goal {
         Goal::Expression(context) => Descent::Expression(context),
         Goal::ConstInteger => Descent::ConstInteger,
         Goal::DestructureFields => Descent::DestructureFields,
     };
     let mut step = Step::Descend(descent, input);
-    let result = loop {
+    loop {
         step = match step {
             Step::Descend(descent, input) => machine.descend(syntax_trees, descent, input)?,
             Step::Value(value, input) => match machine.frames.pop() {
@@ -148,18 +206,7 @@ pub(crate) fn run<'tokens, 'source>(
                 Some(_) => unreachable!("a field-list parse returns to its caller"),
             },
         };
-    };
-    if let Some(file) = input.file {
-        debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
-        debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
-        debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
-        debug_assert!(
-            machine.pending_match_fields.is_empty() && machine.pending_bindings.is_empty()
-        );
-        debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
-        file.expression.set(machine);
     }
-    result
 }
 
 fn run_expression<'tokens, 'source>(

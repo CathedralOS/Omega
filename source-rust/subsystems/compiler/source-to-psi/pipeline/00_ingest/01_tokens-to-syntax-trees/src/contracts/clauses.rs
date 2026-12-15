@@ -1,8 +1,7 @@
 use crate::contracts::effects::EffectRow;
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::{
-    parse_expression_handle_without_struct_literals,
-    parse_expression_handle_without_struct_literals_or_membership,
+    parse_expression_handle_without_struct_literals_or_membership, parse_ranking_list,
 };
 use crate::parameters::callable::parse_optional_return_type;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
@@ -618,27 +617,18 @@ fn parse_ranked_subjects<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, RankedSubjects> {
-    let (subjects, mut rest) = if input.at_punctuation(PunctuationKind::LeftParen) {
-        let mut tuple_input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-        let mut subjects = Vec::new();
-        loop {
-            let (subject, after_subject) =
-                parse_expression_handle_without_struct_literals(syntax_trees, tuple_input)?;
-            subjects.push(subject);
-            if after_subject.at_punctuation(PunctuationKind::Comma) {
-                tuple_input = after_subject.take_punctuation(PunctuationKind::Comma, ",")?;
-                continue;
-            }
-            tuple_input = after_subject.take_punctuation(PunctuationKind::RightParen, ")")?;
-            break;
-        }
-        (subjects, tuple_input)
+    let (ranking_subjects, mut rest) = if input.at_punctuation(PunctuationKind::LeftParen) {
+        parse_ranking_list(syntax_trees, input)?
     } else {
-        let (expression, rest) =
+        let (subject, rest) =
             parse_expression_handle_without_struct_literals_or_membership(syntax_trees, input)?;
-        (vec![expression], rest)
+        (
+            syntax_trees
+                .expressions
+                .insert_expression_handles([subject]),
+            rest,
+        )
     };
-    let ranking_subjects = syntax_trees.expressions.insert_expression_handles(subjects);
     let mut ranking_view = HandleSpan::empty();
     let mut ranking_view_arguments = HandleSpan::empty();
 
@@ -651,25 +641,7 @@ fn parse_ranked_subjects<'tokens, 'source>(
         rest = next;
 
         if rest.at_punctuation(PunctuationKind::LeftParen) {
-            let mut argument_input = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
-            let mut arguments = Vec::new();
-            loop {
-                let (argument, after_argument) =
-                    parse_expression_handle_without_struct_literals(syntax_trees, argument_input)?;
-                arguments.push(argument);
-                if after_argument.at_punctuation(PunctuationKind::Comma) {
-                    argument_input =
-                        after_argument.take_punctuation(PunctuationKind::Comma, ",")?;
-                    continue;
-                }
-                argument_input =
-                    after_argument.take_punctuation(PunctuationKind::RightParen, ")")?;
-                break;
-            }
-            ranking_view_arguments = syntax_trees
-                .expressions
-                .insert_expression_handles(arguments);
-            rest = argument_input;
+            (ranking_view_arguments, rest) = parse_ranking_list(syntax_trees, rest)?;
         }
     }
 
