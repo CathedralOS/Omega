@@ -14,6 +14,8 @@ use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength_red;
 
 const MAX_REWRITE_VREGS: u64 = 64u64;
+const ALL_ONES_U64: u64 = 18446744073709551615u64;
+const MAX_JUMP_THREAD_HOPS: u64 = 16u64;
 
 data ConstantTrackTable {
     known: [bool; 64];
@@ -244,6 +246,22 @@ data ConstantFoldOutcome [copy] {
     copy_src: u64;
 }
 
+machine arithmetic_shr_u64(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+{
+    match shift == 0u64 {
+        true -> value,
+        false ->
+            match (value >>% 63u64) == 0u64 {
+                true -> value >>% shift,
+                false -> (value >>% shift) | (ALL_ONES_U64 <<% (64u64 - shift))
+            }
+    }
+}
+
 machine try_fold_constant_or_self_cancel(
     inst: |selected_ir|::SelectedInstructionEntry,
     constants: @ConstantTrackTable
@@ -275,6 +293,12 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 1u8, value: lhs_val <<% rhs_val, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHR_U_RR && rhs_val < 64u64 ->
             ConstantFoldOutcome { kind: 1u8, value: lhs_val >>% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHR_S_RR && rhs_val < 64u64 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: arithmetic_shr_u64(lhs_val, rhs_val),
+                copy_src: 0u64
+            },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
             ConstantFoldOutcome { kind: 1u8, value: lhs_val / rhs_val, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
@@ -321,10 +345,36 @@ machine try_fold_constant_or_self_cancel(
                 value: lhs_val >>% (inst.shift_amount as u64),
                 copy_src: 0u64
             },
+        lhs_known && op == |selected_ir|::SEL_OP_SHR_S_RI && inst.shift_amount < 64u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: arithmetic_shr_u64(lhs_val, inst.shift_amount as u64),
+                copy_src: 0u64
+            },
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U8 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 255u64, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U16 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 65535u64, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U32 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 4294967295u64, copy_src: 0u64 },
-        // 3. Self-cancellation identities on any runtime vreg (`x - x == 0`, `x ^ x == 0`, `x & x == x`, `x | x == x`).
+        // 3. Absorbing and multiplicative/bitwise identities with one known constant.
+        op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && rhs_known && rhs_val == 1u64 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && lhs_known && lhs_val == 1u64 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_right_vreg },
+        op == |selected_ir|::SEL_OP_AND_RR && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_AND_RR && rhs_known && rhs_val == ALL_ONES_U64 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        op == |selected_ir|::SEL_OP_AND_RR && lhs_known && lhs_val == ALL_ONES_U64 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_right_vreg },
+        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == ALL_ONES_U64 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        op == |selected_ir|::SEL_OP_OR_RR && ((rhs_known && rhs_val == ALL_ONES_U64) || (lhs_known && lhs_val == ALL_ONES_U64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_OR_RI && inst.immediate_value == ALL_ONES_U64 -> ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
+        // 4. Self-cancellation identities on any runtime vreg (`x - x == 0`, `x ^ x == 0`, `x & x == x`, `x | x == x`).
         inst.source_left_vreg == inst.source_right_vreg && (op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_XOR_RR) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
         inst.source_left_vreg == inst.source_right_vreg && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR) ->
@@ -1490,6 +1540,98 @@ public machine eliminate_dead_pure_instructions(
     }
 }
 
+machine resolve_jump_target(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    target_block: u64,
+    block_limit: u64,
+    remaining_hops: u64
+) -> u64
+    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by remaining_hops
+{
+    transition remaining_hops == 0u64 || target_block >= block_limit {
+        true -> target_block,
+        false -> {
+            let blk: |selected_ir|::SelectedBlockEntry = program.blocks[target_block];
+            let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[target_block];
+            let is_empty_jump: bool = blk.instructions_len == 0u64 && term.terminator_kind == |selected_ir|::SEL_TERM_JUMP;
+            match is_empty_jump && term.taken_target_block != target_block && term.taken_target_block < block_limit {
+                true -> resolve_jump_target(program, term.taken_target_block, block_limit, remaining_hops - 1u64),
+                false -> target_block
+            }
+        }
+    }
+}
+
+machine thread_empty_jump_trampolines(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_limit: u64
+)
+    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    thread_loop(program, 0u64, block_limit);
+
+    machine thread_loop(
+        target: @mutable |selected_ir|::SelectedInstructionProgram,
+        block_cursor: u64,
+        limit: u64
+    )
+        requires block_cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by limit - block_cursor
+    {
+        transition block_cursor < limit {
+            false -> {},
+            true -> {
+                let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
+                match term.terminator_kind == |selected_ir|::SEL_TERM_JUMP {
+                    true -> {
+                        let resolved: u64 = resolve_jump_target(target, term.taken_target_block, limit, MAX_JUMP_THREAD_HOPS);
+                        match resolved != term.taken_target_block {
+                            true -> {
+                                target.terminators[block_cursor].taken_target_block = resolved;
+                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false ->
+                        match term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH {
+                            true -> {
+                                let resolved_taken: u64 = resolve_jump_target(target, term.taken_target_block, limit, MAX_JUMP_THREAD_HOPS);
+                                let resolved_fallthrough: u64 = resolve_jump_target(target, term.fallthrough_target_block, limit, MAX_JUMP_THREAD_HOPS);
+                                match resolved_taken == resolved_fallthrough {
+                                    true -> {
+                                        target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                            terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                            condition_vreg: 0u64,
+                                            branch_condition_kind: 0u64,
+                                            taken_target_block: resolved_taken,
+                                            fallthrough_target_block: 0u64,
+                                            inverted_condition_code: 0u8
+                                        };
+                                        target.immediate_folds = saturating_inc_u64(target.immediate_folds);
+                                    },
+                                    false -> {
+                                        match resolved_taken != term.taken_target_block || resolved_fallthrough != term.fallthrough_target_block {
+                                            true -> {
+                                                target.terminators[block_cursor].taken_target_block = resolved_taken;
+                                                target.terminators[block_cursor].fallthrough_target_block = resolved_fallthrough;
+                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {}
+                        }
+                };
+                thread_loop(target, block_cursor + 1u64, limit)
+            }
+        }
+    }
+}
+
 public machine rewrite_selected_instructions(
     program: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
@@ -1510,7 +1652,16 @@ public machine rewrite_selected_instructions(
                             let rewrite_status: u32 = rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants);
                             match rewrite_status != |selected_ir|::REWRITE_OK {
                                 true -> rewrite_status,
-                                false -> eliminate_dead_pure_instructions(program)
+                                false -> {
+                                    let dce_status: u32 = eliminate_dead_pure_instructions(program);
+                                    match dce_status != |selected_ir|::REWRITE_OK {
+                                        true -> dce_status,
+                                        false -> {
+                                            thread_empty_jump_trampolines(program, block_limit);
+                                            |selected_ir|::REWRITE_OK
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
