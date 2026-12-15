@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg;
@@ -11,7 +12,8 @@ use {syntax_trees_text}/expressions/values.omg;
 
 public const MAX_TYPES: u64 = 512u64;
 public const MAX_TYPE_ARGS: u64 = 1024u64;
-public const MAX_TYPED_SYMBOLS: u64 = 512u64;
+// Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
+public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_EXPR_TYPES: u64 = |values|::EXPRESSION_CAPACITY;
 
