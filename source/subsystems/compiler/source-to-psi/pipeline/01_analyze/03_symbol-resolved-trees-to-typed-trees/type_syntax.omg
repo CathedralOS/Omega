@@ -3845,7 +3845,7 @@ machine type_build_selection(
     let last: u64 = at + (args.count as u64);
     transition {
         plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
-        at == 0 || arity == 0 || args.count == 0 || (root && args.count != 3) || last - 1 >(expressions.handle_count as u64) || last - 1 > expressions.expression_handles.length ->
+        at == 0 || at > expressions.expression_handles.length || arity == 0 || args.count == 0 || (root && args.count != 3) || last - 1 >(expressions.handle_count as u64) || last - 1 > expressions.expression_handles.length ->
             refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
         plan.helper0_kind != |selections|::HELPER_RECEIVER || !signature(@typed.pool, receiver, 1, input) || !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, result_type) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation || result_type == |tside|::TYPE_NONE || (result_type != |tside|::TYPE_UNIT) != (plan.protocol_op == |build_ops|::SEL_PROTO_DESCRIBE_SERVICE) ->
             refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
