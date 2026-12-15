@@ -120,6 +120,40 @@ stack size. This is not a scheduler, command bus
 or new pipeline protocol. [The compiler](../subsystems/compiler/compiler.rs)
 still passes representations through ordinary functions.
 
+## Page faults during repeated native builds
+
+A long-lived Linux x86-64 host can reuse committed memory across builds.
+The CLI binary's [opt-in measurement](src/commands/compile_pages.rs) runs
+the production build command with one persistent compiler worker and
+mimalloc. It builds standalone, text greeting, prime sieve and bubble sort
+from source into new directories. Every build must lower machines, verify
+proofs and publish the same ELF bytes as its first build.
+
+On a dedicated Linux VM under the repository heavy-job lock, run from the
+worker root with a new output path. Keep `MIMALLOC_PURGE_DELAY=-1` scoped
+to the measurement. This lets mimalloc retain freed pages for reuse and
+can keep resident memory near its high-water mark.
+
+```bash
+OMEGA_LIBRARY_ROOT="$PWD/source/library" \
+OMEGA_PAGE_TEST_DIR="$(mktemp -d)/outputs" \
+MIMALLOC_PURGE_DELAY=-1 \
+timeout 900 mbx test --release -p omega --bin omega --features compile-page-faults \
+  -- complete_compilation_pages --nocapture --test-threads=1 </dev/null
+```
+
+The first seven passes warm the worker. The next three passes must record
+zero minor and major page faults across all twelve builds. The interval
+includes source acquisition, Build execution, checking, native generation,
+publication, pending writes and the gaps between builds. Linux counters
+include all process threads and waited-for children. Running other tests in
+the same process can affect the count. The test compares the emitted files
+after measurement and leaves them in the output directory for inspection.
+
+Fresh CLI processes pay startup and first-touch costs. The normal CLI
+keeps its allocator defaults. A different working set, parallelism or host
+memory pressure can change the result.
+
 ## Command surface
 
 The [command-line contract](../../wiki/spec/build/command_line.md) owns
