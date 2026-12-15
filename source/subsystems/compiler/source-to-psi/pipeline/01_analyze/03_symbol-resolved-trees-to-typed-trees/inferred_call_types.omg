@@ -2,6 +2,7 @@
 // written substitutions and walks the arguments for remaining binders.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
@@ -12,6 +13,7 @@ public machine complete_arguments(
     parameters: |rel|::PageHandleSpan,
     signature: u32,
     written: u32,
+    destination: u32,
     arguments: |rel|::PageHandleSpan,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
@@ -21,7 +23,7 @@ public machine complete_arguments(
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || arguments.count != |types|::type_data_b(@typed.pool, signature) -> 0,
         parameters.start.arena_index == 0 || parameters.count == 0 || prefix >= parameters.count -> 0,
         _ -> {
-            let ok: bool = collect(tables, resolved, owner, parameters, signature, written, arguments, 0, typed);
+            let ok: bool = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, 0, typed);
             transition ok {
                 false -> {
                     typed.pool.args_count = start;
@@ -39,6 +41,7 @@ public machine complete_arguments(
         parameters: |rel|::PageHandleSpan,
         signature: u32,
         written: u32,
+        destination: u32,
         arguments: |rel|::PageHandleSpan,
         offset: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
@@ -52,9 +55,18 @@ public machine complete_arguments(
             slot > 4294967295u64 -> false,
             _ -> {
                 let binding: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |symbols|::KIND_GENERIC_PARAM);
-                let value: u32 = match offset < |types|::type_data_c(@typed.pool, written) {
+                let selected: u32 = match offset < |types|::type_data_c(@typed.pool, written) {
                     true -> operand(@typed.pool, |types|::type_data_b(@typed.pool, written), offset),
                     false -> infer(tables, typed, signature, binding, arguments, 0)
+                };
+                // A literal can use the destination only when this exact
+                // parameter is also the result. Stage 05 lands and range-checks
+                // the literal against the instantiated formal.
+                let returned: u32 = |types|::type_data_c(@typed.pool, signature);
+                let value: u32 = match selected == |types|::TYPE_UNTYPED_INT && |types|::type_kind(@typed.pool, destination) == |types|::TY_KIND_INT
+                        && |types|::type_kind(@typed.pool, returned) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, returned) == binding {
+                    true -> destination,
+                    false -> selected
                 };
                 transition {
                     binding == 0 || !closed(@typed.pool, value) -> false,
@@ -62,7 +74,7 @@ public machine complete_arguments(
                         |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
                         false
                     },
-                    _ -> collect(tables, resolved, owner, parameters, signature, written, arguments, offset + 1, typed)
+                    _ -> collect(tables, resolved, owner, parameters, signature, written, destination, arguments, offset + 1, typed)
                 }
             }
         }
@@ -116,7 +128,7 @@ machine infer(
                     let arg: |rel|::PageHandle = tables.expressions.expression_handles[slot];
                     transition arg.generation == arguments.start.generation {
                         false -> |types|::TYPE_NONE,
-                        true -> argument_type(typed, arg.arena_index)
+                        true -> argument_type(tables, typed, arg.arena_index)
                     }
                 }
             }
@@ -125,6 +137,7 @@ machine infer(
 }
 
 machine argument_type(
+    tables: @|trees|::SyntaxTreeTables,
     typed: @|types|::TypedSyntaxSideTable,
     id: u32
 ) -> u32 {
@@ -132,9 +145,11 @@ machine argument_type(
         true -> |types|::TYPE_NONE,
         false -> {
             let index: u64 = (id - 1) as u64;
-            transition index < typed.expr_types.length {
-                true -> typed.expr_types[index],
-                false -> |types|::TYPE_NONE
+            transition {
+                index >= typed.expr_types.length || index >= tables.expressions.count || index >= tables.expressions.nodes.length -> |types|::TYPE_NONE,
+                typed.expr_types[index] != |types|::TYPE_UNTYPED_INT -> typed.expr_types[index],
+                tables.expressions.nodes[index] in |exprs|::ExpressionNode::Integer -> |types|::TYPE_UNTYPED_INT,
+                _ -> |types|::TYPE_NONE
             }
         }
     }

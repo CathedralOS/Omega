@@ -493,3 +493,38 @@ public machine test_direct_call_inference_reuses_the_explicit_specialization()
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
+
+public machine test_returned_binder_lands_a_bare_integer_argument()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u8 = take::<bool>(true, 4); }", |types|::TYPE_U8, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u16 = take::<bool>(true, 4); }", |types|::TYPE_U16, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u32 = take::<bool>(true, 4); }", |types|::TYPE_U32, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, 4); }", |types|::TYPE_U64, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: i32 = take::<bool>(true, 4); }", |types|::TYPE_I32, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: i64 = take::<bool>(true, 4); }", |types|::TYPE_I64, @mutable work);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: bool = take::<bool>(true, 4); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u8 = take::<bool>(true, 256); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::LowerRefused);
+
+    machine landed(
+        source: @[u8],
+        destination: u32,
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        check(work.verdict.checked_machine_count == 2 && work.lowered.machines[0].return_type == destination);
+        check(work.lowered.locals[1].type_id == destination);
+        check(work.lowered.insts[4].type_id == destination);
+        check(work.lowered.insts[5].op == |ir|::OP_CALL && work.lowered.insts[5].type_id == destination);
+    }
+}
