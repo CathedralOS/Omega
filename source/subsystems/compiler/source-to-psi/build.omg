@@ -125,7 +125,7 @@ machine build(
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/typing_types" })
+        |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing_types" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations" }));
