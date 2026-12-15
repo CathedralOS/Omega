@@ -210,6 +210,27 @@ public machine test_call_fences_and_propagation()
     mutable fences_low_fuel: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     |pafp|::propagate_machine_fences(@local_fences[..], @edges[..], @mutable fences_low_fuel[..], @mutable pending[..], 1u64);
     require_true(fences_low_fuel[0u64] != |pafp|::FENCE_NONE && fences_low_fuel[2u64] == |pafp|::FENCE_SERVICE_REACH);
+
+    // Negative twin 3: unknown shape_kind (99) fails closed as possibly holding a callable even with child_slot = 0.
+    let unknown_shape_nodes: [|pafp|::TypePermNodeRow; 2] = [
+        make_node(|pafp|::SHAPE_PLAIN_SCALAR, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 0u64),
+        make_node(99u64, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 0u64)
+    ];
+    let unknown_formal: [u64; 1] = [1u64];
+    require_true(|pafp|::any_structural_formal_may_hold_callable(
+        @unknown_shape_nodes[..],
+        @fields[..],
+        @unknown_formal[..],
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
+
+    // Negative twin 4: out-of-range caller edge targeting a fenced callee conservatively fences all unfenced machines.
+    let bad_caller_edges: [|pafp|::CallEdgeRow; 1] = [|pafp|::CallEdgeRow { caller: 99u64, callee: 2u64 }];
+    mutable fences_bad_edge: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |pafp|::propagate_machine_fences(@local_fences[..], @bad_caller_edges[..], @mutable fences_bad_edge[..], @mutable pending[..], 32u64);
+    require_true(fences_bad_edge[0u64] == |pafp|::FENCE_UNKNOWN_ACCESS && fences_bad_edge[4u64] == |pafp|::FENCE_UNKNOWN_ACCESS);
 }
 
 public machine test_permissions_and_disposition()
@@ -218,6 +239,9 @@ public machine test_permissions_and_disposition()
 {
     require_true(|pafp|::declared_multiplicity(|pafp|::MULT_LINEAR, |pafp|::ACCESS_SHARED_BORROW) == |pafp|::MULT_UNRESTRICTED);
     require_true(|pafp|::declared_multiplicity(|pafp|::MULT_LINEAR, |pafp|::ACCESS_OWNED) == |pafp|::MULT_LINEAR);
+    // Negative twin: unknown access tag fails closed to MULT_LINEAR instead of MULT_UNRESTRICTED.
+    require_true(|pafp|::declared_multiplicity(|pafp|::MULT_UNRESTRICTED, 99u64) == |pafp|::MULT_LINEAR);
+    require_true(|pafp|::declared_multiplicity(99u64, |pafp|::ACCESS_OWNED) == |pafp|::MULT_LINEAR);
     require_true(|pafp|::required_parameter_is_affine(true, |pafp|::ACCESS_OWNED, |pafp|::MULT_AFFINE, true, |pafp|::SHAPE_SHARED_REF));
     require_true(!|pafp|::required_parameter_is_affine(true, |pafp|::ACCESS_OWNED, |pafp|::MULT_AFFINE, true, |pafp|::SHAPE_MUT_REF_OR_VIEW));
 
@@ -268,6 +292,14 @@ public machine test_permissions_and_disposition()
         make_node(|pafp|::SHAPE_RECORD_SUM_MIXED, |pafp|::MULT_UNRESTRICTED, true, false, false, true, false, 0u64, 0u64, 1u64)
     ];
     require_true(!|pafp|::validate_type_permissions(@bad_nodes[..], @valid_fields[..]));
+
+    // Negative twins: unknown shape_kind and unknown multiplicity fail closed in both validation and disposition.
+    let bad_shape_nodes: [|pafp|::TypePermNodeRow; 1] = [make_node(99u64, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 0u64)];
+    let bad_mult_nodes: [|pafp|::TypePermNodeRow; 1] = [make_node(|pafp|::SHAPE_PLAIN_SCALAR, 99u64, true, false, true, true, false, 0u64, 0u64, 0u64)];
+    require_true(!|pafp|::validate_type_permissions(@bad_shape_nodes[..], @valid_fields[..]));
+    require_true(!|pafp|::validate_type_permissions(@bad_mult_nodes[..], @valid_fields[..]));
+    require_true(!|pafp|::evaluate_node_disposition(@bad_shape_nodes[..], @valid_fields[..], @disp[..], 0u64));
+    require_true(!|pafp|::evaluate_node_disposition(@bad_mult_nodes[..], @valid_fields[..], @disp[..], 0u64));
 }
 
 public machine test_propagate_machine_fences_csr()

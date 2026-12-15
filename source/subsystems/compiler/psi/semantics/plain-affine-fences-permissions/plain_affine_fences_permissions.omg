@@ -205,7 +205,7 @@ machine callable_formal_dfs_loop(
                         false -> true,
                         true ->
                             match visited[cur] {
-                                true -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, rem_unvisited, steps +% 1u64, max_steps),
+                                true -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, rem_unvisited, steps + 1u64, max_steps),
                                 false ->
                                     match rem_unvisited == 0u64 {
                                         true -> true,
@@ -214,10 +214,10 @@ machine callable_formal_dfs_loop(
                                             let next_rem: u64 = rem_unvisited - 1u64;
                                             let node: TypePermNodeRow = nodes[cur];
                                             match node.shape_kind {
-                                                0u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, next_rem, steps +% 1u64, max_steps),
+                                                0u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, next_rem, steps + 1u64, max_steps),
                                                 1u64 -> true,
                                                 2u64 -> true,
-                                                7u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, next_rem, steps +% 1u64, max_steps),
+                                                7u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, next_rem, steps + 1u64, max_steps),
                                                 6u64 ->
                                                     match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
                                                         false -> true,
@@ -241,7 +241,7 @@ machine callable_formal_dfs_loop(
                                                                                 pending,
                                                                                 scan.stack_len,
                                                                                 next_rem,
-                                                                                steps +% 1u64,
+                                                                                steps + 1u64,
                                                                                 max_steps
                                                                             ),
                                                                         false -> true
@@ -249,10 +249,23 @@ machine callable_formal_dfs_loop(
                                                             }
                                                         }
                                                     },
-                                                _ -> {
-                                                    pending[top] = node.child_slot;
-                                                    callable_formal_dfs_loop(nodes, fields, visited, pending, stack_len, next_rem, steps +% 1u64, max_steps)
-                                                }
+                                                _ ->
+                                                    match node.shape_kind == SHAPE_SHARED_REF || node.shape_kind == SHAPE_MUT_REF_OR_VIEW || node.shape_kind == SHAPE_FIXED_ARRAY {
+                                                        false -> true,
+                                                        true -> {
+                                                            pending[top] = node.child_slot;
+                                                            callable_formal_dfs_loop(
+                                                                nodes,
+                                                                fields,
+                                                                visited,
+                                                                pending,
+                                                                stack_len,
+                                                                next_rem,
+                                                                steps + 1u64,
+                                                                max_steps
+                                                            )
+                                                        }
+                                                    }
                                             }
                                         }
                                     }
@@ -384,18 +397,26 @@ machine spread_fence_to_callers_loop(
         false -> PushFenceResult { overflow: overflow, stack_len: stack_len },
         true -> {
             let e: CallEdgeRow = edges[idx];
-            match e.callee == callee && e.caller < fences_out.length && fences_out[e.caller] == FENCE_NONE {
+            match e.callee == callee {
                 false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len, overflow),
-                true -> {
-                    fences_out[e.caller] = fence;
-                    match stack_len < pending.length {
-                        true -> {
-                            pending[stack_len] = e.caller;
-                            spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len + 1u64, overflow)
-                        },
-                        false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len, true)
+                true ->
+                    match e.caller < fences_out.length {
+                        false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len, true),
+                        true ->
+                            match fences_out[e.caller] == FENCE_NONE {
+                                false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len, overflow),
+                                true -> {
+                                    fences_out[e.caller] = fence;
+                                    match stack_len < pending.length {
+                                        true -> {
+                                            pending[stack_len] = e.caller;
+                                            spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len + 1u64, overflow)
+                                        },
+                                        false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len, true)
+                                    }
+                                }
+                            }
                     }
-                }
             }
         }
     }
@@ -447,7 +468,7 @@ machine propagate_fences_worklist_loop(
                         true -> {
                             let fence: u64 = fences_out[callee];
                             match fence == FENCE_NONE {
-                                true -> propagate_fences_worklist_loop(edges, fences_out, pending, top, rem_unfenced, steps +% 1u64, max_steps),
+                                true -> propagate_fences_worklist_loop(edges, fences_out, pending, top, rem_unfenced, steps + 1u64, max_steps),
                                 false -> {
                                     let spread: PushFenceResult = spread_fence_to_callers_loop(edges, 0u64, callee, fence, fences_out, pending, top, false);
                                     match spread.overflow {
@@ -462,7 +483,7 @@ machine propagate_fences_worklist_loop(
                                                         pending,
                                                         spread.stack_len,
                                                         next_unf,
-                                                        steps +% 1u64,
+                                                        steps + 1u64,
                                                         max_steps
                                                     ),
                                                 false -> false
@@ -675,9 +696,13 @@ public machine declared_multiplicity(
     type_multiplicity: u64,
     access: u64
 ) -> u64 {
-    match access != ACCESS_OWNED {
+    match access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW {
         true -> MULT_UNRESTRICTED,
-        false -> type_multiplicity
+        false ->
+            match access == ACCESS_OWNED && type_multiplicity <= MULT_LINEAR {
+                true -> type_multiplicity,
+                false -> MULT_LINEAR
+            }
     }
 }
 
@@ -741,19 +766,23 @@ machine validate_type_perms_loop(
         false -> true,
         true -> {
             let node: TypePermNodeRow = nodes[idx];
-            let ok: bool = match node.shape_kind == SHAPE_FIXED_ARRAY {
-                true ->
-                    match node.child_slot < nodes.length {
-                        false -> false,
-                        true -> !parent_perm_violates_child(node, nodes[node.child_slot])
-                    },
+            let ok: bool = match node.shape_kind > SHAPE_BYTE_OR_ATOMIC || node.multiplicity > MULT_LINEAR {
+                true -> false,
                 false ->
-                    match node.shape_kind == SHAPE_RECORD_SUM_MIXED {
-                        false -> true,
+                    match node.shape_kind == SHAPE_FIXED_ARRAY {
                         true ->
-                            match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
+                            match node.child_slot < nodes.length {
                                 false -> false,
-                                true -> validate_field_perms_loop(nodes, fields, node, node.field_start, node.field_start + node.field_len)
+                                true -> !parent_perm_violates_child(node, nodes[node.child_slot])
+                            },
+                        false ->
+                            match node.shape_kind == SHAPE_RECORD_SUM_MIXED {
+                                false -> true,
+                                true ->
+                                    match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
+                                        false -> false,
+                                        true -> validate_field_perms_loop(nodes, fields, node, node.field_start, node.field_start + node.field_len)
+                                    }
                             }
                     }
             };
@@ -822,35 +851,40 @@ public machine evaluate_node_disposition(
         false -> false,
         true -> {
             let d: TypePermNodeRow = nodes[slot];
-            match d.is_copyable && d.has_nominal_cleanup {
+            match d.shape_kind > SHAPE_BYTE_OR_ATOMIC || d.multiplicity > MULT_LINEAR {
                 true -> false,
                 false ->
-                    match d.has_nominal_cleanup {
-                        true -> d.nominal_cleanup_valid,
+                    match d.is_copyable && d.has_nominal_cleanup {
+                        true -> false,
                         false ->
-                            match !d.owns_linear_claim && d.shape_kind == SHAPE_FIXED_ARRAY && d.fixed_array_literal_len {
-                                true -> d.child_slot < disp_rows.length && disp_rows[d.child_slot] == 2u64,
+                            match d.has_nominal_cleanup {
+                                true -> d.nominal_cleanup_valid,
                                 false ->
-                                    match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
-                                        true -> false,
+                                    match !d.owns_linear_claim && d.shape_kind == SHAPE_FIXED_ARRAY && d.fixed_array_literal_len {
+                                        true -> d.child_slot < disp_rows.length && disp_rows[d.child_slot] == 2u64,
                                         false ->
-                                            match d.is_type_parameter {
-                                                true -> true,
+                                            match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                                                true -> false,
                                                 false ->
-                                                    match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                    match d.is_type_parameter {
                                                         true -> true,
                                                         false ->
-                                                            match d.shape_kind == SHAPE_RECORD_SUM_MIXED && d.field_start <= fields.length && d.field_len <= fields.length - d.field_start {
-                                                                false -> false,
-                                                                true ->
-                                                                    eval_record_disposition_loop(
-                                                                        nodes,
-                                                                        fields,
-                                                                        disp_rows,
-                                                                        d.field_start,
-                                                                        d.field_start + d.field_len,
-                                                                        false
-                                                                    )
+                                                            match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                                true -> true,
+                                                                false ->
+                                                                    match d.shape_kind == SHAPE_RECORD_SUM_MIXED && d.field_start <= fields.length
+                                                                            && d.field_len <= fields.length - d.field_start {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            eval_record_disposition_loop(
+                                                                                nodes,
+                                                                                fields,
+                                                                                disp_rows,
+                                                                                d.field_start,
+                                                                                d.field_start + d.field_len,
+                                                                                false
+                                                                            )
+                                                                    }
                                                             }
                                                     }
                                             }

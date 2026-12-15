@@ -260,4 +260,60 @@ public machine test_external_completion_passthrough()
         @edge_args_ok[..],
         @ext_args[..]
     ) == |cr|::EXT_UNFOLLOWED);
+
+    // Negative twin: unknown telescope parameter kind (99) is rejected even when both arrays carry it.
+    let bad_kinds: [u8; 1] = [99u8];
+    let bad_params: [|cr|::TelescopeParam; 1] = [|cr|::TelescopeParam { kind: 99u8, const_is_canonical: true }];
+    require_true(|cr|::validate_telescope(@bad_kinds[..], @bad_params[..]) == |cr|::CR_TELESCOPE_MISMATCH);
+
+    // Negative twin: unknown incoming edge_kind (99) fails closed instead of passing as EDGE_FORWARD.
+    let edges_unknown_kind: [|cr|::IncomingEdgeRow; 1] = [|cr|::IncomingEdgeRow { target_block: 1u64, edge_kind: 99u8, args_start: 0u64, args_len: 1u64 }];
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        false,
+        @formals[..],
+        @blocks_ok[..],
+        @block_params[..],
+        @edges_unknown_kind[..],
+        @edge_args_ok[..],
+        @ext_args[..]
+    ) == |cr|::EXT_CHANGED_ARGS);
+
+    // Negative twin: unknown terminator kind (99) fails closed as EXT_UNFOLLOWED.
+    let blocks_unknown_term: [|cr|::BlockRow; 1] = [|cr|::BlockRow { id: 0u64, params_start: 0u64, params_len: 0u64, term_kind: 99u8, ext_kind: 1u64, ext_has_struct_args: false, ext_args_start: 0u64, ext_args_len: 1u64 }];
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        false,
+        @formals[..],
+        @blocks_unknown_term[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args_ok[..],
+        @ext_args[..]
+    ) == |cr|::EXT_UNFOLLOWED);
+
+    // Negative twin: wrapping ext_args_start fails closed instead of reading ext_args[0].
+    let blocks_wrap_ext: [|cr|::BlockRow; 2] = [
+        blocks_ok[0u64],
+        |cr|::BlockRow {
+            id: 1u64,
+            params_start: 0u64,
+            params_len: 1u64,
+            term_kind: |cr|::TERM_EXTERNAL,
+            ext_kind: 1u64,
+            ext_has_struct_args: false,
+            ext_args_start: 0xFFFF_FFFF_FFFF_FFFFu64,
+            ext_args_len: 1u64
+        }
+    ];
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        false,
+        @formals[..],
+        @blocks_wrap_ext[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args_ok[..],
+        @ext_args[..]
+    ) == |cr|::EXT_CHANGED_ARGS);
 }
