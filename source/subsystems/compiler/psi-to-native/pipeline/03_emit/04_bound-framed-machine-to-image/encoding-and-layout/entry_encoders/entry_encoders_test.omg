@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -33,9 +32,16 @@ public machine test_adapter_x86_encoders()
 
     let r3: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, false, @mutable buf[..], 0u64);
     assert_true(r3.ok && r3.next_pos == 8u64 && buf[0u64] == 0x0fu8 && buf[2u64] == 0x84u8 && buf[4u64] == 16u8);
+    assert_true(!|ee|::encode_x86_descriptor_store(0x80000000u32, false, @mutable buf[..], 0u64).ok);
 
     let r4: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, true, @mutable buf[..], 0u64);
     assert_true(r4.ok && buf[2u64] == 0x8cu8);
+
+    // imm8 sign-extension boundary for adjust_stack and require_equal (0x83 accepts 0..=127 only).
+    assert_true(|ee|::encode_x86_adjust_stack(127u8, true, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_x86_adjust_stack(128u8, true, @mutable buf[..], 0u64).ok);
+    assert_true(|ee|::encode_x86_require_equal(0u8, 127u8, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_x86_require_equal(0u8, 128u8, @mutable buf[..], 0u64).ok);
 
     let r5: |ee|::EncodeResult = |ee|::encode_x86_require_cond(|ee|::COND_NOT_EQUAL, @mutable buf[..], 0u64);
     assert_true(r5.ok && r5.next_pos == 6u64 && buf[0u64] == 0x75u8 && buf[1u64] == 4u8 && buf[2u64] == 0xfau8 && buf[5u64] == 0xfdu8);
@@ -81,10 +87,17 @@ public machine test_hosted_entry_and_stack_switch_encoders()
     let ac: |ee|::EncodeResult = |ee|::encode_hosted_a64_count(2u8, 0x00010002u32, @mutable buf[..], 0u64);
     assert_true(ac.ok && ac.next_pos == 8u64 && buf[0u64] == 0x42u8 && buf[3u64] == 0xd2u8 && buf[4u64] == 0x22u8 && buf[7u64] == 0xf2u8);
 
-    // Physical stack transfer widths 8 and 2.
+    // Physical stack transfer widths 8, 2, and 1; reject invalid widths and signed disp32 overflow.
     let t8: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 32u32, destination: 16u32, width: 8u8 }, @mutable buf[..], 0u64);
     assert_true(t8.ok && t8.next_pos == 15u64 && buf[0u64] == 0x49u8 && buf[3u64] == 32u8 && buf[7u64] == 0x48u8 && buf[11u64] == 16u8);
 
     let t2: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 8u32, destination: 4u32, width: 2u8 }, @mutable buf[..], 0u64);
     assert_true(t2.ok && t2.next_pos == 16u64 && buf[2u64] == 0xb7u8 && buf[8u64] == 0x66u8 && buf[12u64] == 4u8);
+
+    let t1: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 1u8 }, @mutable buf[..], 0u64);
+    assert_true(t1.ok && t1.next_pos == 15u64 && buf[2u64] == 0xb6u8);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 0u8 }, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 3u8 }, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0x80000000u32, destination: 0u32, width: 8u8 }, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0u32, destination: 0x80000000u32, width: 8u8 }, @mutable buf[..], 0u64).ok);
 }

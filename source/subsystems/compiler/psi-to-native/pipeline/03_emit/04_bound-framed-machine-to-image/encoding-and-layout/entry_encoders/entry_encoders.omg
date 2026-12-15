@@ -99,7 +99,8 @@ public machine encode_x86_adjust_stack(
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
-    match out.length >= 4u64 && pos <= out.length - 4u64 {
+    // x86-64 opcode 0x83 sign-extends imm8; reject >= 128 so stack adjustment never reverses direction.
+    match amount < 128u8 && out.length >= 4u64 && pos <= out.length - 4u64 {
         false -> EncodeResult { ok: false, next_pos: pos },
         true -> {
             out[pos] = 0x48u8;
@@ -120,7 +121,8 @@ public machine encode_x86_require_equal(
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
-    match gpr_code < 16u8 && out.length >= 8u64 && pos <= out.length - 8u64 {
+    // x86-64 opcode 0x83 sign-extends imm8; reject >= 128 so comparison matches the unsigned byte value.
+    match gpr_code < 16u8 && value < 128u8 && out.length >= 8u64 && pos <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: pos },
         true -> {
             out[pos] = 0x48u8 | (gpr_code >> 3u8);
@@ -163,7 +165,8 @@ public machine encode_x86_descriptor_store(
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
-    match out.length >= 8u64 && pos <= out.length - 8u64 {
+    // x86-64 ModRM disp32 is signed; reject offsets > i32::MAX so [rsp + disp32] never addresses below rsp.
+    match offset <= 0x7fffffffu32 && out.length >= 8u64 && pos <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: pos },
         true -> {
             out[pos] = 0x0fu8;
@@ -521,77 +524,83 @@ public machine encode_stack_transfer(
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
-    let w: u8 = transfer.width;
-    match w == 8u8 {
-        true ->
-            match out.length >= 15u64 && pos <= out.length - 15u64 {
-                false -> EncodeResult { ok: false, next_pos: pos },
-                true -> {
-                    out[pos] = 0x49u8;
-                    out[pos + 1u64] = 0x8bu8;
-                    out[pos + 2u64] = 0x82u8;
-                    write_u32_le(out, pos + 3u64, transfer.source);
-                    out[pos + 7u64] = 0x48u8;
-                    out[pos + 8u64] = 0x89u8;
-                    out[pos + 9u64] = 0x84u8;
-                    out[pos + 10u64] = 0x24u8;
-                    write_u32_le(out, pos + 11u64, transfer.destination);
-                    EncodeResult { ok: true, next_pos: pos + 15u64 }
-                }
-            },
-        false ->
-            match w == 4u8 {
+    // x86-64 ModRM disp32 is signed; reject source/destination > i32::MAX and widths outside {1, 2, 4, 8}.
+    match transfer.source <= 0x7fffffffu32 && transfer.destination <= 0x7fffffffu32 {
+        false -> EncodeResult { ok: false, next_pos: pos },
+        true -> {
+            let w: u8 = transfer.width;
+            match w == 8u8 {
                 true ->
-                    match out.length >= 14u64 && pos <= out.length - 14u64 {
+                    match out.length >= 15u64 && pos <= out.length - 15u64 {
                         false -> EncodeResult { ok: false, next_pos: pos },
                         true -> {
-                            out[pos] = 0x41u8;
+                            out[pos] = 0x49u8;
                             out[pos + 1u64] = 0x8bu8;
                             out[pos + 2u64] = 0x82u8;
                             write_u32_le(out, pos + 3u64, transfer.source);
-                            out[pos + 7u64] = 0x89u8;
-                            out[pos + 8u64] = 0x84u8;
-                            out[pos + 9u64] = 0x24u8;
-                            write_u32_le(out, pos + 10u64, transfer.destination);
-                            EncodeResult { ok: true, next_pos: pos + 14u64 }
+                            out[pos + 7u64] = 0x48u8;
+                            out[pos + 8u64] = 0x89u8;
+                            out[pos + 9u64] = 0x84u8;
+                            out[pos + 10u64] = 0x24u8;
+                            write_u32_le(out, pos + 11u64, transfer.destination);
+                            EncodeResult { ok: true, next_pos: pos + 15u64 }
                         }
                     },
                 false ->
-                    match w == 2u8 {
+                    match w == 4u8 {
                         true ->
-                            match out.length >= 16u64 && pos <= out.length - 16u64 {
+                            match out.length >= 14u64 && pos <= out.length - 14u64 {
                                 false -> EncodeResult { ok: false, next_pos: pos },
                                 true -> {
                                     out[pos] = 0x41u8;
-                                    out[pos + 1u64] = 0x0fu8;
-                                    out[pos + 2u64] = 0xb7u8;
-                                    out[pos + 3u64] = 0x82u8;
-                                    write_u32_le(out, pos + 4u64, transfer.source);
-                                    out[pos + 8u64] = 0x66u8;
-                                    out[pos + 9u64] = 0x89u8;
-                                    out[pos + 10u64] = 0x84u8;
-                                    out[pos + 11u64] = 0x24u8;
-                                    write_u32_le(out, pos + 12u64, transfer.destination);
-                                    EncodeResult { ok: true, next_pos: pos + 16u64 }
+                                    out[pos + 1u64] = 0x8bu8;
+                                    out[pos + 2u64] = 0x82u8;
+                                    write_u32_le(out, pos + 3u64, transfer.source);
+                                    out[pos + 7u64] = 0x89u8;
+                                    out[pos + 8u64] = 0x84u8;
+                                    out[pos + 9u64] = 0x24u8;
+                                    write_u32_le(out, pos + 10u64, transfer.destination);
+                                    EncodeResult { ok: true, next_pos: pos + 14u64 }
                                 }
                             },
                         false ->
-                            match out.length >= 15u64 && pos <= out.length - 15u64 {
-                                false -> EncodeResult { ok: false, next_pos: pos },
-                                true -> {
-                                    out[pos] = 0x41u8;
-                                    out[pos + 1u64] = 0x0fu8;
-                                    out[pos + 2u64] = 0xb6u8;
-                                    out[pos + 3u64] = 0x82u8;
-                                    write_u32_le(out, pos + 4u64, transfer.source);
-                                    out[pos + 8u64] = 0x88u8;
-                                    out[pos + 9u64] = 0x84u8;
-                                    out[pos + 10u64] = 0x24u8;
-                                    write_u32_le(out, pos + 11u64, transfer.destination);
-                                    EncodeResult { ok: true, next_pos: pos + 15u64 }
-                                }
+                            match w == 2u8 {
+                                true ->
+                                    match out.length >= 16u64 && pos <= out.length - 16u64 {
+                                        false -> EncodeResult { ok: false, next_pos: pos },
+                                        true -> {
+                                            out[pos] = 0x41u8;
+                                            out[pos + 1u64] = 0x0fu8;
+                                            out[pos + 2u64] = 0xb7u8;
+                                            out[pos + 3u64] = 0x82u8;
+                                            write_u32_le(out, pos + 4u64, transfer.source);
+                                            out[pos + 8u64] = 0x66u8;
+                                            out[pos + 9u64] = 0x89u8;
+                                            out[pos + 10u64] = 0x84u8;
+                                            out[pos + 11u64] = 0x24u8;
+                                            write_u32_le(out, pos + 12u64, transfer.destination);
+                                            EncodeResult { ok: true, next_pos: pos + 16u64 }
+                                        }
+                                    },
+                                false ->
+                                    match w == 1u8 && out.length >= 15u64 && pos <= out.length - 15u64 {
+                                        false -> EncodeResult { ok: false, next_pos: pos },
+                                        true -> {
+                                            out[pos] = 0x41u8;
+                                            out[pos + 1u64] = 0x0fu8;
+                                            out[pos + 2u64] = 0xb6u8;
+                                            out[pos + 3u64] = 0x82u8;
+                                            write_u32_le(out, pos + 4u64, transfer.source);
+                                            out[pos + 8u64] = 0x88u8;
+                                            out[pos + 9u64] = 0x84u8;
+                                            out[pos + 10u64] = 0x24u8;
+                                            write_u32_le(out, pos + 11u64, transfer.destination);
+                                            EncodeResult { ok: true, next_pos: pos + 15u64 }
+                                        }
+                                    }
                             }
                     }
             }
+        }
     }
 }
