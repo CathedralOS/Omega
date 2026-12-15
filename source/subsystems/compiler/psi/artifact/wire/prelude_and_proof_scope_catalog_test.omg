@@ -2257,3 +2257,112 @@ public machine test_proof_callable_associations_are_one_to_one()
     check_proof_association(2, 1, 18446744073709551615u64, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     check_proof_association(2, 2, 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
+
+machine put_planned_machine(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    machine_id: u32
+)
+    crashes? Trap
+{
+    put_u32(writer, bytes, machine_id);
+    put_u32(writer, bytes, 0); // states
+    put_u32(writer, bytes, 0); // binders
+    put_u32(writer, bytes, 0); // dynamic realizations
+    put_bool(writer, bytes, false);
+}
+
+machine check_machine_owners(
+    last_decl: u32,
+    second_machine: u32,
+    first_summary: u32,
+    second_summary: u32,
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable buffer: [u8; 3072];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u8(@mutable writer, @mutable buffer[..], 0); // scope starts at offset 1
+    put_u32(@mutable writer, @mutable buffer[..], last_decl);
+    put_nominals(@mutable writer, @mutable buffer[..], last_decl);
+    put_u32(@mutable writer, @mutable buffer[..], 0); // headers
+    put_u32(@mutable writer, @mutable buffer[..], 0); // callable associations
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_bool(@mutable writer, @mutable buffer[..], false);
+    put_u32(@mutable writer, @mutable buffer[..], 2);
+    put_planned_machine(@mutable writer, @mutable buffer[..], last_decl);
+    put_planned_machine(@mutable writer, @mutable buffer[..], second_machine);
+    put_u32(@mutable writer, @mutable buffer[..], 0); // dependencies
+    put_u32(@mutable writer, @mutable buffer[..], 0); // declarations
+    put_u32(@mutable writer, @mutable buffer[..], 0); // obligation owners
+    put_u32(@mutable writer, @mutable buffer[..], 0); // provider candidates
+    let summaries: u32 = match second_summary == 0 {
+        true -> 1,
+        false -> 2
+    };
+    put_u32(@mutable writer, @mutable buffer[..], summaries);
+    put_summary(@mutable writer, @mutable buffer[..], first_summary);
+    match second_summary != 0 {
+        true -> put_summary(@mutable writer, @mutable buffer[..], second_summary),
+        false -> {}
+    };
+    put_u32(@mutable writer, @mutable buffer[..], 0); // components
+    put_u32(@mutable writer, @mutable buffer[..], 0); // pending conditions
+    let end: u64 = writer.offset;
+    require_in_bounds(end, buffer.length);
+    mutable scratch: [u32; 1];
+    let result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@buffer[..end], 1, 2, @mutable scratch[..0]);
+    require_true(result.status == expected);
+    match expected == |codec|::CODEC_OK {
+        true -> require_true(result.next == end && result.plan_machine_count == 2 && result.call_summary_count == summaries as u64),
+        false -> require_true(result.next == 1 && result.plan_machine_count == 0 && result.call_summary_count == 0)
+    };
+
+    machine put_nominals(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        remaining: u32
+    )
+        terminates by remaining
+        crashes? Trap
+    {
+        match remaining == 0 {
+            true -> {},
+            false -> {
+                put_u8(writer, bytes, 1);
+                put_u32(writer, bytes, 1);
+                put_nominals(writer, bytes, remaining - 1)
+            }
+        }
+    }
+
+    machine put_summary(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        owner: u32
+    )
+        crashes? Trap
+    {
+        put_u32(writer, bytes, owner);
+        put_u32(writer, bytes, 0); // calls
+        put_u32(writer, bytes, 0); // cleanup
+    }
+}
+
+public machine test_proof_machine_and_summary_ownership()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    // A machine need not have a summary. Summaries can appear in either order.
+    check_machine_owners(3, 1, 1, 3, |codec|::CODEC_OK);
+    check_machine_owners(3, 1, 3, 0, |codec|::CODEC_OK);
+    check_machine_owners(3, 3, 3, 0, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_machine_owners(3, 1, 3, 2, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_machine_owners(3, 1, 3, 3, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    // Exercise the same checks outside the first declaration window.
+    check_machine_owners(515, 1, 1, 515, |codec|::CODEC_OK);
+    check_machine_owners(515, 515, 515, 0, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_machine_owners(515, 1, 1, 514, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_machine_owners(515, 1, 515, 515, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
