@@ -1,0 +1,355 @@
+// On the low path both expressions equal salt. The wider guard admits
+// one extra word, where XOR clears a bit that OR preserves.
+machine one(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 2 {
+        true -> (word >> 1) ^ salt,
+        false -> (word >> 1) | salt
+    }
+}
+
+machine one_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 3 {
+        true -> (word >> 1) ^ salt,
+        false -> (word >> 1) | salt
+    }
+}
+
+machine one_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word >> 1) | salt
+    }
+}
+
+machine seven(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 128 {
+        true -> (word >> 7) ^ salt,
+        false -> (word >> 7) | salt
+    }
+}
+
+machine seven_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 129 {
+        true -> (word >> 7) ^ salt,
+        false -> (word >> 7) | salt
+    }
+}
+
+machine seven_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word >> 7) | salt
+    }
+}
+
+machine sixteen(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 65536 {
+        true -> (word >> 16) ^ salt,
+        false -> (word >> 16) | salt
+    }
+}
+
+machine sixteen_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 65537 {
+        true -> (word >> 16) ^ salt,
+        false -> (word >> 16) | salt
+    }
+}
+
+machine sixteen_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word >> 16) | salt
+    }
+}
+
+machine thirty_one(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 2147483648 {
+        true -> (word >> 31) ^ salt,
+        false -> (word >> 31) | salt
+    }
+}
+
+machine thirty_one_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 2147483649 {
+        true -> (word >> 31) ^ salt,
+        false -> (word >> 31) | salt
+    }
+}
+
+machine thirty_one_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word >> 31) | salt
+    }
+}
+
+machine sixty_three(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 9223372036854775808 {
+        true -> (word >> 63) ^ salt,
+        false -> (word >> 63) | salt
+    }
+}
+
+machine sixty_three_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 9223372036854775809 {
+        true -> (word >> 63) ^ salt,
+        false -> (word >> 63) | salt
+    }
+}
+
+machine sixty_three_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word >> 63) | salt
+    }
+}
+
+machine reversed(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word >= 32 {
+        true -> salt | (word >> 5),
+        false -> salt ^ (word >> 5)
+    }
+}
+
+machine reversed_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word >= 33 {
+        true -> salt | (word >> 5),
+        false -> salt ^ (word >> 5)
+    }
+}
+
+machine reversed_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> salt | (word >> 5)
+    }
+}
+
+machine mixed(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 64 {
+        true -> (word >> 6) ^ salt,
+        false -> (word >> 9) | salt
+    }
+}
+
+machine mixed_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 65 {
+        true -> (word >> 6) ^ salt,
+        false -> (word >> 9) | salt
+    }
+}
+
+machine mixed_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word >> 9) | salt
+    }
+}
+
+machine masked(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 256 {
+        true -> (word & 256) ^ salt,
+        false -> (word & 256) | salt
+    }
+}
+
+machine masked_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 257 {
+        true -> (word & 256) ^ salt,
+        false -> (word & 256) | salt
+    }
+}
+
+machine masked_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word & 256) | salt
+    }
+}
+
+// Holdout with two nonadjacent bits and opposite branch order.
+machine sparse(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word >= 512 {
+        true -> salt | (word & 2560),
+        false -> salt ^ (word & 2560)
+    }
+}
+machine sparse_wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word >= 513 {
+        true -> salt | (word & 2560),
+        false -> salt ^ (word & 2560)
+    }
+}
+machine sparse_direct(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> salt | (word & 2560)
+    }
+}
+
+public trait SweepTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies SweepTests::run
+    crashes? Trap
+{
+    let one_ok: bool = one(1, 1) == 1 && one(2, 1) == 1 && one_wider(2, 1) == 0 && one_wider(3, 1) == 1 && one_direct(2, 1) == 1;
+    let seven_ok: bool = seven(127, 1) == 1 && seven(128, 1) == 1 && seven_wider(128, 1) == 0 && seven_wider(129, 1) == 1 && seven_direct(128, 1) == 1;
+    let sixteen_ok: bool = sixteen(65535, 1) == 1 && sixteen(65536, 1) == 1 && sixteen_wider(65536, 1) == 0 && sixteen_wider(65537, 1) == 1 && sixteen_direct(
+        65536,
+        1
+    ) == 1;
+    let thirty_one_ok: bool = thirty_one(2147483647, 1) == 1 && thirty_one(2147483648, 1) == 1 && thirty_one_wider(2147483648, 1) == 0 && thirty_one_wider(
+        2147483649,
+        1
+    ) == 1 && thirty_one_direct(2147483648, 1) == 1;
+    let sixty_three_ok: bool = sixty_three(9223372036854775807, 1) == 1 && sixty_three(9223372036854775808, 1) == 1 && sixty_three_wider(9223372036854775808, 1) == 0
+        && sixty_three_wider(9223372036854775809, 1) == 1 && sixty_three_direct(9223372036854775808, 1) == 1;
+    let reversed_ok: bool = reversed(31, 1) == 1 && reversed(32, 1) == 1 && reversed_wider(32, 1) == 0 && reversed_wider(33, 1) == 1 && reversed_direct(32, 1) == 1;
+    let mixed_ok: bool = mixed(63, 1) == 1 && mixed(64, 1) == 1 && mixed_wider(64, 1) == 0 && mixed_wider(65, 1) == 1 && mixed_direct(64, 1) == 1;
+    let masked_ok: bool = masked(255, 256) == 256 && masked(256, 256) == 256 && masked_wider(256, 256) == 0 && masked_wider(257, 256) == 256 && masked_direct(
+        256,
+        256
+    ) == 256;
+    let sparse_ok: bool = sparse(511, 512) == 512 && sparse(512, 512) == 512 && sparse_wider(512, 512) == 0 && sparse_wider(513, 512) == 512 && sparse_direct(
+        2560,
+        0
+    ) == 2560;
+    transition sparse_ok && one_ok && seven_ok && sixteen_ok && thirty_one_ok && sixty_three_ok && reversed_ok && mixed_ok && masked_ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+    transition {
+        _ -> iterate(0, 65536)
+    }
+    machine iterate(
+        cursor: u64,
+        limit: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> step(cursor, limit),
+            false -> done()
+        }
+    }
+    machine step(
+        cursor: u64,
+        limit: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        let salt: u64 = cursor ^ 43690;
+        transition one(cursor, salt) == one_direct(cursor, salt) && seven(cursor, salt) == seven_direct(cursor, salt) && sixteen(cursor, salt) == sixteen_direct(
+                cursor,
+                salt
+            ) && thirty_one(cursor, salt) == thirty_one_direct(cursor, salt) && sixty_three(cursor, salt) == sixty_three_direct(cursor, salt)
+                && reversed(cursor, salt) == reversed_direct(cursor, salt) && mixed(cursor, salt) == mixed_direct(cursor, salt) && masked(cursor, salt) == masked_direct(
+                cursor,
+                salt
+            ) && sparse(cursor, salt) == sparse_direct(cursor, salt) {
+            true -> iterate(cursor + 1, limit),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
