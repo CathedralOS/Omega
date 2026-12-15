@@ -272,3 +272,39 @@ public machine classify_write_refusal(
             }
     }
 }
+
+public data ReferenceCaptureType [copy] {
+    access: u64;
+    erased_carrier: u64;
+    region_arity: u64;
+    exact_type_id: u64;
+}
+
+// Mirrors `statements.rs::matches_referent` (`#16878`):
+// An inferred field type still names the record declaration's lifetime
+// parameters, while the place supplies their actual arguments. Check access,
+// erased carrier, and region arity when inferred; require exact region match
+// when authored.
+public machine reference_capture_matches_referent(
+    type_is_inferred: bool,
+    declared: ReferenceCaptureType,
+    actual: ReferenceCaptureType
+) -> bool {
+    let access_valid: bool = declared.access == BORROW_SHARED || declared.access == BORROW_MUTABLE;
+    match !access_valid || declared.access != actual.access || actual.erased_carrier != declared.erased_carrier || actual.region_arity != declared.region_arity {
+        true -> false,
+        false ->
+            match type_is_inferred {
+                true -> true,
+                false -> actual.exact_type_id == declared.exact_type_id
+            }
+    }
+}
+
+// Mirrors `(!local.type_is_inferred).then_some(declared)` (`#16878`):
+// only authored reference capture annotations constrain expression regions.
+public machine reference_capture_constrain_expected_regions(
+    type_is_inferred: bool
+) -> bool {
+    !type_is_inferred
+}
