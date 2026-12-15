@@ -285,6 +285,13 @@ public machine test_opens_parameter_and_return_custody()
     };
     let uncons: |ret|::ReturnCustodyResult = |ret|::check_partition_return_custody(@held[..], @partial_outs[..], true, false);
     assert_true((!uncons.ok) && uncons.code == 5u64);
+
+    // Duplicate held key fails closed instead of silently shadowing projections.
+    mutable dup_held: [|ret|::HeldEntry; 2];
+    dup_held[0u64] = |ret|::HeldEntry { key: 101u64, projection: 50u64 };
+    dup_held[1u64] = |ret|::HeldEntry { key: 101u64, projection: 60u64 };
+    let dup_held_res: |ret|::ReturnCustodyResult = |ret|::check_partition_return_custody(@dup_held[..], @fwd_outs[..], true, true);
+    assert_true(!dup_held_res.ok);
 }
 
 public machine test_partition_casts_arrival_retention_and_interval_bounds()
@@ -329,6 +336,25 @@ public machine test_partition_casts_arrival_retention_and_interval_bounds()
     assert_true(retained.len == 1u64);
     assert_true(|pcb|::casts_contains(@retained, c_keep));
     assert_true(!|pcb|::casts_contains(@retained, c_lose));
+
+    // Large domain IDs (>= 1_000_000) are preserved rather than silently treated as lost.
+    mutable big_ret: |pcb|::FlatCasts;
+    mutable big_lost: |pcb|::FlatLostArrivals;
+    |pcb|::casts_reset(@mutable big_ret);
+    |pcb|::lost_reset(@mutable big_lost);
+    mutable big_origins: [|pcb|::OriginDomainRow; 1];
+    big_origins[0u64] = |pcb|::OriginDomainRow { origin: 100u64, domain: 5000000u64 };
+    let big_arr: [|pcb|::ArrivalOriginRow; 1] = [|pcb|::ArrivalOriginRow { arrival: a_keep, origin: 100u64 }];
+    |pcb|::classify_return_arrivals(@big_arr[..], @big_origins[..], @mutable big_ret, @mutable big_lost);
+    assert_true(big_ret.len == 1u64 && big_lost.len == 0u64 && |pcb|::casts_contains(
+        @big_ret,
+        |pcb|::CastEntry { edge: 3u64, place: 10u64, domain: 5000000u64 }
+    ));
+
+    // If lost overflows, finalize_retained_casts fails closed by retaining nothing.
+    big_lost.overflowed = true;
+    |pcb|::finalize_retained_casts(@mutable big_ret, @big_lost);
+    assert_true(big_ret.len == 0u64);
 
     // FlatIntervalBounds: antisymmetric opposite pairs collapse to smaller representative.
     mutable bounds: |pcb|::FlatIntervalBounds;
@@ -394,6 +420,17 @@ public machine test_casts_ascending_tail_and_merge()
     // Negative twin: entry not in either set stays absent after merge.
     let missing_entry: |pcb|::CastEntry = |pcb|::CastEntry { edge: 9u64, place: 99u64, domain: 9u64 };
     assert_true(!|pcb|::casts_contains(@merged_casts, missing_entry));
+
+    // Unsorted casts fail closed in contains, insert, and merge (leaving output untouched).
+    mutable unsorted_casts: |pcb|::FlatCasts;
+    |pcb|::casts_reset(@mutable unsorted_casts);
+    unsorted_casts.rows[0u64] = entry_3;
+    unsorted_casts.rows[1u64] = entry_1;
+    unsorted_casts.len = 2u64;
+    assert_true(!|pcb|::casts_contains(@unsorted_casts, entry_3));
+    assert_true(!|pcb|::casts_insert(@mutable unsorted_casts, entry_2));
+    assert_true(!|pcb|::casts_merge(@unsorted_casts, @right_casts, @mutable merged_casts));
+    assert_true(merged_casts.len == 4u64);
 }
 
 public machine test_flat_separated_key_groups_match()
@@ -414,6 +451,13 @@ public machine test_flat_separated_key_groups_match()
     assert_true(|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @match_group_1[..]));
     assert_true(!|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @mismatch_keys[..]));
     assert_true(!|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @mismatch_len[..]));
+
+    // Inverted or out-of-bounds span fails closed instead of matching another span.
+    let bad_spans: [|ret|::SeparatedKeySpan; 2] = [
+        |ret|::SeparatedKeySpan { start_index: 0u64, end_index: 2u64 },
+        |ret|::SeparatedKeySpan { start_index: 4u64, end_index: 2u64 }
+    ];
+    assert_true(!|ret|::has_separated_key_group(@bad_spans[..], @separated_keys[..], @match_group_0[..]));
 }
 
 public machine test_partition_visited_block_bitset_cycle_detection()
