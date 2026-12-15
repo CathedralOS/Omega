@@ -97,6 +97,28 @@ public machine analyze_callee_cycles(
         _ -> run_bounded(blocks, count, out_preds, out_in_cycle)
     }
 
+    machine validate_cfg_blocks(
+        blocks: @[CfgBlock],
+        i: u64,
+        count: u64
+    ) -> bool
+        requires count <=
+        blocks.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> true,
+            true -> {
+                let blk: CfgBlock = blocks[i];
+                let ok: bool = blk.succ_count <= 2u64 && (blk.succ_count < 1u64 || blk.succ_0 < count) && (blk.succ_count < 2u64 || blk.succ_1 < count);
+                match ok {
+                    true -> validate_cfg_blocks(blocks, i + 1u64, count),
+                    _ -> false
+                }
+            }
+        }
+    }
+
     machine run_bounded(
         blocks: @[CfgBlock],
         count: u64,
@@ -106,13 +128,18 @@ public machine analyze_callee_cycles(
         requires count <= MAX_CFG_BLOCKS && count <=
         blocks.length && count <= out_preds.length && count <= out_in_cycle.length
     {
-        zero_outputs(out_preds, out_in_cycle, 0u64, count);
-        let preds_ok: bool = count_preds(blocks, 0u64, count, out_preds);
-        match !preds_ok {
+        match !validate_cfg_blocks(blocks, 0u64, count) {
             true -> false,
             _ -> {
-                mark_cycles(blocks, 0u64, count, out_in_cycle);
-                true
+                zero_outputs(out_preds, out_in_cycle, 0u64, count);
+                let preds_ok: bool = count_preds(blocks, 0u64, count, out_preds);
+                match !preds_ok {
+                    true -> false,
+                    _ -> {
+                        mark_cycles(blocks, 0u64, count, out_in_cycle);
+                        true
+                    }
+                }
             }
         }
     }
@@ -132,8 +159,7 @@ public machine analyze_callee_cycles(
                 out_in_cycle[i] = false;
                 zero_outputs(out_preds, out_in_cycle, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -287,8 +313,7 @@ public machine analyze_callee_cycles(
                 out_in_cycle[i] = can_reach_self(blocks, count, i);
                 mark_cycles(blocks, i + 1u64, count, out_in_cycle)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
