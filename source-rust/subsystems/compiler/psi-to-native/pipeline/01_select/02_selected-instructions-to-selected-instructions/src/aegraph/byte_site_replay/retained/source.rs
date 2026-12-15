@@ -4,13 +4,14 @@ use semantic_vocabulary::ValueId;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 
 #[derive(Default)]
-pub(super) struct Source {
+pub(in crate::aegraph::byte_site_replay) struct Source {
+    decoded: std::cell::OnceCell<(TerminalModule, [u8; 32])>,
     length: Option<usize>,
     bytes: Vec<u8>,
 }
 
 impl Source {
-    pub(super) fn record(&mut self, line: &str) {
+    pub(in crate::aegraph::byte_site_replay) fn record(&mut self, line: &str) {
         let mut fields = line.split(' ');
         match fields.next().unwrap() {
             "DAGPSI1" => {
@@ -41,15 +42,17 @@ impl Source {
         assert!(fields.next().is_none());
     }
 
-    pub(super) fn decode(&self) -> (TerminalModule, [u8; 32]) {
-        assert_eq!(
-            self.length,
-            Some(self.bytes.len()),
-            "missing or incomplete Psi"
-        );
-        let module = terminal_wire::decode_module(&self.bytes).expect("invalid captured Psi");
-        let fingerprint = terminal_wire::sealing::encoded_fingerprint(&module, &self.bytes);
-        (module, *fingerprint.as_bytes())
+    pub(super) fn decode(&self) -> &(TerminalModule, [u8; 32]) {
+        self.decoded.get_or_init(|| {
+            assert_eq!(
+                self.length,
+                Some(self.bytes.len()),
+                "missing or incomplete Psi"
+            );
+            let module = terminal_wire::decode_module(&self.bytes).expect("invalid captured Psi");
+            let fingerprint = terminal_wire::sealing::encoded_fingerprint(&module, &self.bytes);
+            (module, *fingerprint.as_bytes())
+        })
     }
 }
 
@@ -137,7 +140,7 @@ pub(super) fn check_site(
     );
 }
 
-fn definition(machine: &TerminalMachine, value: ValueId) -> Option<&OperationKind> {
+pub(super) fn definition(machine: &TerminalMachine, value: ValueId) -> Option<&OperationKind> {
     machine
         .operations()
         .find(|operation| {
