@@ -21,6 +21,7 @@ use {psi_artifact_codec}/module_psi_report.omg as report;
 use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/digest_encoder.omg as digest;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
 use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
@@ -1281,6 +1282,75 @@ machine push_call_frame(
 // Frame initialization for the admitted runner and instruction tests
 // ============================================================================
 
+// The host can request fresh storage, never an alias into a previous run.
+// A zero type selects the ordinary nullary application path.
+data EntryInput [copy] {
+    record_type: u64;
+    root_id: u64;
+}
+
+machine accepts_record_entry(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    entry: |catalog|::MachineEntryRow,
+    record_type: u64
+) -> bool {
+    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, record_type, 0);
+    transition {
+        !row.found || row.index >= stypes.length -> false,
+        entry.contract.scalar_parameter_count != 0 || entry.contract.structural_parameter_count != 1 || entry.contract.parameter_order_count != 1 -> false,
+        entry.contract.result_tag != |callable|::MACHINE_RESULT_UNIT -> false,
+        // No caller proofs or ambient services are supplied by this launcher.
+        entry.contract.requires_count != 0 || entry.contract.source_checked_requires_count != 0 || entry.contract.membership_requires_count != 0 -> false,
+        entry.contract.entry_claim_count != 0 || entry.contract.content_entry_claim_count != 0 || entry.contract.termination_premise_count != 0 -> false,
+        entry.contract.published_service_ceiling_count != 0 || entry.contract.published_synchronous_entry_count != 0 -> false,
+        _ -> {
+            let shape: u8 = stypes[row.index].header.shape.shape_tag;
+            mutable order: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameter_order_start };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable order, semantic);
+            let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, semantic);
+            (shape == |stype|::TAG_RECORD_AUTHORED || shape == |stype|::TAG_RECORD_PACKED) && !stypes[row.index].header.shape.declares_requires
+                && count.status == |codec|::CODEC_OK && count.value == 1 && kind.status == |codec|::CODEC_OK && kind.value == |callable|::PARAMETER_KIND_STRUCTURAL
+        }
+    }
+}
+
+machine launch_entry(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    id: u64,
+    input: @mutable EntryInput,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    transition input.record_type == 0 {
+        true ->
+            match push_call_frame(semantic, machines, vm, id, 0, 0, false) {
+                true -> INIT_OK,
+                false -> INIT_ERR_MALFORMED
+            },
+        false -> {
+            let home: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_MUTABLE_BORROW,
+                kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
+                root_id: |st|::fresh_root_id(vm),
+                type_id: input.record_type,
+                path: |st|::empty_path(),
+                ..
+            };
+            vm.tmp_places[0] = home;
+            transition establish_zero_cases(stypes, vm, home) && push_call_frame(semantic, machines, vm, id, 0, 1, false) {
+                false -> INIT_ERR_MALFORMED,
+                true -> {
+                    input.root_id = home.root_id;
+                    INIT_OK
+                }
+            }
+        }
+    }
+}
+
 machine init(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
@@ -1288,6 +1358,19 @@ machine init(
     work_budget: u64,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
+    mutable input: EntryInput = EntryInput { .. };
+    init_with_input(semantic, summary, tables, work_budget, @mutable input, vm)
+}
+
+machine init_with_input(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    input: @mutable EntryInput,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    input.root_id = 0;
     vm.block_total = 0u64;
     vm.field_map_count = 0u64;
     vm.fields_resolved = false;
@@ -1318,7 +1401,11 @@ machine init(
                         false -> INIT_ERR_NO_ENTRY,
                         true -> {
                             let entry_m: |catalog|::MachineEntryRow = machines[found.index];
-                            transition entry_m.contract.scalar_parameter_count == 0u64 && entry_m.contract.structural_parameter_count == 0u64 {
+                            let admissible: bool = match input.record_type == 0 {
+                                true -> entry_m.contract.scalar_parameter_count == 0 && entry_m.contract.structural_parameter_count == 0,
+                                false -> accepts_record_entry(semantic, stypes, entry_m, input.record_type)
+                            };
+                            transition admissible {
                                 false -> INIT_ERR_ENTRY_PARAMS,
                                 true -> {
                                     let st_idx_status: u8 = index_structural_types_loop(semantic, stypes, vm, 0u64);
@@ -1328,11 +1415,7 @@ machine init(
                                             let idx_status: u8 = index_all_machines(semantic, machines, vm, 0u64);
                                             transition idx_status == INIT_OK {
                                                 false -> idx_status,
-                                                true ->
-                                                    match push_call_frame(semantic, machines, vm, id, 0u64, 0u64, false) {
-                                                        true -> INIT_OK,
-                                                        false -> INIT_ERR_MALFORMED
-                                                    }
+                                                true -> launch_entry(semantic, machines, stypes, id, input, vm)
                                             }
                                         }
                                     }
@@ -6062,6 +6145,59 @@ public machine execute_compilation(
 ) -> RunEvent
     terminates?
 {
+    mutable input: EntryInput = EntryInput { .. };
+    execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, vm)
+}
+
+// The returned root belongs to this run's workspace. Only normal completion
+// exposes it to the caller. Reusing the workspace ends its lifetime.
+public data RecordInvocation [copy] {
+    event: RunEvent;
+    root_id: u64;
+}
+
+public machine execute_record_compilation(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    receiver_type_id: u64,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordInvocation
+    terminates?
+{
+    mutable input: EntryInput = EntryInput { record_type: receiver_type_id, .. };
+    let event: RunEvent = match receiver_type_id == 0 {
+        true -> RunEvent::NoTargetEntry,
+        false -> execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, vm)
+    };
+    RecordInvocation {
+        event: event,
+        root_id: match event {
+            RunEvent::CompleteUnit -> input.root_id,
+            _ -> 0
+        }
+    }
+}
+
+machine execute_bound(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    input: @mutable EntryInput,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates?
+{
     match |mi|::read(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -6075,7 +6211,7 @@ public machine execute_compilation(
                         |prefix|::CallableEntry::Machine { id } -> {
                             transition {
                                 id != bound_entry -> RunEvent::NoTargetEntry,
-                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, vm)
+                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, vm)
                             }
                         },
                         _ -> RunEvent::NoTargetEntry
@@ -6106,13 +6242,14 @@ machine execute_selected(
     selected: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     work_budget: u64,
+    input: @mutable EntryInput,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates?
 {
     transition {
         !|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused,
-        init(semantic, selected, tables, work_budget, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+        init_with_input(semantic, selected, tables, work_budget, input, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> step_until_event(semantic, selected, tables, vm)
     }
 
@@ -6176,7 +6313,8 @@ public machine execute_artifact(
                         false -> {
                             mutable selected: |mi|::ModuleSummary = summary;
                             selected.entry = |prefix|::CallableEntry::Machine { id: entry };
-                            execute_selected(semantic, @selected, tables, work_budget, vm)
+                            mutable input: EntryInput = EntryInput { .. };
+                            execute_selected(semantic, @selected, tables, work_budget, @mutable input, vm)
                         }
                     }
                 }
