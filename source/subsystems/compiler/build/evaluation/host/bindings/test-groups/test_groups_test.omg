@@ -23,8 +23,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -169,4 +168,63 @@ public machine test_engine_config_decoding_and_sorted_upsert()
     require_true(rows[1u64].target_code == 3u64 && rows[1u64].psi_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
     require_true(rows[2u64].target_code == 5u64 && rows[2u64].psi_policy == |test_groups|::ENGINE_POLICY_DISABLED && rows[2u64].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
     require_true(rows[3u64].target_code == 9u64 && rows[3u64].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+}
+
+public machine test_fail_closed_fixture_and_engine_upserts()
+    satisfies BuildEvaluationHostTestGroupsTests::run
+    crashes? Trap
+{
+    // Empty file path or zero segment length rejects with FIXTURE_STATUS_INVALID_PATH.
+    require_true(|test_fixtures|::validate_fixture_request(3u64, 0u64, true, 4u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_INVALID_PATH);
+    require_true(|test_fixtures|::validate_fixture_request(3u64, 8u64, true, 0u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_INVALID_PATH);
+
+    // Unsorted fixture table or invalid expectation_kind fails closed without mutating entries.
+    mutable unsorted_entries: [|test_fixtures|::SortedFixtureEntry; 3] = [
+        |test_fixtures|::SortedFixtureEntry { path_key: 30u64, expectation_kind: 4u8, payload_digest: 1u64 },
+        |test_fixtures|::SortedFixtureEntry { path_key: 10u64, expectation_kind: 4u8, payload_digest: 2u64 },
+        |test_fixtures|::SortedFixtureEntry { path_key: 99u64, expectation_kind: 4u8, payload_digest: 3u64 }
+    ];
+    let bad_unsorted: |test_fixtures|::UpsertFixtureResult = |test_fixtures|::upsert_sorted_fixture_entry(
+        @mutable unsorted_entries[..],
+        2u64,
+        |test_fixtures|::SortedFixtureEntry {
+            path_key: 20u64,
+            expectation_kind: 6u8,
+            payload_digest: 77u64
+        }
+    );
+    require_true(!bad_unsorted.ok && bad_unsorted.updated_count == 2u64 && !bad_unsorted.inserted_new);
+    require_true(unsorted_entries[0u64].path_key == 30u64 && unsorted_entries[1u64].path_key == 10u64 && unsorted_entries[2u64].path_key == 99u64);
+
+    let bad_kind: |test_fixtures|::UpsertFixtureResult = |test_fixtures|::upsert_sorted_fixture_entry(
+        @mutable unsorted_entries[..],
+        1u64,
+        |test_fixtures|::SortedFixtureEntry {
+            path_key: 40u64,
+            expectation_kind: 2u8,
+            payload_digest: 77u64
+        }
+    );
+    require_true(!bad_kind.ok && bad_kind.updated_count == 1u64 && !bad_kind.inserted_new);
+    require_true(unsorted_entries[0u64].path_key == 30u64 && unsorted_entries[1u64].path_key == 10u64);
+
+    // Unsorted engine rows or invalid policy fails closed without mutating rows.
+    mutable unsorted_rows: [|test_groups|::TestTargetEngineRow; 3] = [
+        |test_groups|::TestTargetEngineRow { target_code: 9u64, psi_policy: 0u8, native_policy: 1u8 },
+        |test_groups|::TestTargetEngineRow { target_code: 3u64, psi_policy: 1u8, native_policy: 0u8 },
+        |test_groups|::TestTargetEngineRow { target_code: 77u64, psi_policy: 0u8, native_policy: 0u8 }
+    ];
+    let bad_eng_unsorted: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+        @mutable unsorted_rows[..],
+        2u64,
+        5u64,
+        true,
+        |test_groups|::ENGINE_POLICY_REQUIRED
+    );
+    require_true(!bad_eng_unsorted.ok && bad_eng_unsorted.updated_count == 2u64 && !bad_eng_unsorted.inserted_new);
+    require_true(unsorted_rows[0u64].target_code == 9u64 && unsorted_rows[1u64].target_code == 3u64 && unsorted_rows[2u64].target_code == 77u64);
+
+    let bad_eng_policy: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(@mutable unsorted_rows[..], 1u64, 12u64, false, 9u8);
+    require_true(!bad_eng_policy.ok && bad_eng_policy.updated_count == 1u64 && !bad_eng_policy.inserted_new);
+    require_true(unsorted_rows[0u64].target_code == 9u64 && unsorted_rows[1u64].target_code == 3u64);
 }

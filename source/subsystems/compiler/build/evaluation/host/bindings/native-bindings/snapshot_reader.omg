@@ -221,6 +221,48 @@ machine extract_contiguous_loop(
     }
 }
 
+machine validate_contiguous_loop(
+    cells: @[SnapshotCell],
+    cell_count: u64,
+    prefix_key: u64,
+    start_pos: u64,
+    width: u64,
+    byte_index: u64
+) -> u8
+    requires cell_count <= cells.length
+    requires start_pos < cell_count
+    requires byte_index <= width
+    terminates by width - byte_index
+{
+    match byte_index < width {
+        true -> {
+            let rem: u64 = cell_count - start_pos;
+            let pos: u64 = match byte_index < rem {
+                true -> {
+                    let candidate_pos: u64 = start_pos + byte_index;
+                    let c: SnapshotCell = cells[candidate_pos];
+                    match c.prefix_key == prefix_key && c.element_index == byte_index {
+                        true -> candidate_pos,
+                        false -> find_cell_fast(cells, cell_count, prefix_key, byte_index)
+                    }
+                },
+                false -> find_cell_fast(cells, cell_count, prefix_key, byte_index)
+            };
+            match pos < cell_count {
+                true -> {
+                    let cell: SnapshotCell = cells[pos];
+                    match cell.is_scalar_u8 && cell.scalar_value <= 255u64 {
+                        true -> validate_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, byte_index + 1u64),
+                        false -> SNAP_ERR_INVALID_BYTE
+                    }
+                },
+                false -> SNAP_ERR_MISSING_CELL
+            }
+        },
+        false -> SNAP_OK
+    }
+}
+
 // Extract a fixed-width `u8` array with one binary search for index 0 followed by
 // sequential scanning over adjacent sorted snapshot cells (O(log N + W)).
 public machine extract_fixed_byte_array(
@@ -230,22 +272,28 @@ public machine extract_fixed_byte_array(
     width: u64,
     out_bytes: @mutable [u8]
 ) -> u8 {
-    match width == 0u64 {
-        true -> SNAP_OK,
-        false ->
-            match cell_count <= cells.length {
+    match cell_count <= cells.length && width <= out_bytes.length {
+        false -> SNAP_ERR_CAPACITY,
+        true ->
+            match snapshot_is_strictly_ordered(cells, cell_count) {
+                false -> SNAP_ERR_UNORDERED,
                 true ->
-                    match width <= out_bytes.length {
-                        true -> {
+                    match width == 0u64 {
+                        true -> SNAP_OK,
+                        false -> {
                             let first: u64 = find_cell_fast(cells, cell_count, prefix_key, 0u64);
                             match first < cell_count {
-                                true -> extract_contiguous_loop(cells, cell_count, prefix_key, first, width, out_bytes, 0u64),
-                                false -> SNAP_ERR_MISSING_CELL
+                                false -> SNAP_ERR_MISSING_CELL,
+                                true -> {
+                                    let valid_status: u8 = validate_contiguous_loop(cells, cell_count, prefix_key, first, width, 0u64);
+                                    match valid_status == SNAP_OK {
+                                        true -> extract_contiguous_loop(cells, cell_count, prefix_key, first, width, out_bytes, 0u64),
+                                        false -> valid_status
+                                    }
+                                }
                             }
-                        },
-                        false -> SNAP_ERR_CAPACITY
-                    },
-                false -> SNAP_ERR_CAPACITY
+                        }
+                    }
             }
     }
 }

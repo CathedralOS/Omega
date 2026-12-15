@@ -62,8 +62,7 @@ public machine test_import_and_export_locator_validation()
         sp_empty
     );
     match sys_ok.status == |ld|::LOC_OK && sys_ok.syscall_number == 60u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -79,8 +78,7 @@ public machine test_import_and_export_locator_validation()
         sp_empty
     );
     match sys_bad_width.status == |ld|::LOC_ERR_NONZERO_UNUSED_WIDTH {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -96,8 +94,7 @@ public machine test_import_and_export_locator_validation()
         sp_empty
     );
     match ord_zero.status == |ld|::LOC_ERR_INVALID_ORDINAL {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -113,8 +110,7 @@ public machine test_import_and_export_locator_validation()
         sp_empty
     );
     match ord_ok.status == |ld|::LOC_OK && ord_ok.ordinal == 42u16 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -130,8 +126,7 @@ public machine test_import_and_export_locator_validation()
         sp_empty
     );
     match wasm_bad.status == |ld|::LOC_ERR_INVALID_UTF8 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -146,8 +141,7 @@ public machine test_import_and_export_locator_validation()
         sp_text
     );
     match elf_exp.status == |ld|::LOC_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -162,8 +156,7 @@ public machine test_import_and_export_locator_validation()
         sp_nul
     );
     match nul_sec.status == |ld|::LOC_ERR_NUL_BYTE {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -178,8 +171,7 @@ public machine test_import_and_export_locator_validation()
         sp_empty
     );
     match wasm_exp_bad.status == |ld|::LOC_ERR_INVALID_UTF8 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 }
@@ -233,50 +225,165 @@ public machine test_snapshot_ordering_and_contiguous_extraction()
         }
     ];
     match |sr|::snapshot_is_strictly_ordered(@cells[..], 6u64) {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     mutable extracted: [u8; 4];
     let st: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 2u64, 4u64, @mutable extracted[..]);
     match st == |sr|::SNAP_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match extracted[0u64] == 101u8 && extracted[1u64] == 120u8 && extracted[2u64] == 105u8 && extracted[3u64] == 116u8 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let st_head: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 1u64, 1u64, @mutable extracted[..]);
     match st_head == |sr|::SNAP_OK && extracted[0u64] == 79u8 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let st_below: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 0u64, 1u64, @mutable extracted[..]);
     let st_missing: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 99u64, 2u64, @mutable extracted[..]);
     match st_below == |sr|::SNAP_ERR_MISSING_CELL && st_missing == |sr|::SNAP_ERR_MISSING_CELL {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let bud: |sr|::BudgetResult = |sr|::compute_snapshot_byte_budget(@cells[..], 6u64);
     match bud.status == |sr|::SNAP_OK && bud.total_bytes == 17u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let ovf: |sr|::BudgetResult = |sr|::compute_widths_budget(|sr|::U64_MAX, 1u64, 0u64);
     match ovf.status == |sr|::SNAP_ERR_OVERFLOW {
-        true -> {
+        true -> {},
+        false -> fail()
+    };
+}
+
+public machine test_fail_closed_snapshot_atomicity_and_locator_unused_spans()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    let pool: [u8; 8] = [107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 111u8, 107u8];
+    let sp_ok: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 4u64 };
+    let sp_empty: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 0u64 };
+    let sp_oob: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 6u64, len: 4u64 };
+
+    // Out-of-bounds Wasm import span reports LOC_ERR_OUT_OF_BOUNDS before UTF-8 check.
+    let wasm_oob: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_DLL_IMPORT,
+        |ld|::IMPORT_WASM_IMPORT,
+        |ld|::LocatorWidths { w0: 4u64, w1: 4u64, w2: 0u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_oob,
+        sp_ok,
+        sp_empty
+    );
+    match wasm_oob.status == |ld|::LOC_ERR_OUT_OF_BOUNDS {
+        true -> {},
+        false -> fail()
+    };
+
+    // Non-zero unused span lengths fail closed with LOC_ERR_WIDTH_MISMATCH.
+    let sys_unused: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_SYSCALL,
+        0u8,
+        |ld|::LocatorWidths { w0: 0u64, w1: 0u64, w2: 0u64 },
+        false,
+        60u64,
+        @pool[..],
+        sp_ok,
+        sp_empty,
+        sp_empty
+    );
+    match sys_unused.status == |ld|::LOC_ERR_WIDTH_MISMATCH {
+        true -> {},
+        false -> fail()
+    };
+
+    let pe_unused: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_DLL_IMPORT,
+        |ld|::IMPORT_PE_BY_NAME,
+        |ld|::LocatorWidths { w0: 4u64, w1: 4u64, w2: 0u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_ok,
+        sp_ok,
+        sp_ok
+    );
+    match pe_unused.status == |ld|::LOC_ERR_WIDTH_MISMATCH {
+        true -> {},
+        false -> fail()
+    };
+
+    let exp_unused: |ld|::DecodedExportLocator = |ld|::decode_foreign_export_locator(
+        |ld|::EXPORT_WASM_EXPORT,
+        |ld|::LocatorWidths { w0: 4u64, w1: 0u64, w2: 0u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_ok,
+        sp_empty,
+        sp_ok
+    );
+    match exp_unused.status == |ld|::LOC_ERR_WIDTH_MISMATCH {
+        true -> {},
+        false -> fail()
+    };
+
+    // Unsorted snapshot fails closed even when width == 0.
+    let unsorted_cells: [|sr|::SnapshotCell; 2] = [
+        |sr|::SnapshotCell {
+            prefix_key: 2u64,
+            element_index: 0u64,
+            is_scalar_u8: true,
+            scalar_value: 65u64,
+            byte_len: 1u64
         },
+        |sr|::SnapshotCell {
+            prefix_key: 1u64,
+            element_index: 0u64,
+            is_scalar_u8: true,
+            scalar_value: 66u64,
+            byte_len: 1u64
+        }
+    ];
+    mutable out_buf: [u8; 2] = [77u8, 88u8];
+    let st_unord: u8 = |sr|::extract_fixed_byte_array(@unsorted_cells[..], 2u64, 1u64, 0u64, @mutable out_buf[..]);
+    match st_unord == |sr|::SNAP_ERR_UNORDERED {
+        true -> {},
+        false -> fail()
+    };
+
+    // Failure on cell 1 leaves out_buf completely unmodified (atomic extraction).
+    let partial_bad_cells: [|sr|::SnapshotCell; 2] = [
+        |sr|::SnapshotCell {
+            prefix_key: 1u64,
+            element_index: 0u64,
+            is_scalar_u8: true,
+            scalar_value: 65u64,
+            byte_len: 1u64
+        },
+        |sr|::SnapshotCell {
+            prefix_key: 1u64,
+            element_index: 1u64,
+            is_scalar_u8: true,
+            scalar_value: 300u64,
+            byte_len: 1u64
+        }
+    ];
+    let st_bad_byte: u8 = |sr|::extract_fixed_byte_array(@partial_bad_cells[..], 2u64, 1u64, 2u64, @mutable out_buf[..]);
+    match st_bad_byte == |sr|::SNAP_ERR_INVALID_BYTE && out_buf[0u64] == 77u8 && out_buf[1u64] == 88u8 {
+        true -> {},
         false -> fail()
     };
 }

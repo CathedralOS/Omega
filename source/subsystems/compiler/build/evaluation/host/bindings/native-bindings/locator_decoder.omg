@@ -170,18 +170,22 @@ public machine decode_native_locator(
             match widths.w0 != 0u64 || widths.w1 != 0u64 || widths.w2 != 0u64 {
                 true -> import_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
                 false ->
-                    match number_negative {
-                        true -> import_err(LOC_ERR_INVALID_SYSCALL),
+                    match part0.len != 0u64 || part1.len != 0u64 || part2.len != 0u64 {
+                        true -> import_err(LOC_ERR_WIDTH_MISMATCH),
                         false ->
-                            DecodedImportLocator {
-                                status: LOC_OK,
-                                binding_kind: BINDING_SYSCALL,
-                                import_kind: 0u8,
-                                syscall_number: number_value,
-                                ordinal: 0u16,
-                                part0: empty_span(),
-                                part1: empty_span(),
-                                part2: empty_span()
+                            match number_negative {
+                                true -> import_err(LOC_ERR_INVALID_SYSCALL),
+                                false ->
+                                    DecodedImportLocator {
+                                        status: LOC_OK,
+                                        binding_kind: BINDING_SYSCALL,
+                                        import_kind: 0u8,
+                                        syscall_number: number_value,
+                                        ordinal: 0u16,
+                                        part0: empty_span(),
+                                        part1: empty_span(),
+                                        part2: empty_span()
+                                    }
                             }
                     }
             },
@@ -208,7 +212,7 @@ machine decode_dll_import(
             match widths.w2 != 0u64 {
                 true -> import_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
                 false ->
-                    match part0.len != widths.w0 || part1.len != widths.w1 {
+                    match part0.len != widths.w0 || part1.len != widths.w1 || part2.len != 0u64 {
                         true -> import_err(LOC_ERR_WIDTH_MISMATCH),
                         false ->
                             match span_in_bounds(pool.length, part0) && span_in_bounds(pool.length, part1) {
@@ -236,7 +240,7 @@ machine decode_dll_import(
                             match number_negative || number_value == 0u64 || number_value > 65535u64 {
                                 true -> import_err(LOC_ERR_INVALID_ORDINAL),
                                 false ->
-                                    match part0.len != widths.w0 {
+                                    match part0.len != widths.w0 || part1.len != 0u64 || part2.len != 0u64 {
                                         true -> import_err(LOC_ERR_WIDTH_MISMATCH),
                                         false ->
                                             match span_in_bounds(pool.length, part0) {
@@ -283,7 +287,7 @@ machine decode_dll_import(
                                     match widths.w2 != 0u64 {
                                         true -> import_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
                                         false ->
-                                            match part0.len != widths.w0 || part1.len != widths.w1 {
+                                            match part0.len != widths.w0 || part1.len != widths.w1 || part2.len != 0u64 {
                                                 true -> import_err(LOC_ERR_WIDTH_MISMATCH),
                                                 false ->
                                                     match span_in_bounds(pool.length, part0) && span_in_bounds(pool.length, part1) {
@@ -308,22 +312,26 @@ machine decode_dll_import(
                                             match widths.w2 != 0u64 {
                                                 true -> import_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
                                                 false ->
-                                                    match part0.len != widths.w0 || part1.len != widths.w1 {
+                                                    match part0.len != widths.w0 || part1.len != widths.w1 || part2.len != 0u64 {
                                                         true -> import_err(LOC_ERR_WIDTH_MISMATCH),
                                                         false ->
-                                                            match span_valid_utf8(pool, part0) && span_valid_utf8(pool, part1) {
+                                                            match span_in_bounds(pool.length, part0) && span_in_bounds(pool.length, part1) {
+                                                                false -> import_err(LOC_ERR_OUT_OF_BOUNDS),
                                                                 true ->
-                                                                    DecodedImportLocator {
-                                                                        status: LOC_OK,
-                                                                        binding_kind: BINDING_DLL_IMPORT,
-                                                                        import_kind: IMPORT_WASM_IMPORT,
-                                                                        syscall_number: 0u64,
-                                                                        ordinal: 0u16,
-                                                                        part0: part0,
-                                                                        part1: part1,
-                                                                        part2: empty_span()
-                                                                    },
-                                                                false -> import_err(LOC_ERR_INVALID_UTF8)
+                                                                    match span_valid_utf8(pool, part0) && span_valid_utf8(pool, part1) {
+                                                                        true ->
+                                                                            DecodedImportLocator {
+                                                                                status: LOC_OK,
+                                                                                binding_kind: BINDING_DLL_IMPORT,
+                                                                                import_kind: IMPORT_WASM_IMPORT,
+                                                                                syscall_number: 0u64,
+                                                                                ordinal: 0u16,
+                                                                                part0: part0,
+                                                                                part1: part1,
+                                                                                part2: empty_span()
+                                                                            },
+                                                                        false -> import_err(LOC_ERR_INVALID_UTF8)
+                                                                    }
                                                             }
                                                     }
                                             },
@@ -391,27 +399,31 @@ public machine decode_foreign_export_locator(
         true ->
             match widths.w1 != 0u64 {
                 true -> export_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
-                false -> {
-                    let st_sym: u8 = check_required_symbol(pool, symbol, widths.w0);
-                    match st_sym != LOC_OK {
-                        true -> export_err(st_sym),
+                false ->
+                    match version.len != 0u64 {
+                        true -> export_err(LOC_ERR_WIDTH_MISMATCH),
                         false -> {
-                            let st_sec: u8 = check_section(pool, section, widths.w2);
-                            match st_sec != LOC_OK {
-                                true -> export_err(st_sec),
-                                false ->
-                                    DecodedExportLocator {
-                                        status: LOC_OK,
-                                        export_kind: EXPORT_PE_BY_NAME,
-                                        ordinal: 0u16,
-                                        symbol: symbol,
-                                        version: empty_span(),
-                                        section: section
+                            let st_sym: u8 = check_required_symbol(pool, symbol, widths.w0);
+                            match st_sym != LOC_OK {
+                                true -> export_err(st_sym),
+                                false -> {
+                                    let st_sec: u8 = check_section(pool, section, widths.w2);
+                                    match st_sec != LOC_OK {
+                                        true -> export_err(st_sec),
+                                        false ->
+                                            DecodedExportLocator {
+                                                status: LOC_OK,
+                                                export_kind: EXPORT_PE_BY_NAME,
+                                                ordinal: 0u16,
+                                                symbol: symbol,
+                                                version: empty_span(),
+                                                section: section
+                                            }
                                     }
+                                }
                             }
                         }
                     }
-                }
             },
         false ->
             match export_kind == EXPORT_PE_BY_ORDINAL {
@@ -422,7 +434,7 @@ public machine decode_foreign_export_locator(
                             match ordinal_negative || ordinal_value == 0u64 || ordinal_value > 65535u64 {
                                 true -> export_err(LOC_ERR_INVALID_ORDINAL),
                                 false ->
-                                    match symbol.len != widths.w0 {
+                                    match symbol.len != widths.w0 || version.len != 0u64 {
                                         true -> export_err(LOC_ERR_WIDTH_MISMATCH),
                                         false ->
                                             match span_in_bounds(pool.length, symbol) {
@@ -490,52 +502,60 @@ public machine decode_foreign_export_locator(
                                 true ->
                                     match widths.w1 != 0u64 {
                                         true -> export_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
-                                        false -> {
-                                            let st_sym: u8 = check_required_symbol(pool, symbol, widths.w0);
-                                            match st_sym != LOC_OK {
-                                                true -> export_err(st_sym),
+                                        false ->
+                                            match version.len != 0u64 {
+                                                true -> export_err(LOC_ERR_WIDTH_MISMATCH),
                                                 false -> {
-                                                    let st_sec: u8 = check_section(pool, section, widths.w2);
-                                                    match st_sec != LOC_OK {
-                                                        true -> export_err(st_sec),
-                                                        false ->
-                                                            DecodedExportLocator {
-                                                                status: LOC_OK,
-                                                                export_kind: EXPORT_MACHO_SYMBOL,
-                                                                ordinal: 0u16,
-                                                                symbol: symbol,
-                                                                version: empty_span(),
-                                                                section: section
+                                                    let st_sym: u8 = check_required_symbol(pool, symbol, widths.w0);
+                                                    match st_sym != LOC_OK {
+                                                        true -> export_err(st_sym),
+                                                        false -> {
+                                                            let st_sec: u8 = check_section(pool, section, widths.w2);
+                                                            match st_sec != LOC_OK {
+                                                                true -> export_err(st_sec),
+                                                                false ->
+                                                                    DecodedExportLocator {
+                                                                        status: LOC_OK,
+                                                                        export_kind: EXPORT_MACHO_SYMBOL,
+                                                                        ordinal: 0u16,
+                                                                        symbol: symbol,
+                                                                        version: empty_span(),
+                                                                        section: section
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
                                     },
                                 false ->
                                     match export_kind == EXPORT_WASM_EXPORT {
                                         true ->
                                             match widths.w1 != 0u64 || widths.w2 != 0u64 {
                                                 true -> export_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
-                                                false -> {
-                                                    let st_sym: u8 = check_required_symbol(pool, symbol, widths.w0);
-                                                    match st_sym != LOC_OK {
-                                                        true -> export_err(st_sym),
-                                                        false ->
-                                                            match span_valid_utf8(pool, symbol) {
-                                                                true ->
-                                                                    DecodedExportLocator {
-                                                                        status: LOC_OK,
-                                                                        export_kind: EXPORT_WASM_EXPORT,
-                                                                        ordinal: 0u16,
-                                                                        symbol: symbol,
-                                                                        version: empty_span(),
-                                                                        section: empty_span()
-                                                                    },
-                                                                false -> export_err(LOC_ERR_INVALID_UTF8)
+                                                false ->
+                                                    match version.len != 0u64 || section.len != 0u64 {
+                                                        true -> export_err(LOC_ERR_WIDTH_MISMATCH),
+                                                        false -> {
+                                                            let st_sym: u8 = check_required_symbol(pool, symbol, widths.w0);
+                                                            match st_sym != LOC_OK {
+                                                                true -> export_err(st_sym),
+                                                                false ->
+                                                                    match span_valid_utf8(pool, symbol) {
+                                                                        true ->
+                                                                            DecodedExportLocator {
+                                                                                status: LOC_OK,
+                                                                                export_kind: EXPORT_WASM_EXPORT,
+                                                                                ordinal: 0u16,
+                                                                                symbol: symbol,
+                                                                                version: empty_span(),
+                                                                                section: empty_span()
+                                                                            },
+                                                                        false -> export_err(LOC_ERR_INVALID_UTF8)
+                                                                    }
                                                             }
+                                                        }
                                                     }
-                                                }
                                             },
                                         false -> export_err(LOC_ERR_UNKNOWN_CASE)
                                     }
