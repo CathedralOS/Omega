@@ -2714,3 +2714,98 @@ public machine test_dp_3ary_sethi_ullman_exact_fail_closed_and_oracle_guards(
     );
     require_true(!oob_res.has_optimum);
 }
+
+public machine test_trial_copy_chain_matcher_and_eight_site_pairs(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Copy-chain proposal matcher (`chain.rs::chain_requires_both_edges_and_a_shared_source`):
+    // Input: Copy(1 -> 2), Copy(1 -> 3); Output: Copy(1 -> 2), Copy(2 -> 3) => match!
+    let c12: |doc|::TrialCopyEdge = |doc|::TrialCopyEdge {
+        is_copy_i64: true,
+        operand_count: 2u8,
+        source_vreg: 1u32,
+        destination_vreg: 2u32
+    };
+    let c13: |doc|::TrialCopyEdge = |doc|::TrialCopyEdge {
+        is_copy_i64: true,
+        operand_count: 2u8,
+        source_vreg: 1u32,
+        destination_vreg: 3u32
+    };
+    let c23: |doc|::TrialCopyEdge = |doc|::TrialCopyEdge {
+        is_copy_i64: true,
+        operand_count: 2u8,
+        source_vreg: 2u32,
+        destination_vreg: 3u32
+    };
+    let c43: |doc|::TrialCopyEdge = |doc|::TrialCopyEdge {
+        is_copy_i64: true,
+        operand_count: 2u8,
+        source_vreg: 4u32,
+        destination_vreg: 3u32
+    };
+    let inp_ok: [|doc|::TrialCopyEdge; 2] = [c12, c13];
+    let out_ok: [|doc|::TrialCopyEdge; 2] = [c12, c23];
+    require_true(|doc|::trial_chain_matches(@inp_ok[..], @out_ok[..]));
+
+    // Negative twins: identical output (no chain), unshared source, or length < 2.
+    require_true(!|doc|::trial_chain_matches(@inp_ok[..], @inp_ok[..]));
+    let inp_unshared: [|doc|::TrialCopyEdge; 2] = [c12, c43];
+    require_true(!|doc|::trial_chain_matches(@inp_unshared[..], @out_ok[..]));
+    require_true(!|doc|::trial_chain_matches(@inp_ok[0u64..1u64], @out_ok[0u64..1u64]));
+
+    // 2. Mirrors `chain.rs::second_choices_use_spare_slots_in_numeric_order` (#18085):
+    mutable chains: |doc|::TrialChainSet = |doc|::trial_chains_empty();
+    mutable out_keys: [|doc|::TrialChainRegion; 8];
+    require_true(|doc|::trial_chains_extended_keys(@chains, @mutable out_keys) == 0u64);
+
+    // Block 0 is always ignored.
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: 1u64, block_id: 0u64, start: 1u64, key_digest: 10u64 });
+    require_true(chains.len == 0u64);
+
+    // Insert 7 machines [10, 9, 6, 4, 3, 2, 1] in reverse order, each with blocks [7, 4, 4, 3]:
+    let machines7: [u64; 7] = [10u64, 9u64, 6u64, 4u64, 3u64, 2u64, 1u64];
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[0u64], block_id: 7u64, start: 0u64, key_digest: 107u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[0u64], block_id: 4u64, start: 0u64, key_digest: 104u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[0u64], block_id: 4u64, start: 0u64, key_digest: 104u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[0u64], block_id: 3u64, start: 0u64, key_digest: 103u64 });
+
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[1u64], block_id: 7u64, start: 0u64, key_digest: 97u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[1u64], block_id: 4u64, start: 0u64, key_digest: 94u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[1u64], block_id: 3u64, start: 0u64, key_digest: 93u64 });
+
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[2u64], block_id: 4u64, start: 0u64, key_digest: 64u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[2u64], block_id: 3u64, start: 0u64, key_digest: 63u64 });
+
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[3u64], block_id: 4u64, start: 0u64, key_digest: 44u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[3u64], block_id: 3u64, start: 0u64, key_digest: 43u64 });
+
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[4u64], block_id: 4u64, start: 0u64, key_digest: 34u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[4u64], block_id: 3u64, start: 0u64, key_digest: 33u64 });
+
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[5u64], block_id: 4u64, start: 0u64, key_digest: 24u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[5u64], block_id: 3u64, start: 0u64, key_digest: 23u64 });
+
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[6u64], block_id: 7u64, start: 0u64, key_digest: 17u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[6u64], block_id: 4u64, start: 0u64, key_digest: 14u64 });
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[6u64], block_id: 3u64, start: 0u64, key_digest: 13u64 });
+
+    mutable primary_keys: [|doc|::TrialChainRegion; 8];
+    let p_len: u64 = |doc|::trial_chains_primary_keys(@chains, @mutable primary_keys);
+    require_true(p_len == 7u64 && primary_keys[0u64].machine_id == 1u64 && primary_keys[0u64].block_id == 3u64 && primary_keys[6u64].machine_id == 10u64);
+
+    let ext_len: u64 = |doc|::trial_chains_extended_keys(@chains, @mutable out_keys);
+    // 7 primary keys + 1 spare slot filled by machine 1's second region (block 4)!
+    require_true(ext_len == 8u64 && out_keys[7u64].machine_id == 1u64 && out_keys[7u64].block_id == 4u64 && out_keys[7u64].key_digest == 14u64);
+
+    // Adding an 8th distinct machine (5) fills all 8 primary slots -> spare == 0 -> extended() returns 0!
+    |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: 5u64, block_id: 1u64, start: 0u64, key_digest: 51u64 });
+    require_true(|doc|::trial_chains_primary_keys(@chains, @mutable primary_keys) == 8u64);
+    require_true(|doc|::trial_chains_extended_keys(@chains, @mutable out_keys) == 0u64);
+
+    bufs.dag_oracle_ws.selected_node_for_class[0u64] = 0u32;
+    require_true(bufs.dag_oracle_ws.selected_node_for_class[0u64] == 0u32);
+}
