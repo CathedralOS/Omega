@@ -91,6 +91,15 @@ machine write_u32_checked(
     }
 }
 
+machine sat_inc_u32(
+    value: u32
+) -> u32 {
+    match value < 4294967295u32 {
+        true -> value + 1u32,
+        false -> 4294967295u32
+    }
+}
+
 machine partition_by_mask_loop(
     body_ordinals: @[u32],
     demanded_mask: @[u8],
@@ -119,11 +128,11 @@ machine partition_by_mask_loop(
             match is_demanded {
                 true -> {
                     write_u32_checked(out_taken, taken as u64, ord);
-                    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, index + 1u64, taken +% 1u32, remaining)
+                    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, index + 1u64, sat_inc_u32(taken), remaining)
                 },
                 false -> {
                     write_u32_checked(out_remaining, remaining as u64, ord);
-                    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, index + 1u64, taken, remaining +% 1u32)
+                    partition_by_mask_loop(body_ordinals, demanded_mask, out_taken, out_remaining, index + 1u64, taken, sat_inc_u32(remaining))
                 }
             }
         }
@@ -197,7 +206,7 @@ machine partition_by_slot_order_loop(
                         out_taken,
                         out_remaining,
                         index + 1u64,
-                        taken +% 1u32,
+                        sat_inc_u32(taken),
                         remaining,
                         fallback_checks
                     )
@@ -215,7 +224,7 @@ machine partition_by_slot_order_loop(
                                 out_remaining,
                                 index + 1u64,
                                 taken,
-                                remaining +% 1u32,
+                                sat_inc_u32(remaining),
                                 fallback_checks
                             )
                         },
@@ -225,7 +234,7 @@ machine partition_by_slot_order_loop(
                                 true -> remaining,
                                 false -> {
                                     write_u32_checked(out_remaining, remaining as u64, sym);
-                                    remaining +% 1u32
+                                    sat_inc_u32(remaining)
                                 }
                             };
                             partition_by_slot_order_loop(
@@ -238,7 +247,7 @@ machine partition_by_slot_order_loop(
                                 index + 1u64,
                                 taken,
                                 next_remaining,
-                                fallback_checks +% 1u32
+                                sat_inc_u32(fallback_checks)
                             )
                         }
                     }
@@ -272,7 +281,7 @@ machine scan_new_flags_loop(
         false -> hits,
         true -> {
             let next_hits: u32 = match flags[cursor] != 0u8 {
-                true -> hits +% 1u32,
+                true -> sat_inc_u32(hits),
                 false -> hits
             };
             scan_new_flags_loop(flags, cursor + 1u64, next_hits)

@@ -114,13 +114,15 @@ machine count_hash_occurrences(
 {
     transition scan_index >= hashes.length {
         true -> matched_count,
-        false -> {
-            let next_count: u32 = match hashes[scan_index] == target_hash {
-                true -> matched_count +% 1u32,
-                false -> matched_count
-            };
-            count_hash_occurrences(hashes, target_hash, scan_index + 1u64, next_count)
-        }
+        false ->
+            match hashes[scan_index] == target_hash {
+                false -> count_hash_occurrences(hashes, target_hash, scan_index + 1u64, matched_count),
+                true ->
+                    match matched_count == 0u32 {
+                        true -> count_hash_occurrences(hashes, target_hash, scan_index + 1u64, 1u32),
+                        false -> 2u32
+                    }
+            }
     }
 }
 
@@ -156,7 +158,11 @@ public machine validate_struct_literal_field_roster(
                 let declared_index: u64 = find_declared_field_index(sorted_declared_hashes, target_hash, 0u64, sorted_declared_hashes.length);
                 match declared_index < declared_hit_counts.length {
                     true -> {
-                        declared_hit_counts[declared_index] = declared_hit_counts[declared_index] +% 1u32;
+                        let current: u32 = declared_hit_counts[declared_index];
+                        declared_hit_counts[declared_index] = match current < 2u32 {
+                            true -> current + 1u32,
+                            false -> 2u32
+                        };
                     },
                     false -> {}
                 };

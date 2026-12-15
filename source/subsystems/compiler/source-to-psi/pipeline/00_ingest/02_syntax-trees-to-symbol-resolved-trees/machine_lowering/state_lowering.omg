@@ -91,6 +91,17 @@ machine write_u32_at(
     }
 }
 
+machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    let max_u32: u32 = 4294967295u32;
+    match left <= max_u32 - right {
+        true -> left + right,
+        false -> max_u32
+    }
+}
+
 machine shift_origins_from_start(
     origin_offsets: @mutable [u32],
     index: u64,
@@ -108,8 +119,8 @@ machine shift_origins_from_start(
             let current: u32 = origin_offsets[index];
             let next_shifted: u32 = match current >= run_start {
                 true -> {
-                    origin_offsets[index] = current +% delta;
-                    shifted +% 1u32
+                    origin_offsets[index] = sat_add_u32(current, delta);
+                    sat_add_u32(shifted, 1u32)
                 },
                 false -> shifted
             };
@@ -126,7 +137,7 @@ public machine apply_statement_chunk(
     origin_ids: @mutable [u32],
     source_id: u32
 ) -> PendingRunState {
-    let next_len: u32 = state.pending_len +% chunk.total_statements;
+    let next_len: u32 = sat_add_u32(state.pending_len, chunk.total_statements);
     let mut_has_run: bool = match chunk.ends_in_transition {
         true -> true,
         false -> false
@@ -147,7 +158,7 @@ public machine apply_statement_chunk(
                         false -> state.run_start
                     }
                 },
-                false -> state.pending_len +% lets_count
+                false -> sat_add_u32(state.pending_len, lets_count)
             },
         false -> 0u32
     };
@@ -160,7 +171,7 @@ public machine apply_statement_chunk(
             let slot: u64 = state.origin_count as u64;
             write_u32_at(origin_offsets, slot, next_len - 1u32);
             write_u32_at(origin_ids, slot, source_id);
-            state.origin_count +% 1u32
+            sat_add_u32(state.origin_count, 1u32)
         },
         false -> state.origin_count
     };
@@ -189,7 +200,7 @@ machine advance_origin_cursor(
                 false -> cursor,
                 true ->
                     match origin_offsets[idx] < target_index {
-                        true -> advance_origin_cursor(origin_offsets, cursor +% 1u32, count, target_index, remaining - 1u64),
+                        true -> advance_origin_cursor(origin_offsets, cursor + 1u32, count, target_index, remaining - 1u64),
                         false -> cursor
                     }
             }

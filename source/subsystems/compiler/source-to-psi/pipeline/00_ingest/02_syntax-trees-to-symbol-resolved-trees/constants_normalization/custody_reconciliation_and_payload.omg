@@ -397,13 +397,16 @@ machine missing_prefix_loop(
             match slice_contains_u64(available, available.length, item, 0u64) {
                 true -> missing_prefix_loop(required, available, out_prefix, index + 1u64, total_missing, written),
                 false -> {
-                    let next_total: u32 = total_missing +% 1u32;
+                    let next_total: u32 = match total_missing < 4294967295u32 {
+                        true -> total_missing + 1u32,
+                        false -> 4294967295u32
+                    };
                     let slot: u64 = written as u64;
                     let can_write: bool = written < MISSING_PREFIX_CAP && slot < out_prefix.length;
                     let next_written: u32 = match can_write {
                         true -> {
                             out_prefix[slot] = item;
-                            written +% 1u32
+                            written + 1u32
                         },
                         false -> written
                     };

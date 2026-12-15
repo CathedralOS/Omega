@@ -892,6 +892,48 @@ public machine test_construct_type_structure_pending_and_solved()
     assert_eq_u32(out_types[0u64].kind, |tsm|::TYPE_KIND_FIXED_ARRAY);
     assert_eq_u32(out_types[0u64].element_or_carrier, 0u32);
     assert_eq_i64(out_types[0u64].length_value, 32i64);
+
+    // Undersized step stack (cannot hold EMIT_ARRAY + VISIT element) must fail closed with CONSTRUCT_ERROR.
+    let overflow: |tsm|::ConstructResult = |tsm|::construct_type_structure(
+        2u32,
+        @types[..],
+        @params[..],
+        @lifetimes[..],
+        @bindings[..],
+        @mutable out_types[..],
+        0u64,
+        @mutable steps[0u64..1u64],
+        @mutable value_stack[..],
+        16u64
+    );
+    assert_eq_u32(overflow.status, |tsm|::CONSTRUCT_ERROR);
+
+    // Fail-closed binder mention and match checks on exhausted budget / undersized scratch.
+    let dummy_args: [u32; 1] = [absent];
+    mutable tiny_binder_stack: [u32; 1];
+    assert_eq_bool(
+        |tsm|::has_binder_mention(0u32, @types[..], @dummy_args[..], @params[..], @lifetimes[..], @mutable tiny_binder_stack[0u64..0u64], 16u64),
+        true
+    );
+    assert_eq_bool(|tsm|::has_binder_mention(0u32, @types[..], @dummy_args[..], @params[..], @lifetimes[..], @mutable tiny_binder_stack[..], 0u64), true);
+    let dummy_specs: [|tsm|::ConstructorParamSpec; 1] = [|tsm|::ConstructorParamSpec { kind: |tsm|::PARAM_KIND_TYPE, min_value: 0i64, max_value: 0i64 }];
+    mutable match_bindings: [|tsm|::BindingSlot; 2];
+    mutable tiny_match_work: [|tsm|::MatchWorkItem; 1];
+    assert_eq_u32(
+        |tsm|::match_type_structure(
+            2u32,
+            0u32,
+            @types[..],
+            @dummy_args[..],
+            @dummy_specs[..],
+            @params[..],
+            @lifetimes[..],
+            @mutable match_bindings[..],
+            @mutable tiny_match_work[0u64..0u64],
+            16u64
+        ),
+        |tsm|::MATCH_ERR_OPEN_LEAF
+    );
 }
 
 // 5. Equation fact classification and iterative DFS binder cycle detection.
@@ -930,6 +972,11 @@ public machine test_equation_classification_and_cycle_detection()
     mutable stack: [u32; 8];
     assert_eq_bool(|sc|::defined_through_cycle(0u32, @cyclic_edges[..], @mutable visited[..], @mutable stack[..], 16u64), true);
     assert_eq_bool(|sc|::defined_through_cycle(0u32, @acyclic_edges[..], @mutable visited[..], @mutable stack[..], 16u64), false);
+
+    // Exhausted budget, empty stack, or undersized visited table must fail closed (report cycle = true).
+    assert_eq_bool(|sc|::defined_through_cycle(0u32, @acyclic_edges[..], @mutable visited[..], @mutable stack[0u64..0u64], 16u64), true);
+    assert_eq_bool(|sc|::defined_through_cycle(0u32, @acyclic_edges[..], @mutable visited[0u64..2u64], @mutable stack[..], 16u64), true);
+    assert_eq_bool(|sc|::defined_through_cycle(0u32, @acyclic_edges[..], @mutable visited[..], @mutable stack[..], 1u64), true);
 }
 
 // 6. Multi-round fixed-point solver recovers omitted binders from Backing and reconstructs Out on round 2.
