@@ -276,3 +276,26 @@ public machine test_exact_arithmetic_on_copied_fields()
         @mutable workspace
     );
 }
+
+public machine test_result_contracts_on_normal_exits()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let refused: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    let admitted: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    expect("machine pick() -> u64 ensures result < 69u64 { 68u64 }", admitted, @mutable workspace);
+    expect("machine pick() -> u64 ensures result < 69u64 { 69u64 }", refused, @mutable workspace);
+    expect("machine pick() -> u64 ensures 69u64 > result { 69u64 }", refused, @mutable workspace);
+    expect("machine pick(flag: bool) -> u64 ensures result < 69u64 { transition flag { true -> 1u64, false -> 69u64 } }", refused, @mutable workspace);
+    expect("machine pick(number: u64) -> u64 requires number < 69u64 ensures result < 69u64 { number }", admitted, @mutable workspace);
+    expect("machine pick(number: u64) -> u64 ensures result < 69u64 { number }", refused, @mutable workspace);
+    expect("machine pick(result: u64) -> u64 ensures result < 69u64 { 1u64 }", refused, @mutable workspace);
+    expect("machine pick() -> u64 ensures result < 69u64 ensures result > 1u64 { 1u64 }", refused, @mutable workspace);
+    expect("machine pick() -> u64 ensures result < 69u64 { 1u64 } machine gap() -> u64 { 68u64 - pick() }", admitted, @mutable workspace);
+    expect(
+        "machine pick() -> u64 ensures result < 70u64 { 1u64 } machine gap() -> u64 { 68u64 - pick() }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
