@@ -212,6 +212,11 @@ machine saturating_add_u64(
     }
 }
 
+data IncomingPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine push_incoming_edges(
     incoming_edges: @[u64],
     start: u64,
@@ -221,29 +226,33 @@ machine push_incoming_edges(
     seen: @[bool],
     worklist: @mutable [u64],
     work_len: u64
-) -> u64
+) -> IncomingPushResult
     requires start <= incoming_edges.length
     requires count <= incoming_edges.length - start
     requires offset <= count
     requires node_count <= seen.length
     requires work_len <= worklist.length
-    ensures result <= worklist.length
+    ensures result.len <= worklist.length
     terminates by count - offset
 {
     match offset < count {
-        false -> work_len,
+        false -> IncomingPushResult { ok: true, len: work_len },
         true -> {
             let next_node: u64 = incoming_edges[start + offset];
-            match next_node < node_count && next_node < seen.length && work_len < worklist.length {
+            match next_node < node_count && next_node < seen.length {
+                false -> IncomingPushResult { ok: false, len: work_len },
                 true ->
                     match seen[next_node] {
                         true -> push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len),
-                        false -> {
-                            worklist[work_len] = next_node;
-                            push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len + 1u64)
-                        }
-                    },
-                false -> push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len)
+                        false ->
+                            match work_len < worklist.length {
+                                false -> IncomingPushResult { ok: false, len: work_len },
+                                true -> {
+                                    worklist[work_len] = next_node;
+                                    push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, seen, worklist, work_len + 1u64)
+                                }
+                            }
+                    }
             }
         }
     }
@@ -317,7 +326,7 @@ machine view_arrival_dfs_step(
                                                                     match node.incoming_start <= incoming_edges.length && node.incoming_count <= incoming_edges.length - node.incoming_start {
                                                                         false -> false,
                                                                         true -> {
-                                                                            let pushed: u64 = push_incoming_edges(
+                                                                            let pushed: IncomingPushResult = push_incoming_edges(
                                                                                 incoming_edges,
                                                                                 node.incoming_start,
                                                                                 node.incoming_count,
@@ -327,17 +336,21 @@ machine view_arrival_dfs_step(
                                                                                 worklist,
                                                                                 top_pos
                                                                             );
-                                                                            view_arrival_dfs_step(
-                                                                                nodes,
-                                                                                node_count,
-                                                                                incoming_edges,
-                                                                                target_element,
-                                                                                seen,
-                                                                                worklist,
-                                                                                pushed,
-                                                                                entered,
-                                                                                steps_left - 1u64
-                                                                            )
+                                                                            match pushed.ok {
+                                                                                false -> false,
+                                                                                true ->
+                                                                                    view_arrival_dfs_step(
+                                                                                        nodes,
+                                                                                        node_count,
+                                                                                        incoming_edges,
+                                                                                        target_element,
+                                                                                        seen,
+                                                                                        worklist,
+                                                                                        pushed.len,
+                                                                                        entered,
+                                                                                        steps_left - 1u64
+                                                                                    )
+                                                                            }
                                                                         }
                                                                     },
                                                                 false ->

@@ -645,6 +645,11 @@ machine seed_worklist_step(
     }
 }
 
+data TransferPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine propagate_transfers_step(
     equations: @mutable [ReachingEquation],
     eq_count: u64,
@@ -656,21 +661,21 @@ machine propagate_transfers_step(
     queued: @mutable [bool],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> TransferPushResult
     requires eq_count <= equations.length
     requires eq_count <= queued.length
     requires edge_end <= csr_edges.length
     requires edge_pos <= edge_end
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by edge_end - edge_pos
 {
     match edge_pos < edge_end {
-        false -> pending_len,
+        false -> TransferPushResult { ok: true, len: pending_len },
         true -> {
             let tr: TransferEdge = csr_edges[edge_pos];
-            let next_pending_len: u64 = match tr.destination < eq_count {
-                false -> pending_len,
+            match tr.destination < eq_count {
+                false -> TransferPushResult { ok: false, len: pending_len },
                 true -> {
                     let next_reached: Reached = match tr.loses_identity {
                         true -> reached_without_identity(prev_direct),
@@ -685,7 +690,19 @@ machine propagate_transfers_step(
                     let merged_b: BoundaryDepth = boundary_merge(dst.boundary, next_boundary);
                     let changed: bool = !reached_eq(merged_r, dst.direct) || !boundary_eq(merged_b, dst.boundary);
                     match changed {
-                        false -> pending_len,
+                        false ->
+                            propagate_transfers_step(
+                                equations,
+                                eq_count,
+                                csr_edges,
+                                edge_pos + 1u64,
+                                edge_end,
+                                prev_direct,
+                                prev_boundary,
+                                queued,
+                                pending,
+                                pending_len
+                            ),
                         true -> {
                             equations[tr.destination] = ReachingEquation {
                                 seed: dst.seed,
@@ -693,19 +710,45 @@ machine propagate_transfers_step(
                                 direct: merged_r,
                                 boundary: merged_b
                             };
-                            match !queued[tr.destination] && pending_len < pending.length {
-                                true -> {
-                                    queued[tr.destination] = true;
-                                    pending[pending_len] = tr.destination;
-                                    pending_len + 1u64
-                                },
-                                false -> pending_len
+                            match !queued[tr.destination] {
+                                true ->
+                                    match pending_len < pending.length {
+                                        false -> TransferPushResult { ok: false, len: pending_len },
+                                        true -> {
+                                            queued[tr.destination] = true;
+                                            pending[pending_len] = tr.destination;
+                                            propagate_transfers_step(
+                                                equations,
+                                                eq_count,
+                                                csr_edges,
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                prev_direct,
+                                                prev_boundary,
+                                                queued,
+                                                pending,
+                                                pending_len + 1u64
+                                            )
+                                        }
+                                    },
+                                false ->
+                                    propagate_transfers_step(
+                                        equations,
+                                        eq_count,
+                                        csr_edges,
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        prev_direct,
+                                        prev_boundary,
+                                        queued,
+                                        pending,
+                                        pending_len
+                                    )
                             }
                         }
                     }
                 }
-            };
-            propagate_transfers_step(equations, eq_count, csr_edges, edge_pos + 1u64, edge_end, prev_direct, prev_boundary, queued, pending, next_pending_len)
+            }
         }
     }
 }
@@ -719,38 +762,59 @@ machine solve_worklist_step(
     pending: @mutable [u64],
     pending_len: u64,
     steps_left: u64
-) -> u64
+) -> bool
     requires eq_count <= equations.length
     requires eq_count < offsets.length
     requires eq_count <= queued.length
     requires pending_len <= pending.length
     terminates by steps_left
 {
-    match pending_len == 0u64 || steps_left == 0u64 {
-        true -> 0u64,
-        false -> {
-            let pop_idx: u64 = pending_len - 1u64;
-            let source: u64 = pending[pop_idx];
-            match source < eq_count {
-                false -> solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, pop_idx, steps_left - 1u64),
-                true -> {
-                    queued[source] = false;
-                    let src_eq: ReachingEquation = equations[source];
-                    let start: u64 = offsets[source];
-                    let end: u64 = offsets[source + 1u64];
-                    let new_len: u64 = match start <= end && end <= csr_edges.length {
-                        true -> propagate_transfers_step(equations, eq_count, csr_edges, start, end, src_eq.direct, src_eq.boundary, queued, pending, pop_idx),
-                        false -> pop_idx
-                    };
-                    solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, new_len, steps_left - 1u64)
+    match pending_len == 0u64 {
+        true -> true,
+        false ->
+            match steps_left == 0u64 {
+                true -> false,
+                false -> {
+                    let pop_idx: u64 = pending_len - 1u64;
+                    let source: u64 = pending[pop_idx];
+                    match source < eq_count {
+                        false -> false,
+                        true -> {
+                            queued[source] = false;
+                            let src_eq: ReachingEquation = equations[source];
+                            let start: u64 = offsets[source];
+                            let end: u64 = offsets[source + 1u64];
+                            match start <= end && end <= csr_edges.length {
+                                false -> false,
+                                true -> {
+                                    let pushed: TransferPushResult = propagate_transfers_step(
+                                        equations,
+                                        eq_count,
+                                        csr_edges,
+                                        start,
+                                        end,
+                                        src_eq.direct,
+                                        src_eq.boundary,
+                                        queued,
+                                        pending,
+                                        pop_idx
+                                    );
+                                    match pushed.ok {
+                                        false -> false,
+                                        true -> solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, pushed.len, steps_left - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
 // Solves the reaching-definition fixed-point equation graph using caller-owned
-// scratch buffers (zero heap allocation).
+// scratch buffers (zero heap allocation). Conservatively returns `reached_unknown()`
+// on step exhaustion, worklist overflow, out-of-bounds edges, or malformed CSR ranges.
 public machine solve_equations(
     equations: @mutable [ReachingEquation],
     eq_count: u64,
@@ -765,8 +829,11 @@ public machine solve_equations(
         false -> reached_unknown(),
         true -> {
             let initial_len: u64 = seed_worklist_step(equations, eq_count, queued, pending, 0u64, 0u64);
-            _ = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
-            equations[root].direct
+            let converged: bool = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
+            match converged {
+                true -> equations[root].direct,
+                false -> reached_unknown()
+            }
         }
     }
 }
@@ -860,8 +927,8 @@ machine apply_fallbacks_reverse_step(
         false -> {
             let fb_idx: u64 = remaining - 1u64;
             let fb: EntryFallback = fallbacks[fb_idx];
-            let next_solved: Reached = match fb.upstream < eq_count && fb.destination < eq_count {
-                false -> current_solved,
+            match fb.upstream < eq_count && fb.destination < eq_count {
+                false -> reached_unknown(),
                 true -> {
                     let up_eq: ReachingEquation = equations[fb.upstream];
                     let up_direct: Reached = up_eq.direct;
@@ -890,24 +957,24 @@ machine apply_fallbacks_reverse_step(
                         direct: dst_eq.direct,
                         boundary: dst_eq.boundary
                     };
-                    solve_equations(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps)
+                    let next_solved: Reached = solve_equations(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
+                    apply_fallbacks_reverse_step(
+                        equations,
+                        eq_count,
+                        offsets,
+                        csr_edges,
+                        queued,
+                        pending,
+                        fallbacks,
+                        extent_owner_blocks,
+                        crossed_entries,
+                        root,
+                        max_steps,
+                        fb_idx,
+                        next_solved
+                    )
                 }
-            };
-            apply_fallbacks_reverse_step(
-                equations,
-                eq_count,
-                offsets,
-                csr_edges,
-                queued,
-                pending,
-                fallbacks,
-                extent_owner_blocks,
-                crossed_entries,
-                root,
-                max_steps,
-                fb_idx,
-                next_solved
-            )
+            }
         }
     }
 }
