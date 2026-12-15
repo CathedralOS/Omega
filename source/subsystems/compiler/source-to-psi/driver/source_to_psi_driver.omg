@@ -1,33 +1,58 @@
-use {compiler_driver_advisories}/advisories.omg as drv_00;
-use {compiler_driver_authored_requests}/authored_requests.omg as drv_01;
-use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as drv_02;
-use {compiler_driver_compile_build}/compile_build.omg as drv_03;
-use {compiler_driver_compile_product}/compile_product.omg as drv_04;
-use {compiler_driver_core_store}/core_store.omg as drv_05;
-use {compiler_driver_declaration_usage_and_native_exports}/declaration_usage.omg as drv_06;
-use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg as drv_07;
-use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as drv_08;
-use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as drv_09;
-use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as drv_10;
-use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as drv_11;
-use {compiler_driver_native_export_data}/native_export_contracts.omg as drv_12;
-use {compiler_driver_opaque_representations_and_root_grants}/opaque_representations.omg as drv_13;
-use {compiler_driver_parse_source_batch}/batch_paging.omg as drv_14;
-use {compiler_driver_parsed_files}/parsed_files.omg as drv_15;
-use {compiler_driver_policy_exclusions_and_retained_applications}/behavior_exclusions.omg as drv_16;
-use {compiler_driver_product_declarations}/product_declarations.omg as drv_17;
-use {compiler_driver_provider_choices}/provider_choices.omg as drv_18;
-use {compiler_driver_provider_declarations}/provider_requests_and_retained.omg as drv_19;
-use {compiler_driver_provider_requests_and_preparation}/provider_requests.omg as drv_20;
-use {compiler_driver_provider_settlement}/provider_settlement.omg as drv_21;
-use {compiler_driver_registered_tests_and_package_handoff}/registered_tests.omg as drv_22;
-use {compiler_driver_resolve_and_type}/resolve_and_type.omg as drv_23;
-use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as drv_24;
-use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg as drv_25;
-use {compiler_driver_stage_source_and_native_bindings}/stage_source_and_completions.omg as drv_26;
+use {compiler_driver_advisories}/advisories.omg;
+use {compiler_driver_authored_requests}/authored_requests.omg;
+use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as deferred_imports;
+use {compiler_driver_build_imports_and_source_activation}/source_activation.omg;
+use {compiler_driver_compile_build}/compile_build.omg;
+use {compiler_driver_compile_product}/compile_product.omg;
+use {compiler_driver_core_store}/core_store.omg;
+use {compiler_driver_declaration_usage_and_native_exports}/declaration_usage.omg;
+use {compiler_driver_declaration_usage_and_native_exports}/native_exports.omg;
+use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg;
+use {compiler_driver_entry_roots_and_product_roster}/product_roster.omg;
+use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg;
+use {compiler_driver_entry_targets_and_contracts}/entry_shapes.omg;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg;
+use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as judge_lowered;
+use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as layout_scopes;
+use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as native_binding_decls;
+use {compiler_driver_native_export_data}/native_export_contracts.omg;
+use {compiler_driver_opaque_representations_and_root_grants}/opaque_representations.omg;
+use {compiler_driver_opaque_representations_and_root_grants}/root_grants.omg;
+use {compiler_driver_parsed_files}/parsed_files.omg;
+use {compiler_driver_policy_exclusions_and_retained_applications}/behavior_exclusions.omg;
+use {compiler_driver_policy_exclusions_and_retained_applications}/retained_application.omg;
+use {compiler_driver_product_declarations}/product_declarations.omg;
+use {compiler_driver_provider_choices}/provider_choices.omg;
+use {compiler_driver_provider_declarations}/provider_form_and_record.omg as provider_form;
+use {compiler_driver_provider_declarations}/provider_requests_and_retained.omg as provider_retained;
+use {compiler_driver_provider_requests_and_preparation}/provider_requests.omg;
+use {compiler_driver_provider_requests_and_preparation}/stage_and_preparation.omg as stage_preparation;
+use {compiler_driver_provider_settlement}/provider_settlement.omg;
+use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
+use {compiler_driver_registered_tests_and_package_handoff}/registered_tests.omg;
+use {compiler_driver_resolve_and_type}/resolve_and_type.omg;
+use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg;
+use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg;
+use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg;
+use {compiler_driver_stage_source_and_native_bindings}/stage_source_and_completions.omg as stage_completions;
+use driver_compile_and_handoff.omg as compile_phase;
+use driver_providers_and_policy.omg as policy_phase;
+use driver_request_and_staging.omg as request_phase;
 
 public const DRIVER_OK: u64 = 0u64;
 public const DRIVER_ERR_PAGING: u64 = 1u64;
+public const DRIVER_ERR_REQUEST_STAGING: u64 = 2u64;
+public const DRIVER_ERR_PROVIDER_POLICY: u64 = 3u64;
+public const DRIVER_ERR_COMPILE_HANDOFF: u64 = 4u64;
+public const DRIVER_ERR_CROSS_PHASE_INVARIANT: u64 = 5u64;
+
+public const DRIVER_PHASE_COMPLETE: u64 = 0u64;
+public const DRIVER_PHASE_REQUEST_AND_STAGING: u64 = 1u64;
+public const DRIVER_PHASE_PROVIDERS_AND_POLICY: u64 = 2u64;
+public const DRIVER_PHASE_COMPILE_AND_HANDOFF: u64 = 3u64;
+public const DRIVER_PHASE_CROSS_PHASE_VERDICT: u64 = 4u64;
+
+public const TOTAL_CANONICAL_DRIVER_SUBPACKAGES: u64 = 27u64;
 
 public data SourceToPsiDriverEnvelopeResult [copy] {
     status: u64;
@@ -35,129 +60,660 @@ public data SourceToPsiDriverEnvelopeResult [copy] {
     checked_subpackages: u64;
 }
 
+public data SourceToPsiDriverOutcome [copy] {
+    status: u64;
+    failed_phase: u64;
+    phase_status: u64;
+    detail_code: u64;
+    wired_subpackage_count: u64;
+    staged_file_count: u64;
+    settled_selection_count: u64;
+    admitted_native_binding_count: u64;
+    admitted_exclusion_count: u64;
+    advisory_unsatisfied_warnings: u64;
+    handoff_required_path_count: u64;
+}
+
+public machine combine_source_to_psi_driver_phases(
+    request_outcome: |request_phase|::RequestStagingOutcome,
+    policy_outcome: |policy_phase|::ProviderPolicyOutcome,
+    compile_outcome: |compile_phase|::CompileHandoffOutcome
+) -> SourceToPsiDriverOutcome
+    reaches none
+{
+    match request_outcome.status != |request_phase|::REQUEST_STAGE_OK {
+        true ->
+            SourceToPsiDriverOutcome {
+                status: match request_outcome.status == |request_phase|::REQUEST_STAGE_ERR_PAGING {
+                    true -> DRIVER_ERR_PAGING,
+                    false -> DRIVER_ERR_REQUEST_STAGING
+                },
+                failed_phase: DRIVER_PHASE_REQUEST_AND_STAGING,
+                phase_status: request_outcome.status,
+                detail_code: request_outcome.detail_code,
+                ..
+            },
+        false ->
+            match policy_outcome.status != |policy_phase|::PROVIDER_POLICY_OK {
+                true ->
+                    SourceToPsiDriverOutcome {
+                        status: DRIVER_ERR_PROVIDER_POLICY,
+                        failed_phase: DRIVER_PHASE_PROVIDERS_AND_POLICY,
+                        phase_status: policy_outcome.status,
+                        detail_code: policy_outcome.detail_code,
+                        ..
+                    },
+                false ->
+                    match compile_outcome.status != |compile_phase|::COMPILE_HANDOFF_OK {
+                        true ->
+                            SourceToPsiDriverOutcome {
+                                status: DRIVER_ERR_COMPILE_HANDOFF,
+                                failed_phase: DRIVER_PHASE_COMPILE_AND_HANDOFF,
+                                phase_status: compile_outcome.status,
+                                detail_code: compile_outcome.detail_code,
+                                ..
+                            },
+                        false -> {
+                            let subpackages_exact: bool = request_outcome.wired_subpackage_count == 9u64 && policy_outcome.wired_subpackage_count == 11u64
+                                && compile_outcome.wired_subpackage_count == 7u64;
+                            let invariants_ok: bool = subpackages_exact && request_outcome.staged_file_count > 0u64 && request_outcome.planned_page_count > 0u64
+                                && request_outcome.core_write_enqueued && policy_outcome.settled_selection_count > 0u64 && compile_outcome.judgment_witness_action != |judge_lowered|::WITNESS_ACTION_PROPAGATE_REJECTION;
+                            match !invariants_ok {
+                                true ->
+                                    SourceToPsiDriverOutcome {
+                                        status: DRIVER_ERR_CROSS_PHASE_INVARIANT,
+                                        failed_phase: DRIVER_PHASE_CROSS_PHASE_VERDICT,
+                                        phase_status: 1u64,
+                                        detail_code: 0u64,
+                                        wired_subpackage_count: 0u64,
+                                        ..
+                                    },
+                                false ->
+                                    SourceToPsiDriverOutcome {
+                                        status: DRIVER_OK,
+                                        failed_phase: DRIVER_PHASE_COMPLETE,
+                                        phase_status: 0u64,
+                                        detail_code: 0u64,
+                                        wired_subpackage_count: TOTAL_CANONICAL_DRIVER_SUBPACKAGES,
+                                        staged_file_count: request_outcome.staged_file_count,
+                                        settled_selection_count: policy_outcome.settled_selection_count,
+                                        admitted_native_binding_count: policy_outcome.admitted_native_binding_count,
+                                        admitted_exclusion_count: policy_outcome.admitted_exclusion_count,
+                                        advisory_unsatisfied_warnings: compile_outcome.advisory_unsatisfied_warnings,
+                                        handoff_required_path_count: compile_outcome.handoff_required_path_count
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine run_minimal_request_staging_phase(
+    first_page: u64,
+    page_count: u64
+) -> |request_phase|::RequestStagingOutcome
+    reaches none
+{
+    let occurrence_key: |authored_requests|::OccurrenceKey = |authored_requests|::OccurrenceKey { source_id: 1u64, span_start: 10u64, span_end: 40u64 };
+    let primary_slot: |source_targets|::SourceEntrySlotDescriptor = |source_targets|::SourceEntrySlotDescriptor {
+        owner_id: 100u64,
+        slot_name_id: 200u64,
+        schema_kind: |source_targets|::ENTRY_SCHEMA_HOSTED,
+        semantic_requirement_id: 300u64,
+        has_boundary_schema: false,
+        boundary_schema_id: 0u64,
+        visible_parameter_count: 0u64,
+        visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let target_profile: |source_targets|::SourceTargetProfile = |source_targets|::SourceTargetProfile {
+        target_name_id: 1u64,
+        primary_slot: primary_slot,
+        alternate_slot_count: 0u64,
+        alternate_slots: [primary_slot, primary_slot, primary_slot, primary_slot],
+        has_entry_contract: false,
+        has_address_model: true,
+        address_model_id: 64u64,
+        ..
+    };
+    let entry_symbol: |entry_roots|::EntrySymbolKey = |entry_roots|::EntrySymbolKey { arena_index: 7u64, generation: 1u64 };
+    let root_binding: |entry_roots|::EntryRootBinding = |entry_roots|::EntryRootBinding { slot_id: 200u64, implementation_symbol: entry_symbol };
+    mutable product_roots: |entry_roots|::ProductRootsRecord = |entry_roots|::ProductRootsRecord {
+        mode: |entry_roots|::ROOTS_MODE_DIRECT,
+        direct_count: 1u64,
+        ..
+    };
+    product_roots.direct_bindings[0u64] = root_binding;
+
+    let summary: |request_phase|::RequestAdmissionSummary = |request_phase|::RequestAdmissionSummary {
+        first_page: first_page,
+        page_count: page_count,
+        batch_file_count: 1u64,
+        worker_count: 1u64,
+        request_operation_kind: |authored_requests|::OPERATION_PROVIDER_SELECTION,
+        has_application_operand: true,
+        request_occurrence: occurrence_key,
+        request_signature_id: 500u64,
+        require_build_scope: true,
+        activation_valid: true,
+        selected_target_name_id: 1u64,
+        has_override_schema: false,
+        override_schema_id: 0u64,
+        bound_entry_shape: |entry_shapes|::BoundEntryShapeInput {
+            is_target_qualified: true,
+            owner_id: 100u64,
+            slot_name_id: 200u64,
+            implementation_symbol_id: 7u64
+        },
+        product_roots: product_roots,
+        entry_application_in_source: true,
+        entry_machine_present: true,
+        entry_invocation_verdict: |entry_roots|::INVOCATION_VERDICT_REQUIRED,
+        has_inspection_root: false,
+        inspection_leaf_name_id: 0u64,
+        inspection_full_path_id: 0u64,
+        activation_purpose: |source_activation|::PURPOSE_PRODUCT,
+        build_helper_identity_id: 11u64,
+        require_retained_snapshot: false,
+        expected_selected_files: 1u64,
+        primary_layout_profile: 1u64,
+        layout_checks_subject: true,
+        need_full_core_header: false,
+        core_cache_key_id: 42u64,
+        core_cache_generation_id: 1u64,
+        core_write_revision_id: 1u64,
+        unit_table_misses: 0u64
+    };
+
+    let occurrences: [|authored_requests|::OccurrenceRow; 1] = [|authored_requests|::OccurrenceRow { key: occurrence_key, request_signature_id: 500u64, authored_owner_id: 77u64, owner_in_build_scope: true }];
+    let declared: [|authored_requests|::DeclaredRequestRow; 1] = [|authored_requests|::DeclaredRequestRow { key: occurrence_key, request_signature_id: 500u64, author_id: 77u64 }];
+    let targets: [|source_targets|::SourceTargetProfile; 1] = [target_profile];
+    let slot_bindings: [|entry_contracts|::RootSlotBindingInput; 1] = [|entry_contracts|::RootSlotBindingInput { is_target_qualified: true, owner_id: 100u64, slot_name_id: 200u64 }];
+    let empty_bytes: [u8; 0] = [];
+    let empty_contract_files: [|source_targets|::EntryContractSourceFile; 0] = [];
+    let empty_traits: [|entry_contracts|::BoundaryTraitCandidate; 0] = [];
+    let requirements: [|entry_shapes|::ArrivalRequirementDescriptor; 1] = [|entry_shapes|::ArrivalRequirementDescriptor { requirement_id: 300u64, is_target_physical: false, target_name_id: 1u64, schema_symbol_id: 301u64, requirement_symbol_id: 302u64, parameter_count: 0u64, parameter_symbol_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
+    let target_policies: [|product_roster|::TargetPolicyProfile; 1] = [|product_roster|::TargetPolicyProfile { target_id: 1u64, cpu_feature_policy_id: 1u64, has_address_model: true, address_bits: 64u64 }];
+    let empty_exports: [|entry_roots|::EntrySymbolKey; 0] = [];
+    let empty_inspections: [|product_roster|::InspectionMachineCandidate; 0] = [];
+    let empty_ops: [u8; 0] = [];
+    let empty_formations: [|product_declarations|::AuthoredFormationRow; 0] = [];
+    let empty_decl_events: [|product_declarations|::ExecutedDeclarationEvent; 0] = [];
+    let empty_reach_nodes: [|product_declarations|::ServiceReachNode; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let pending_counts: [u64; 1] = [1u64];
+    let empty_links: [|deferred_imports|::DeclarationImportLink; 0] = [];
+    let empty_required_decls: [|deferred_imports|::DeclarationSpanKey; 0] = [];
+    let empty_snapshots: [|source_activation|::RetainedSnapshotCandidate; 0] = [];
+    let parsed: [|parsed_files|::ParsedFileOccurrence; 1] = [|parsed_files|::ParsedFileOccurrence { source_id: 1u64, matches_selected_metadata: true, has_package_identity: true, package_rank: 1u64, logical_name_rank: 1u64, path_rank: 1u64 }];
+    let retained_flags: [bool; 1] = [false];
+    let layout_bindings: [|layout_scopes|::RootBinding; 1] = [|layout_scopes|::RootBinding { target_id: 1u64, implementation_symbol: 7u64, schema_symbol: 301u64 }];
+    let empty_layout_providers: [|layout_scopes|::LayoutProvider; 0] = [];
+    let empty_claimed_native: [|layout_scopes|::NativeBindingSelection; 0] = [];
+    let layout_flags: [bool; 1] = [true];
+    let checked_targets: [u64; 1] = [1u64];
+    mutable core_header: [u8; 81];
+    core_header[0u64] = 79u8;
+    core_header[1u64] = 77u8;
+    core_header[2u64] = 71u8;
+    core_header[3u64] = 67u8;
+    core_header[4u64] = 79u8;
+    core_header[5u64] = 82u8;
+    core_header[6u64] = 48u8;
+    core_header[7u64] = 55u8;
+    core_header[8u64] = |core_store|::CORE_FLAG_HAS_NO_PENDING | |core_store|::CORE_FLAG_HAS_FULL;
+    core_header[9u64] = 4u8;
+
+    |request_phase|::admit_request_and_stage_sources(
+        summary,
+        @occurrences[..],
+        @declared[..],
+        @targets[..],
+        @slot_bindings[..],
+        @empty_bytes[..],
+        @empty_contract_files[..],
+        @empty_traits[..],
+        @requirements[..],
+        @target_policies[..],
+        @empty_exports[..],
+        @empty_inspections[..],
+        @empty_ops[..],
+        @empty_ops[..],
+        @empty_formations[..],
+        @empty_decl_events[..],
+        @empty_decl_events[..],
+        @empty_reach_nodes[..],
+        @empty_u64[..],
+        @pending_counts[..],
+        @empty_links[..],
+        @empty_required_decls[..],
+        @empty_snapshots[..],
+        @parsed[..],
+        @retained_flags[..],
+        @layout_bindings[..],
+        @empty_layout_providers[..],
+        @empty_layout_providers[..],
+        @empty_claimed_native[..],
+        @layout_flags[..],
+        @checked_targets[..],
+        @core_header[..]
+    )
+}
+
+machine run_minimal_provider_policy_phase(
+) -> |policy_phase|::ProviderPolicyOutcome
+    reaches none
+{
+    let choice_slot_sym: |provider_choices|::ChoiceSymbolKey = |provider_choices|::ChoiceSymbolKey { arena_index: 20u64, generation: 1u64 };
+    let choice_prov_sym: |provider_choices|::ChoiceSymbolKey = |provider_choices|::ChoiceSymbolKey { arena_index: 30u64, generation: 1u64 };
+    let slot_key: |provider_choices|::SlotKey = |provider_choices|::SlotKey {
+        symbol: choice_slot_sym,
+        has_application: false,
+        application_id: 0u64
+    };
+    let prov_key: |provider_choices|::ProviderKey = |provider_choices|::ProviderKey {
+        symbol: choice_prov_sym,
+        has_application: false,
+        application_id: 0u64
+    };
+    let summary: |policy_phase|::ProviderPolicySummary = |policy_phase|::ProviderPolicySummary {
+        provider_slot: |provider_form|::SlotDescriptor {
+            symbol_id: 20u64,
+            is_valid: true,
+            in_context: true,
+            symbol_kind: |provider_form|::SYMBOL_KIND_TRAIT,
+            is_boundary_trait: true,
+            trait_type_parameter_count: 0u64,
+            is_top_level_requirement: false,
+            has_spelling: false,
+            is_boundary_token_or_operator: false,
+            has_application_identity: false,
+            application_identity_id: 0u64
+        },
+        provider_record: |provider_form|::ProviderRecordDescriptor {
+            symbol_id: 30u64,
+            is_valid: true,
+            in_context: true,
+            is_const_declaration: false,
+            has_static_arguments: false,
+            has_named_record_impl: false,
+            record_impl_symbol_id: 0u64,
+            record_impl_in_context: true,
+            all_record_constants_in_context: true,
+            has_satisfied_application: false,
+            satisfied_trait_symbol_id: 20u64,
+            satisfied_application_identity_id: 0u64,
+            is_named_implementation: true,
+            impl_type_parameter_count: 0u64,
+            has_provider_application_identity: false,
+            root_trait_present: true,
+            root_trait_symbol_id: 20u64,
+            root_trait_lifetime_count: 0u64,
+            own_lifetime_count: 0u64,
+            trait_lifetime_arg_count: 0u64,
+            trait_lifetime_args: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        executed_provider_request: |provider_retained|::ExecutedProviderRequestRecord {
+            operation: |provider_retained|::BUILD_OP_PROVIDER_SELECTION,
+            has_applied_operand: false,
+            authored_selection_present: true,
+            executed_application_resolved: true,
+            has_target: true,
+            has_composition_mode: true,
+            has_test_group: false
+        },
+        retained_rejoin_input: |provider_retained|::RetainedRejoinVerificationInput {
+            is_default_selection: false,
+            subject_source_loaded: true,
+            expected_provider_symbol_id: 30u64,
+            actual_provider_symbol_id: 30u64,
+            saved_record_constant_count: 0u64,
+            actual_record_constant_count: 0u64,
+            saved_is_operator_family: false,
+            actual_subject_kind: |provider_form|::SUBJECT_KIND_BOUNDARY_TRAIT,
+            saved_family_path_id: 0u64,
+            actual_family_path_id: 0u64
+        },
+        primary_source_id: 1u64,
+        operand_application_check: |provider_choices|::OperandApplicationCheck {
+            is_applied: false,
+            has_valid_application_handle: false,
+            has_application_identity: false,
+            ..
+        },
+        export_choice_check: |provider_choices|::ExportChoiceCheck {
+            subject_is_boundary_trait: true,
+            provider_has_closed_satisfaction: true,
+            declaring_scope_present: true,
+            slot_has_expected_application: false,
+            slot_expected_application_id: 0u64,
+            scope_application_id: 0u64
+        },
+        choice_slot_key: slot_key,
+        choice_provider_key: prov_key,
+        settlement_target_id: 1u64,
+        settlement_target_rank: 0u64,
+        settlement_has_closure: true,
+        settlement_was_predicted: true,
+        settlement_every_target_walked: true,
+        settlement_unprepared_count: 0u64,
+        settlement_new_supply_count: 0u64,
+        has_valid_activation: true,
+        captured_native_scope: |native_binding_decls|::CapturedNativeScopeInput { requirement_loaded: false, rejoined_ok: true, .. },
+        has_product_subject: true,
+        product_subject_id: 1u64,
+        has_policy_activity: false,
+        has_native_evaluation: true,
+        native_evaluation_id: 99u64,
+        completion_entry: |stage_completions|::CompletionEntry {
+            input_fingerprint: 700u64,
+            completed_source_id: 1u64,
+            has_complete_usage: true,
+            charges_valid: true
+        },
+        native_export_query: |native_exports|::NativeExportQuery {
+            scope_path_id: 10u64,
+            raw_path_id: 10u64,
+            raw_leaf_name_id: 55u64,
+            starts_with_pipe: false,
+            has_separator: false,
+            is_synthetic_empty_span: false
+        },
+        exported_data_const_check: |native_export_contracts|::ExportedDataConstCheck {
+            has_const_declaration: true,
+            carrier_valid: true,
+            is_unrestricted_multiplicity: true,
+            has_underlying_type: true,
+            is_layout_storage: true,
+            has_closed_data_definition: true,
+            data_type_parameter_count: 0u64
+        },
+        foreign_callable_check: |native_export_contracts|::ForeignCallableCheck {
+            lowered_machine_present: true,
+            terminal_machine_present: true,
+            may_suspend: false
+        },
+        private_callback_demand: |native_export_contracts|::PrivateCallbackDemandCheck {
+            has_slot_binding: true,
+            slot_selection_matches: true,
+            slot_binding_symbol_id: 88u64,
+            has_provider_binding: false,
+            provider_binding_symbol_id: 0u64,
+            placement_count: 1u64,
+            placement_is_at: true,
+            placement_offset: 0u64,
+            pointer_size: 8u64,
+            layout_byte_size: 16u64
+        },
+        export_encode_offset: 0u64,
+        export_encode_width: 4u64,
+        export_encode_little_endian: true,
+        export_encode_value: 1024u64,
+        export_machines_empty: false,
+        export_constant_count: 1u64,
+        callback_binding_count: 1u64,
+        opaque_multiplicity: |opaque_representations|::MULTIPLICITY_UNRESTRICTED,
+        opaque_carrier_root_index: 0u64,
+        root_grant_subject: |root_grants|::RootGrantSubjectInput {
+            kind: |root_grants|::SUBJECT_KIND_CONFORMANCE,
+            has_application: false,
+            has_generic_parameters: false,
+            has_complete_callable_identity: true
+        },
+        root_grant_provider_decl_id: 30u64,
+        reopen_target_scope: |retained_application|::SCOPE_PRODUCT,
+        expected_retained_identity_id: 10u64,
+        resolved_retained_identity_id: 10u64,
+        usage_classification: |declaration_usage|::DeclarationClassificationInput {
+            is_valid_symbol: true,
+            is_authored_origin: true,
+            in_subject_scope: true,
+            has_visibility: true,
+            is_public: true,
+            is_top_level: true,
+            declaration_kind: |declaration_usage|::DECL_KIND_MACHINE,
+            is_provider_defaults_machine: false
+        }
+    };
+
+    let empty_defaults: [|authored_defaults|::AuthoredDefaultStatement; 0] = [];
+    let empty_root_reqs: [|root_bindings|::RootBindingRequest; 0] = [];
+    let empty_root_cands: [|root_bindings|::MachineBindingCandidate; 0] = [];
+    let empty_impl_rows: [|provider_form|::ImplementationRowLifetimeInfo; 0] = [];
+    let empty_coords: [|provider_retained|::OperatorCoordinateSnapshot; 0] = [];
+    let empty_prov_reqs: [|provider_requests|::DeclaredRequestSummary; 0] = [];
+    let empty_sel_occs: [|provider_requests|::SelectionOccurrenceRow; 0] = [];
+    let stage_roots: [u64; 1] = [1u64];
+    let scope_rows: [|stage_preparation|::SelectedDeclarationRow; 1] = [|stage_preparation|::SelectedDeclarationRow { kind: |stage_preparation|::SELECTED_KIND_PROVIDER, declaration_id: 30u64, has_application: false, application_id: 0u64 }];
+    let empty_sel_rows: [|stage_preparation|::SelectedDeclarationRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let avail_slots: [|provider_choices|::SlotKey; 1] = [slot_key];
+    let choice_cands: [|provider_choices|::SourceCandidateRow; 1] = [|provider_choices|::SourceCandidateRow { slot: slot_key, provider_key: prov_key, target_id: 1u64, is_complete: true, has_calling_policy: true, receiver_count: 0u64, boundary_receivers: [0u64, 0u64, 0u64, 0u64] }];
+    let empty_settlement_prov: [|provider_settlement|::ProviderSelectionDescriptor; 0] = [];
+    let empty_native_slots: [|provider_settlement|::NativeSupplySlot; 0] = [];
+    let empty_prepared_layouts: [|provider_settlement|::ChosenDefaultLayoutRow; 0] = [];
+    let empty_decl_native: [|native_binding_decls|::DeclaredNativeBindingRow; 0] = [];
+    let empty_exec_native: [|native_binding_decls|::ExecutedNativeBindingEvent; 0] = [];
+    let staged_files: [|stage_completions|::SelectedSourceFileDescriptor; 1] = [|stage_completions|::SelectedSourceFileDescriptor { source_id: 1u64, dependency_scope: |stage_completions|::SCOPE_PRODUCT, origin: |stage_completions|::ORIGIN_USER, has_package_identity: true, package_identity_id: 1u64, is_build_prelude: false, owned_by_entry_contract: false }];
+    let export_cands: [|native_exports|::NativeExportCandidate; 1] = [|native_exports|::NativeExportCandidate { kind: |native_exports|::EXPORT_KIND_MACHINE, symbol_id: 55u64, is_selected: true, is_authored_origin: true, in_scope: true, display_path_id: 10u64, leaf_name_id: 55u64, const_layout_valid: true }];
+    let crash_causes: [u8; 1] = [|native_export_contracts|::CRASH_CAUSE_ABORT];
+    let carrier_nodes: [|opaque_representations|::CarrierTypeNode; 1] = [|opaque_representations|::CarrierTypeNode { is_valid: true, node_kind: |opaque_representations|::NODE_PRIMITIVE,.. }];
+    let empty_grant_targets: [|root_grants|::ProviderSelectionTargetRow; 0] = [];
+    let empty_enum_occs: [|behavior_exclusions|::EnumExclusionOccurrenceKey; 0] = [];
+    let empty_enum_events: [|behavior_exclusions|::ExecutedEnumExclusionEvent; 0] = [];
+    let empty_service_cands: [|behavior_exclusions|::ServiceExclusionCandidate; 0] = [];
+    let empty_service_events: [|behavior_exclusions|::ExecutedServiceExclusionEvent; 0] = [];
+    let empty_retained_files: [|retained_application|::SourceFileDescriptor; 0] = [];
+    let empty_anchor_spans: [|retained_application|::AnchorSpan; 0] = [];
+    let empty_usage: [|declaration_usage|::UsageAdvisoryRow; 0] = [];
+
+    |policy_phase|::settle_providers_bindings_and_policy(
+        summary,
+        @empty_defaults[..],
+        @empty_root_reqs[..],
+        @empty_root_cands[..],
+        @empty_impl_rows[..],
+        @empty_coords[..],
+        @empty_coords[..],
+        @empty_prov_reqs[..],
+        @empty_sel_occs[..],
+        @stage_roots[..],
+        @stage_roots[..],
+        @scope_rows[..],
+        @empty_sel_rows[..],
+        @empty_sel_rows[..],
+        @empty_u64[..],
+        @avail_slots[..],
+        @choice_cands[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_settlement_prov[..],
+        @empty_native_slots[..],
+        @empty_settlement_prov[..],
+        @empty_prepared_layouts[..],
+        @empty_decl_native[..],
+        @empty_exec_native[..],
+        @stage_roots[..],
+        @staged_files[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @export_cands[..],
+        @crash_causes[..],
+        @carrier_nodes[..],
+        @empty_grant_targets[..],
+        @empty_enum_occs[..],
+        @empty_enum_events[..],
+        @empty_service_cands[..],
+        @empty_service_events[..],
+        @empty_retained_files[..],
+        @empty_anchor_spans[..],
+        @empty_retained_files[..],
+        @empty_usage[..],
+        @empty_usage[..]
+    )
+}
+
+machine run_minimal_compile_handoff_phase(
+) -> |compile_phase|::CompileHandoffOutcome
+    reaches none
+{
+    let summary: |compile_phase|::CompileHandoffSummary = |compile_phase|::CompileHandoffSummary {
+        has_build_subject_package: true,
+        requested_deployment_target: 1u64,
+        build_entry_source_id: 1u64,
+        build_check_entry_file: true,
+        build_entry_has_source_span: true,
+        build_entry_symbol_id: 7u64,
+        frontend_drop_policy: |compile_product|::FrontendDropPolicyInput {
+            check_only: true,
+            optimizations_empty: true,
+            has_roster: true,
+            module_has_no_entry_contracts: true,
+            ..
+        },
+        dependency_reach_edge_count: 0u64,
+        has_unsafe_atom_reach: false,
+        deployment_count: 1u64,
+        lowering_failed: false,
+        provider_work_failed: false,
+        provider_work_predicted: true,
+        provider_work_kind: |compile_product|::PROVIDER_WORK_COMPLETE,
+        has_unprepared_fallback: false,
+        confirm_work_kind: |compile_product|::PROVIDER_WORK_COMPLETE,
+        review_package_id: 1u64,
+        review_target_id: 1u64,
+        has_inspection_root: false,
+        inspection_root_id: 0u64,
+        root_package_id: 1u64,
+        resolve_purpose_kind: |resolve_and_type|::PURPOSE_PRODUCT,
+        will_retain_core: false,
+        should_store_core: false,
+        is_declaration_entry_files: false,
+        has_pending_machines: false,
+        loaded_core_finalized: true,
+        typed_nodes_before: 10u64,
+        typed_nodes_after: 15u64,
+        specialized_demand_gate: |judge_lowered|::SpecializedDemandGate {
+            has_demand: false,
+            original_machine_count: 1u64,
+            current_machine_count: 1u64,
+            original_type_count: 1u64,
+            current_type_count: 1u64
+        },
+        frozen_override_count: 0u64,
+        frozen_default_count: 0u64,
+        initial_judgment_accepted: true,
+        used_mutable_stubs: false,
+        has_roster: true,
+        has_failing_witnesses: false,
+        prior_closure_instructions: 10u64,
+        total_closure_instructions: 14u64,
+        rewrite_span: |rewrite_analysis|::ByteSpan { start: 4u64, end: 12u64 },
+        rewrite_call_site: |rewrite_analysis|::CallSiteAccum {
+            has_suspend: false,
+            has_block: false,
+            needs_suspend: false,
+            needs_block: false,
+            in_generic_template: false,
+            checked_in_generic_form: false
+        },
+        rewrite_symbol_key: |rewrite_analysis|::SymbolKey { arena_index: 7u64, generation: 1u64 },
+        advisory_key: |advisories|::AdvisoryKey { path_rank: 1u64, byte_offset: 10u64, source_rank: 1u64 },
+        advisory_alias_id: 1u64,
+        advisory_flag_satisfied: true,
+        test_selection_filter: |registered_tests|::TestSelectionFilter { .. },
+        evaluated_test_group_id: 1u64,
+        test_machine_is_public: false,
+        test_machine_is_direct_root: false,
+        test_machine_in_closure: false
+    };
+
+    let calling_targets: [u64; 1] = [1u64];
+    let build_files: [|compile_build|::BuildSelectedFile; 1] = [|compile_build|::BuildSelectedFile { source_id: 1u64, dependency_scope: |compile_build|::BUILD_SCOPE_BUILD, origin: |compile_build|::BUILD_ORIGIN_USER, is_build_prelude: false }];
+    let empty_build_choices: [|compile_build|::BuildProviderChoice; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let frontier_sources: [u64; 1] = [1u64];
+    let empty_supplies: [|compile_product|::ReviewNativeSupply; 0] = [];
+    let empty_reqs: [|compile_product|::BoundaryRequirementRow; 0] = [];
+    let roster_symbols: [u64; 1] = [7u64];
+    let empty_edges: [|compile_product|::DependencyServiceEdge; 0] = [];
+    let empty_spans: [|compile_product|::ServiceSpan; 0] = [];
+    let partitions: [|resolve_and_type|::SourcePartitionEntry; 1] = [|resolve_and_type|::SourcePartitionEntry { is_toolchain: false, has_package_identity: true, package_identity: 1u64, is_root_source: true }];
+    let empty_pending: [|resolve_and_type|::PendingMachineRow; 0] = [];
+    let empty_edits: [|rewrite_analysis|::EditDelta; 0] = [];
+    mutable effect_nodes: [|rewrite_analysis|::MachineEffectNode; 8];
+    let empty_call_edges: [|rewrite_analysis|::CallEdge; 0] = [];
+    let empty_advisories: [|advisories|::AdvisoryEntry; 0] = [];
+    let empty_handoff: [|package_handoff|::RetainedProviderEntry; 0] = [];
+
+    |compile_phase|::orchestrate_compile_judge_and_handoff(
+        summary,
+        @calling_targets[..],
+        @build_files[..],
+        @empty_build_choices[..],
+        @empty_build_choices[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @frontier_sources[..],
+        @empty_supplies[..],
+        @empty_reqs[..],
+        @roster_symbols[..],
+        @empty_u64[..],
+        @empty_edges[..],
+        @empty_u64[..],
+        @empty_spans[..],
+        @empty_u64[..],
+        @partitions[..],
+        @empty_pending[..],
+        @empty_pending[..],
+        @empty_u64[..],
+        @empty_edits[..],
+        @effect_nodes,
+        @empty_call_edges[..],
+        @empty_advisories[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_handoff[..],
+        @empty_handoff[..],
+        @empty_u64[..]
+    )
+}
+
 public machine validate_source_to_psi_driver_envelope(
     first_page: u64,
     page_count: u64
-) -> SourceToPsiDriverEnvelopeResult {
-    let paging_ok: bool = |drv_14|::page_directory_fits(first_page, page_count);
-    transition !paging_ok {
-        true -> {
-            SourceToPsiDriverEnvelopeResult {
+) -> SourceToPsiDriverEnvelopeResult
+    reaches none
+{
+    let request_outcome: |request_phase|::RequestStagingOutcome = run_minimal_request_staging_phase(first_page, page_count);
+    match request_outcome.status == |request_phase|::REQUEST_STAGE_ERR_PAGING {
+        true -> SourceToPsiDriverEnvelopeResult {
                 status: DRIVER_ERR_PAGING,
                 paging_valid: false,
                 checked_subpackages: 0u64
-            }
-        },
+            },
         false -> {
-            _ = |drv_00|::classify_declaration_usage_role(false, false, false, false, false, false, false, false);
-            _ = |drv_01|::request_has_product_application(0u8, false);
-            _ = |drv_02|::span_key_equal(
-                |drv_02|::DeclarationSpanKey { source_id: 0u64, span_start: 0u64, span_end: 0u64 },
-                |drv_02|::DeclarationSpanKey { source_id: 0u64, span_start: 0u64, span_end: 0u64 }
-            );
-            let e_3_1: [u64; 0] = [];
-            _ = |drv_03|::validate_build_provider_production_inputs(false, @e_3_1[..], 0u64);
-            _ = |drv_04|::decide_admit_dependency_uses_action(0u64, false, 0u64);
-            _ = |drv_05|::nibble_to_hex_byte(0u8);
-            _ = |drv_06|::classify_declaration_for_usage(|drv_06|::DeclarationClassificationInput {
-                is_valid_symbol: false,
-                is_authored_origin: false,
-                in_subject_scope: false,
-                has_visibility: false,
-                is_public: false,
-                is_top_level: false,
-                declaration_kind: 0u8,
-                is_provider_defaults_machine: false
-            });
-            _ = |drv_07|::empty_entry_symbol();
-            _ = |drv_08|::entry_schema_uses_target_arrival(0u8);
-            _ = |drv_09|::plan_frozen_judgment_providers(0u64, 0u64);
-            let e_10_0: [|drv_10|::RootBinding; 0] = [];
-            let e_10_1: [|drv_10|::LayoutProvider; 0] = [];
-            let e_10_2: [|drv_10|::LayoutProvider; 0] = [];
-            let e_10_3: [|drv_10|::NativeBindingSelection; 0] = [];
-            let e_10_4: [bool; 0] = [];
-            let e_10_5: [u64; 0] = [];
-            mutable m_10_6: [u64; 0] = [];
-            _ = |drv_10|::layout_target_scopes(@e_10_0[..], @e_10_1[..], @e_10_2[..], @e_10_3[..], @e_10_4[..], @e_10_5[..], @mutable m_10_6[..]);
-            _ = |drv_11|::span_key_equal(
-                |drv_11|::BindingSpanKey { source_id: 0u64, span_start: 0u64, span_end: 0u64 },
-                |drv_11|::BindingSpanKey { source_id: 0u64, span_start: 0u64, span_end: 0u64 }
-            );
-            _ = |drv_12|::needs_data_only_shared_library_anchor(false, 0u64, 0u64);
-            _ = |drv_13|::copy_disposition_for_opaque(0u8);
-            let e_15_0: [|drv_15|::ParsedFileOccurrence; 0] = [];
-            mutable m_15_2: [u64; 0] = [];
-            mutable m_15_3: [u64; 0] = [];
-            _ = |drv_15|::take_selected_items(@e_15_0[..], 0u64, @mutable m_15_2[..], @mutable m_15_3[..]);
-            _ = |drv_16|::vocabulary_case_count(0u8);
-            _ = |drv_17|::operation_admitted_here(0u8);
-            _ = |drv_18|::seen_target_set_empty();
-            _ = |drv_19|::validate_executed_provider_request(|drv_19|::ExecutedProviderRequestRecord {
-                operation: 0u8,
-                has_applied_operand: false,
-                authored_selection_present: false,
-                executed_application_resolved: false,
-                has_target: false,
-                has_composition_mode: false,
-                has_test_group: false
-            });
-            _ = |drv_20|::has_product_application(|drv_20|::DeclaredRequestSummary {
-                operation: 0u8,
-                span_key: |drv_20|::RequestSpanKey { source_id: 0u64, span_start: 0u64, span_end: 0u64 },
-                request_fingerprint: 0u64,
-                has_applied_operand: false
-            });
-            _ = |drv_21|::layout_row_less(
-                |drv_21|::ChosenDefaultLayoutRow {
-                    target_id: 0u64,
-                    selection_id: 0u64,
-                    target_order_rank: 0u64,
-                    declaration_order_rank: 0u64
-                },
-                |drv_21|::ChosenDefaultLayoutRow {
-                    target_id: 0u64,
-                    selection_id: 0u64,
-                    target_order_rank: 0u64,
-                    declaration_order_rank: 0u64
-                }
-            );
-            _ = |drv_22|::machine_is_deferred_test_subject(false, false, false);
-            _ = |drv_23|::eager_body_scope(0u64);
-            _ = |drv_24|::decide_call_marker_strip(|drv_24|::CallSiteAccum {
-                has_suspend: false,
-                has_block: false,
-                needs_suspend: false,
-                needs_block: false,
-                in_generic_template: false,
-                checked_in_generic_form: false
-            });
-            _ = |drv_25|::validate_authored_default_statement(|drv_25|::AuthoredDefaultStatement {
-                is_call_statement: false,
-                target_is_select_provider: false,
-                target_resolved_to_machine: false,
-                static_argument_count: 0u64,
-                value_argument_count: 0u64,
-                slot_has_application: false,
-                provider_has_application: false,
-                slot_resolved: false,
-                provider_resolved: false,
-                subject_declaration_id: 0u64,
-                provider_symbol_id: 0u64
-            });
-            mutable z_26_0: |drv_26|::AuthoredCompletionTable;
-            _ = |drv_26|::find_authored_completion(@z_26_0, 0u64);
+            let policy_outcome: |policy_phase|::ProviderPolicyOutcome = run_minimal_provider_policy_phase();
+            let compile_outcome: |compile_phase|::CompileHandoffOutcome = run_minimal_compile_handoff_phase();
+            let combined: SourceToPsiDriverOutcome = combine_source_to_psi_driver_phases(request_outcome, policy_outcome, compile_outcome);
             SourceToPsiDriverEnvelopeResult {
-                status: DRIVER_OK,
-                paging_valid: true,
-                checked_subpackages: 27u64
+                status: combined.status,
+                paging_valid: combined.status == DRIVER_OK,
+                checked_subpackages: combined.wired_subpackage_count
             }
         }
     }
 }
 
 public machine source_to_psi_driver_ready(
-) -> bool {
-    let res: SourceToPsiDriverEnvelopeResult = validate_source_to_psi_driver_envelope(1u64, 4u64);
-    res.status == DRIVER_OK && res.paging_valid && res.checked_subpackages == 27u64
+) -> bool
+    reaches none
+{
+    let result: SourceToPsiDriverEnvelopeResult = validate_source_to_psi_driver_envelope(1u64, 4u64);
+    result.status == DRIVER_OK && result.paging_valid && result.checked_subpackages == TOTAL_CANONICAL_DRIVER_SUBPACKAGES
 }
