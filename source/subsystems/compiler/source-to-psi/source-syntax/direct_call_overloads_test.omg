@@ -88,6 +88,28 @@ machine refused(
     check(workspace.typed.refusal.kind == kind);
 }
 
+public machine test_structural_case_membership_preserves_the_subject_path()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Status { case Pending; case Ready; } data Item { id: u64; status: Status; } machine main(item: @Item) -> bool { item.status in Status::Ready }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_op_count == 1 && publication.input.structural_case_count == 2);
+    check(publication.input.struct_ops[0].op_tag == 66u8);
+    check(publication.input.struct_ops[0].id_a == publication.input.structural_params[0].place_id);
+    check(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
+    check(publication.input.struct_ops[0].count_a == 1 && publication.input.path_segs[0].field_index == 1);
+}
+
 public machine test_borrowed_direct_call_preserves_nested_fields()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

@@ -6553,6 +6553,15 @@ machine validate_machine_effects_and_ranks(
                                     ca,
                                     @mutable canon_path
                                 ),
+                            sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::is_boolean(op.result.scalar_type) && sop.id_a != 0u64
+                                    && find_structural_case_slot_top(input, sop.id_b, 0u64) < input.structural_case_count && materialize_operand_path(
+                                    input,
+                                    fa,
+                                    ca,
+                                    false,
+                                    @mutable op_path
+                                ),
                             sop.op_tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY ->
                                 (sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR || sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL) && sop.id_a != 0u64
                                     && materialize_operand_path(input, fa, ca, false, @mutable op_path),
@@ -9884,6 +9893,11 @@ machine encode_semantic_module(
                             @canon_path[0u64..ca],
                             sop.id_b
                         ),
+                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+                },
+            sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
+                match materialize_operand_path(input, fa, ca, false, @mutable op_path) {
+                    true -> |sop_enc|::encode_structural_case_membership(w, out, sop.id_a, @op_path, sop.id_b),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY ->

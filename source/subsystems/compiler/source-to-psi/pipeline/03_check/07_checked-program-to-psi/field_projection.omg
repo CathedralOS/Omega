@@ -13,7 +13,10 @@ use {psi_declaration_encoding}/tags.omg;
 public data Projection {
     root: u64;
     count: u64;
+    // Canonical paths encode declaration identities. Operand paths
+    // encode zero-based ordinals within each immediate record.
     fields: [u64; 17];
+    ordinals: [u32; 17];
 }
 
 public machine trace(
@@ -36,7 +39,7 @@ public machine trace(
             transition {
                 op.op != |ir|::OP_FIELD_READ && !write -> {
                     path.root = slot;
-                    depth != 0
+                    true
                 },
                 (write && depth != 0) || (!write && op.imm_u64 != 0) -> false,
                 depth >= path.fields.length || base == 0 || base > slot || base > program.insts.length -> false,
@@ -48,10 +51,11 @@ public machine trace(
                         false -> op.arg_b as u64
                     };
                     let id: u64 = field_id(typed, program, map, input, ty, ordinal, op.type_id);
-                    transition id != 0 {
+                    transition id != 0 && ordinal <= 4294967295u64 {
                         false -> false,
                         true -> {
                             path.fields[depth] = id;
+                            path.ordinals[depth] = ordinal as u32;
                             path.count = depth + 1;
                             trace(typed, program, map, input, base - 1, path)
                         }
@@ -126,6 +130,7 @@ public machine append_path(
         _ -> {
             input.path_segs[at] = |codec|::PublishedPathSeg {
                 tag: |places|::SEG_FIELD,
+                field_index: path.ordinals[remaining - 1],
                 u64_a: path.fields[remaining - 1],
                 ..
             };
@@ -189,13 +194,7 @@ public machine lend(
         _ -> {
             mutable path: Projection;
             let target: u64 = source - 1;
-            let valid: bool = match program.insts[target].op == |ir|::OP_FIELD_READ {
-                true -> trace(typed, program, map, input, target, @mutable path),
-                false -> {
-                    path.root = target;
-                    true
-                }
-            };
+            let valid: bool = trace(typed, program, map, input, target, @mutable path);
             let root: u64 = path.root;
             let count: u64 = path.count;
             let first: u64 = input.path_seg_count;

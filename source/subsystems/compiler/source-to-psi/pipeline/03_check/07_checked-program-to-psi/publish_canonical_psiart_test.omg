@@ -2548,6 +2548,7 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     require_ok(|lowered_ir|::append_arg(@mutable program, 3));
     _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CASE_INIT, ty, 0, 0, empty as u64);
     let selected: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CASE_INIT, ty, 0, 1, full as u64);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CASE_TEST, |typed_table|::TYPE_BOOL, selected, 0, empty as u64);
     let wrapper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Envelope");
     let child: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, wrapper, "choice");
     require_ok(wrapper > 0 && (wrapper as u64) <= program.records.length && child > 0 && (child as u64) <= typed.sym_types.length);
@@ -2571,12 +2572,18 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     let n: u64 = published.result.written;
     require_ok(published.result.ok && n > 0 && n <= bufs.out_bytes.length);
     require_ok(local_admission(@bufs.out_bytes[..n], @published.closed_module.identity, 1, 1));
-    require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.record_field_init_count == 2);
+    require_ok(bufs.workspace.input.struct_op_count == 4 && bufs.workspace.input.record_field_init_count == 2);
     require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_SCALAR_CASE && bufs.workspace.input.struct_ops[0].id_a == 1);
     require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_ESTABLISH_STRUCTURAL_CASE && bufs.workspace.input.struct_ops[1].id_a == 2);
-    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_ESTABLISH_RECORD);
+    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP);
+    require_ok(bufs.workspace.input.struct_ops[2].id_a == bufs.workspace.value_places[4].id && bufs.workspace.input.struct_ops[2].count_a == 0);
+    require_ok(bufs.workspace.input.struct_ops[2].id_b == bufs.workspace.input.structural_cases[0].id && bufs.workspace.val_remap[5] != 0);
+    require_ok(bufs.workspace.input.struct_ops[3].op_tag == |structural|::OP_ESTABLISH_RECORD);
     require_ok(bufs.workspace.input.record_field_inits[0].field_id == 1 && bufs.workspace.input.record_field_inits[0].scalar_value == bufs.workspace.val_remap[2]);
     require_ok(bufs.workspace.input.record_field_inits[1].field_id == 2 && bufs.workspace.input.struct_args[0].place_id == bufs.workspace.value_places[4].id);
+    program.insts[5].imm_u64 = payload as u64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[5].imm_u64 = empty as u64;
     program.insts[4].imm_u64 = empty as u64;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.insts[4].imm_u64 = full as u64;

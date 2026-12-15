@@ -746,7 +746,13 @@ machine replacement_place(
     }
 }
 
-machine emit_field(
+machine projects_place(
+    opcode: u8
+) -> bool {
+    opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_CASE_TEST
+}
+
+machine emit_projection(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -759,10 +765,17 @@ machine emit_field(
     let write: bool = inst.op == |lowered_ir|::OP_FIELD_WRITE;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     mutable path: |projection|::Projection;
-    let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, slot, @mutable path);
+    let membership: bool = inst.op == |lowered_ir|::OP_CASE_TEST;
+    let subject: u64 = (inst.arg_a as u64) -| 1;
+    let target_slot: u64 = match membership {
+        true -> subject,
+        false -> slot
+    };
+    let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, target_slot, @mutable path);
     let root: u64 = path.root;
     transition {
-        !valid || path.count == 0 || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
+        membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || inst.type_id != |typed_table|::TYPE_BOOL) -> invalid,
+        !valid || (!membership && path.count == 0) || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
         _ -> {
             let place: u64 = |projection|::whole(workspace.value_places[root]);
             let source: u32 = program.insts[root].type_id;
@@ -777,12 +790,18 @@ machine emit_field(
                 true -> replacement_place(program, workspace, slot, inst),
                 false -> 0
             };
-            let count: u64 = match aggregate {
+            let member: u64 = match {
+                membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
+                aggregate -> 0,
+                _ -> path.fields[0]
+            };
+            let omit_leaf: bool = !aggregate && !membership;
+            let count: u64 = match !omit_leaf {
                 true -> path.count,
                 false -> path.count -| 1
             };
             transition {
-                place == 0 -> invalid,
+                place == 0 || (membership && member == 0) -> invalid,
                 !write && aggregate -> state,
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
@@ -793,10 +812,11 @@ machine emit_field(
                     invalid,
                 count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
                     block_state_error(CANONICAL_PUB_CAPACITY),
-                target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length || !|projection|::append_path(@path, @mutable workspace.input, path.count, !aggregate) ->
+                target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length || !|projection|::append_path(@path, @mutable workspace.input, path.count, omit_leaf) ->
                     block_state_error(CANONICAL_PUB_CAPACITY),
                 _ -> {
                     let tag: u8 = match {
+                        membership -> |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
                         aggregate -> |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
                         write -> |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
                         inst.type_id == |typed_table|::TYPE_BOOL -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
@@ -809,10 +829,7 @@ machine emit_field(
                             false -> |block_wire|::TAG_OP_RESULT_SCALAR
                         },
                         id_a: place,
-                        id_b: match aggregate {
-                            true -> 0,
-                            false -> path.fields[0]
-                        },
+                        id_b: member,
                         first_b: match aggregate {
                             true -> argument as u32,
                             false -> 0
@@ -893,7 +910,7 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
-        inst.op == |lowered_ir|::OP_FIELD_READ || inst.op == |lowered_ir|::OP_FIELD_WRITE -> emit_field(typed, program, slot, state, workspace),
+        projects_place(inst.op) -> emit_projection(typed, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_BORROW -> {
             let loan: |projection|::Place = |projection|::lend(
                 typed,
@@ -1938,7 +1955,7 @@ machine publish_selected(
                     false -> 0u8
                 };
                 match {
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->
