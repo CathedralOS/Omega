@@ -101,11 +101,11 @@ public machine classify_immediate_u64_eligibility(
     transition (!is_fixed_unsigned_u64(input.scalar)) {
         true -> CLASS_NO_UNSUPPORTED_SCALAR_TYPE,
         false -> {
-            transition (input.origin == ORIGIN_OTHER_UNSUPPORTED) {
-                true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
+            transition (input.origin == ORIGIN_ENTRY_PARAMETER) {
+                true -> CLASS_NO_ENTRY_PARAMETER,
                 false -> {
-                    transition (input.origin == ORIGIN_ENTRY_PARAMETER) {
-                        true -> CLASS_NO_ENTRY_PARAMETER,
+                    transition (input.origin != ORIGIN_INSTRUCTION_RESULT) {
+                        true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
                         false -> {
                             transition (input.has_edge_use || input.fragment_count != 1u64 || input.fragment_block != input.choice_block || input.edge_connector_count != 0u64) {
                                 true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,

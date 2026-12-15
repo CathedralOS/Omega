@@ -176,18 +176,64 @@ machine interferes_bs_loop(
     }
 }
 
+machine pairs_sorted_loop(
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    idx: u64
+) -> bool
+    requires pair_len <= pairs.length && idx <= pair_len
+    terminates by pair_len - idx
+{
+    transition (idx >= pair_len) {
+        true -> true,
+        false -> {
+            let cur: InterferencePair = pairs[idx];
+            transition (cur.lower >= cur.higher) {
+                true -> false,
+                false -> {
+                    transition (idx + 1u64 >= pair_len) {
+                        true -> true,
+                        false -> {
+                            let nxt: InterferencePair = pairs[idx + 1u64];
+                            transition (pair_less(nxt.lower, nxt.higher, cur.lower, cur.higher)) {
+                                true -> false,
+                                false -> pairs_sorted_loop(pairs, pair_len, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine registers_interfere(
     left: u32,
     right: u32,
     pairs: @[InterferencePair],
     pair_len: u64
 ) -> bool {
-    transition (left == right || pair_len == 0u64 || pair_len > pairs.length) {
+    transition (left == right) {
         true -> false,
         false -> {
-            transition (left < right) {
-                true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right, pair_len),
-                false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left, pair_len)
+            transition (pair_len > pairs.length) {
+                true -> true,
+                false -> {
+                    transition (!pairs_sorted_loop(pairs, pair_len, 0u64)) {
+                        true -> true,
+                        false -> {
+                            transition (pair_len == 0u64) {
+                                true -> false,
+                                false -> {
+                                    transition (left < right) {
+                                        true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right, pair_len),
+                                        false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left, pair_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -204,9 +250,7 @@ machine footprints_overlap(
         true -> {
             (view_masks[ai] & view_masks[bi]) != 0u64
         },
-        false -> {
-            a == b
-        }
+        false -> true
     }
 }
 
@@ -225,17 +269,38 @@ machine view_blocked_by_active(
     requires idx <= active.length
     terminates by active.length - idx
 {
-    transition (idx >= active_len || idx >= active.length) {
-        true -> false,
+    transition (active_len > active.length || (cand_view as u64) >= view_masks.length) {
+        true -> true,
         false -> {
-            let entry: ActiveHome = active[idx];
-            let skip: bool = has_omitted && entry.virtual_register == omitted;
-            transition (skip) {
-                true -> view_blocked_by_active(incoming, cand_view, active, active_len, idx + 1u64, has_omitted, omitted, pairs, pair_len, view_masks),
+            transition (idx >= active_len || idx >= active.length) {
+                true -> false,
                 false -> {
-                    transition (registers_interfere(incoming, entry.virtual_register, pairs, pair_len) && footprints_overlap(view_masks, cand_view, entry.view)) {
-                        true -> true,
-                        false -> view_blocked_by_active(incoming, cand_view, active, active_len, idx + 1u64, has_omitted, omitted, pairs, pair_len, view_masks)
+                    let entry: ActiveHome = active[idx];
+                    let skip: bool = has_omitted && entry.virtual_register == omitted;
+                    transition (skip) {
+                        true -> view_blocked_by_active(incoming, cand_view, active, active_len, idx + 1u64, has_omitted, omitted, pairs, pair_len, view_masks),
+                        false -> {
+                            transition (registers_interfere(incoming, entry.virtual_register, pairs, pair_len) && footprints_overlap(
+                                    view_masks,
+                                    cand_view,
+                                    entry.view
+                                )) {
+                                true -> true,
+                                false ->
+                                    view_blocked_by_active(
+                                        incoming,
+                                        cand_view,
+                                        active,
+                                        active_len,
+                                        idx + 1u64,
+                                        has_omitted,
+                                        omitted,
+                                        pairs,
+                                        pair_len,
+                                        view_masks
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -350,8 +415,7 @@ machine insert_active_sorted(
     terminates by pos
 {
     transition (pos == 0u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: ActiveHome = active[pos - 1u64];
             let cur: ActiveHome = active[pos];
@@ -361,11 +425,15 @@ machine insert_active_sorted(
                     active[pos] = prev;
                     insert_active_sorted(active, pos - 1u64)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
+}
+
+data ContenderCollectResult [copy] {
+    ok: bool;
+    count: u64;
 }
 
 machine collect_contenders_loop(
@@ -379,12 +447,12 @@ machine collect_contenders_loop(
     view_masks: @[u64],
     out_contenders: @mutable [ContenderRow],
     out_len: u64
-) -> u64
+) -> ContenderCollectResult
     requires a_idx <= active.length
     terminates by active.length - a_idx
 {
     transition (a_idx >= active_len || a_idx >= active.length) {
-        true -> out_len,
+        true -> ContenderCollectResult { ok: true, count: out_len },
         false -> {
             let res: ActiveHome = active[a_idx];
             let rec: FreeViewChoice = first_free_view(
@@ -400,15 +468,31 @@ machine collect_contenders_loop(
                 pair_len,
                 view_masks
             );
-            transition (rec.found && out_len < out_contenders.length) {
+            transition (rec.found) {
                 true -> {
-                    out_contenders[out_len] = ContenderRow {
-                        virtual_register: res.virtual_register,
-                        exclusive_end: res.end,
-                        has_reclaimed: true,
-                        reclaimed_view: rec.view
-                    };
-                    collect_contenders_loop(incoming, cand_pool, active, active_len, a_idx + 1u64, pairs, pair_len, view_masks, out_contenders, out_len + 1u64)
+                    transition (out_len >= out_contenders.length) {
+                        true -> ContenderCollectResult { ok: false, count: out_len },
+                        false -> {
+                            out_contenders[out_len] = ContenderRow {
+                                virtual_register: res.virtual_register,
+                                exclusive_end: res.end,
+                                has_reclaimed: true,
+                                reclaimed_view: rec.view
+                            };
+                            collect_contenders_loop(
+                                incoming,
+                                cand_pool,
+                                active,
+                                active_len,
+                                a_idx + 1u64,
+                                pairs,
+                                pair_len,
+                                view_masks,
+                                out_contenders,
+                                out_len + 1u64
+                            )
+                        }
+                    }
                 },
                 false -> collect_contenders_loop(incoming, cand_pool, active, active_len, a_idx + 1u64, pairs, pair_len, view_masks, out_contenders, out_len)
             }
@@ -434,6 +518,54 @@ machine pick_victim_loop(
             transition (better) {
                 true -> pick_victim_loop(contenders, len, idx + 1u64, c.exclusive_end, c.virtual_register),
                 false -> pick_victim_loop(contenders, len, idx + 1u64, best_end, best_vreg)
+            }
+        }
+    }
+}
+
+machine cand_views_in_bounds_loop(
+    cand_pool: @[u16],
+    c_start: u64,
+    c_len: u64,
+    offset: u64,
+    view_count: u64
+) -> bool
+    requires c_start <= cand_pool.length && c_len <= cand_pool.length - c_start && offset <= c_len
+    terminates by c_len - offset
+{
+    transition (offset >= c_len) {
+        true -> true,
+        false -> {
+            transition ((cand_pool[c_start + offset] as u64) >= view_count) {
+                true -> false,
+                false -> cand_views_in_bounds_loop(cand_pool, c_start, c_len, offset + 1u64, view_count)
+            }
+        }
+    }
+}
+
+machine intervals_candidates_valid_loop(
+    intervals: @[VregInterval],
+    int_len: u64,
+    idx: u64,
+    cand_pool: @[u16],
+    view_count: u64
+) -> bool
+    requires int_len <= intervals.length && idx <= int_len
+    terminates by int_len - idx
+{
+    transition (idx >= int_len) {
+        true -> true,
+        false -> {
+            let row: VregInterval = intervals[idx];
+            transition (row.cands_start > cand_pool.length || row.cands_len > cand_pool.length - row.cands_start) {
+                true -> false,
+                false -> {
+                    transition (!cand_views_in_bounds_loop(cand_pool, row.cands_start, row.cands_len, 0u64, view_count)) {
+                        true -> false,
+                        false -> intervals_candidates_valid_loop(intervals, int_len, idx + 1u64, cand_pool, view_count)
+                    }
+                }
             }
         }
     }
@@ -549,7 +681,7 @@ machine scan_intervals_loop(
                                         has_reclaimed: false,
                                         reclaimed_view: 0u16
                                     };
-                                    let c_count: u64 = collect_contenders_loop(
+                                    let collected: ContenderCollectResult = collect_contenders_loop(
                                         row,
                                         cand_pool,
                                         active,
@@ -561,15 +693,29 @@ machine scan_intervals_loop(
                                         out_contenders,
                                         1u64
                                     );
-                                    let victim: u32 = pick_victim_loop(out_contenders, c_count, 1u64, row.end, row.virtual_register);
-                                    SpillChoiceResult {
-                                        status: SPILL_OK_CHOICE,
-                                        block: row.block,
-                                        point: row.start,
-                                        incoming: row.virtual_register,
-                                        selected_victim: victim,
-                                        active_count: next_active,
-                                        contender_count: c_count
+                                    transition (!collected.ok) {
+                                        true ->
+                                            SpillChoiceResult {
+                                                status: SPILL_ERR_CAPACITY,
+                                                block: row.block,
+                                                point: row.start,
+                                                incoming: row.virtual_register,
+                                                selected_victim: 0u32,
+                                                active_count: next_active,
+                                                contender_count: 0u64
+                                            },
+                                        false -> {
+                                            let victim: u32 = pick_victim_loop(out_contenders, collected.count, 1u64, row.end, row.virtual_register);
+                                            SpillChoiceResult {
+                                                status: SPILL_OK_CHOICE,
+                                                block: row.block,
+                                                point: row.start,
+                                                incoming: row.virtual_register,
+                                                selected_victim: victim,
+                                                active_count: next_active,
+                                                contender_count: collected.count
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -603,6 +749,40 @@ public machine compute_function_spill_choice(
                 active_count: 0u64,
                 contender_count: 0u64
             },
-        false -> scan_intervals_loop(sorted_intervals, int_len, 0u64, cand_pool, pairs, pair_len, view_masks, active_buf, 0u64, out_contenders)
+        false -> {
+            transition (int_len > sorted_intervals.length || pair_len > pairs.length) {
+                true ->
+                    SpillChoiceResult {
+                        status: SPILL_ERR_CAPACITY,
+                        block: 0u32,
+                        point: 0u32,
+                        incoming: 0u32,
+                        selected_victim: 0u32,
+                        active_count: 0u64,
+                        contender_count: 0u64
+                    },
+                false -> {
+                    transition (!pairs_sorted_loop(pairs, pair_len, 0u64) || !intervals_candidates_valid_loop(
+                            sorted_intervals,
+                            int_len,
+                            0u64,
+                            cand_pool,
+                            view_masks.length
+                        )) {
+                        true ->
+                            SpillChoiceResult {
+                                status: SPILL_ERR_CAPACITY,
+                                block: 0u32,
+                                point: 0u32,
+                                incoming: 0u32,
+                                selected_victim: 0u32,
+                                active_count: 0u64,
+                                contender_count: 0u64
+                            },
+                        false -> scan_intervals_loop(sorted_intervals, int_len, 0u64, cand_pool, pairs, pair_len, view_masks, active_buf, 0u64, out_contenders)
+                    }
+                }
+            }
+        }
     }
 }

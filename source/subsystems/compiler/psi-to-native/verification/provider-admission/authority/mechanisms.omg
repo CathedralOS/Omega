@@ -766,11 +766,64 @@ public machine compare_mechanism_identities(
         true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
         _ -> {
             transition !l_ok && !r_ok {
-                true -> 0i8,
+                true -> compare_invalid_mechanisms(left, right),
                 _ -> {
                     transition !l_ok {
                         true -> -1i8,
                         _ -> 1i8
+                    }
+                }
+            }
+        }
+    }
+
+    machine cmp_u8_local(
+        a: u8,
+        b: u8
+    ) -> i8 {
+        transition a < b {
+            true -> -1i8,
+            _ -> {
+                transition a > b {
+                    true -> 1i8,
+                    _ -> 0i8
+                }
+            }
+        }
+    }
+
+    machine cmp_u32_local(
+        a: u32,
+        b: u32
+    ) -> i8 {
+        transition a < b {
+            true -> -1i8,
+            _ -> {
+                transition a > b {
+                    true -> 1i8,
+                    _ -> 0i8
+                }
+            }
+        }
+    }
+
+    machine compare_invalid_mechanisms(
+        a: TerminalMechanismIdentity,
+        b: TerminalMechanismIdentity
+    ) -> i8 {
+        let c0: i8 = cmp_u8_local(a.kind, b.kind);
+        transition c0 != 0i8 {
+            true -> c0,
+            _ -> {
+                let c1: i8 = cmp_u8_local(a.sub_kind, b.sub_kind);
+                transition c1 != 0i8 {
+                    true -> c1,
+                    _ -> {
+                        let c2: i8 = cmp_u8_local(a.target_profile, b.target_profile);
+                        transition c2 != 0i8 {
+                            true -> c2,
+                            _ -> cmp_u32_local(a.number_or_offset, b.number_or_offset)
+                        }
                     }
                 }
             }
