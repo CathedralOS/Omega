@@ -14,6 +14,123 @@
 //    (access-policy gate, recursion visiting guard, carrier/multiplicity check,
 //    and alias constituent conjunction).
 
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128) {
+        true -> CheckedI64 { ok: true, value: sum as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_sub_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    let diff: i128 = (a as i128) - (b as i128);
+    match diff >= (I64_MIN_VAL as i128) && diff <= (I64_MAX_VAL as i128) {
+        true -> CheckedI64 { ok: true, value: diff as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_mul_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    match a == 0i64 || b == 0i64 {
+        true -> CheckedI64 { ok: true, value: 0i64 },
+        false ->
+            match a == I64_MIN_VAL {
+                true ->
+                    match b == 1i64 {
+                        true -> CheckedI64 { ok: true, value: I64_MIN_VAL },
+                        false -> CheckedI64 { ok: false, value: 0i64 }
+                    },
+                false ->
+                    match b == I64_MIN_VAL {
+                        true ->
+                            match a == 1i64 {
+                                true -> CheckedI64 { ok: true, value: I64_MIN_VAL },
+                                false -> CheckedI64 { ok: false, value: 0i64 }
+                            },
+                        false -> {
+                            let ua: u64 = match a < 0i64 {
+                                true -> (0i64 - a) as u64,
+                                false -> a as u64
+                            };
+                            let ub: u64 = match b < 0i64 {
+                                true -> (0i64 - b) as u64,
+                                false -> b as u64
+                            };
+                            let neg: bool = (a < 0i64) != (b < 0i64);
+                            let lim: u64 = match neg {
+                                true -> 9223372036854775808u64,
+                                false -> 9223372036854775807u64
+                            };
+                            match ua <= lim / ub {
+                                false -> CheckedI64 { ok: false, value: 0i64 },
+                                true -> {
+                                    let wa: u64 in |numeric_policy|::Wrapping = ua as + |numeric_policy|::Wrapping;
+                                    let wb: u64 in |numeric_policy|::Wrapping = ub as + |numeric_policy|::Wrapping;
+                                    let prod_w: u64 in |numeric_policy|::Wrapping = wa * wb;
+                                    let up: u64 = prod_w as - |numeric_policy|::Wrapping;
+                                    match neg {
+                                        false ->
+                                            match up <= 9223372036854775807u64 {
+                                                true -> CheckedI64 { ok: true, value: up as i64 },
+                                                false -> CheckedI64 { ok: false, value: 0i64 }
+                                            },
+                                        true ->
+                                            match up == 9223372036854775808u64 {
+                                                true -> CheckedI64 { ok: true, value: I64_MIN_VAL },
+                                                false ->
+                                                    match up < 9223372036854775808u64 {
+                                                        true -> CheckedI64 { ok: true, value: 0i64 - (up as i64) },
+                                                        false -> CheckedI64 { ok: false, value: 0i64 }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine saturating_budget_4x_plus_8(
+    len: u64
+) -> u64 {
+    let wide: u128 = (len as u128) * 4u128 + 8u128;
+    match wide <= 18446744073709551615u128 {
+        true -> wide as u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine saturating_budget_2x_plus_4(
+    len: u64
+) -> u64 {
+    let wide: u128 = (len as u128) * 2u128 + 4u128;
+    match wide <= 18446744073709551615u128 {
+        true -> wide as u64,
+        false -> 18446744073709551615u64
+    }
+}
+
 public data ConstCarrier [copy] {
     case FixedI64;
     case FixedU64;
@@ -319,8 +436,12 @@ machine eval_const_loop(
                                                         value: 0i64,
                                                         stayed_anonymous: false
                                                     },
-                                                true ->
-                                                    match op_len < op_val.length {
+                                                true -> {
+                                                    let ok_val: bool = match dest_carrier {
+                                                        ConstCarrier::FixedU64 -> node.int_val >= 0i64,
+                                                        _ -> true
+                                                    };
+                                                    match ok_val && op_len < op_val.length {
                                                         false -> EvalConstResult {
                                                                 status: EvalConstStatus::ErrInvalid,
                                                                 value: 0i64,
@@ -344,6 +465,7 @@ machine eval_const_loop(
                                                             )
                                                         }
                                                     }
+                                                }
                                             },
                                         ConstExprKind::LandedInt ->
                                             match carriers_equal(node.carrier, dest_carrier) {
@@ -352,8 +474,12 @@ machine eval_const_loop(
                                                         value: 0i64,
                                                         stayed_anonymous: false
                                                     },
-                                                true ->
-                                                    match op_len < op_val.length {
+                                                true -> {
+                                                    let ok_val: bool = match dest_carrier {
+                                                        ConstCarrier::FixedU64 -> node.int_val >= 0i64,
+                                                        _ -> true
+                                                    };
+                                                    match ok_val && op_len < op_val.length {
                                                         false -> EvalConstResult {
                                                                 status: EvalConstStatus::ErrInvalid,
                                                                 value: 0i64,
@@ -377,6 +503,7 @@ machine eval_const_loop(
                                                             )
                                                         }
                                                     }
+                                                }
                                             },
                                         ConstExprKind::BoolLit ->
                                             match carriers_equal(ConstCarrier::Boolean, dest_carrier) {
@@ -526,15 +653,15 @@ machine eval_const_loop(
                                             let lv: i64 = op_val[l_idx];
                                             let rv: i64 = op_val[r_idx];
                                             let both_anon: bool = op_is_anon[l_idx] && op_is_anon[r_idx];
-                                            let combined: i64 = match node.kind {
-                                                ConstExprKind::ExactAdd -> lv +% rv,
-                                                ConstExprKind::ExactSub -> lv -% rv,
-                                                ConstExprKind::ExactMul -> lv *% rv,
-                                                _ -> 0i64
+                                            let combined: CheckedI64 = match node.kind {
+                                                ConstExprKind::ExactAdd -> checked_add_i64(lv, rv),
+                                                ConstExprKind::ExactSub -> checked_sub_i64(lv, rv),
+                                                ConstExprKind::ExactMul -> checked_mul_i64(lv, rv),
+                                                _ -> CheckedI64 { ok: false, value: 0i64 }
                                             };
                                             let ok_carrier: bool = match dest_carrier {
-                                                ConstCarrier::FixedU64 -> combined >= 0i64,
-                                                _ -> true
+                                                ConstCarrier::FixedU64 -> combined.ok && combined.value >= 0i64,
+                                                _ -> combined.ok
                                             };
                                             match ok_carrier {
                                                 false -> EvalConstResult {
@@ -544,7 +671,7 @@ machine eval_const_loop(
                                                     },
                                                 true -> {
                                                     op_is_anon[l_idx] = both_anon;
-                                                    op_val[l_idx] = combined;
+                                                    op_val[l_idx] = combined.value;
                                                     eval_const_loop(
                                                         nodes,
                                                         dest_carrier,
@@ -608,7 +735,7 @@ public machine evaluate_closed_const_expr(
                 op_val,
                 1u64,
                 0u64,
-                nodes.length *% 4u64 +% 8u64
+                saturating_budget_4x_plus_8(nodes.length)
             )
         }
     }
@@ -645,57 +772,61 @@ machine scan_const_deps_loop(
     requires sp <= work.length
     terminates by budget
 {
-    match budget == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> DepScanResult { kind: 0u8, dep_ordinal: 0u64 },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let node_idx: u64 = work[top];
-            match node_idx < nodes.length {
-                false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
-                true -> {
-                    let node: ConstExprNode = nodes[node_idx];
-                    match node.kind {
-                        ConstExprKind::AnonymousInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
-                        ConstExprKind::LandedInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
-                        ConstExprKind::BoolLit -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
-                        ConstExprKind::Unsupported -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
-                        ConstExprKind::ConstRef ->
-                            match node.target_const < decls.length {
-                                false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
-                                true -> {
-                                    let target: u64 = node.target_const;
-                                    let target_decl: ConstDeclRow = decls[target];
-                                    match fold_state_tag(folds[target]) {
-                                        0u8 -> DepScanResult { kind: 1u8, dep_ordinal: target },
-                                        1u8 -> DepScanResult { kind: 3u8, dep_ordinal: target },
-                                        2u8 -> DepScanResult { kind: 2u8, dep_ordinal: target },
-                                        _ ->
-                                            match !target_decl.is_public && !target_decl.same_package {
-                                                true -> DepScanResult { kind: 4u8, dep_ordinal: target },
-                                                false ->
-                                                    match target_decl.has_call_custody {
-                                                        true -> DepScanResult { kind: 2u8, dep_ordinal: target },
-                                                        false -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64)
+        false ->
+            match budget == 0u64 {
+                true -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let node_idx: u64 = work[top];
+                    match node_idx < nodes.length {
+                        false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                        true -> {
+                            let node: ConstExprNode = nodes[node_idx];
+                            match node.kind {
+                                ConstExprKind::AnonymousInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
+                                ConstExprKind::LandedInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
+                                ConstExprKind::BoolLit -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
+                                ConstExprKind::Unsupported -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                                ConstExprKind::ConstRef ->
+                                    match node.target_const < decls.length {
+                                        false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                                        true -> {
+                                            let target: u64 = node.target_const;
+                                            let target_decl: ConstDeclRow = decls[target];
+                                            match fold_state_tag(folds[target]) {
+                                                0u8 -> DepScanResult { kind: 1u8, dep_ordinal: target },
+                                                1u8 -> DepScanResult { kind: 3u8, dep_ordinal: target },
+                                                2u8 -> DepScanResult { kind: 2u8, dep_ordinal: target },
+                                                _ ->
+                                                    match !target_decl.is_public && !target_decl.same_package {
+                                                        true -> DepScanResult { kind: 4u8, dep_ordinal: target },
+                                                        false ->
+                                                            match target_decl.has_call_custody {
+                                                                true -> DepScanResult { kind: 2u8, dep_ordinal: target },
+                                                                false -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64)
+                                                            }
                                                     }
                                             }
+                                        }
+                                    },
+                                _ -> {
+                                    let slot1: u64 = top + 1u64;
+                                    match slot1 < work.length {
+                                        false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                                        true -> {
+                                            work[top] = node.right;
+                                            work[slot1] = node.left;
+                                            scan_const_deps_loop(nodes, decls, folds, work, slot1 + 1u64, budget - 1u64)
+                                        }
                                     }
-                                }
-                            },
-                        _ -> {
-                            let slot1: u64 = top + 1u64;
-                            match slot1 < work.length {
-                                false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
-                                true -> {
-                                    work[top] = node.right;
-                                    work[slot1] = node.left;
-                                    scan_const_deps_loop(nodes, decls, folds, work, slot1 + 1u64, budget - 1u64)
                                 }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -712,7 +843,7 @@ machine scan_const_dependencies(
         true -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
         false -> {
             work[0u64] = root;
-            scan_const_deps_loop(nodes, decls, folds, work, 1u64, nodes.length *% 2u64 +% 4u64)
+            scan_const_deps_loop(nodes, decls, folds, work, 1u64, saturating_budget_2x_plus_4(nodes.length))
         }
     }
 }
@@ -1035,6 +1166,7 @@ machine count_forest_results(
     carried: u64
 ) -> FoldForestSummary
     requires idx <= folds.length
+    requires closed <= idx && carried <= idx
     terminates by folds.length - idx
 {
     match idx < folds.length {
@@ -1046,8 +1178,8 @@ machine count_forest_results(
             },
         true ->
             match fold_state_tag(folds[idx]) {
-                3u8 -> count_forest_results(folds, idx + 1u64, closed +% 1u64, carried),
-                2u8 -> count_forest_results(folds, idx + 1u64, closed, carried +% 1u64),
+                3u8 -> count_forest_results(folds, idx + 1u64, closed + 1u64, carried),
+                2u8 -> count_forest_results(folds, idx + 1u64, closed, carried + 1u64),
                 _ -> count_forest_results(folds, idx + 1u64, closed, carried)
             }
     }
@@ -1102,7 +1234,7 @@ machine visit_forest_roots(
                                 op_is_anon,
                                 op_val,
                                 1u64,
-                                decls.length *% 4u64 +% 8u64
+                                saturating_budget_4x_plus_8(decls.length)
                             );
                             match outcome_is_settled_ok(step_res.outcome) {
                                 true ->
@@ -1560,7 +1692,7 @@ public machine evaluate_const_fact_tree(
                 val_bool,
                 1u64,
                 0u64,
-                nodes.length *% 4u64 +% 8u64
+                saturating_budget_4x_plus_8(nodes.length)
             )
         }
     }
@@ -1586,24 +1718,29 @@ machine visiting_contains(
     }
 }
 
+data PushAliasesOutcome [copy] {
+    ok: bool;
+    sp: u64;
+}
+
 machine push_domain_aliases(
     alias_targets: @[u64],
     start: u64,
     end: u64,
     domain_stack: @mutable [u64],
     sp: u64
-) -> u64
+) -> PushAliasesOutcome
     requires start <= end
     requires end <= alias_targets.length
     requires sp <= domain_stack.length
-    ensures result <= domain_stack.length
+    ensures result.sp <= domain_stack.length
     terminates by end - start
 {
     match start < end {
-        false -> sp,
+        false -> PushAliasesOutcome { ok: true, sp: sp },
         true ->
             match sp < domain_stack.length {
-                false -> sp,
+                false -> PushAliasesOutcome { ok: false, sp: sp },
                 true -> {
                     let rev: u64 = end - 1u64;
                     domain_stack[sp] = alias_targets[rev];
@@ -1706,38 +1843,8 @@ machine eval_domains_loop(
                                                                 false -> DomainFactProof::Undecided,
                                                                 true -> {
                                                                     visiting_ids[visit_len] = dom.domain_id;
-                                                                    let alias_end: u64 = dom.alias_start +% dom.alias_len;
-                                                                    match dom.alias_len > 0u64 && dom.alias_start <= alias_end && alias_end <= alias_targets.length {
-                                                                        true -> {
-                                                                            let next_sp: u64 = push_domain_aliases(
-                                                                                alias_targets,
-                                                                                dom.alias_start,
-                                                                                alias_end,
-                                                                                domain_stack,
-                                                                                top
-                                                                            );
-                                                                            eval_domains_loop(
-                                                                                domains,
-                                                                                alias_targets,
-                                                                                fact_nodes,
-                                                                                subject_carrier,
-                                                                                subject_is_copy,
-                                                                                subject_int,
-                                                                                param_present,
-                                                                                param_values,
-                                                                                domain_stack,
-                                                                                visiting_ids,
-                                                                                step_is_apply,
-                                                                                step_node,
-                                                                                val_tag,
-                                                                                val_int,
-                                                                                val_bool,
-                                                                                next_sp,
-                                                                                visit_len + 1u64,
-                                                                                budget - 1u64
-                                                                            )
-                                                                        },
-                                                                        false ->
+                                                                    match dom.alias_len == 0u64 {
+                                                                        true ->
                                                                             eval_domains_loop(
                                                                                 domains,
                                                                                 alias_targets,
@@ -1757,7 +1864,45 @@ machine eval_domains_loop(
                                                                                 top,
                                                                                 visit_len + 1u64,
                                                                                 budget - 1u64
-                                                                            )
+                                                                            ),
+                                                                        false ->
+                                                                            match dom.alias_start <= alias_targets.length && dom.alias_len <= alias_targets.length - dom.alias_start {
+                                                                                false -> DomainFactProof::Undecided,
+                                                                                true -> {
+                                                                                    let alias_end: u64 = dom.alias_start + dom.alias_len;
+                                                                                    let pushed: PushAliasesOutcome = push_domain_aliases(
+                                                                                        alias_targets,
+                                                                                        dom.alias_start,
+                                                                                        alias_end,
+                                                                                        domain_stack,
+                                                                                        top
+                                                                                    );
+                                                                                    match pushed.ok {
+                                                                                        false -> DomainFactProof::Undecided,
+                                                                                        true ->
+                                                                                            eval_domains_loop(
+                                                                                                domains,
+                                                                                                alias_targets,
+                                                                                                fact_nodes,
+                                                                                                subject_carrier,
+                                                                                                subject_is_copy,
+                                                                                                subject_int,
+                                                                                                param_present,
+                                                                                                param_values,
+                                                                                                domain_stack,
+                                                                                                visiting_ids,
+                                                                                                step_is_apply,
+                                                                                                step_node,
+                                                                                                val_tag,
+                                                                                                val_int,
+                                                                                                val_bool,
+                                                                                                pushed.sp,
+                                                                                                visit_len + 1u64,
+                                                                                                budget - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
                                                                     }
                                                                 }
                                                             },
@@ -1826,7 +1971,7 @@ public machine evaluate_selected_domain(
                 val_bool,
                 1u64,
                 0u64,
-                domains.length *% 4u64 +% 8u64
+                saturating_budget_4x_plus_8(domains.length)
             )
         }
     }
