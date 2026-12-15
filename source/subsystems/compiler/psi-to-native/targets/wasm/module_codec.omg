@@ -433,123 +433,62 @@ machine simple_op_opcode(
 machine simple_op_opcode_cmp_and_alu(
     kind: u8
 ) -> u16 {
-    match kind == |am|::OP_I32_EQZ {
-        true -> 0x45u16,
-        _ ->
-            match kind == |am|::OP_I32_EQ {
-                true -> 0x46u16,
-                _ ->
-                    match kind == |am|::OP_I32_NE {
-                        true -> 0x47u16,
-                        _ ->
-                            match kind == |am|::OP_I32_LT_U {
-                                true -> 0x49u16,
-                                _ ->
-                                    match kind == |am|::OP_I32_GT_U {
-                                        true -> 0x4Bu16,
-                                        _ ->
-                                            match kind == |am|::OP_I32_LE_S {
-                                                true -> 0x4Cu16,
-                                                _ ->
-                                                    match kind == |am|::OP_I32_LE_U {
-                                                        true -> 0x4Du16,
-                                                        _ -> simple_op_opcode_i64_and_conv(kind)
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match kind {
+        |am|::OP_I32_EQZ -> 0x45u16,
+        |am|::OP_I32_EQ -> 0x46u16,
+        |am|::OP_I32_NE -> 0x47u16,
+        |am|::OP_I32_LT_S -> 0x48u16,
+        |am|::OP_I32_LT_U -> 0x49u16,
+        |am|::OP_I32_GT_U -> 0x4Bu16,
+        |am|::OP_I32_LE_S -> 0x4Cu16,
+        |am|::OP_I32_LE_U -> 0x4Du16,
+        |am|::OP_I64_EQZ -> 0x50u16,
+        |am|::OP_I64_EQ -> 0x51u16,
+        |am|::OP_I64_NE -> 0x52u16,
+        |am|::OP_I64_LT_S -> 0x53u16,
+        |am|::OP_I64_LT_U -> 0x54u16,
+        |am|::OP_I64_GT_U -> 0x56u16,
+        |am|::OP_I64_LE_S -> 0x57u16,
+        |am|::OP_I64_LE_U -> 0x58u16,
+        |am|::OP_I64_GE_S -> 0x59u16,
+        _ -> simple_op_opcode_i64_and_conv(kind)
     }
 }
 
 machine simple_op_opcode_i64_and_conv(
     kind: u8
 ) -> u16 {
-    match kind == |am|::OP_I64_EQZ {
-        true -> 0x50u16,
-        _ ->
-            match kind == |am|::OP_I64_NE {
-                true -> 0x52u16,
-                _ ->
-                    match kind == |am|::OP_I64_LT_S {
-                        true -> 0x53u16,
-                        _ ->
-                            match kind == |am|::OP_I64_LT_U {
-                                true -> 0x54u16,
-                                _ ->
-                                    match kind == |am|::OP_I64_GT_U {
-                                        true -> 0x56u16,
-                                        _ ->
-                                            match kind == |am|::OP_I64_GE_S {
-                                                true -> 0x59u16,
-                                                _ ->
-                                                    match kind == |am|::OP_I32_ADD {
-                                                        true -> 0x6Au16,
-                                                        _ ->
-                                                            match kind == |am|::OP_I32_SUB {
-                                                                true -> 0x6Bu16,
-                                                                _ ->
-                                                                    match kind == |am|::OP_I32_MUL {
-                                                                        true -> 0x6Cu16,
-                                                                        _ ->
-                                                                            match kind == |am|::OP_I32_AND {
-                                                                                true -> 0x71u16,
-                                                                                _ ->
-                                                                                    match kind == |am|::OP_I64_ADD {
-                                                                                        true -> 0x7Cu16,
-                                                                                        _ ->
-                                                                                            match kind == |am|::OP_I64_SUB {
-                                                                                                true -> 0x7Du16,
-                                                                                                _ ->
-                                                                                                    match kind == |am|::OP_I64_MUL {
-                                                                                                        true -> 0x7Eu16,
-                                                                                                        _ -> simple_op_opcode_tail(kind)
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match kind {
+        |am|::OP_I32_ADD -> 0x6Au16,
+        |am|::OP_I32_SUB -> 0x6Bu16,
+        |am|::OP_I32_MUL -> 0x6Cu16,
+        |am|::OP_I32_AND -> 0x71u16,
+        |am|::OP_I32_OR -> 0x72u16,
+        |am|::OP_I32_XOR -> 0x73u16,
+        |am|::OP_I32_SHL -> 0x74u16,
+        |am|::OP_I32_SHR_S -> 0x75u16,
+        |am|::OP_I32_SHR_U -> 0x76u16,
+        |am|::OP_I64_ADD -> 0x7Cu16,
+        |am|::OP_I64_SUB -> 0x7Du16,
+        |am|::OP_I64_MUL -> 0x7Eu16,
+        _ -> simple_op_opcode_tail(kind)
     }
 }
 
 machine simple_op_opcode_tail(
     kind: u8
 ) -> u16 {
-    match kind == |am|::OP_I64_AND {
-        true -> 0x83u16,
-        _ ->
-            match kind == |am|::OP_I64_XOR {
-                true -> 0x85u16,
-                _ ->
-                    match kind == |am|::OP_I64_SHL {
-                        true -> 0x86u16,
-                        _ ->
-                            match kind == |am|::OP_I64_SHR_U {
-                                true -> 0x88u16,
-                                _ ->
-                                    match kind == |am|::OP_I32_WRAP_I64 {
-                                        true -> 0xA7u16,
-                                        _ ->
-                                            match kind == |am|::OP_I64_EXTEND_I32_S {
-                                                true -> 0xACu16,
-                                                _ ->
-                                                    match kind == |am|::OP_I64_EXTEND_I32_U {
-                                                        true -> 0xADu16,
-                                                        _ -> SIMPLE_OP_NONE
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match kind {
+        |am|::OP_I64_AND -> 0x83u16,
+        |am|::OP_I64_OR -> 0x84u16,
+        |am|::OP_I64_XOR -> 0x85u16,
+        |am|::OP_I64_SHL -> 0x86u16,
+        |am|::OP_I64_SHR_S -> 0x87u16,
+        |am|::OP_I64_SHR_U -> 0x88u16,
+        |am|::OP_I32_WRAP_I64 -> 0xA7u16,
+        |am|::OP_I64_EXTEND_I32_S -> 0xACu16,
+        |am|::OP_I64_EXTEND_I32_U -> 0xADu16,
+        _ -> SIMPLE_OP_NONE
     }
 }
 
@@ -577,37 +516,18 @@ machine store_op_opcode(
 machine u32_imm_op_opcode(
     kind: u8
 ) -> u16 {
-    match kind == |am|::OP_BR_IF {
-        true -> 0x0Du16,
-        _ ->
-            match kind == |am|::OP_LOCAL_GET {
-                true -> 0x20u16,
-                _ ->
-                    match kind == |am|::OP_LOCAL_SET {
-                        true -> 0x21u16,
-                        _ ->
-                            match kind == |am|::OP_LOCAL_TEE {
-                                true -> 0x22u16,
-                                _ ->
-                                    match kind == |am|::OP_GLOBAL_GET {
-                                        true -> 0x23u16,
-                                        _ ->
-                                            match kind == |am|::OP_GLOBAL_SET {
-                                                true -> 0x24u16,
-                                                _ ->
-                                                    match kind == |am|::OP_MEMORY_SIZE {
-                                                        true -> 0x3Fu16,
-                                                        _ ->
-                                                            match kind == |am|::OP_MEMORY_GROW {
-                                                                true -> 0x40u16,
-                                                                _ -> SIMPLE_OP_NONE
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match kind {
+        |am|::OP_BR -> 0x0Cu16,
+        |am|::OP_BR_IF -> 0x0Du16,
+        |am|::OP_CALL -> 0x10u16,
+        |am|::OP_LOCAL_GET -> 0x20u16,
+        |am|::OP_LOCAL_SET -> 0x21u16,
+        |am|::OP_LOCAL_TEE -> 0x22u16,
+        |am|::OP_GLOBAL_GET -> 0x23u16,
+        |am|::OP_GLOBAL_SET -> 0x24u16,
+        |am|::OP_MEMORY_SIZE -> 0x3Fu16,
+        |am|::OP_MEMORY_GROW -> 0x40u16,
+        _ -> SIMPLE_OP_NONE
     }
 }
 
@@ -689,10 +609,11 @@ public machine encode_wasm_op(
                             }
                         },
                         _ ->
-                            match (op.kind == |am|::OP_IF) || (op.kind == |am|::OP_LOOP) {
+                            match (op.kind == |am|::OP_BLOCK) || (op.kind == |am|::OP_IF) || (op.kind == |am|::OP_LOOP) {
                                 true -> {
-                                    let tag_byte: u8 = match op.kind == |am|::OP_IF {
-                                        true -> 0x04u8,
+                                    let tag_byte: u8 = match op.kind {
+                                        |am|::OP_BLOCK -> 0x02u8,
+                                        |am|::OP_IF -> 0x04u8,
                                         _ -> 0x03u8
                                     };
                                     let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, tag_byte);
