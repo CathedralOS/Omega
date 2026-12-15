@@ -185,6 +185,8 @@ public data InterpreterState {
 
     zero_shapes: [ZeroShape; 256];
     field_owner_types: [u64; 2048];
+    field_case_ids: [u64; 2048];
+    field_zeros: [|vals|::ScalarVal; 2048];
     field_ids: [u64; 2048];
     field_identities: [u32; 2048];
     field_target_types: [u64; 2048];

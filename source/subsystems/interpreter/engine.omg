@@ -539,10 +539,43 @@ machine field_representation_layout(
     }
 }
 
+// Unit marks a non-scalar field. Payload dispatch must retain the exact
+// type of zero, including the signedness and width of an integer.
+machine zero_field_scalar(
+    field: @|sfield|::FieldDeclaration
+) -> |vals|::ScalarVal {
+    match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
+        false -> |vals|::zero_val(),
+        true ->
+            match field.field_type {
+                |sfield|::FieldType::Scalar { value } ->
+                    match value.tag {
+                        |places|::SCALAR_BOOLEAN -> |vals|::bool_val(false),
+                        |places|::SCALAR_INTEGER -> |vals|::int_val_from_type(value, 0, 0),
+                        |places|::SCALAR_IEEE_FLOAT -> float_zero(value.sub_tag),
+                        _ -> |vals|::zero_val()
+                    },
+                |sfield|::FieldType::IeeeFloat { format } -> float_zero(format),
+                _ -> |vals|::zero_val()
+            }
+    }
+
+    machine float_zero(
+        format: u8
+    ) -> |vals|::ScalarVal {
+        match format {
+            |places|::FLOAT_BINARY32 -> |vals|::float32_val(0),
+            |places|::FLOAT_BINARY64 -> |vals|::float64_val(0),
+            _ -> |vals|::zero_val()
+        }
+    }
+}
+
 machine index_field_list_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     owner_type_id: u64,
+    case_id: u64,
     vm: @mutable |st|::InterpreterState,
     remaining: u64
 ) -> u8
@@ -561,9 +594,19 @@ machine index_field_list_loop(
                         _ -> 0u64
                     };
                     reader.offset = f.end;
+                    let index: u64 = vm.field_map_count;
                     match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_layout(@f)) {
                         false -> INIT_ERR_CAPACITY,
-                        true -> index_field_list_loop(reader, semantic, owner_type_id, vm, remaining - 1u64)
+                        true -> {
+                            transition index < |st|::MAX_FIELD_MAP {
+                                false -> INIT_ERR_CAPACITY,
+                                true -> {
+                                    vm.field_case_ids[index] = case_id;
+                                    vm.field_zeros[index] = zero_field_scalar(@f);
+                                    index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, remaining - 1u64)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -575,12 +618,13 @@ machine index_field_list(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     owner_type_id: u64,
+    case_id: u64,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     match cnt.status != |codec|::CODEC_OK {
         true -> INIT_ERR_MALFORMED,
-        false -> index_field_list_loop(reader, semantic, owner_type_id, vm, cnt.value as u64)
+        false -> index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, cnt.value as u64)
     }
 }
 
@@ -612,7 +656,7 @@ machine index_case_list_loop(
                 true -> INIT_ERR_MALFORMED,
                 false -> {
                     let payload_start: u64 = vm.field_map_count;
-                    let fl: u8 = index_field_list(reader, semantic, owner_type_id, vm);
+                    let fl: u8 = index_field_list(reader, semantic, owner_type_id, selected.value, vm);
                     match first {
                         true -> {
                             vm.zero_shapes[slot].case_id = selected.value;
@@ -686,10 +730,10 @@ machine index_one_structural_type(
             };
             match s1 != |codec|::CODEC_OK {
                 true -> INIT_ERR_MALFORMED,
-                false -> index_field_list(@mutable r, semantic, tid, vm)
+                false -> index_field_list(@mutable r, semantic, tid, 0, vm)
             }
         },
-        tag == |stype|::TAG_RECORD_PACKED -> index_field_list(@mutable r, semantic, tid, vm),
+        tag == |stype|::TAG_RECORD_PACKED -> index_field_list(@mutable r, semantic, tid, 0, vm),
         tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> index_case_list(@mutable r, semantic, tid, vm, slot),
         tag == |stype|::TAG_MIXED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> {
             let s0: u8 = match tag == |stype|::TAG_MIXED {
@@ -699,7 +743,7 @@ machine index_one_structural_type(
             match s0 != |codec|::CODEC_OK {
                 true -> INIT_ERR_MALFORMED,
                 false -> {
-                    let fl: u8 = index_field_list(@mutable r, semantic, tid, vm);
+                    let fl: u8 = index_field_list(@mutable r, semantic, tid, 0, vm);
                     transition {
                         fl != INIT_OK -> fl,
                         tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> INIT_OK,
@@ -830,6 +874,14 @@ machine next_zero_step(
                                 false -> frame.path
                             };
                             transition {
+                                child == 0 && payload && vm.field_zeros[index].tag != |vals|::VAL_UNIT -> {
+                                    let scalar_path: |st|::PathKey = |st|::path_append(frame.path, |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64);
+                                    let zero: |vals|::ScalarVal = vm.field_zeros[index];
+                                    match (frame.path.len as u64) < |st|::MAX_PATH_DEPTH && |st|::cell_set(vm, root, scalar_path, zero) {
+                                        true -> ZeroStep::Advance,
+                                        false -> ZeroStep::Invalid
+                                    }
+                                },
                                 child == 0 -> ZeroStep::Advance,
                                 base.len as u64 >= |st|::MAX_PATH_DEPTH || (payload && base.len == frame.path.len) -> ZeroStep::Invalid,
                                 _ -> ZeroStep::Child {
@@ -1636,12 +1688,44 @@ machine exec_scalar_binary_arith(
     }
 }
 
+// A case has its own field ID sequence. Return a value outside the u32
+// identity space if this owner and alternative have no such field.
+machine resolve_case_field_identity(
+    vm: @|st|::InterpreterState,
+    owner_type: u64,
+    case_id: u64,
+    field_id: u64
+) -> u64 {
+    lookup(vm, owner_type, case_id, field_id, 0)
+
+    machine lookup(
+        vm: @|st|::InterpreterState,
+        owner_type: u64,
+        case_id: u64,
+        field_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= |st|::MAX_FIELD_MAP
+        terminates by |st|::MAX_FIELD_MAP - index
+    {
+        transition {
+            index >= |st|::MAX_FIELD_MAP || index >= vm.field_map_count -> 4294967296u64,
+            vm.field_owner_types[index] == owner_type && vm.field_case_ids[index] == case_id && vm.field_ids[index] == field_id ->
+                vm.field_identities[index] as u64,
+            _ -> lookup(vm, owner_type, case_id, field_id, index + 1)
+        }
+    }
+}
+
 machine exec_record_fields_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
+    owner_type: u64,
+    case_id: u64,
+    common_fields: u64,
     remaining: u64
 ) -> bool
     terminates by remaining
@@ -1657,9 +1741,25 @@ machine exec_record_fields_loop(
             match ftag.status != |codec|::CODEC_OK {
                 true -> false,
                 false -> {
-                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
-                    let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, ident);
-                    match ftag.value {
+                    // Mixed constructors list common fields before the selected
+                    // payload. Scalar case arguments are read from the parent.
+                    let payload: bool = case_id != 0 && common_fields == 0;
+                    let ident: u64 = match {
+                        case_id == 0 -> |st|::resolve_field_identity(vm, fid.value),
+                        payload -> resolve_case_field_identity(vm, owner_type, case_id, fid.value),
+                        _ -> resolve_case_field_identity(vm, owner_type, 0, fid.value)
+                    };
+                    let base: |st|::PathKey = match payload && ftag.value == 2u8 {
+                        true -> |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_CASE, case_id),
+                        false -> |st|::empty_path()
+                    };
+                    let fpath: |st|::PathKey = |st|::path_append(base, |st|::SEG_KIND_FIELD, ident);
+                    let next_common: u64 = common_fields -| 1;
+                    let field_tag: u8 = match case_id != 0 && ident == 4294967296u64 {
+                        true -> 0,
+                        false -> ftag.value
+                    };
+                    match field_tag {
                         1u8 -> {
                             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                             let os: u8 = match vid.status == |codec|::CODEC_OK {
@@ -1671,7 +1771,8 @@ machine exec_record_fields_loop(
                                 false -> {
                                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
                                     match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
-                                        true -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                                        true ->
+                                            exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
                                         false -> false
                                     }
                                 }
@@ -1696,13 +1797,14 @@ machine exec_record_fields_loop(
                                         false -> c3
                                     };
                                     match c4 {
-                                        true -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                                        true ->
+                                            exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
                                         false -> false
                                     }
                                 }
                             }
                         },
-                        3u8 -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                        3u8 -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
                         4u8 -> {
                             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                             match vid.status != |codec|::CODEC_OK {
@@ -1710,7 +1812,8 @@ machine exec_record_fields_loop(
                                 false -> {
                                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
                                     match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
-                                        true -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, remaining - 1u64),
+                                        true ->
+                                            exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
                                         false -> false
                                     }
                                 }
@@ -1729,6 +1832,8 @@ machine exec_scalar_case_fields_loop(
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
+    owner_type: u64,
+    case_id: u64,
     remaining: u64
 ) -> bool
     terminates by remaining
@@ -1749,10 +1854,10 @@ machine exec_scalar_case_fields_loop(
                 true -> false,
                 false -> {
                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+                    let ident: u64 = resolve_case_field_identity(vm, owner_type, case_id, fid.value);
                     let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, ident);
-                    match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
-                        true -> exec_scalar_case_fields_loop(reader, semantic, vm, root_id, remaining - 1u64),
+                    match ident != 4294967296u64 && got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
+                        true -> exec_scalar_case_fields_loop(reader, semantic, vm, root_id, owner_type, case_id, remaining - 1u64),
                         false -> false
                     }
                 }
@@ -2353,7 +2458,7 @@ machine exec_op_payload(
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
-                    let ok_fields: bool = exec_scalar_case_fields_loop(r, semantic, vm, rid, fcnt.value as u64);
+                    let ok_fields: bool = exec_scalar_case_fields_loop(r, semantic, vm, rid, pres_ty, cid.value, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
@@ -2384,7 +2489,25 @@ machine exec_op_payload(
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
-                    let ok_fields: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
+                    let owner: |st|::IndexLookupResult = find_structural_row_loop(stypes, pres_ty, 0);
+                    let ok_fields: bool = match owner.found && owner.index < vm.zero_shapes.length {
+                        false -> false,
+                        true -> {
+                            let shape: |st|::ZeroShape = vm.zero_shapes[owner.index];
+                            let common: u64 = shape.payload_start -| shape.fields_start;
+                            common <= (fcnt.value as u64) && exec_record_fields_loop(
+                                r,
+                                semantic,
+                                stypes,
+                                vm,
+                                rid,
+                                pres_ty,
+                                cid.value,
+                                common,
+                                fcnt.value as u64
+                            )
+                        }
+                    };
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
@@ -2438,7 +2561,7 @@ machine exec_op_payload(
                 false -> yield_op(RunEvent::Malformed { code: 62u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
-                    let ok_f: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
+                    let ok_f: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, pres_ty, 0, 0, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
@@ -5457,6 +5580,8 @@ machine eval_case_field_payloads_loop(
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
     base_path: |st|::PathKey,
+    owner_type: u64,
+    active_case: u64,
     idx: u64,
     total: u64
 ) -> bool
@@ -5470,15 +5595,16 @@ machine eval_case_field_payloads_loop(
             transition fid.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
                 false -> false,
                 true -> {
-                    let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
+                    let ident: u64 = resolve_case_field_identity(vm, owner_type, active_case, fid.value);
                     let fpath: |st|::PathKey = |st|::path_append(base_path, |st|::SEG_KIND_FIELD, ident);
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, root_id, fpath);
-                    let val: |vals|::ScalarVal = match cell.found {
-                        true -> cell.val,
-                        false -> |vals|::zero_val()
-                    };
-                    vm.tmp_scalars[idx] = val;
-                    eval_case_field_payloads_loop(r, semantic, vm, root_id, base_path, idx + 1u64, total)
+                    transition cell.found && ident != 4294967296u64 && (base_path.len as u64) < |st|::MAX_PATH_DEPTH {
+                        false -> false,
+                        true -> {
+                            vm.tmp_scalars[idx] = cell.val;
+                            eval_case_field_payloads_loop(r, semantic, vm, root_id, base_path, owner_type, active_case, idx + 1u64, total)
+                        }
+                    }
                 }
             }
         }
@@ -5492,6 +5618,7 @@ machine exec_structural_case_arms(
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
     base_path: |st|::PathKey,
+    owner_type: u64,
     active_case: u64,
     remaining: u64
 ) -> OpOutcome
@@ -5525,6 +5652,8 @@ machine exec_structural_case_arms(
                                         vm,
                                         root_id,
                                         base_path,
+                                        owner_type,
+                                        active_case,
                                         0u64,
                                         fcnt.value as u64
                                     );
@@ -5559,7 +5688,7 @@ machine exec_structural_case_arms(
                             };
                             match s2 != |codec|::CODEC_OK {
                                 true -> yield_op(RunEvent::Malformed { code: 118u8 }),
-                                false -> exec_structural_case_arms(r, semantic, stypes, vm, root_id, base_path, active_case, remaining - 1u64)
+                                false -> exec_structural_case_arms(r, semantic, stypes, vm, root_id, base_path, owner_type, active_case, remaining - 1u64)
                             }
                         }
                     }
@@ -5777,6 +5906,7 @@ machine exec_terminator(
                                                         vm,
                                                         pl.binding.root_id,
                                                         full_p,
+                                                        pr.type_id,
                                                         cur.case_id,
                                                         ccnt.value as u64
                                                     )
