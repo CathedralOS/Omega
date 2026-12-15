@@ -250,22 +250,19 @@ public machine build_entries_from_selected(
         true -> collected,
         false -> {
             let raw_count: u64 = collected.entry_count;
-            let final_outcome: BuildEntriesOutcome = match raw_count <= 1u64 || (raw_count <= entries_out.length && entries_strictly_ascending(
-                    name_bytes,
-                    entries_out,
-                    raw_count,
-                    1u64
-                )) {
-                true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: raw_count },
-                false -> {
-                    match raw_count > 1u64 && entries_out.length > 1u64 {
-                        true -> {
+            let final_outcome: BuildEntriesOutcome = match raw_count > entries_out.length {
+                true -> BuildEntriesOutcome {
+                        status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                        entry_count: raw_count
+                    },
+                false ->
+                    match raw_count <= 1u64 || entries_strictly_ascending(name_bytes, entries_out, raw_count, 1u64) {
+                        true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: raw_count },
+                        false -> {
                             sort_entries(name_bytes, entries_out, raw_count, 1u64);
-                        },
-                        false -> {}
-                    };
-                    dedup_and_check_conflicts(name_bytes, entries_out, raw_count, 0u64, 0u64)
-                }
+                            dedup_and_check_conflicts(name_bytes, entries_out, raw_count, 0u64, 0u64)
+                        }
+                    }
             };
             transition final_outcome.status != BUILD_ENTRIES_OK {
                 true -> final_outcome,
@@ -295,7 +292,7 @@ public machine build_entries_from_selected(
                 let prev: PackageBuildEntryRow = buffer[index - 1u64];
                 let cur: PackageBuildEntryRow = buffer[index];
                 let ordering: u8 = compare_name_ranges(bytes, prev.name_start, prev.name_length, cur.name_start, cur.name_length);
-                transition ordering == 0u8 {
+                transition ordering == NAME_CMP_LESS {
                     true -> entries_strictly_ascending(bytes, buffer, limit, index + 1u64),
                     false -> false
                 }
@@ -435,7 +432,10 @@ public machine build_entries_from_selected(
                     false -> {
                         let last_unique_slot: u64 = unique_count - 1u64;
                         transition last_unique_slot >= buffer.length {
-                            true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: unique_count },
+                            true -> BuildEntriesOutcome {
+                                    status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                                    entry_count: unique_count
+                                },
                             false -> {
                                 let previous: PackageBuildEntryRow = buffer[last_unique_slot];
                                 let cmp: u8 = compare_name_ranges(bytes, previous.name_start, previous.name_length, current.name_start, current.name_length);

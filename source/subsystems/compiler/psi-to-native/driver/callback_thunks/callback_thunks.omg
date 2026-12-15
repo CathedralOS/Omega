@@ -152,7 +152,7 @@ machine find_timer_anchor(
                 true ->
                     match count == 0u64 {
                         true -> find_timer_anchor(entries, anchor_app, idx + 1u64, 1u64, idx),
-                        false -> find_timer_anchor(entries, anchor_app, idx + 1u64, count +% 1u64, first_idx)
+                        false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
                 false -> find_timer_anchor(entries, anchor_app, idx + 1u64, count, first_idx)
             }
@@ -199,7 +199,7 @@ machine find_fatal_entry(
                 true ->
                     match count == 0u64 {
                         true -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, 1u64, idx),
-                        false -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, count +% 1u64, first_idx)
+                        false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
                 false -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, count, first_idx)
             }
@@ -372,7 +372,7 @@ machine find_placement_in_cohort(
                 true ->
                     match count == 0u64 {
                         true -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, 1u64, idx),
-                        false -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, count +% 1u64, first_idx)
+                        false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
                 false -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, count, first_idx)
             }

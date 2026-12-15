@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -137,6 +136,9 @@ public machine test_incompatible_reentry_duplicate_app_and_drift_refusals()
     // Duplicate installation application refused.
     let dup_entries: [|ct|::InstalledInterruptEntryRow; 2] = [entries[0], entries[0]];
     assert_true(|ct|::check_no_duplicate_applications(@dup_entries[..], 0u64) == |ct|::ERR_DUPLICATE_APPLICATION);
+    assert_true(|ct|::retain_installation_entries(scope, @acks_no_err[..], @empty_fatals[..], @dup_entries[..], @mutable slots[..]) == |ct|::ERR_NONUNIQUE_TIMER_ANCHOR);
+    let fb_dup: |ct|::ForBodyResult = |ct|::for_body_lookup(@slots[..], drifted, @dup_entries[..]);
+    assert_true(fb_dup.code == |ct|::ERR_DUPLICATE_PLACEMENT_IDENTITY);
 
     // Callback ABI signature drift check.
     assert_true(|ct|::check_callback_signature_drift(3u64, 3u64, 3u64, 3u64) == |ct|::OK);

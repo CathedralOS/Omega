@@ -240,7 +240,11 @@ public machine read_sorted_unique_suppliers(
                     true -> low,
                     false -> {
                         transition buffer[midpoint] < target {
-                            true -> find_supplier_slot(buffer, target, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            true ->
+                                match midpoint < high {
+                                    true -> find_supplier_slot(buffer, target, midpoint + 1u64, high, remaining_steps - 1u64),
+                                    false -> high
+                                },
                             false -> find_supplier_slot(buffer, target, low, midpoint, remaining_steps - 1u64)
                         }
                     }
@@ -329,7 +333,7 @@ public machine read_sorted_unique_suppliers(
                         transition can_fast_append {
                             true -> {
                                 output[written_count] = supplier;
-                                insert_supplier_loop(incoming, output, incoming_index + 1u64, written_count +% 1u64)
+                                insert_supplier_loop(incoming, output, incoming_index + 1u64, written_count + 1u64)
                             },
                             false -> {
                                 let raw_insert_slot: u64 = lookup_supplier_slot(output, supplier, written_count);
@@ -349,7 +353,7 @@ public machine read_sorted_unique_suppliers(
                                     false -> {
                                         shift_suppliers_right(output, insert_slot, written_count);
                                         output[insert_slot] = supplier;
-                                        insert_supplier_loop(incoming, output, incoming_index + 1u64, written_count +% 1u64)
+                                        insert_supplier_loop(incoming, output, incoming_index + 1u64, written_count + 1u64)
                                     }
                                 }
                             }

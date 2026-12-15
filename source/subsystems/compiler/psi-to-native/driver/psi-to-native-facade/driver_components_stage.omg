@@ -399,17 +399,13 @@ public machine verify_and_settle_components_stage(
                             match csr_verify.code != |component_suppliers|::OK || csr_verify.verified_len > MAX_DRIVER_SUPPLIERS {
                                 true -> failed_components_result(COMPONENTS_STAGE_ERR_CSR_SUPPLIER_VERIFY, csr_verify.code as u64),
                                 false -> {
-                                    let bindings_verified: bool = match supplier_roots.length == 0u64 {
-                                        true -> true,
-                                        false ->
-                                            verify_supplier_bindings_present(
-                                                supplier_bindings,
-                                                0u64,
-                                                @verified_keys[..],
-                                                @verified_entries[..],
-                                                csr_verify.verified_len
-                                            )
-                                    };
+                                    let bindings_verified: bool = verify_supplier_bindings_present(
+                                        supplier_bindings,
+                                        0u64,
+                                        @verified_keys[..],
+                                        @verified_entries[..],
+                                        csr_verify.verified_len
+                                    );
                                     match !bindings_verified {
                                         true -> failed_components_result(COMPONENTS_STAGE_ERR_UNVERIFIED_SUPPLIER_BINDING, csr_verify.verified_len),
                                         false -> {

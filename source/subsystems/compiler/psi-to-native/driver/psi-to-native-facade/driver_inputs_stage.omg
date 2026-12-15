@@ -187,11 +187,13 @@ public machine prepare_driver_inputs_stage(
                                     );
                                     let requires_scalars: bool = needs_scalars_wide || needs_scalars_env;
                                     match requires_scalars && !config.scalars_completed {
-                                        true ->
-                                            failed_inputs_result(
-                                                INPUTS_STAGE_ERR_SCALARS_INCOMPLETE,
-                                                config.scalar_demand_count +% config.scalar_condition_count
-                                            ),
+                                        true -> {
+                                            let scalar_detail: u64 = match config.scalar_demand_count <= 18446744073709551615u64 - config.scalar_condition_count {
+                                                true -> config.scalar_demand_count + config.scalar_condition_count,
+                                                false -> 18446744073709551615u64
+                                            };
+                                            failed_inputs_result(INPUTS_STAGE_ERR_SCALARS_INCOMPLETE, scalar_detail)
+                                        },
                                         false -> {
                                             let description_mode: u64 = |inputs_and_suppliers|::decide_portable_description_mode(
                                                 config.provider_export_count,
@@ -217,37 +219,37 @@ public machine prepare_driver_inputs_stage(
                                                         config.matching_data_export_count,
                                                         config.matching_machine_export_count
                                                     );
-                                                    match export_match == |inputs_and_suppliers|::EXPORT_MATCH_AMBIGUOUS_BOTH || export_match == |inputs_and_suppliers|::EXPORT_MATCH_UNRESOLVED {
-                                                        true -> failed_inputs_result(INPUTS_STAGE_ERR_SHARED_LIBRARY_EXPORT, export_match),
-                                                        false ->
-                                                            match export_match == |inputs_and_suppliers|::EXPORT_MATCH_UNIQUE_DATA {
-                                                                true -> {
-                                                                    mutable found_anchor: bool = false;
-                                                                    mutable anchor_machine_id: u64 = 0u64;
-                                                                    |inputs_and_suppliers|::select_data_only_anchor_machine(
-                                                                        anchor_candidates,
-                                                                        @mutable found_anchor,
-                                                                        @mutable anchor_machine_id
-                                                                    );
-                                                                    match !found_anchor {
-                                                                        true -> failed_inputs_result(INPUTS_STAGE_ERR_MISSING_DATA_ANCHOR, 0u64),
-                                                                        false ->
-                                                                            DriverInputsStageResult {
-                                                                                ok: true,
-                                                                                status: INPUTS_STAGE_OK,
-                                                                                detail_code: 0u64,
-                                                                                bootstrap_assumption_count: env_validation.bootstrap_count,
-                                                                                delivery_assumption_count: env_validation.delivery_count,
-                                                                                matched_private_ram_count: ram_match.matched_count,
-                                                                                requires_scalar_completion: requires_scalars,
-                                                                                portable_description_mode: description_mode,
-                                                                                shared_library_export_match: export_match,
-                                                                                has_data_anchor: true,
-                                                                                data_anchor_machine_id: anchor_machine_id
-                                                                            }
-                                                                    }
-                                                                },
+                                                    match export_match == |inputs_and_suppliers|::EXPORT_MATCH_UNIQUE_DATA {
+                                                        true -> {
+                                                            mutable found_anchor: bool = false;
+                                                            mutable anchor_machine_id: u64 = 0u64;
+                                                            |inputs_and_suppliers|::select_data_only_anchor_machine(
+                                                                anchor_candidates,
+                                                                @mutable found_anchor,
+                                                                @mutable anchor_machine_id
+                                                            );
+                                                            match !found_anchor {
+                                                                true -> failed_inputs_result(INPUTS_STAGE_ERR_MISSING_DATA_ANCHOR, 0u64),
                                                                 false ->
+                                                                    DriverInputsStageResult {
+                                                                        ok: true,
+                                                                        status: INPUTS_STAGE_OK,
+                                                                        detail_code: 0u64,
+                                                                        bootstrap_assumption_count: env_validation.bootstrap_count,
+                                                                        delivery_assumption_count: env_validation.delivery_count,
+                                                                        matched_private_ram_count: ram_match.matched_count,
+                                                                        requires_scalar_completion: requires_scalars,
+                                                                        portable_description_mode: description_mode,
+                                                                        shared_library_export_match: export_match,
+                                                                        has_data_anchor: true,
+                                                                        data_anchor_machine_id: anchor_machine_id
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match export_match == |inputs_and_suppliers|::EXPORT_MATCH_UNIQUE_MACHINE {
+                                                                false -> failed_inputs_result(INPUTS_STAGE_ERR_SHARED_LIBRARY_EXPORT, export_match),
+                                                                true ->
                                                                     DriverInputsStageResult {
                                                                         ok: true,
                                                                         status: INPUTS_STAGE_OK,

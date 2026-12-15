@@ -586,7 +586,14 @@ machine sum_observation_stages(
 {
     transition stage_index < |compile_body_and_observations|::NATIVE_STAGE_COUNT {
         false -> running_total,
-        true -> sum_observation_stages(body_observation, stage_index + 1u64, running_total +% body_observation.stage_counts[stage_index])
+        true -> {
+            let count: u64 = body_observation.stage_counts[stage_index];
+            let next_total: u64 = match running_total <= 18446744073709551615u64 - count {
+                true -> running_total + count,
+                false -> 18446744073709551615u64
+            };
+            sum_observation_stages(body_observation, stage_index + 1u64, next_total)
+        }
     }
 }
 
