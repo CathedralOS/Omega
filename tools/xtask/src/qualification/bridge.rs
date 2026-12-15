@@ -61,7 +61,7 @@ const BRIDGE: Suite = Suite {
     group: "AegraphBridgeTests::run",
     filter_group: false,
     required: BRIDGE_TESTS,
-    build: "source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-bridge/build.omg",
+    build: "source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-bridge/build.omg",
 };
 const BRIDGE_TESTS: &[&str] = &[
     "test_algebra_values_polynomials_bounds_and_rewrites",
