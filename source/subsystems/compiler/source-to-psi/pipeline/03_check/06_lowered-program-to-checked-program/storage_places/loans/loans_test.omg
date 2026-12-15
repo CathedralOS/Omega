@@ -374,3 +374,134 @@ public machine test_selected_parents_access_attenuation_and_release_before_child
     assert_true(|anc|::check_loan_ancestry(3u64, 0u64, true, @formed[..], 5u64, @selected_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_OK_FALSE);
     assert_true(visited[0u64] == 999u64);
 }
+
+public machine test_release_before_children_fails_closed_on_invalid_index_cycle_and_stack_overflow()
+    satisfies StorageLoansTests::run
+    crashes? Trap
+{
+    // slot 0 (ob 1): Owner
+    // slot 1 (ob 2): Loan(ob 3)  (cycle with slot 2)
+    // slot 2 (ob 3): Loan(ob 2)
+    // slot 3 (ob 4): Owner (unrelated)
+    // slot 4 (ob 5): Loan(ob 4)
+    // slot 5 (ob 6): Loan(ob 5)  (depth 2 chain to unrelated root; overflows a 1-slot stack)
+    let formed: [|anc|::FormedLoanNode; 6] = [
+        |anc|::FormedLoanNode {
+            obligation: 1u64,
+            access: |conf|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_OWNER,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 63u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 2u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 3u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 63u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 3u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 2u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 63u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 4u64,
+            access: |conf|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_OWNER,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 63u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 5u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 4u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 63u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 6u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 5u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 63u64
+        }
+    ];
+    let selected_parents: [u64; 1] = [0u64];
+    mutable by_ob: [u64; 10];
+    let _built: u64 = |anc|::build_obligation_index(@formed[..], 6u64, @mutable by_ob[..]);
+    mutable visited: [u64; 8];
+    mutable stack: [|anc|::DfsFrame; 8] = [
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame()
+    ];
+
+    // Out-of-bounds held loan index fails closed.
+    let holding_oob: [u64; 1] = [99u64];
+    assert_true(|anc|::check_release_before_children(
+        0u64,
+        @holding_oob[..],
+        1u64,
+        @formed[..],
+        6u64,
+        @selected_parents[..],
+        @by_ob[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+
+    // Cyclic ancestry in held loan fails closed instead of treating ANC_ERR_CYCLE as unrelated.
+    let holding_cycle: [u64; 1] = [1u64];
+    assert_true(|anc|::check_release_before_children(
+        0u64,
+        @holding_cycle[..],
+        1u64,
+        @formed[..],
+        6u64,
+        @selected_parents[..],
+        @by_ob[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+
+    // DFS stack overflow while checking unrelated chain fails closed.
+    mutable tiny_stack: [|anc|::DfsFrame; 1] = [|anc|::empty_dfs_frame()];
+    let holding_deep: [u64; 1] = [5u64];
+    assert_true(|anc|::check_release_before_children(
+        0u64,
+        @holding_deep[..],
+        1u64,
+        @formed[..],
+        6u64,
+        @selected_parents[..],
+        @by_ob[..],
+        @mutable visited[..],
+        @mutable tiny_stack[..]
+    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+}

@@ -1077,6 +1077,11 @@ machine find_structural_type_index_step(
     }
 }
 
+data TypePushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine push_type_children_step(
     type_children: @[StructuralTypeChild],
     child_start: u64,
@@ -1084,21 +1089,25 @@ machine push_type_children_step(
     child_offset: u64,
     worklist: @mutable [u64],
     worklist_length: u64
-) -> u64
+) -> TypePushResult
     requires child_start <= type_children.length
     requires child_count <= type_children.length - child_start
     requires child_offset <= child_count
     requires worklist_length <= worklist.length
-    ensures result <= worklist.length
+    ensures result.len <= worklist.length
     terminates by child_count - child_offset
 {
-    match child_offset < child_count && worklist_length < worklist.length {
-        false -> worklist_length,
-        true -> {
-            let child_entry: StructuralTypeChild = type_children[child_start + child_offset];
-            worklist[worklist_length] = child_entry.child_type_identifier;
-            push_type_children_step(type_children, child_start, child_count, child_offset + 1u64, worklist, worklist_length + 1u64)
-        }
+    match child_offset < child_count {
+        false -> TypePushResult { ok: true, len: worklist_length },
+        true ->
+            match worklist_length < worklist.length {
+                false -> TypePushResult { ok: false, len: worklist_length },
+                true -> {
+                    let child_entry: StructuralTypeChild = type_children[child_start + child_offset];
+                    worklist[worklist_length] = child_entry.child_type_identifier;
+                    push_type_children_step(type_children, child_start, child_count, child_offset + 1u64, worklist, worklist_length + 1u64)
+                }
+            }
     }
 }
 
@@ -1108,15 +1117,15 @@ machine push_node_children_if_valid(
     child_count: u64,
     worklist: @mutable [u64],
     worklist_length: u64
-) -> u64
+) -> TypePushResult
     requires worklist_length <= worklist.length
-    ensures result <= worklist.length
+    ensures result.len <= worklist.length
 {
     match child_start <= type_children.length {
-        false -> worklist_length,
+        false -> TypePushResult { ok: false, len: worklist_length },
         true ->
             match child_count <= type_children.length - child_start {
-                false -> worklist_length,
+                false -> TypePushResult { ok: false, len: worklist_length },
                 true -> push_type_children_step(type_children, child_start, child_count, 0u64, worklist, worklist_length)
             }
     }
@@ -1138,7 +1147,7 @@ machine borrowed_storage_worklist_step(
         true -> false,
         false ->
             match steps_remaining == 0u64 {
-                true -> false,
+                true -> true,
                 false -> {
                     let top_index: u64 = worklist_length - 1u64;
                     let current_type: u64 = worklist[top_index];
@@ -1150,14 +1159,25 @@ machine borrowed_storage_worklist_step(
                             match current_node.shape_kind == SHAPE_REFERENCE || current_node.shape_kind == SHAPE_ELEMENT_VIEW {
                                 true -> true,
                                 false -> {
-                                    let next_length: u64 = push_node_children_if_valid(
+                                    let push_res: TypePushResult = push_node_children_if_valid(
                                         type_children,
                                         current_node.child_start,
                                         current_node.child_count,
                                         worklist,
                                         top_index
                                     );
-                                    borrowed_storage_worklist_step(type_nodes, type_count, type_children, worklist, next_length, steps_remaining - 1u64)
+                                    match push_res.ok {
+                                        false -> true,
+                                        true ->
+                                            borrowed_storage_worklist_step(
+                                                type_nodes,
+                                                type_count,
+                                                type_children,
+                                                worklist,
+                                                push_res.len,
+                                                steps_remaining - 1u64
+                                            )
+                                    }
                                 }
                             }
                         }

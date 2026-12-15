@@ -856,3 +856,52 @@ public machine test_sorted_origin_set_union_merge()
     assert_true(output[5u64] == 10u32);
     assert_true(output[6u64] == 40u32);
 }
+
+public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_and_oob_target()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    // Reversed CSR offsets (edge_start > edge_end) must return non-zero instead of silently succeeding.
+    let bad_rev_offsets: [u32; 3] = [1u32, 0u32, 1u32];
+    let edges_ok: [u32; 1] = [1u32];
+    mutable masks_rev: [u64; 2] = [1u64, 0u64];
+    mutable in_wl_rev: [bool; 2] = [false, false];
+    mutable wl_rev: [u32; 2] = [0u32, 0u32];
+    assert_true(|pc|::propagate_origin_graph_worklist(
+        2u64,
+        @bad_rev_offsets[..],
+        @edges_ok[..],
+        @mutable masks_rev[..],
+        @mutable in_wl_rev[..],
+        @mutable wl_rev[..]
+    ) != 0u64);
+
+    // Out-of-bounds edge_end > edge_targets.length must return non-zero.
+    let bad_oob_offsets: [u32; 3] = [0u32, 5u32, 5u32];
+    mutable masks_oob: [u64; 2] = [1u64, 0u64];
+    mutable in_wl_oob: [bool; 2] = [false, false];
+    mutable wl_oob: [u32; 2] = [0u32, 0u32];
+    assert_true(|pc|::propagate_origin_graph_worklist(
+        2u64,
+        @bad_oob_offsets[..],
+        @edges_ok[..],
+        @mutable masks_oob[..],
+        @mutable in_wl_oob[..],
+        @mutable wl_oob[..]
+    ) != 0u64);
+
+    // Out-of-bounds target node (>= node_count) must return non-zero.
+    let good_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let bad_target: [u32; 1] = [9u32];
+    mutable masks_tgt: [u64; 2] = [1u64, 0u64];
+    mutable in_wl_tgt: [bool; 2] = [false, false];
+    mutable wl_tgt: [u32; 2] = [0u32, 0u32];
+    assert_true(|pc|::propagate_origin_graph_worklist(
+        2u64,
+        @good_offsets[..],
+        @bad_target[..],
+        @mutable masks_tgt[..],
+        @mutable in_wl_tgt[..],
+        @mutable wl_tgt[..]
+    ) != 0u64);
+}

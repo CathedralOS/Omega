@@ -2,6 +2,11 @@
 // flat CSR origin-flow propagation worklist and flat-offset stamped backward
 // liveness BFS for projected runtime callables.
 
+data OriginPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine seed_origin_worklist_step(
     node_index: u64,
     node_count: u64,
@@ -9,22 +14,27 @@ machine seed_origin_worklist_step(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32],
     worklist_length: u64
-) -> u64
+) -> OriginPushResult
     requires node_count <= node_origin_masks.length
     requires node_count <= in_worklist.length
     requires node_index <= node_count
     requires worklist_length <= worklist.length
+    ensures result.len <= worklist.length
     terminates by node_count - node_index
 {
     transition node_index == node_count {
-        true -> worklist_length,
+        true -> OriginPushResult { ok: true, len: worklist_length },
         false ->
-            match node_origin_masks[node_index] != 0u64 && worklist_length < worklist.length && node_index <= 4294967295u64 {
-                true -> {
-                    in_worklist[node_index] = true;
-                    worklist[worklist_length] = node_index as u32;
-                    seed_origin_worklist_step(node_index + 1u64, node_count, node_origin_masks, in_worklist, worklist, worklist_length + 1u64)
-                },
+            match node_origin_masks[node_index] != 0u64 {
+                true ->
+                    match worklist_length < worklist.length && node_index <= 4294967295u64 {
+                        true -> {
+                            in_worklist[node_index] = true;
+                            worklist[worklist_length] = node_index as u32;
+                            seed_origin_worklist_step(node_index + 1u64, node_count, node_origin_masks, in_worklist, worklist, worklist_length + 1u64)
+                        },
+                        false -> OriginPushResult { ok: false, len: worklist_length }
+                    },
                 false -> {
                     in_worklist[node_index] = false;
                     seed_origin_worklist_step(node_index + 1u64, node_count, node_origin_masks, in_worklist, worklist, worklist_length)
@@ -43,31 +53,21 @@ machine propagate_origin_edges_step(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32],
     worklist_length: u64
-) -> u64
+) -> OriginPushResult
     requires edge_end <= edge_targets.length
     requires edge_index <= edge_end
     requires node_count <= node_origin_masks.length
     requires node_count <= in_worklist.length
     requires worklist_length <= worklist.length
+    ensures result.len <= worklist.length
     terminates by edge_end - edge_index
 {
     transition edge_index == edge_end {
-        true -> worklist_length,
+        true -> OriginPushResult { ok: true, len: worklist_length },
         false -> {
             let target_node: u64 = edge_targets[edge_index] as u64;
             match target_node < node_count && target_node < node_origin_masks.length && target_node < in_worklist.length {
-                false ->
-                    propagate_origin_edges_step(
-                        edge_index + 1u64,
-                        edge_end,
-                        node_count,
-                        source_mask,
-                        edge_targets,
-                        node_origin_masks,
-                        in_worklist,
-                        worklist,
-                        worklist_length
-                    ),
+                false -> OriginPushResult { ok: false, len: worklist_length },
                 true -> {
                     let current_mask: u64 = node_origin_masks[target_node];
                     let merged_mask: u64 = current_mask | source_mask;
@@ -86,22 +86,26 @@ machine propagate_origin_edges_step(
                             ),
                         true -> {
                             node_origin_masks[target_node] = merged_mask;
-                            match !in_worklist[target_node] && worklist_length < worklist.length && target_node <= 4294967295u64 {
-                                true -> {
-                                    in_worklist[target_node] = true;
-                                    worklist[worklist_length] = target_node as u32;
-                                    propagate_origin_edges_step(
-                                        edge_index + 1u64,
-                                        edge_end,
-                                        node_count,
-                                        source_mask,
-                                        edge_targets,
-                                        node_origin_masks,
-                                        in_worklist,
-                                        worklist,
-                                        worklist_length + 1u64
-                                    )
-                                },
+                            match !in_worklist[target_node] {
+                                true ->
+                                    match worklist_length < worklist.length && target_node <= 4294967295u64 {
+                                        true -> {
+                                            in_worklist[target_node] = true;
+                                            worklist[worklist_length] = target_node as u32;
+                                            propagate_origin_edges_step(
+                                                edge_index + 1u64,
+                                                edge_end,
+                                                node_count,
+                                                source_mask,
+                                                edge_targets,
+                                                node_origin_masks,
+                                                in_worklist,
+                                                worklist,
+                                                worklist_length + 1u64
+                                            )
+                                        },
+                                        false -> OriginPushResult { ok: false, len: worklist_length }
+                                    },
                                 false ->
                                     propagate_origin_edges_step(
                                         edge_index + 1u64,
@@ -146,25 +150,16 @@ machine origin_graph_worklist_loop(
             let remaining_length: u64 = worklist_length - 1u64;
             let source_node: u64 = worklist[remaining_length] as u64;
             match source_node < node_count && source_node + 1u64 < edge_offsets.length {
-                false ->
-                    origin_graph_worklist_loop(
-                        budget - 1u64,
-                        remaining_length,
-                        node_count,
-                        edge_offsets,
-                        edge_targets,
-                        node_origin_masks,
-                        in_worklist,
-                        worklist
-                    ),
+                false -> 1u64,
                 true -> {
                     in_worklist[source_node] = false;
                     let source_mask: u64 = node_origin_masks[source_node];
                     let edge_start: u64 = edge_offsets[source_node] as u64;
                     let edge_end: u64 = edge_offsets[source_node + 1u64] as u64;
-                    let next_length: u64 = match edge_start <= edge_end && edge_end <= edge_targets.length {
-                        true ->
-                            propagate_origin_edges_step(
+                    match edge_start <= edge_end && edge_end <= edge_targets.length {
+                        false -> 1u64,
+                        true -> {
+                            let pushed: OriginPushResult = propagate_origin_edges_step(
                                 edge_start,
                                 edge_end,
                                 node_count,
@@ -174,22 +169,22 @@ machine origin_graph_worklist_loop(
                                 in_worklist,
                                 worklist,
                                 remaining_length
-                            ),
-                        false -> remaining_length
-                    };
-                    match next_length <= worklist.length {
-                        true ->
-                            origin_graph_worklist_loop(
-                                budget - 1u64,
-                                next_length,
-                                node_count,
-                                edge_offsets,
-                                edge_targets,
-                                node_origin_masks,
-                                in_worklist,
-                                worklist
-                            ),
-                        false -> remaining_length
+                            );
+                            match pushed.ok && pushed.len <= worklist.length {
+                                true ->
+                                    origin_graph_worklist_loop(
+                                        budget - 1u64,
+                                        pushed.len,
+                                        node_count,
+                                        edge_offsets,
+                                        edge_targets,
+                                        node_origin_masks,
+                                        in_worklist,
+                                        worklist
+                                    ),
+                                false -> 1u64
+                            }
+                        }
                     }
                 }
             }
@@ -199,6 +194,8 @@ machine origin_graph_worklist_loop(
 
 // Mirrors `projected_callables::propagate_origin_graph_worklist`: propagates
 // 64-bit loan-origin bitmasks across a flat CSR value/place flow graph.
+// Returns `0` on full convergence and non-zero on overflow, budget exhaustion,
+// or malformed CSR bounds.
 public machine propagate_origin_graph_worklist(
     node_count: u64,
     edge_offsets: @[u32],
@@ -213,11 +210,11 @@ public machine propagate_origin_graph_worklist(
     requires node_count <= in_worklist.length
     requires node_count <= worklist.length
 {
-    let initial_length: u64 = seed_origin_worklist_step(0u64, node_count, node_origin_masks, in_worklist, worklist, 0u64);
+    let seeded: OriginPushResult = seed_origin_worklist_step(0u64, node_count, node_origin_masks, in_worklist, worklist, 0u64);
     let budget: u64 = (node_count * 65u64) + 1u64;
-    match initial_length <= worklist.length {
-        true -> origin_graph_worklist_loop(budget, initial_length, node_count, edge_offsets, edge_targets, node_origin_masks, in_worklist, worklist),
-        false -> 0u64
+    match seeded.ok && seeded.len <= worklist.length {
+        true -> origin_graph_worklist_loop(budget, seeded.len, node_count, edge_offsets, edge_targets, node_origin_masks, in_worklist, worklist),
+        false -> 1u64
     }
 }
 
