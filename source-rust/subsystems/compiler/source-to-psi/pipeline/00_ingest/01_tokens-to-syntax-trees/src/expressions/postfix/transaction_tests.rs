@@ -256,17 +256,24 @@ fn single_static_arguments_preserve_lifetimes_and_nested_owners() {
 
 #[test]
 fn standalone_static_integers_need_no_expression_or_type_rows() {
-    for source in ["::<42 /* gap */,0xffu32>()", "::<42,0xffu32,>()"] {
+    for source in [
+        "::<42 /* gap */,0xffu32>()",
+        "::<42,0xffu32,>()",
+        "::<42,0xffu32 /* gap */>()",
+    ] {
         let source_id = source_text::SourceId(7);
         let tokens = crate::frontend_fixture::Lexer::new(source)
             .tokenize()
             .unwrap();
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let input = Input::new(source_id, &tokens, &mut syntax)
+            .deepen()
+            .unwrap();
         let initial_type_count = syntax.type_references.type_reference_count();
         let (call, rest) = try_parse_static_machine_arguments(&mut syntax, input)
             .unwrap()
             .unwrap();
+        assert_eq!(rest.depth(), input.depth());
         assert!(rest.at_punctuation(PunctuationKind::LeftParen));
         assert_eq!(call.arguments.len(), 2);
         for (argument, expected_value, has_landing) in [
@@ -293,6 +300,12 @@ fn static_addition_keeps_both_operands_and_the_operator() {
         "machine prepare_buffer() { reserve_bytes::<42 + 1>() }",
         &[],
         42,
+        1,
+    );
+    check_static_addition(
+        "machine prepare_buffer() { reserve_bytes::<0xffu32 /* gap */ + 1u32>() }",
+        &[],
+        255,
         1,
     );
 }
@@ -625,6 +638,8 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<Outer<Inner<3>>, value + >()",
         "::<Header, Buffer<Base + 1>, 4 + >()",
         "::<42, 0xffu0>()",
+        "::<42,0xffu0 /* gap */>()",
+        "::<42,0xffu0 + 1>()",
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(spelling)
             .tokenize()

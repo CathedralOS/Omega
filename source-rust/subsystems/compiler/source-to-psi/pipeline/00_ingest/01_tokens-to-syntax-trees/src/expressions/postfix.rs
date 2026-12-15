@@ -486,13 +486,14 @@ fn try_parse_static_argument<'tokens, 'source>(
     if input.at_integer() {
         // A standalone literal lives in the argument itself. Only a larger
         // expression needs syntax rows and a rollback checkpoint.
+        let rest = input.after_raw_prefix(1);
         if !matches!(
-            input.restarted_after_first().first_punctuation(),
+            rest.first_punctuation(),
             Some(PunctuationKind::Comma | PunctuationKind::Greater)
         ) {
             return Ok(try_parse_static_value_argument(syntax_trees, input));
         }
-        let Ok((literal, rest)) = input.take_integer_literal() else {
+        let Ok(literal) = input.current_integer("integer literal") else {
             return Ok(None);
         };
         return Ok(Some((
@@ -506,8 +507,12 @@ fn try_parse_static_argument<'tokens, 'source>(
     if input.at_punctuation(PunctuationKind::At) {
         return parse_static_type_argument(syntax_trees, input).map(Some);
     }
+    let bracketed = input.at_punctuation(PunctuationKind::LeftBracket);
+    if !bracketed && !input.at_path_head() {
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
+    }
     let argument_checkpoint = syntax_trees.append_checkpoint();
-    if input.at_punctuation(PunctuationKind::LeftBracket) {
+    if bracketed {
         if let Ok((argument, rest)) = parse_static_type_argument(syntax_trees, input)
             && (rest.at_punctuation(PunctuationKind::Comma)
                 || rest.at_punctuation(PunctuationKind::Greater))
