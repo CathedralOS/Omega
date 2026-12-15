@@ -52,6 +52,8 @@ data Main {
     build_visited: [i32; 2048];
     build_rows_per_package: [i32; 2048];
     package_roots: [OmegaRelativeSpan; 2048];
+    root_heads: [i32; 2048];
+    root_links: [i32; 2048];
     relative_path: [u8; 4096];
     relative_length: i32;
     // Process choices accumulate across independently evaluated package Builds.
@@ -645,7 +647,12 @@ machine Main::valid_build_path(@mutable self, path: @[u8]) -> i32 {
 }
 
 machine Main::find_build_file(@mutable self, source: @[u8], limit: i32, supplier: i32, path: @[u8]) -> i32 {
-    transition true { true -> scan(0) }
+    // During validation the count covers the prefix before limit.
+    // Later lookups use the whole validated table.
+    transition self.build_rows_per_package[supplier] {
+        0 -> return -1
+        _ -> scan(0)
+    }
     machine scan(index: i32) {
         transition index < limit {
             true -> file(index, self.build_units[index])
@@ -661,7 +668,14 @@ machine Main::find_build_file(@mutable self, source: @[u8], limit: i32, supplier
 }
 
 machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
-    transition true { true -> unit(0) }
+    transition true { true -> clear(0) }
+    machine clear(package: i32) {
+        transition package < self.compiler.parser.sources.package_count { true -> zero(package) _ -> unit(0) }
+    }
+    machine zero(package: i32) {
+        self.build_rows_per_package[package] = 0;
+        transition true { true -> clear(package + 1) }
+    }
     machine unit(index: i32) {
         transition index < self.build_count {
             true -> file(index, self.build_units[index])
@@ -671,9 +685,14 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
     machine file(index: i32, row: ConstructionBuildSource) {
         let path: @[u8] = source[row.path.start..row.path.end];
         transition (self.valid_build_path(path) == 1) && (self.find_build_file(source, index, row.supplier, path) < 0) {
-            true -> unit(index + 1)
+            true -> count(index, row.supplier)
             _ -> return 0
         }
+    }
+    machine count(index: i32, supplier: i32) {
+        self.build_rows_per_package[supplier] = self.build_rows_per_package[supplier] + 1;
+        self.build_visited[index] = 0;
+        transition true { true -> unit(index + 1) }
     }
     machine entry(requester: i32) {
         transition requester < self.compiler.parser.sources.package_count {
@@ -704,42 +723,41 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
     transition (self.compiler.parser.sources.dependency_count == 0) &&
         (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.compiler.parser.sources.unit_count < 16384) {
-        true -> source_file(0, 0)
+        true -> source_file(0)
         _ -> return 0
     }
-    machine source_file(index: i32, owned: i32) {
+    machine source_file(index: i32) {
         transition index < self.build_count {
-            true -> file(index, owned, self.build_units[index])
-            _ -> activation(0, owned)
+            true -> file(index, self.build_units[index])
+            _ -> activation(0)
         }
     }
     // Every non-owner row must be the activated, checked core default.
     // The owner's rows are accounted for by its executed successor chain.
-    machine file(index: i32, owned: i32, row: ConstructionBuildSource) {
-        self.build_visited[index] = 0;
+    machine file(index: i32, row: ConstructionBuildSource) {
         transition row.supplier == owner {
-            true -> source_file(index + 1, owned + 1)
-            _ -> default_source(index, owned, row)
+            true -> source_file(index + 1)
+            _ -> default_source(index, row)
         }
     }
-    machine default_source(index: i32, owned: i32, row: ConstructionBuildSource) {
+    machine default_source(index: i32, row: ConstructionBuildSource) {
         transition (self.compiler.parser.sources.packages[row.supplier].role == 1) &&
             (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
             (index == self.build_entries[row.supplier]) && (self.compiler.empty_build(source, row.start, row.end) == 1) {
-            true -> source_file(index + 1, owned)
+            true -> source_file(index + 1)
             _ -> return 0
         }
     }
-    machine activation(package: i32, owned: i32) {
+    machine activation(package: i32) {
         transition package < self.compiler.parser.sources.package_count {
-            true -> activated(package, owned, self.build_units[self.build_entries[package]])
-            _ -> return (self.run_build_sequence(source, "", owner, 1, owned) == 1) && (self.compiler.build.registration_count == 0)
+            true -> activated(package, self.build_units[self.build_entries[package]])
+            _ -> return (self.run_build_sequence(source, "", owner, 1, self.build_rows_per_package[owner]) == 1) && (self.compiler.build.registration_count == 0)
         }
     }
-    machine activated(package: i32, owned: i32, row: ConstructionBuildSource) {
+    machine activated(package: i32, row: ConstructionBuildSource) {
         transition ((package == owner) && (row.supplier == owner)) ||
             ((self.compiler.parser.sources.packages[package].role == 1) && (row.supplier == package)) {
-            true -> activation(package + 1, owned)
+            true -> activation(package + 1)
             _ -> return 0
         }
     }
@@ -959,20 +977,11 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     transition (self.compiler.parser.sources.unit_count < 16384) && (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
     machine clear_count(package: i32) {
-        transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> sources(0) }
+        transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> edges(0) }
     }
     machine zero_count(package: i32) {
-        self.build_rows_per_package[package] = 0;
         self.outgoing_count[package] = 0;
         transition true { true -> clear_count(package + 1) }
-    }
-    machine sources(index: i32) {
-        transition index < self.build_count { true -> count(index, self.build_units[index].supplier) _ -> edges(0) }
-    }
-    machine count(index: i32, supplier: i32) {
-        self.build_rows_per_package[supplier] = self.build_rows_per_package[supplier] + 1;
-        self.build_visited[index] = 0;
-        transition true { true -> sources(index + 1) }
     }
     machine edges(index: i32) {
         transition index < self.compiler.parser.sources.dependency_count {
@@ -1170,49 +1179,69 @@ machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBu
 // External roots use one NUL-terminated canonical relative path per package,
 // in the approved request's package order. An empty or repeated root refuses.
 machine Main::read_package_roots(@mutable self, roots: @[u8]) -> i32 {
-    transition true { true -> root(0, 0) }
+    // Clear one bucket per package. A link holds an earlier ordinal plus
+    // one, so zero ends the chain even when the first root is a candidate.
+    transition true { true -> clear(0) }
+    machine clear(index: i32) {
+        transition index < self.compiler.parser.sources.package_count {
+            true -> empty(index)
+            _ -> root(0, 0)
+        }
+    }
+    machine empty(index: i32) {
+        self.root_heads[index] = 0;
+        transition true { true -> clear(index + 1) }
+    }
     machine root(index: i32, start: i32) {
         transition index == self.compiler.parser.sources.package_count {
             true -> return start == roots.len
-            _ -> component(index, start, start, start)
+            _ -> component(index, start, start, start, 0)
         }
     }
-    machine component(index: i32, start: i32, first: i32, cursor: i32) {
-        transition cursor < roots.len { true -> byte(index, start, first, cursor, roots[cursor]) _ -> return 0 }
+    machine component(index: i32, start: i32, first: i32, cursor: i32, key: i32) {
+        transition cursor < roots.len { true -> byte(index, start, first, cursor, roots[cursor], key) _ -> return 0 }
     }
-    machine byte(index: i32, start: i32, first: i32, cursor: i32, value: i32) {
-        transition (value == 0) || (value == '/') { true -> end(index, start, first, cursor, value) _ -> letter(index, start, first, cursor, value) }
+    machine byte(index: i32, start: i32, first: i32, cursor: i32, value: i32, key: i32) {
+        transition (value == 0) || (value == '/') { true -> end(index, start, first, cursor, value, key) _ -> letter(index, start, first, cursor, value, key) }
     }
-    machine letter(index: i32, start: i32, first: i32, cursor: i32, value: i32) {
+    machine letter(index: i32, start: i32, first: i32, cursor: i32, value: i32, key: i32) {
         transition ((value >= 'a') && (value <= 'z')) || ((value >= 'A') && (value <= 'Z')) ||
             ((value >= '0') && (value <= '9')) || (value == '-') || (value == '_') || (value == '.') {
-            true -> component(index, start, first, cursor + 1)
+            true -> component(index, start, first, cursor + 1, (key * 67 + value) & 65535)
             _ -> return 0
         }
     }
-    machine end(index: i32, start: i32, first: i32, cursor: i32, value: i32) {
+    machine end(index: i32, start: i32, first: i32, cursor: i32, value: i32, key: i32) {
         transition (cursor > first) && (self.compiler.span_equals(roots, first, cursor, ".") == 0) &&
             (self.compiler.span_equals(roots, first, cursor, "..") == 0) {
-            true -> separator(index, start, cursor, value)
+            true -> separator(index, start, cursor, value, key)
             _ -> return 0
         }
     }
-    machine separator(index: i32, start: i32, cursor: i32, value: i32) {
-        transition value { 0 -> unique(index, start, cursor, 0) _ -> component(index, start, cursor + 1, cursor + 1) }
-    }
-    machine unique(index: i32, start: i32, end: i32, previous: i32) {
-        transition previous < index {
-            true -> earlier(index, start, end, previous, self.package_roots[previous])
-            _ -> save(index, start, end)
+    machine separator(index: i32, start: i32, cursor: i32, value: i32, key: i32) {
+        transition value {
+            0 -> bucket(index, start, cursor, key % self.compiler.parser.sources.package_count)
+            _ -> component(index, start, cursor + 1, cursor + 1, (key * 67 + value) & 65535)
         }
     }
-    machine earlier(index: i32, start: i32, end: i32, previous: i32, row: OmegaRelativeSpan) {
+    machine bucket(index: i32, start: i32, end: i32, id: i32) {
+        transition true { true -> unique(index, start, end, id, self.root_heads[id]) }
+    }
+    machine unique(index: i32, start: i32, end: i32, id: i32, link: i32) {
+        transition link {
+            0 -> save(index, start, end, id)
+            _ -> earlier(index, start, end, id, link - 1, self.package_roots[link - 1])
+        }
+    }
+    machine earlier(index: i32, start: i32, end: i32, id: i32, previous: i32, row: OmegaRelativeSpan) {
         transition self.compiler.span_equals(roots, start, end, roots[row.start..row.end]) {
             1 -> return 0
-            _ -> unique(index, start, end, previous + 1)
+            _ -> unique(index, start, end, id, self.root_links[previous])
         }
     }
-    machine save(index: i32, start: i32, end: i32) {
+    machine save(index: i32, start: i32, end: i32, id: i32) {
+        self.root_links[index] = self.root_heads[id];
+        self.root_heads[id] = index + 1;
         self.package_roots[index].start = start; self.package_roots[index].end = end;
         transition true { true -> root(index + 1, end + 1) }
     }

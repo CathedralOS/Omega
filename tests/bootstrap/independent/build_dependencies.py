@@ -75,6 +75,15 @@ def deployments():
             outcome = b'\0' + struct.pack('<II', 2, at)
         yield 'test-group-' + name, wire, roots, outcome
 
+    # Keep all four selections. Repeating the first Build after other
+    # suppliers must fail framing even if no selection names the copy.
+    wire, roots, _, _ = case(left + right)
+    size, count = struct.unpack_from('<II', wire, 32)
+    end = len(wire) - size
+    first = end - 20 * count
+    duplicate = wire[:36] + struct.pack('<I', count + 1) + wire[40:end] + wire[first:first + 20] + wire[end:]
+    yield 'interleaved-duplicate-build-file', duplicate, roots, b'\0\3\0\0\0'
+
     wire, roots, _, _ = case(registration('interpreter', '../left') + right)
     yield 'build-receipt-named-interpreter', wire, roots, 42
 
@@ -110,6 +119,9 @@ def deployments():
         ('unknown-path', case(left + registration('second', '../other')), None),
         ('shadowed-registration', case(left + registration('first', '../right')), None),
         ('unused-helper', case(left, helper=b'machine unused(builder:@mutable BuildPlan){' + right + b'}'), None),
+        # app, left and core share a bucket. The last root must not
+        # repeat the first even with a different root between them.
+        ('duplicate-first-root', case(left + right, roots=ROOTS.replace(b'pkg/core', b'pkg/app')), None),
         ('duplicate-roots', case(left + right, roots=ROOTS.replace(b'pkg/right', b'pkg/left')), None),
         ('unregistered-package', case(left, edges=EDGES[:1]), None),
         ('leaf-registration', case(left + right, left_body=left), None),
