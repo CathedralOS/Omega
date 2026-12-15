@@ -3,6 +3,7 @@
 // product publication, build-time scalar evaluation, and build planning
 // (package review, provider review, and registered-test orchestration).
 
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use {compiler_project_build}/project_build.omg;
 use {compiler_build_model}/contracts.omg as model_contracts;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
@@ -162,6 +163,7 @@ public machine run_project_build_driver(
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
+    build_machines: @[|execution_inputs|::TypedMachineCandidate],
     evaluation_request: @|project_build_driver|::EvaluationPhaseRequest,
     test_group_tag: @[u8],
     wasi_private_relative_path: @[u8],
@@ -187,6 +189,7 @@ public machine run_project_build_driver(
         session_root_path,
         candidate_staging_path,
         tool_relative_path,
+        build_machines,
         evaluation_request,
         test_group_tag,
         wasi_private_relative_path,
