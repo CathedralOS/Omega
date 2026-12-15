@@ -455,6 +455,8 @@ machine verify_scalar_program_bodies(
             }
         },
         |scalar_inspection|::Inspection::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
+        |scalar_inspection|::Inspection::MissingEntry { fingerprint as _ } ->
+            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
         |scalar_inspection|::Inspection::UnsupportedShape ->
             |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported }
     }

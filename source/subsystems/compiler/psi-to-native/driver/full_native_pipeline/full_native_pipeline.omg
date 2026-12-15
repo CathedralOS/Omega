@@ -2105,10 +2105,9 @@ machine compile_after_front_half(
     }
 }
 
-// Entrypoint 1: Runs an `AdmittedNativeInputProgram` directly through ALL FIVE
-// canonical `psi-to-native` stages (`00_admit` -> `01_select` -> `02_rewrite`
-// -> `03_allocate` -> `04_emit`) and emits complete ELF64 / PE32+ / Mach-O bytes.
-public machine compile_admitted_input_through_five_stages(
+// Package tests exercise stage refusals with synthetic input. Keep this
+// private because neither the IR nor a supplied digest proves admission.
+machine compile_admitted_input_through_five_stages(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
     options: FullNativeCompileOptions,
@@ -2959,7 +2958,7 @@ machine lower_psi_program_to_admitted_input(
     }
 }
 
-// Entrypoint 2: Decodes real `PSIART` v4 (`PSITERM\0`) bytes via `{psi_artifact_codec}`
+// Decodes real `PSIART` v4 (`PSITERM\0`) bytes via `{psi_artifact_codec}`
 // and `{psi_artifact_wire}`, builds `AdmittedNativeInputProgram`, and compiles through
 // ALL FIVE canonical stages (`00_admit` -> `01_select` -> `02_rewrite` -> `03_allocate`
 // -> `04_emit`) into validated ELF64 / PE32+ / Mach-O executable image bytes.
@@ -3006,6 +3005,19 @@ public machine compile_saved_psi_through_five_stages(
                         contract,
                         0u64,
                         zero_digest_32(),
+                        empty_front,
+                        empty_alloc,
+                        empty_emit
+                    ),
+                |scalar_inspection|::Inspection::MissingEntry { fingerprint } ->
+                    fail_full_compile(
+                        PIPELINE_STAGE_DECODE_PSI,
+                        FULL_ERR_MISSING_PSI_ENTRY,
+                        1u32,
+                        selected_profile,
+                        contract,
+                        0u64,
+                        fingerprint,
                         empty_front,
                         empty_alloc,
                         empty_emit

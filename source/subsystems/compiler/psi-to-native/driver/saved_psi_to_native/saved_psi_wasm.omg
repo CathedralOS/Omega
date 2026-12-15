@@ -1,0 +1,69 @@
+// Lower only stack-shaped u64 expressions. Every operand must be the
+// actual value at the corresponding stack position. No calls, globals,
+// imports, memory, tables or externally supplied instructions.
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {backend_wasm}/atomics_and_memory64.omg as wasm;
+
+machine lower(
+    block: |scalar|::ScalarBlock,
+    operations: @[|scalar|::ScalarOperation; 256],
+    stack: @mutable [u64; 256],
+    ops: @mutable [|wasm|::WasmOp; 261],
+    index: u64,
+    depth: u64
+) -> u64
+    requires index <= block.op_count && block.op_count <= 256u64 && depth <= index
+    terminates by block.op_count - index
+{
+    transition {
+        index == block.op_count ->
+            match block.exit {
+                |scalar|::ScalarExit::ReturnUnit { edge as _ } ->
+                    match depth == 0u64 {
+                        true -> {
+                            ops[index] = |wasm|::wasm_op_simple(|wasm|::OP_RETURN);
+                            index + 1u64
+                        },
+                        false -> 0u64
+                    },
+                |scalar|::ScalarExit::Return { edge as _, value } ->
+                    match depth == 1u64 && stack[0u64] == value {
+                        false -> 0u64,
+                        true -> {
+                            // A freestanding process has no proc_exit import.
+                            ops[index] = |wasm|::wasm_op_i64(|wasm|::OP_I64_CONST, 0u64);
+                            ops[index + 1u64] = |wasm|::wasm_op_simple(|wasm|::OP_I64_NE);
+                            ops[index + 2u64] = |wasm|::wasm_op_block(|wasm|::OP_IF, |wasm|::BLOCK_EMPTY);
+                            ops[index + 3u64] = |wasm|::wasm_op_simple(|wasm|::OP_UNREACHABLE);
+                            ops[index + 4u64] = |wasm|::wasm_op_simple(|wasm|::OP_END);
+                            index + 5u64
+                        }
+                    },
+                _ -> 0u64
+            },
+        _ -> {
+            let op: |scalar|::ScalarOperation = operations[index];
+            let kind: u8 = match op.kind {
+                |scalar|::WRAPPING_INTEGER_ADD -> |wasm|::OP_I64_ADD,
+                |scalar|::WRAPPING_INTEGER_SUBTRACT -> |wasm|::OP_I64_SUB,
+                |scalar|::WRAPPING_INTEGER_MULTIPLY -> |wasm|::OP_I64_MUL,
+                _ -> 0u8
+            };
+            transition {
+                !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64u16)) -> 0u64,
+                op.kind == |scalar|::INTEGER_CONSTANT && depth < stack.length -> {
+                    stack[depth] = op.result.id;
+                    ops[index] = |wasm|::wasm_op_i64(|wasm|::OP_I64_CONST, op.constant);
+                    lower(block, operations, stack, ops, index + 1u64, depth + 1u64)
+                },
+                kind == 0u8 || depth < 2u64 -> 0u64,
+                stack[depth - 2u64] != op.left || stack[depth - 1u64] != op.right -> 0u64,
+                _ -> {
+                    stack[depth - 2u64] = op.result.id;
+                    ops[index] = |wasm|::wasm_op_simple(kind);
+                    lower(block, operations, stack, ops, index + 1u64, depth - 1u64)
+                }
+            }
+        }
+    }
+}

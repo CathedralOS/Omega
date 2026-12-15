@@ -414,7 +414,35 @@ machine run_module(
             let summary: |mi|::ModuleSummary = make_single_machine_summary(boundary_count, identity_count);
             let init_status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm);
             require_ok(init_status == |eng|::INIT_OK);
-            |eng|::step_until_event(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm)
+            drive_fixture(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm)
+        }
+    }
+
+    // Synthetic operation tests have no published image. Keep their driver
+    // local to this fixture so it cannot serve as a second artifact entry.
+    machine drive_fixture(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        summary: @|mi|::ModuleSummary,
+        tables: @|catalog|::ModuleCatalogTables,
+        vm: @mutable |st|::InterpreterState
+    ) -> |eng|::RunEvent
+        terminates?
+    {
+        transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+            false -> |eng|::RunEvent::CompleteUnit,
+            true -> {
+                let fidx: u64 = vm.frame_depth - 1u64;
+                let ops_rem: u64 = vm.frames[fidx].ops_remaining;
+                let outcome: |eng|::OpOutcome = match ops_rem > 0u64 {
+                    true -> |eng|::exec_one_op(semantic, identities, summary, tables, vm),
+                    false -> |eng|::exec_terminator(semantic, summary, tables, vm)
+                };
+                transition outcome.kind == 2u8 {
+                    true -> outcome.event,
+                    false -> drive_fixture(semantic, identities, summary, tables, vm)
+                }
+            }
         }
     }
 }
@@ -462,16 +490,23 @@ public machine test_work_exhaustion_preserves_instruction(
             let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
             let semantic: @[u8] = @bufs.semantic[..length];
             require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let op: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
-            check_exhaustion(op, |schedule|::site_operation(303u64), 1u64);
+            let first: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(first.kind == 0u8);
+            let op: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(op.kind == 2u8);
+            check_exhaustion(op.event, |schedule|::site_operation(303u64), 1u64);
             require_ok(bufs.vm.scalar_top == 1u64);
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
-            let exit: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
-            check_exhaustion(exit, |schedule|::site_edge(901u64), 2u64);
+            let second: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(second.kind == 0u8);
+            let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(exit.kind == 2u8);
+            check_exhaustion(exit.event, |schedule|::site_edge(901u64), 2u64);
             require_ok(bufs.vm.scalar_top == 2u64 && bufs.vm.frame_depth == 1u64);
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
-            let done: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
-            require_ok(is_complete_unit(done));
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(done.kind == 2u8);
+            require_ok(is_complete_unit(done.event));
             require_ok(bufs.vm.work.usage.total_units == 3u64 && bufs.vm.work.work_remaining == 0u64);
         }
     }
@@ -519,8 +554,11 @@ machine check_conditional_work(
             let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
             let semantic: @[u8] = @bufs.semantic[..length];
             require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let event: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
-            check_exhaustion(event, |schedule|::site_edge(expected_edge), 1u64);
+            let condition_op: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(condition_op.kind == 0u8);
+            let event: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(event.kind == 2u8);
+            check_exhaustion(event.event, |schedule|::site_edge(expected_edge), 1u64);
         }
     }
 }

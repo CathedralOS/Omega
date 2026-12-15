@@ -451,6 +451,25 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     );
     require_ok(!bad_res.admitted && bad_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(bad_res.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
+
+    // Reuse a previously successful workspace. A changed synchronization
+    // contract must be rejected before any output is written.
+    bufs.publish_input.machines[0].may_block = true;
+    let blocked: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(blocked.ok && blocked.written > 0u64 && blocked.written <= 16384u64);
+    bufs.image_output[0] = 91u8;
+    let refused: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[..blocked.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!refused.admitted && refused.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_ok(refused.image_byte_length == 0u64 && bufs.image_output[0] == 91u8);
 }
 
 public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pipeline(

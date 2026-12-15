@@ -21,7 +21,7 @@
 /*
     Start at `embedding` (`TerminalProgram`, `TerminalInstance`, and
     `TerminalImportAdapter`) for the host embedding lifecycle, or
-    `TerminalExecution::start_artifact` below for raw resumable execution.
+    `CertifiedPsi::start_artifact` for raw resumable execution.
     The interpreter resumes at `instructions/execution/execution.rs`, which
     dispatches each operation and terminator. The execution state lives in
     `instructions/execution/state.rs`. Calls and returns use the frame and
@@ -123,6 +123,8 @@ pub use embedding::adapters::{
     TerminalAdapterError, TerminalImportAdapter, TerminalImportSignature,
     TerminalImportStructuralParameter, TerminalScalarImport, TerminalUnitImport,
 };
+/// Compatibility name for the sealed raw runner.
+pub use embedding::instance::{CertifiedPsi, CertifiedPsi as TerminalExecution};
 pub use embedding::instance::{
     TerminalBindingRejection, TerminalComponentBinding, TerminalDiscardStatus, TerminalInstance,
     TerminalInstanceCloseError, TerminalInstanceError, TerminalObservationRoot,
@@ -136,7 +138,6 @@ pub use engine::capabilities::{
     TerminalCallableAnalysis, TerminalExecutionRequirements, TerminalExternalCompletionDemand,
     TerminalImportPaths, TerminalUnsupportedCapability,
 };
-pub use engine::execution::TerminalExecution;
 pub use engine::scalar_operations::float_result_policy;
 pub use psi_provider_selections::{
     AdmittedProviderSelections, admit_provider_installation,
@@ -153,22 +154,3 @@ pub use storage::scalar_storage::{TerminalInvocationScalar, TerminalScalarBackin
 pub use storage::structural_storage::contents::{
     TerminalBoundaryStorageValue, TerminalStorageContents,
 };
-
-impl TerminalExecution<'_> {
-    /// Start an authorized entry with no external import or completion demand.
-    /// Use a bound [`TerminalInstance`] for external effects. Raw resume
-    /// accepts a fresh handler each time and cannot pin such a binding.
-    /// Bytes alone do not execute; decode them and obtain the host's
-    /// [`psi_authorization::AuthorizedTerminalArtifact`] first.
-    pub fn start_artifact(
-        artifact: &psi_authorization::AuthorizedTerminalArtifact,
-        scalar_arguments: &[TerminalScalarValue],
-        structural_inputs: TerminalStructuralInputs<'_>,
-    ) -> Result<TerminalExecution<'static>, TerminalArtifactInterpretError> {
-        crate::embedding::program::TerminalProgram::retain_authorized(artifact).start_execution(
-            scalar_arguments,
-            structural_inputs,
-            None,
-        )
-    }
-}

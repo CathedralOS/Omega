@@ -852,7 +852,7 @@ machine push_call_frame(
 }
 
 // ============================================================================
-// Public initialization entry
+// Frame initialization for the admitted runner and instruction tests
 // ============================================================================
 
 machine init(
@@ -5169,36 +5169,6 @@ machine exec_terminator(
     }
 }
 
-// ============================================================================
-// Main execution loop (yields on stdout/stderr output or halt)
-// ============================================================================
-
-machine step_until_event(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
-    vm: @mutable |st|::InterpreterState
-) -> RunEvent
-    terminates?
-{
-    transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
-        false -> RunEvent::CompleteUnit,
-        true -> {
-            let fidx: u64 = vm.frame_depth - 1u64;
-            let ops_rem: u64 = vm.frames[fidx].ops_remaining;
-            let outcome: OpOutcome = match ops_rem > 0u64 {
-                true -> exec_one_op(semantic, identities, summary, tables, vm),
-                false -> exec_terminator(semantic, summary, tables, vm)
-            };
-            transition outcome.kind == 2u8 {
-                true -> outcome.event,
-                false -> step_until_event(semantic, identities, summary, tables, vm)
-            }
-        }
-    }
-}
-
 machine hex_nibble(
     ch: u8
 ) -> u8 {
@@ -5330,6 +5300,34 @@ machine execute_selected(
         !|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused,
         init(semantic, selected, tables, work_budget, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> step_until_event(semantic, identities, selected, tables, vm)
+    }
+
+    // Only the admitted branch above can enter this loop. The recursive
+    // call carries the same semantic bytes, selected entry and catalog.
+    machine step_until_event(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        summary: @|mi|::ModuleSummary,
+        tables: @|catalog|::ModuleCatalogTables,
+        vm: @mutable |st|::InterpreterState
+    ) -> RunEvent
+        terminates?
+    {
+        transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+            false -> RunEvent::CompleteUnit,
+            true -> {
+                let fidx: u64 = vm.frame_depth - 1u64;
+                let ops_rem: u64 = vm.frames[fidx].ops_remaining;
+                let outcome: OpOutcome = match ops_rem > 0u64 {
+                    true -> exec_one_op(semantic, identities, summary, tables, vm),
+                    false -> exec_terminator(semantic, summary, tables, vm)
+                };
+                transition outcome.kind == 2u8 {
+                    true -> outcome.event,
+                    false -> step_until_event(semantic, identities, summary, tables, vm)
+                }
+            }
+        }
     }
 }
 
