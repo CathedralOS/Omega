@@ -1,4 +1,4 @@
-use source_to_psi_envelope.omg as pipeline;
+use source-syntax/lower_source_batch.omg as lower_batch;
 use source-syntax/prepare_source_batch.omg as preparation;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -639,7 +639,7 @@ machine check_call(
         }
     };
     mutable lowered: |lpir|::LoweredProgram;
-    |pipeline|::lower_prepared_file(entry, @pages[0].parsed.roots, @symbols, @typed, @prepared, @mutable lowered);
+    |lower_batch|::lower_prepared_file(entry, @pages[0].parsed.roots, @symbols, @typed, @prepared, @mutable lowered);
     check(|lpir|::is_ok(@lowered) && lowered.identity_count == identities && lowered.residual_requires[0] == residual);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |stage06_check|::check_lowered_program(@lowered, @typed, @mutable verdict);
