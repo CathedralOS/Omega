@@ -701,8 +701,7 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "f32");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "f64");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "bool");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "usize");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "isize");
+    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "address");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "str");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "Never");
 

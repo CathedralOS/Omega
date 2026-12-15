@@ -1,4 +1,5 @@
 use source-syntax/type_source_batch.omg as type_batch;
+use source-syntax/source_syntax.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
@@ -169,4 +170,42 @@ public machine test_type_applied_constructor_slots_per_file()
     check(bindings[0].static_syms[0] != |side|::SYMBOL_NONE && bindings[0].static_syms[0] != bindings[1].static_syms[0]);
     check(output[0].static_types[0] == |types|::TYPE_U32 && output[1].static_types[0] == |types|::TYPE_U64);
     check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
+}
+
+public machine test_address_is_a_distinct_unsigned_carrier()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine accept(x: address) -> address { x }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_NONE);
+    check(typed.type_ref_types[0] == |types|::TYPE_ADDRESS && typed.type_ref_types[1] == |types|::TYPE_ADDRESS);
+    check(|types|::type_kind(@typed.pool, |types|::TYPE_ADDRESS) == |types|::TY_KIND_INT);
+    check(|types|::type_data_a(@typed.pool, |types|::TYPE_ADDRESS) == 0 && |types|::type_data_b(@typed.pool, |types|::TYPE_ADDRESS) == 0);
+    let mismatch: @[u8] = "machine accept(x: u64) -> address { x }";
+    check(|syntax|::parse_text(mismatch, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(mismatch, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(mismatch, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    unknown("machine accept(x: usize) -> usize { x }", @mutable parsed, @mutable resolved);
+    unknown("machine accept(x: isize) -> isize { x }", @mutable parsed, @mutable resolved);
+
+    machine unknown(
+        source: @[u8],
+        parsed: @mutable |syntax|::ParsedText,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
+        |envelope|::resolve_parsed_file(source, @parsed.roots, resolved);
+        check(resolved.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+    }
 }
