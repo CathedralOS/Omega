@@ -1962,7 +1962,7 @@ machine write_word_field(
     buffer: @mutable [u8],
     id: u64,
     identity: u32,
-    wrapped: bool
+    child_type: u64
 ) {
     let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
         header: |sfield|::StructuralFieldHeader {
@@ -1970,11 +1970,11 @@ machine write_word_field(
             identity: identity,
             declaration_identity: identity,
             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
-            has_inline_carrier: !wrapped,
+            has_inline_carrier: child_type == 0u64,
             inline_carrier: 34u64
         },
-        field_type: match wrapped {
-            true -> |sfield|::FieldType::Structural { type_id: 31u64 },
+        field_type: match child_type != 0u64 {
+            true -> |sfield|::FieldType::Structural { type_id: child_type },
             false -> |sfield|::FieldType::Scalar { value: scalar_u32_type() }
         },
         end: 0u64
@@ -2050,6 +2050,7 @@ data WordSource [copy] {
     case Records;
     case ArrayField;
     case RecordField;
+    case CyclicField;
 }
 
 // Reinterpret a word pair, its second word or two pairs. Install the
@@ -2067,6 +2068,7 @@ machine run_scalar_representation(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let wrapped: bool = match source {
         WordSource::ArrayField -> true,
+        WordSource::CyclicField -> true,
         WordSource::RecordField -> true,
         _ -> false
     };
@@ -2091,8 +2093,8 @@ machine run_scalar_representation(
             bufs.tables.structural_types[2u64].header.shape.offset = writer.offset;
             bufs.tables.structural_types[2u64].target_type = 0u64;
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
-            write_word_field(@mutable writer, @mutable bufs.semantic[..], 91u64, 9u32, false);
-            write_word_field(@mutable writer, @mutable bufs.semantic[..], 77u64, 2u32, false);
+            write_word_field(@mutable writer, @mutable bufs.semantic[..], 91u64, 9u32, 0u64);
+            write_word_field(@mutable writer, @mutable bufs.semantic[..], 77u64, 2u32, 0u64);
         },
         false -> {}
     };
@@ -2102,7 +2104,16 @@ machine run_scalar_representation(
             bufs.tables.structural_types[4u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
             bufs.tables.structural_types[4u64].header.shape.offset = writer.offset;
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
-            write_word_field(@mutable writer, @mutable bufs.semantic[..], 84u64, 5u32, true);
+            write_word_field(
+                @mutable writer,
+                @mutable bufs.semantic[..],
+                84u64,
+                5u32,
+                match source {
+                    WordSource::CyclicField -> 37u64,
+                    _ -> 31u64
+                }
+            );
             37u64
         },
         false -> 31u64
@@ -2242,6 +2253,13 @@ public machine test_nested_field_representation(
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::RecordField, scalar_u8_type(), 9u64, scalar_u8_type())));
     require_ok(bufs.vm.scalar_vals[5u64].lo == 16u64 && bufs.vm.scalar_vals[6u64].lo == 0x45u64);
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::RecordField, scalar_u64_type(), 0u64, scalar_u64_type())));
+    let cycle: |eng|::RunEvent = run_scalar_representation(bufs, WordSource::CyclicField, scalar_u8_type(), 0u64, scalar_u8_type());
+    require_ok(
+        match cycle {
+            |eng|::RunEvent::Unavailable -> true,
+            _ -> false
+        }
+    );
 }
 
 public machine test_packed_record_layout(

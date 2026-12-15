@@ -955,6 +955,7 @@ machine init(
 ) -> u8 {
     vm.block_total = 0u64;
     vm.field_map_count = 0u64;
+    vm.fields_resolved = false;
     vm.array_map_count = 0u64;
     vm.frame_depth = 0u64;
     vm.scalar_top = 0u64;
@@ -4327,6 +4328,7 @@ machine scalar_view_layout(
                         cells_per_element: 1u64,
                         record_start: 0u64,
                         record_bytes: 0u64,
+                        path_depth: 0u8,
                         byte_origin: 0u64,
                         writable: false,
                         backing_bytes: width as u8,
@@ -4379,7 +4381,14 @@ machine representation_backing_layout(
                         false -> outer
                     };
                     leaf.cells_per_element = cells;
-                    leaf
+                    let nested: u64 = leaf.path_depth as u64;
+                    transition remaining > |st|::MAX_PATH_DEPTH || nested >= remaining {
+                        true -> |st|::plain_layout(),
+                        false -> {
+                            leaf.path_depth = (|st|::MAX_PATH_DEPTH - remaining + nested) as u8;
+                            leaf
+                        }
+                    }
                 },
                 _ -> {
                     let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, shape.extent, 1u64);
@@ -4388,6 +4397,66 @@ machine representation_backing_layout(
                         true -> representation_backing_layout(semantic, stypes, vm, outer, shape.element, count.value, remaining - 1u64)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Resolve structural fields bottom up. A pass can expose one more level
+// of records, independent of declaration order. A cycle never acquires a
+// width. Avoid this work until a view needs a non-scalar field.
+machine resolve_field_layouts_loop(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    changed: bool
+) -> bool
+    requires idx <= |st|::MAX_FIELD_MAP
+    terminates by |st|::MAX_FIELD_MAP - idx
+{
+    transition idx >= vm.field_map_count || idx >= |st|::MAX_FIELD_MAP {
+        true -> changed,
+        false -> {
+            let target: u64 = vm.field_target_types[idx];
+            transition target == 0u64 || vm.field_widths[idx] != 0u64 {
+                true -> resolve_field_layouts_loop(semantic, stypes, vm, idx + 1u64, changed),
+                false -> {
+                    let child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, target, target, 1u64, |st|::MAX_PATH_DEPTH);
+                    let stride: u64 = match child.record_bytes == 0u64 {
+                        true -> child.element_bytes as u64,
+                        false -> child.record_bytes
+                    };
+                    let size: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, stride, 1u64);
+                    transition size.ok && size.value != 0u64 {
+                        false -> resolve_field_layouts_loop(semantic, stypes, vm, idx + 1u64, changed),
+                        true -> {
+                            vm.field_widths[idx] = size.value;
+                            vm.field_layouts[idx] = child;
+                            resolve_field_layouts_loop(semantic, stypes, vm, idx + 1u64, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_field_layouts(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let changed: bool = resolve_field_layouts_loop(semantic, stypes, vm, 0u64, false);
+            match changed {
+                false -> {},
+                true -> resolve_field_layouts(semantic, stypes, vm, remaining - 1u64)
             }
         }
     }
@@ -4410,7 +4479,18 @@ machine bind_whole_representation(
     let original: |st|::ScalarViewLayout = match {
         source.layout.backing_bytes != 0u8 -> source.layout,
         target.tag == 0u8 || depth >= |st|::MAX_PATH_DEPTH -> |st|::plain_layout(),
-        _ -> representation_backing_layout(semantic, stypes, vm, source_element, source_element, 1u64, |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth))
+        _ -> {
+            let remaining: u64 = |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth);
+            let initial: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, source_element, source_element, 1u64, remaining);
+            match initial.tag == 0u8 && initial.record_bytes == 0u64 && !vm.fields_resolved {
+                false -> initial,
+                true -> {
+                    resolve_field_layouts(semantic, stypes, vm, |st|::MAX_PATH_DEPTH);
+                    vm.fields_resolved = true;
+                    representation_backing_layout(semantic, stypes, vm, source_element, source_element, 1u64, remaining)
+                }
+            }
+        }
     };
     let source_width: u64 = original.element_bytes as u64;
     let target_width: u64 = target.element_bytes as u64;

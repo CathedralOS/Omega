@@ -63,6 +63,8 @@ public data ScalarViewLayout [copy] {
     // A packed record is indexed by declaration order, then by byte within a field.
     record_start: u64;
     record_bytes: u64;
+    // Maximum field and array segments below one collection element.
+    path_depth: u8;
     byte_origin: u64;
     writable: bool;
     backing_bytes: u8;
@@ -78,6 +80,7 @@ public machine plain_layout(
         cells_per_element: 1u64,
         record_start: 0u64,
         record_bytes: 0u64,
+        path_depth: 0u8,
         byte_origin: 0u64,
         writable: false,
         backing_bytes: 0u8,
@@ -155,6 +158,8 @@ public data InterpreterState {
     field_identities: [u32; 2048];
     field_target_types: [u64; 2048];
     field_widths: [u64; 2048];
+    field_layouts: [ScalarViewLayout; 2048];
+    fields_resolved: bool;
     field_map_count: u64;
 
     array_type_ids: [u64; 512];
@@ -1021,30 +1026,38 @@ machine packed_layout_loop(
     idx: u64,
     first: u64,
     size: u64,
-    alignment: u64
+    alignment: u64,
+    depth: u64
 ) -> ScalarViewLayout
     requires idx <= MAX_FIELD_MAP
     terminates by MAX_FIELD_MAP - idx
 {
     transition {
         idx >= MAX_FIELD_MAP || idx >= vm.field_map_count || (size != 0u64 && vm.field_owner_types[idx] != owner) -> {
-            transition size == 0u64 || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
+            transition size == 0u64 || depth >= MAX_PATH_DEPTH || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
                 true -> plain_layout(),
                 false -> {
                     mutable layout: ScalarViewLayout = plain_layout();
                     layout.record_start = first;
                     layout.record_bytes = size;
+                    layout.path_depth = depth as u8;
                     layout.backing_bytes = 1u8;
                     layout.element_bytes = alignment as u8;
                     layout
                 }
             }
         },
-        vm.field_owner_types[idx] != owner -> packed_layout_loop(vm, owner, idx + 1u64, idx + 1u64, 0u64, 1u64),
+        vm.field_owner_types[idx] != owner -> packed_layout_loop(vm, owner, idx + 1u64, idx + 1u64, 0u64, 1u64, 0u64),
         _ -> {
             let width: u64 = vm.field_widths[idx];
+            let child: ScalarViewLayout = vm.field_layouts[idx];
+            let align: u64 = match vm.field_target_types[idx] == 0u64 {
+                true -> width,
+                false -> child.element_bytes as u64
+            };
+            let child_depth: u64 = (child.path_depth as u64) + 1u64;
             transition {
-                width == 0u64 || width > 8u64 || size % width != 0u64 || size > |bs_store|::U64_MAX_VALUE - width -> plain_layout(),
+                width == 0u64 || align == 0u64 || align > 8u64 || size % align != 0u64 || size > |bs_store|::U64_MAX_VALUE - width -> plain_layout(),
                 _ ->
                     packed_layout_loop(
                         vm,
@@ -1052,9 +1065,13 @@ machine packed_layout_loop(
                         idx + 1u64,
                         first,
                         size + width,
-                        match width > alignment {
-                            true -> width,
+                        match align > alignment {
+                            true -> align,
                             false -> alignment
+                        },
+                        match child_depth > depth {
+                            true -> child_depth,
+                            false -> depth
                         }
                     )
             }
@@ -1066,7 +1083,7 @@ public machine packed_record_layout(
     vm: @InterpreterState,
     owner: u64
 ) -> ScalarViewLayout {
-    packed_layout_loop(vm, owner, 0u64, 0u64, 0u64, 1u64)
+    packed_layout_loop(vm, owner, 0u64, 0u64, 0u64, 1u64, 0u64)
 }
 
 // Each descent consumes one array index. A valid cell path always
@@ -1165,32 +1182,81 @@ public machine read_scalar_representation(
     }
 }
 
+// A structural field already contributed its field segment. Add only the
+// indices of arrays inside it, without another collection index.
+machine field_element_path(
+    vm: @InterpreterState,
+    path: PathKey,
+    layout: ScalarViewLayout,
+    position: u64
+) -> PathKey {
+    transition layout.array_type == 0u64 {
+        true -> path,
+        false -> {
+            let shape: ArrayShape = lookup_array_shape(vm, layout.array_type);
+            transition shape.extent == 0u64 || position >= layout.cells_per_element {
+                true -> empty_path(),
+                false -> representation_path(vm, path, shape.element, layout.cells_per_element / shape.extent, position, MAX_PATH_DEPTH)
+            }
+        }
+    }
+}
+
+machine read_field_byte(
+    vm: @InterpreterState,
+    root: u64,
+    path: PathKey,
+    width: u64,
+    offset: u64
+) -> ScalarLookupResult {
+    let missing: ScalarLookupResult = ScalarLookupResult { found: false, val: |vals|::zero_val() };
+    let cell: ScalarLookupResult = cell_get(vm, root, path);
+    transition {
+        path.len == 0u8 || width > 8u64 || offset >= width -> missing,
+        !cell.found -> ScalarLookupResult { found: true, val: |vals|::u8_val(0u8) },
+        cell.val.width_bits as u64 != width * 8u64 -> missing,
+        _ -> {
+            let bits: u64 = |vals|::wshr64(cell.val.lo, ((offset * 8u64) & 63u64) as u8);
+            ScalarLookupResult { found: true, val: |vals|::u8_val((bits & 255u64) as u8) }
+        }
+    }
+}
+
+// Each step consumes a field declaration, either passing a sibling or
+// descending into a child. A resolved layout has no cycles.
 machine read_record_byte(
     vm: @InterpreterState,
     root: u64,
     record: PathKey,
     idx: u64,
-    offset: u64
+    offset: u64,
+    remaining: u64
 ) -> ScalarLookupResult
-    terminates by offset
+    terminates by remaining
 {
     let missing: ScalarLookupResult = ScalarLookupResult { found: false, val: |vals|::zero_val() };
     transition {
-        idx >= vm.field_map_count || idx >= MAX_FIELD_MAP || record.len == 0u8 || record.len as u64 >= MAX_PATH_DEPTH -> missing,
+        remaining == 0u64 || idx >= vm.field_map_count || idx >= MAX_FIELD_MAP || record.len == 0u8 || record.len as u64 >= MAX_PATH_DEPTH -> missing,
         _ -> {
             let width: u64 = vm.field_widths[idx];
             transition {
-                width == 0u64 || width > 8u64 -> missing,
-                offset >= width -> read_record_byte(vm, root, record, idx + 1u64, offset - width),
+                width == 0u64 -> missing,
+                offset >= width -> read_record_byte(vm, root, record, idx + 1u64, offset - width, remaining - 1u64),
                 _ -> {
                     let path: PathKey = path_append(record, SEG_KIND_FIELD, vm.field_identities[idx] as u64);
-                    let cell: ScalarLookupResult = cell_get(vm, root, path);
+                    let child: ScalarViewLayout = vm.field_layouts[idx];
                     transition {
-                        !cell.found -> ScalarLookupResult { found: true, val: |vals|::u8_val(0u8) },
-                        cell.val.width_bits as u64 != width * 8u64 -> missing,
+                        vm.field_target_types[idx] == 0u64 -> read_field_byte(vm, root, path, width, offset),
+                        child.record_bytes != 0u64 -> {
+                            let item: PathKey = field_element_path(vm, path, child, offset / child.record_bytes);
+                            read_record_byte(vm, root, item, child.record_start, offset % child.record_bytes, remaining - 1u64)
+                        },
                         _ -> {
-                            let bits: u64 = |vals|::wshr64(cell.val.lo, ((offset * 8u64) & 63u64) as u8);
-                            ScalarLookupResult { found: true, val: |vals|::u8_val((bits & 255u64) as u8) }
+                            let stride: u64 = child.element_bytes as u64;
+                            transition stride == 0u64 {
+                                true -> missing,
+                                false -> read_field_byte(vm, root, field_element_path(vm, path, child, offset / stride), stride, offset % stride)
+                            }
                         }
                     }
                 }
@@ -1241,7 +1307,7 @@ public machine read_place_byte_at(
                                 position / layout.record_bytes,
                                 MAX_PATH_DEPTH
                             );
-                            read_record_byte(vm, binding.root_id, path, layout.record_start, position % layout.record_bytes)
+                            read_record_byte(vm, binding.root_id, path, layout.record_start, position % layout.record_bytes, MAX_FIELD_MAP)
                         }
                     }
                 },
@@ -1313,6 +1379,7 @@ public machine register_field_map(
             vm.field_identities[cnt] = identity;
             vm.field_target_types[cnt] = target_type;
             vm.field_widths[cnt] = width;
+            vm.field_layouts[cnt] = plain_layout();
             vm.field_map_count = cnt + 1u64;
             true
         }
