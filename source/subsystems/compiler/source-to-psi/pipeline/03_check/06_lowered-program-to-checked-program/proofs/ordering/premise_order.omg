@@ -3988,6 +3988,7 @@ public data SmallDistanceTable [copy] {
 public data DistanceRelaxOutcome [copy] {
     was_new: bool;
     improved: bool;
+    overflow: bool;
 }
 
 public machine subject_distance_hash(
@@ -4059,13 +4060,13 @@ machine relax_open_distance_slot_loop(
     terminates by remaining_probes
 {
     match remaining_probes == 0u64 {
-        true -> DistanceRelaxOutcome { was_new: false, improved: false },
+        true -> DistanceRelaxOutcome { was_new: false, improved: false, overflow: true },
         false -> {
             let current: DistanceSlot = slots[slot_index];
             match current.occupied {
                 false -> {
                     slots[slot_index] = DistanceSlot { occupied: true, subject: subject, distance: distance };
-                    DistanceRelaxOutcome { was_new: true, improved: true }
+                    DistanceRelaxOutcome { was_new: true, improved: true, overflow: false }
                 },
                 true ->
                     match current.subject == subject {
@@ -4073,9 +4074,9 @@ machine relax_open_distance_slot_loop(
                             match distance > current.distance {
                                 true -> {
                                     slots[slot_index] = DistanceSlot { occupied: true, subject: subject, distance: distance };
-                                    DistanceRelaxOutcome { was_new: false, improved: true }
+                                    DistanceRelaxOutcome { was_new: false, improved: true, overflow: false }
                                 },
-                                false -> DistanceRelaxOutcome { was_new: false, improved: false }
+                                false -> DistanceRelaxOutcome { was_new: false, improved: false, overflow: false }
                             },
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 < slots.length {
@@ -4107,20 +4108,19 @@ machine spill_inline_distances_loop(
     count: u64,
     slots: @mutable [DistanceSlot],
     entry_index: u64
-)
+) -> bool
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
             let entry: DistanceEntry = entries[entry_index];
             let outcome: DistanceRelaxOutcome = relax_open_distance_slot(slots, entry.subject, entry.distance);
-            match outcome.was_new {
-                true -> {},
-                false -> {}
-            };
-            spill_inline_distances_loop(entries, count, slots, entry_index + 1u64)
+            match outcome.overflow {
+                true -> false,
+                false -> spill_inline_distances_loop(entries, count, slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -4146,9 +4146,9 @@ public machine small_distance_relax(
                     match distance > prior.distance {
                         true -> {
                             table.inline_entries[found_index] = DistanceEntry { subject: subject, distance: distance };
-                            DistanceRelaxOutcome { was_new: false, improved: true }
+                            DistanceRelaxOutcome { was_new: false, improved: true, overflow: false }
                         },
-                        false -> DistanceRelaxOutcome { was_new: false, improved: false }
+                        false -> DistanceRelaxOutcome { was_new: false, improved: false, overflow: false }
                     }
                 },
                 false ->
@@ -4157,24 +4157,29 @@ public machine small_distance_relax(
                             table.inline_entries[current_inline] = DistanceEntry { subject: subject, distance: distance };
                             table.inline_count = current_inline + 1u64;
                             table.occupied_count = table.inline_count;
-                            DistanceRelaxOutcome { was_new: true, improved: true }
+                            DistanceRelaxOutcome { was_new: true, improved: true, overflow: false }
                         },
                         false -> {
-                            spill_inline_distances_loop(@table.inline_entries[..], current_inline, overflow_slots, 0u64);
-                            table.spilled = true;
-                            let outcome: DistanceRelaxOutcome = relax_open_distance_slot(overflow_slots, subject, distance);
-                            match outcome.was_new {
+                            let spilled_ok: bool = spill_inline_distances_loop(@table.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            match spilled_ok {
+                                false -> DistanceRelaxOutcome { was_new: false, improved: false, overflow: true },
                                 true -> {
-                                    match table.occupied_count < 18446744073709551615u64 {
+                                    table.spilled = true;
+                                    let outcome: DistanceRelaxOutcome = relax_open_distance_slot(overflow_slots, subject, distance);
+                                    match outcome.was_new {
                                         true -> {
-                                            table.occupied_count = table.occupied_count + 1u64;
+                                            match table.occupied_count < 18446744073709551615u64 {
+                                                true -> {
+                                                    table.occupied_count = table.occupied_count + 1u64;
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
-                                },
-                                false -> {}
-                            };
-                            outcome
+                                    outcome
+                                }
+                            }
                         }
                     }
             }

@@ -1311,19 +1311,23 @@ machine clear_visited_term_slots_loop(
     }
 }
 
+public const VISITED_TERM_DUPLICATE: u8 = 0u8;
+public const VISITED_TERM_ADDED: u8 = 1u8;
+public const VISITED_TERM_FULL: u8 = 2u8;
+
 machine probe_visited_term_slot_loop(
     open_slots: @mutable [VisitedTermSlot],
     candidate: Term,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> u8
     requires open_slots.length > 0u64
     requires start_slot < open_slots.length
     requires probe_step <= open_slots.length
     terminates by open_slots.length - probe_step
 {
     match probe_step == open_slots.length {
-        true -> false,
+        true -> VISITED_TERM_FULL,
         false -> {
             let slot_count: u64 = open_slots.length;
             let remaining_to_end: u64 = slot_count - start_slot;
@@ -1335,11 +1339,11 @@ machine probe_visited_term_slot_loop(
             match !existing.occupied {
                 true -> {
                     open_slots[slot_position] = VisitedTermSlot { occupied: true, term: candidate };
-                    true
+                    VISITED_TERM_ADDED
                 },
                 false ->
                     match term_eq(existing.term, candidate) {
-                        true -> false,
+                        true -> VISITED_TERM_DUPLICATE,
                         false -> probe_visited_term_slot_loop(open_slots, candidate, start_slot, probe_step + 1u64)
                     }
             }
@@ -1352,19 +1356,22 @@ machine spill_inline_terms_loop(
     count: u64,
     open_slots: @mutable [VisitedTermSlot],
     entry_index: u64
-)
+) -> bool
     requires count <= VISITED_TERM_INLINE_LIMIT
     requires open_slots.length > 0u64
     requires entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
             let entry_term: Term = inline_terms[entry_index];
             let start_slot: u64 = hash_visited_term(entry_term) % open_slots.length;
-            _ = probe_visited_term_slot_loop(open_slots, entry_term, start_slot, 0u64);
-            spill_inline_terms_loop(inline_terms, count, open_slots, entry_index + 1u64)
+            let status: u8 = probe_visited_term_slot_loop(open_slots, entry_term, start_slot, 0u64);
+            match status == VISITED_TERM_FULL {
+                true -> false,
+                false -> spill_inline_terms_loop(inline_terms, count, open_slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -1387,31 +1394,36 @@ public machine visited_term_set_insert(
     term_set: @mutable VisitedTermSet,
     open_slots: @mutable [VisitedTermSlot],
     candidate: Term
-) -> bool {
+) -> u8 {
     match !term_set.using_open_slots {
         true -> {
             let count: u64 = term_set.inline_count;
             match count <= VISITED_TERM_INLINE_LIMIT {
-                false -> false,
+                false -> VISITED_TERM_FULL,
                 true ->
                     match inline_terms_contains_loop(@term_set.inline_terms, count, candidate, 0u64) {
-                        true -> false,
+                        true -> VISITED_TERM_DUPLICATE,
                         false ->
                             match count < VISITED_TERM_INLINE_LIMIT {
                                 true -> {
                                     term_set.inline_terms[count] = candidate;
                                     term_set.inline_count = count + 1u64;
-                                    true
+                                    VISITED_TERM_ADDED
                                 },
                                 false ->
                                     match open_slots.length == 0u64 {
-                                        true -> false,
+                                        true -> VISITED_TERM_FULL,
                                         false -> {
                                             clear_visited_term_slots_loop(open_slots, 0u64);
-                                            spill_inline_terms_loop(@term_set.inline_terms, count, open_slots, 0u64);
-                                            term_set.using_open_slots = true;
-                                            let start_slot: u64 = hash_visited_term(candidate) % open_slots.length;
-                                            probe_visited_term_slot_loop(open_slots, candidate, start_slot, 0u64)
+                                            let spilled_ok: bool = spill_inline_terms_loop(@term_set.inline_terms, count, open_slots, 0u64);
+                                            match spilled_ok {
+                                                false -> VISITED_TERM_FULL,
+                                                true -> {
+                                                    term_set.using_open_slots = true;
+                                                    let start_slot: u64 = hash_visited_term(candidate) % open_slots.length;
+                                                    probe_visited_term_slot_loop(open_slots, candidate, start_slot, 0u64)
+                                                }
+                                            }
                                         }
                                     }
                             }
@@ -1420,7 +1432,7 @@ public machine visited_term_set_insert(
         },
         false ->
             match open_slots.length == 0u64 {
-                true -> false,
+                true -> VISITED_TERM_FULL,
                 false -> {
                     let start_slot: u64 = hash_visited_term(candidate) % open_slots.length;
                     probe_visited_term_slot_loop(open_slots, candidate, start_slot, 0u64)
