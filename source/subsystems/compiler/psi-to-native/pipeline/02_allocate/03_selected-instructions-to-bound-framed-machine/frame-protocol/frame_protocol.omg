@@ -251,8 +251,7 @@ machine write_reversed_slots(
     terminates by count - i
 {
     match i >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let rev_offset: u64 = (count - 1u64) - i;
             let src_idx: u64 = src_start + rev_offset;
@@ -267,8 +266,7 @@ machine write_reversed_slots(
                     };
                     write_reversed_slots(i + 1u64, count, src_start, dst_start, all_restores, out_slots)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -591,30 +589,51 @@ machine accumulate_protocol_effects(
                 false -> {
                     let is_gpr: bool = reg.reg_kind == REG_KIND_X86_GPR || reg.reg_kind == REG_KIND_AARCH64_X;
                     let b: u64 = bit_for_reg(reg.reg_number);
-                    let next_gpr: u64 = match is_gpr {
-                        true -> gpr_mask | b,
-                        false -> gpr_mask
+                    let already_saved: bool = match is_gpr {
+                        true -> (gpr_mask & b) != 0u64,
+                        false -> (fp_mask & b) != 0u64
                     };
-                    let next_fp: u64 = match is_gpr {
-                        true -> fp_mask,
-                        false -> fp_mask | b
-                    };
-                    // Each restore emits one prologue store and one epilogue load (2 memory ops).
-                    accumulate_protocol_effects(
-                        i + 1u64,
-                        count,
-                        restores_start,
-                        codec,
-                        next_gpr,
-                        next_fp,
-                        mem_ops + 2u32,
-                        committed_u32,
-                        probe_touches,
-                        scratch_reg,
-                        all_restores,
-                        views,
-                        view_count
-                    )
+                    match already_saved {
+                        true ->
+                            EffectsResult {
+                                status: PROTO_ERR_NON_CANONICAL_SLOTS,
+                                effects: FrameProtocolEffects {
+                                    committed_bytes: 0u32,
+                                    probe_touches: 0u32,
+                                    saved_gpr_mask: 0u64,
+                                    saved_fp_mask: 0u64,
+                                    memory_access_count: 0u32,
+                                    uses_address_scratch: false,
+                                    address_scratch_reg: 16u8
+                                }
+                            },
+                        false -> {
+                            let next_gpr: u64 = match is_gpr {
+                                true -> gpr_mask | b,
+                                false -> gpr_mask
+                            };
+                            let next_fp: u64 = match is_gpr {
+                                true -> fp_mask,
+                                false -> fp_mask | b
+                            };
+                            // Each restore emits one prologue store and one epilogue load (2 memory ops).
+                            accumulate_protocol_effects(
+                                i + 1u64,
+                                count,
+                                restores_start,
+                                codec,
+                                next_gpr,
+                                next_fp,
+                                mem_ops + 2u32,
+                                committed_u32,
+                                probe_touches,
+                                scratch_reg,
+                                all_restores,
+                                views,
+                                view_count
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -692,8 +711,7 @@ machine plan_functions_loop(
                                                 planned_count: fn_idx,
                                                 total_slots_written: slots_cursor
                                             },
-                                        false -> {
-                                            write_reversed_slots(0u64, r_count, r_start, slots_cursor, all_restores, out_slots);
+                                        false ->
                                             plan_single_function_after_slots(
                                                 fn_idx,
                                                 fn_count,
@@ -708,7 +726,6 @@ machine plan_functions_loop(
                                                 out_functions,
                                                 out_slots
                                             )
-                                        }
                                     }
                             }
                         }
@@ -763,6 +780,7 @@ machine plan_single_function_after_slots(
                                 total_slots_written: slots_cursor
                             },
                         false -> {
+                            write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
                             let slot_err: u8 = validate_x86_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
                             match slot_err != PROTO_OK {
                                 true -> FrameProtocolPlanResult {
@@ -793,67 +811,79 @@ machine plan_single_function_after_slots(
                     }
             }
         },
-        false -> {
-            match (committed % 16u64) != 0u64 || committed > MAX_U32_U64 {
-                true -> FrameProtocolPlanResult {
-                        status: PROTO_ERR_INVALID_FRAME_SIZE,
+        false ->
+            match codec == CODEC_AARCH64 {
+                false ->
+                    FrameProtocolPlanResult {
+                        status: PROTO_ERR_UNSUPPORTED_TARGET,
                         codec: codec,
                         planned_count: fn_idx,
                         total_slots_written: slots_cursor
                     },
-                false ->
-                    match !validate_aarch64_probe(committed, f.probe_interval_bytes, f.probe_touches) {
+                true ->
+                    match (committed % 16u64) != 0u64 || committed > MAX_U32_U64 {
                         true ->
                             FrameProtocolPlanResult {
-                                status: PROTO_ERR_NON_CANONICAL_PROBE,
+                                status: PROTO_ERR_INVALID_FRAME_SIZE,
                                 codec: codec,
                                 planned_count: fn_idx,
                                 total_slots_written: slots_cursor
                             },
-                        false -> {
-                            let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
-                            match slot_err != PROTO_OK {
-                                true -> FrameProtocolPlanResult {
-                                        status: slot_err,
+                        false ->
+                            match !validate_aarch64_probe(committed, f.probe_interval_bytes, f.probe_touches) {
+                                true ->
+                                    FrameProtocolPlanResult {
+                                        status: PROTO_ERR_NON_CANONICAL_PROBE,
                                         codec: codec,
                                         planned_count: fn_idx,
                                         total_slots_written: slots_cursor
                                     },
                                 false -> {
-                                    let lower: u64 = compute_aarch64_split_lower_bytes(slots_cursor, r_count, out_slots);
-                                    let scratch: ScratchResult = select_aarch64_scratch(slots_cursor, r_count, lower, out_slots, views, view_count);
-                                    match scratch.status != PROTO_OK {
+                                    write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
+                                    let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
+                                    match slot_err != PROTO_OK {
                                         true ->
                                             FrameProtocolPlanResult {
-                                                status: scratch.status,
+                                                status: slot_err,
                                                 codec: codec,
                                                 planned_count: fn_idx,
                                                 total_slots_written: slots_cursor
                                             },
-                                        false ->
-                                            finish_function_protocol(
-                                                fn_idx,
-                                                fn_count,
-                                                codec,
-                                                slots_cursor,
-                                                committed,
-                                                lower,
-                                                scratch.reg,
-                                                f,
-                                                functions,
-                                                all_restores,
-                                                views,
-                                                view_count,
-                                                out_functions,
-                                                out_slots
-                                            )
+                                        false -> {
+                                            let lower: u64 = compute_aarch64_split_lower_bytes(slots_cursor, r_count, out_slots);
+                                            let scratch: ScratchResult = select_aarch64_scratch(slots_cursor, r_count, lower, out_slots, views, view_count);
+                                            match scratch.status != PROTO_OK {
+                                                true ->
+                                                    FrameProtocolPlanResult {
+                                                        status: scratch.status,
+                                                        codec: codec,
+                                                        planned_count: fn_idx,
+                                                        total_slots_written: slots_cursor
+                                                    },
+                                                false ->
+                                                    finish_function_protocol(
+                                                        fn_idx,
+                                                        fn_count,
+                                                        codec,
+                                                        slots_cursor,
+                                                        committed,
+                                                        lower,
+                                                        scratch.reg,
+                                                        f,
+                                                        functions,
+                                                        all_restores,
+                                                        views,
+                                                        view_count,
+                                                        out_functions,
+                                                        out_slots
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
             }
-        }
     }
 }
 
