@@ -151,6 +151,13 @@ public data RankingViewSelection [copy] {
     case CanonicalDefault(view_id: u32);
 }
 
+// Imported declarations own their own syntax pages. Retain the binder
+// shape here so an application never reads the caller's generic page.
+public data GenericBinders [copy] {
+    plain_types: bool;
+    lifetimes: u32;
+}
+
 public data ResolvedSyntaxSideTable {
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
@@ -175,6 +182,8 @@ public data ResolvedSyntaxSideTable {
     module_in_build_scope: [bool; MAX_SYMBOLS];
     first_fixed_core: u32;
     symbol_is_public: [bool; MAX_SYMBOLS];
+    symbol_is_boundary_trait: [bool; MAX_SYMBOLS];
+    generic_binders: [GenericBinders; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
     // Authored machine name spans, indexed by symbol rather than interned text.
     machine_name_spans: [|rel|::SyntaxSourceSpan; MAX_SYMBOLS];
@@ -711,6 +720,8 @@ public machine insert_symbol_raw(
             resolved.symbol_parent[slot] = parent_symbol;
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
+            resolved.symbol_is_boundary_trait[slot] = false;
+            resolved.generic_binders[slot] = GenericBinders { .. };
             resolved.module_is_foundation[slot] = false;
             resolved.module_in_build_scope[slot] = false;
             resolved.symbol_decl_index[slot] = decl_index;

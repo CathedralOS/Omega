@@ -2641,7 +2641,21 @@ machine finish_expression_type(
                                     );
                                     let callee_ty: u32 = match value.callee.arena_index != 0u32 {
                                         true -> get_expr_type(typed, value.callee),
-                                        false -> |type_declarations|::get_sym_type(typed, callee_sym)
+                                        false -> {
+                                            let signature: u32 = |type_declarations|::get_sym_type(typed, callee_sym);
+                                            match value.target_is_static && callee_sym_kind == |rside|::KIND_STATE {
+                                                false -> signature,
+                                                true -> {
+                                                    let receiver: u32 = get_expr_type(typed, value.receiver);
+                                                    let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
+                                                    match |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_GENERIC_INSTANCE && callee_sym > 0
+                                                            && (callee_sym as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(callee_sym - 1) as u64] == owner {
+                                                        true -> |field_types|::instantiate(resolved, receiver, signature, @mutable typed.pool),
+                                                        false -> |tside|::TYPE_NONE
+                                                    }
+                                                }
+                                            }
+                                        }
                                     };
                                     match |tside|::type_kind(@typed.pool, callee_ty) == |tside|::TY_KIND_MACHINE {
                                         false -> {
@@ -2920,7 +2934,7 @@ machine drain_expr_worklist(
                                                                 true -> {},
                                                                 false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed)
                                                             };
-                                                            match value.target_is_static && resolved.expr_syms[slot] != |rside|::SYMBOL_NONE {
+                                                            match value.target_is_static && value.callee.arena_index != 0 && resolved.expr_syms[slot] != |rside|::SYMBOL_NONE {
                                                                 true -> {},
                                                                 false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed)
                                                             };

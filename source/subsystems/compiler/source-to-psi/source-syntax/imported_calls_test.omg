@@ -73,7 +73,72 @@ public machine test_imported_constant_uses_the_selected_file()
     ) in Result::Typed);
 }
 
+public machine test_imported_boundary_calls_apply_the_receiver_to_the_signature()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        91,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<u64>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }",
+        90,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<bool>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }",
+        91,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> bool { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        92,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read() }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        90,
+        true
+    ) in Result::Arity);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::missing(x) } machine missing(x: u64) -> u64 { x }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        131,
+        true
+    ) in Result::Unresolved);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role, bool>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        97,
+        true
+    ) in Result::InvalidApplication);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Missing>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        94,
+        true
+    ) in Result::MissingType);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader { machine read(x: u64) -> u64 reaches none; }",
+        91,
+        true
+    ) in Result::InvalidApplication);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public data Reader<Role> {} public machine read(x: u64) -> u64 { x }",
+        91,
+        true
+    ) in Result::Unresolved);
+    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; }",
+        91,
+        true
+    ) in Result::Unresolved);
+}
+
 data Result [copy] {
+    case InvalidApplication;
+    case MissingType;
+    case Arity;
+    case Mismatch;
     case Typed;
     case Unresolved;
     case NoMatch;
@@ -117,8 +182,15 @@ machine call(
             @mutable symbols
         ) {
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
-            Result::Unresolved
+            check(source_id == 0);
+            transition {
+                refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER -> Result::Unresolved,
+                refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE -> Result::MissingType,
+                refusal.kind == |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> Result::InvalidApplication,
+                _ -> {
+                    crash Trap;
+                }
+            }
         },
         |resolve_batch|::ModuleResult::Complete -> {
             transition |type_batch|::type_with_entry(
@@ -134,8 +206,15 @@ machine call(
                 ) {
                 |type_batch|::ModuleResult::Complete -> Result::Typed,
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
-                    Result::NoMatch
+                    check(source_id == 0);
+                    transition {
+                        refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL -> Result::NoMatch,
+                        refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH -> Result::Arity,
+                        refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH -> Result::Mismatch,
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
                 },
                 _ -> {
                     crash Trap;
