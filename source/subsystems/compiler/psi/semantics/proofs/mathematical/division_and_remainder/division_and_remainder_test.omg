@@ -297,4 +297,67 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
     let tampered_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
     require_true(!tampered_report.used_fast_prefix_path);
     require_true(tampered_report.status == |dpa|::DIV_STATUS_SHAPE_MISMATCH && tampered_report.failing_declaration == base.int_zero);
+
+    // Negative twin 3: OOB declaration root and assumptions hidden inside Sigma/EmptyElim/IdElim are detected.
+    require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, 250u32, 0u64, 0u64) == |dpa|::DIV_ASSUMPTION_ERR);
+
+    |dpa|::div_arena_init(@mutable buffers.arena);
+    |dpa|::div_theory_reset(@mutable buffers.theory);
+    require_true(|dr|::ensure_integer_div_laws(@mutable buffers.arena, @mutable buffers.theory));
+    _ = |dpa|::seal_checked_prefix(@mutable buffers.arena, |dpa|::TIER_DIV, 9001u64, true);
+
+    let int_t2: u32 = |dpa|::term_constant_zero(@mutable buffers.arena, base.int_type);
+    let hidden_ax: u32 = |dpa|::div_push_declaration(
+        @mutable buffers.arena,
+        |dpa|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: int_t2,
+            has_body: false,
+            body_term: 0u32,
+            kind: |dpa|::PROOF_DECL_ASSUMPTION,
+            layer_tag: |dpa|::LAYER_DIV_TAIL_EXTENSION,
+            expected_binder_count: 0u8,
+            conclusion_kind: |dpa|::CONCLUSION_VALUE_TYPE
+        }
+    );
+    let hidden_ref: u32 = |dpa|::term_constant_zero(@mutable buffers.arena, hidden_ax);
+    let sigma_body: u32 = |dpa|::div_push_term(
+        @mutable buffers.arena,
+        |dpa|::ProofTermNode {
+            tag: |dpa|::PROOF_TERM_SIGMA,
+            payload: 0u32,
+            first_child: int_t2,
+            second_child: hidden_ref,
+            third_child: 0u32,
+            fourth_child: 0u32
+        }
+    );
+    let sigma_decl: u32 = |dpa|::div_push_declaration(
+        @mutable buffers.arena,
+        |dpa|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: int_t2,
+            has_body: true,
+            body_term: sigma_body,
+            kind: |dpa|::PROOF_DECL_DEFINITION,
+            layer_tag: |dpa|::LAYER_DIV_TAIL_EXTENSION,
+            expected_binder_count: 0u8,
+            conclusion_kind: |dpa|::CONCLUSION_VALUE_TYPE
+        }
+    );
+    require_true(|dr|::count_prefix_assumption_closure(@buffers.arena, @buffers.reference_arena, active_seal, sigma_decl) == 1u64);
+
+    // Negative twin 4: tampering with a frozen prefix term (not declaration metadata) forces full verification fallback.
+    buffers.arena.declaration_count = 73u64;
+    buffers.arena.terms[0u64] = |dpa|::ProofTermNode {
+        tag: |dpa|::PROOF_TERM_DUMMY,
+        payload: 0u32,
+        first_child: 0u32,
+        second_child: 0u32,
+        third_child: 0u32,
+        fourth_child: 0u32
+    };
+    let tampered_term_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
+    require_true(!tampered_term_report.used_fast_prefix_path);
+    require_true(tampered_term_report.status == |dpa|::DIV_STATUS_INVALID_HANDLE);
 }

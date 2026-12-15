@@ -1290,7 +1290,7 @@ machine verify_decl_range_step(
     requires assumption_count <= 1000000u64 && steps_spent <= 1000000u64
     terminates by remaining_steps
 {
-    transition decl_cursor >= end_index || decl_cursor >= |dpa|::DIV_DECL_CAPACITY || remaining_steps == 0u64 {
+    transition decl_cursor >= end_index {
         true ->
             |dpa|::DivVerificationReport {
                 status: |dpa|::DIV_STATUS_OK,
@@ -1300,37 +1300,36 @@ machine verify_decl_range_step(
                 used_fast_prefix_path: false,
                 steps_spent: steps_spent
             },
-        false -> {
-            let decl_index: u32 = decl_cursor as u32;
-            let entry: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(arena, decl_index);
-            let next_assumptions: u64 = match entry.kind == |dpa|::PROOF_DECL_ASSUMPTION && assumption_count < 1000000u64 {
-                true -> assumption_count + 1u64,
-                false -> assumption_count
-            };
-            let next_steps: u64 = match steps_spent < 1000000u64 {
-                true -> steps_spent + 1u64,
-                false -> steps_spent
-            };
-            let type_status: u8 = |dpa|::verify_term_closed_before(arena, entry.type_term, decl_index);
-            match type_status != |dpa|::DIV_STATUS_OK {
+        false ->
+            match decl_cursor >= |dpa|::DIV_DECL_CAPACITY || remaining_steps == 0u64 {
                 true ->
                     |dpa|::DivVerificationReport {
-                        status: type_status,
+                        status: |dpa|::DIV_STATUS_STACK_OVERFLOW,
                         checked_declarations: decl_cursor,
-                        assumption_count: next_assumptions,
-                        failing_declaration: decl_index,
+                        assumption_count: assumption_count,
+                        failing_declaration: match decl_cursor < |dpa|::DIV_DECL_CAPACITY {
+                            true -> decl_cursor as u32,
+                            false -> |dpa|::DIV_U32_SENTINEL
+                        },
                         used_fast_prefix_path: false,
-                        steps_spent: next_steps
+                        steps_spent: steps_spent
                     },
                 false -> {
-                    let body_status: u8 = match entry.has_body {
-                        true -> |dpa|::verify_term_closed_before(arena, entry.body_term, decl_index),
-                        false -> |dpa|::DIV_STATUS_OK
+                    let decl_index: u32 = decl_cursor as u32;
+                    let entry: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(arena, decl_index);
+                    let next_assumptions: u64 = match entry.kind == |dpa|::PROOF_DECL_ASSUMPTION && assumption_count < 1000000u64 {
+                        true -> assumption_count + 1u64,
+                        false -> assumption_count
                     };
-                    match body_status != |dpa|::DIV_STATUS_OK {
+                    let next_steps: u64 = match steps_spent < 1000000u64 {
+                        true -> steps_spent + 1u64,
+                        false -> steps_spent
+                    };
+                    let type_status: u8 = |dpa|::verify_term_closed_before(arena, entry.type_term, decl_index);
+                    match type_status != |dpa|::DIV_STATUS_OK {
                         true ->
                             |dpa|::DivVerificationReport {
-                                status: body_status,
+                                status: type_status,
                                 checked_declarations: decl_cursor,
                                 assumption_count: next_assumptions,
                                 failing_declaration: decl_index,
@@ -1338,29 +1337,54 @@ machine verify_decl_range_step(
                                 steps_spent: next_steps
                             },
                         false -> {
-                            let stripped: |dpa|::PiStripResult = |dpa|::peel_pi_binders(arena, entry.type_term);
-                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && |dpa|::classify_div_conclusion(
-                                arena,
-                                base,
-                                stripped.conclusion_term
-                            ) == entry.conclusion_kind;
-                            match shape_ok {
-                                false ->
+                            let body_status: u8 = match entry.has_body {
+                                true -> |dpa|::verify_term_closed_before(arena, entry.body_term, decl_index),
+                                false -> |dpa|::DIV_STATUS_OK
+                            };
+                            match body_status != |dpa|::DIV_STATUS_OK {
+                                true ->
                                     |dpa|::DivVerificationReport {
-                                        status: |dpa|::DIV_STATUS_SHAPE_MISMATCH,
+                                        status: body_status,
                                         checked_declarations: decl_cursor,
                                         assumption_count: next_assumptions,
                                         failing_declaration: decl_index,
                                         used_fast_prefix_path: false,
                                         steps_spent: next_steps
                                     },
-                                true -> verify_decl_range_step(arena, base, decl_cursor + 1u64, end_index, next_assumptions, next_steps, remaining_steps - 1u64)
+                                false -> {
+                                    let stripped: |dpa|::PiStripResult = |dpa|::peel_pi_binders(arena, entry.type_term);
+                                    let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && |dpa|::classify_div_conclusion(
+                                        arena,
+                                        base,
+                                        stripped.conclusion_term
+                                    ) == entry.conclusion_kind;
+                                    match shape_ok {
+                                        false ->
+                                            |dpa|::DivVerificationReport {
+                                                status: |dpa|::DIV_STATUS_SHAPE_MISMATCH,
+                                                checked_declarations: decl_cursor,
+                                                assumption_count: next_assumptions,
+                                                failing_declaration: decl_index,
+                                                used_fast_prefix_path: false,
+                                                steps_spent: next_steps
+                                            },
+                                        true ->
+                                            verify_decl_range_step(
+                                                arena,
+                                                base,
+                                                decl_cursor + 1u64,
+                                                end_index,
+                                                next_assumptions,
+                                                next_steps,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -1397,10 +1421,35 @@ machine verify_prefix_matches_snapshot_step(
     }
 }
 
+machine verify_prefix_terms_match_step(
+    candidate: @|dpa|::DivProofArena,
+    sealed_reference: @|dpa|::DivProofArena,
+    cursor: u64,
+    term_limit: u64,
+    remaining_steps: u64
+) -> bool
+    terminates by remaining_steps
+{
+    match cursor >= term_limit || cursor >= |dpa|::DIV_TERM_CAPACITY || remaining_steps == 0u64 {
+        true -> cursor >= term_limit,
+        false -> {
+            let h: u32 = cursor as u32;
+            let ct: |dpa|::ProofTermNode = |dpa|::div_get_term(candidate, h);
+            let rt: |dpa|::ProofTermNode = |dpa|::div_get_term(sealed_reference, h);
+            let eq_term: bool = ct.tag == rt.tag && ct.payload == rt.payload && ct.first_child == rt.first_child && ct.second_child == rt.second_child
+                && ct.third_child == rt.third_child && ct.fourth_child == rt.fourth_child;
+            match eq_term {
+                false -> false,
+                true -> verify_prefix_terms_match_step(candidate, sealed_reference, cursor + 1u64, term_limit, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `CheckedIntegerPrefix::verify_proof_evidence_with_assumption_count`:
-// Uses O(delta) checking when `seal` matches `candidate.prefix_id` and the prefix
-// declarations match `sealed_reference` verbatim; falls back to full verification
-// whenever tampered or using a foreign arena.
+// Uses O(delta) checking when `seal` matches `candidate.prefix_id` and both
+// prefix terms and declarations match `sealed_reference` verbatim; falls back
+// to full verification whenever tampered or using a foreign arena.
 public machine verify_div_prefix_extension(
     candidate: @|dpa|::DivProofArena,
     sealed_reference: @|dpa|::DivProofArena,
@@ -1414,7 +1463,7 @@ public machine verify_div_prefix_extension(
         0u64,
         seal.frozen_declaration_count,
         |dpa|::DIV_DECL_CAPACITY
-    );
+    ) && verify_prefix_terms_match_step(candidate, sealed_reference, 0u64, seal.frozen_term_count, |dpa|::DIV_TERM_CAPACITY);
     match can_use_fast_path {
         true -> {
             let delta_report: |dpa|::DivVerificationReport = verify_decl_range_step(
@@ -1446,7 +1495,13 @@ public machine count_prefix_assumption_closure(
     root_declaration: u32
 ) -> u64 {
     let can_skip_prefix: bool = seal.assumption_free_closed && seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
-        && verify_prefix_matches_snapshot_step(candidate, sealed_reference, 0u64, seal.frozen_declaration_count, |dpa|::DIV_DECL_CAPACITY);
+        && candidate.term_count >= seal.frozen_term_count && verify_prefix_matches_snapshot_step(
+        candidate,
+        sealed_reference,
+        0u64,
+        seal.frozen_declaration_count,
+        |dpa|::DIV_DECL_CAPACITY
+    ) && verify_prefix_terms_match_step(candidate, sealed_reference, 0u64, seal.frozen_term_count, |dpa|::DIV_TERM_CAPACITY);
     match can_skip_prefix {
         true -> |dpa|::count_reachable_assumptions_from_decl(candidate, root_declaration, seal.frozen_term_count, seal.frozen_declaration_count),
         false -> |dpa|::count_reachable_assumptions_from_decl(candidate, root_declaration, 0u64, 0u64)
