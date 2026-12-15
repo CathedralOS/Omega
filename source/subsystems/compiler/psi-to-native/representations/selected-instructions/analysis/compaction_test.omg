@@ -229,4 +229,21 @@ public machine test_prune_dead_metadata_and_renumber_function(
     require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
     require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
     bufs.func.blocks[1u64].term_inst_idx = 2u32;
+
+    // Negative twin 6: dead SpillAddress vreg on a live instruction must not retain its unused target vreg.
+    bufs.func.vregs[4u64] = |comp|::VirtualRegister {
+        id: 20u32,
+        origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 21u32
+    };
+    bufs.func.vregs[5u64] = |comp|::VirtualRegister {
+        id: 21u32,
+        origin_kind: |comp|::ORIGIN_ACTIVATION_OWNER,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.func.vreg_count = 6u64;
+    require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(bufs.func.vreg_count == 4u64);
 }
