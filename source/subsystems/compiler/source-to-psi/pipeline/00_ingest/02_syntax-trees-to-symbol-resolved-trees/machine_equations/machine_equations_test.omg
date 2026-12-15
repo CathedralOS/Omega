@@ -200,6 +200,51 @@ public machine test_argument_closure_lattice_and_fixed_array_lengths()
         ),
         |acs|::CLOSURE_CONST_BINDER
     );
+
+    // Undersized worklist, exhausted step budget, and out-of-bounds arg spans must fail closed to CLOSURE_CONST_BINDER.
+    mutable tiny_worklist: [|acs|::ClosureWorkItem; 1];
+    assert_eq_u32(
+        |acs|::classify_selected_arguments(
+            0u32,
+            2u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable tiny_worklist[..],
+            32u64
+        ),
+        |acs|::CLOSURE_CONST_BINDER
+    );
+    assert_eq_u32(
+        |acs|::classify_selected_arguments(
+            0u32,
+            1u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            0u64
+        ),
+        |acs|::CLOSURE_CONST_BINDER
+    );
+    assert_eq_u32(
+        |acs|::classify_selected_arguments(
+            2u32,
+            3u32,
+            @arg_handles[..],
+            @args[..],
+            @type_refs[..],
+            @type_arg_handles[..],
+            @symbols[..],
+            @mutable worklist[..],
+            32u64
+        ),
+        |acs|::CLOSURE_CONST_BINDER
+    );
 }
 
 // 2. Single-pass call completion routes closed partial tuples, skips complete TypeBinder tuples, and refuses open ConstBinders and noncall machine args.

@@ -107,19 +107,29 @@ public machine join_closure(
     }
 }
 
+data ClosurePushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine symbol_binder_closure(
     symbols: @[SymbolEntry],
     sym_handle: u32
 ) -> u32 {
-    let idx: u64 = sym_handle as u64;
-    match sym_handle == ME_ABSENT || idx >= symbols.length {
+    match sym_handle == ME_ABSENT {
         true -> CLOSURE_CLOSED,
         false -> {
-            let entry: SymbolEntry = symbols[idx];
-            match entry.kind {
-                1u32 -> entry.binder_closure,
-                2u32 -> CLOSURE_CONST_BINDER,
-                _ -> CLOSURE_CLOSED
+            let idx: u64 = sym_handle as u64;
+            match idx >= symbols.length {
+                true -> CLOSURE_CONST_BINDER,
+                false -> {
+                    let entry: SymbolEntry = symbols[idx];
+                    match entry.kind {
+                        1u32 -> entry.binder_closure,
+                        2u32 -> CLOSURE_CONST_BINDER,
+                        _ -> CLOSURE_CLOSED
+                    }
+                }
             }
         }
     }
@@ -130,16 +140,20 @@ machine push_closure_item(
     work_len: u64,
     is_type_ref: bool,
     handle: u32
-) -> u64
+) -> ClosurePushResult
     requires work_len <= worklist.length
-    ensures result <= worklist.length
+    ensures result.len <= worklist.length
 {
-    match handle != ME_ABSENT && work_len < worklist.length {
-        true -> {
-            worklist[work_len] = ClosureWorkItem { is_type_ref: is_type_ref, handle: handle };
-            work_len + 1u64
-        },
-        false -> work_len
+    match handle == ME_ABSENT {
+        true -> ClosurePushResult { ok: true, len: work_len },
+        false ->
+            match work_len < worklist.length {
+                true -> {
+                    worklist[work_len] = ClosureWorkItem { is_type_ref: is_type_ref, handle: handle };
+                    ClosurePushResult { ok: true, len: work_len + 1u64 }
+                },
+                false -> ClosurePushResult { ok: false, len: work_len }
+            }
     }
 }
 
@@ -150,9 +164,9 @@ machine push_span_items(
     is_type_ref: bool,
     worklist: @mutable [ClosureWorkItem],
     work_len: u64
-) -> u64
-    requires work_len <= worklist.length
-    ensures result <= worklist.length
+) -> ClosurePushResult
+    requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
+    ensures result.len <= worklist.length
 {
     push_step(handles, start, count, 0u64, is_type_ref, worklist, work_len)
 
@@ -164,20 +178,25 @@ machine push_span_items(
         is_type_ref: bool,
         worklist: @mutable [ClosureWorkItem],
         work_len: u64
-    ) -> u64
-        requires offset <= count && work_len <= worklist.length
-        ensures result <= worklist.length
+    ) -> ClosurePushResult
+        requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
+        ensures result.len <= worklist.length
         terminates by count - offset
     {
         match offset == count {
-            true -> work_len,
+            true -> ClosurePushResult { ok: true, len: work_len },
             false -> {
-                let pos: u64 = start +% offset;
-                let next_len: u64 = match pos < handles.length {
-                    true -> push_closure_item(worklist, work_len, is_type_ref, handles[pos]),
-                    false -> work_len
-                };
-                push_step(handles, start, count, offset + 1u64, is_type_ref, worklist, next_len)
+                let pos: u64 = start + offset;
+                match pos < handles.length {
+                    false -> ClosurePushResult { ok: false, len: work_len },
+                    true -> {
+                        let pushed: ClosurePushResult = push_closure_item(worklist, work_len, is_type_ref, handles[pos]);
+                        match pushed.ok {
+                            false -> pushed,
+                            true -> push_step(handles, start, count, offset + 1u64, is_type_ref, worklist, pushed.len)
+                        }
+                    }
+                }
             }
         }
     }
@@ -185,6 +204,7 @@ machine push_span_items(
 
 // Classify a call's selected static arguments into Closed / TypeBinder / ConstBinder.
 // Short-circuits immediately when ConstBinder is reached (absorbing top of the lattice).
+// Fails closed to ConstBinder on worklist overflow, budget exhaustion, or OOB handles.
 public machine classify_selected_arguments(
     root_arg_start: u32,
     root_arg_count: u32,
@@ -196,8 +216,11 @@ public machine classify_selected_arguments(
     worklist: @mutable [ClosureWorkItem],
     step_budget: u64
 ) -> u32 {
-    let seeded: u64 = push_span_items(arg_handles, root_arg_start as u64, root_arg_count as u64, false, worklist, 0u64);
-    drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, seeded, CLOSURE_CLOSED, step_budget)
+    let seeded: ClosurePushResult = push_span_items(arg_handles, root_arg_start as u64, root_arg_count as u64, false, worklist, 0u64);
+    match seeded.ok {
+        false -> CLOSURE_CONST_BINDER,
+        true -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, seeded.len, CLOSURE_CLOSED, step_budget)
+    }
 
     machine drain(
         args: @[StaticArgNode],
@@ -213,95 +236,236 @@ public machine classify_selected_arguments(
         requires work_len <= worklist.length
         terminates by budget
     {
-        match acc == CLOSURE_CONST_BINDER || work_len == 0u64 || budget == 0u64 {
-            true -> acc,
-            false -> {
-                let top_idx: u64 = work_len - 1u64;
-                let item: ClosureWorkItem = worklist[top_idx];
-                match item.is_type_ref {
-                    false -> {
-                        let ai: u64 = item.handle as u64;
-                        match ai >= args.length {
-                            true -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64),
+        match acc == CLOSURE_CONST_BINDER {
+            true -> CLOSURE_CONST_BINDER,
+            false ->
+                match work_len == 0u64 {
+                    true -> acc,
+                    false ->
+                        match budget == 0u64 {
+                            true -> CLOSURE_CONST_BINDER,
                             false -> {
-                                let arg: StaticArgNode = args[ai];
-                                let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, arg.symbol));
-                                let l1: u64 = push_span_items(arg_handles, arg.child_arg_start as u64, arg.child_arg_count as u64, false, worklist, top_idx);
-                                let next_len: u64 = push_closure_item(worklist, l1, true, arg.type_ref);
-                                drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, next_acc, budget - 1u64)
-                            }
-                        }
-                    },
-                    true -> {
-                        let ti: u64 = item.handle as u64;
-                        match ti >= type_refs.length {
-                            true -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64),
-                            false -> {
-                                let tref: ResolvedTypeRefNode = type_refs[ti];
-                                match tref.kind {
-                                    1u32 -> {
-                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, next_acc, budget - 1u64)
-                                    },
-                                    2u32 -> {
-                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
-                                    },
-                                    3u32 -> {
-                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
-                                    },
-                                    4u32 -> {
-                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
-                                    },
-                                    5u32 -> {
-                                        let extent: u32 = match tref.length_kind {
-                                            0u32 -> CLOSURE_CLOSED,
-                                            1u32 -> {
-                                                let li: u64 = tref.length_symbol as u64;
-                                                let is_const_decl: bool = tref.length_symbol != ME_ABSENT && li < symbols.length && symbols[li].kind == SYM_KIND_CONST_DECL;
-                                                match is_const_decl {
-                                                    true -> CLOSURE_CLOSED,
-                                                    false -> {
-                                                        let bc: u32 = symbol_binder_closure(symbols, tref.length_symbol);
-                                                        match bc == CLOSURE_CLOSED {
-                                                            true -> CLOSURE_CONST_BINDER,
-                                                            false -> bc
+                                let top_idx: u64 = work_len - 1u64;
+                                let item: ClosureWorkItem = worklist[top_idx];
+                                match item.is_type_ref {
+                                    false -> {
+                                        let ai: u64 = item.handle as u64;
+                                        match ai >= args.length {
+                                            true -> CLOSURE_CONST_BINDER,
+                                            false -> {
+                                                let arg: StaticArgNode = args[ai];
+                                                let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, arg.symbol));
+                                                let l1: ClosurePushResult = push_span_items(
+                                                    arg_handles,
+                                                    arg.child_arg_start as u64,
+                                                    arg.child_arg_count as u64,
+                                                    false,
+                                                    worklist,
+                                                    top_idx
+                                                );
+                                                match l1.ok {
+                                                    false -> CLOSURE_CONST_BINDER,
+                                                    true -> {
+                                                        let pushed: ClosurePushResult = push_closure_item(worklist, l1.len, true, arg.type_ref);
+                                                        match pushed.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true ->
+                                                                drain(
+                                                                    args,
+                                                                    arg_handles,
+                                                                    type_refs,
+                                                                    type_arg_handles,
+                                                                    symbols,
+                                                                    worklist,
+                                                                    pushed.len,
+                                                                    next_acc,
+                                                                    budget - 1u64
+                                                                )
                                                         }
                                                     }
                                                 }
-                                            },
-                                            _ -> CLOSURE_CONST_BINDER
-                                        };
-                                        let next_acc: u32 = join_closure(acc, extent);
-                                        let next_len: u64 = push_closure_item(worklist, top_idx, true, tref.child_ref);
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, next_acc, budget - 1u64)
+                                            }
+                                        }
                                     },
-                                    6u32 -> {
-                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
-                                        let next_len: u64 = push_span_items(
-                                            type_arg_handles,
-                                            tref.arg_start as u64,
-                                            tref.arg_count as u64,
-                                            true,
-                                            worklist,
-                                            top_idx
-                                        );
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, next_acc, budget - 1u64)
-                                    },
-                                    7u32 -> {
-                                        let l1: u64 = push_span_items(type_arg_handles, tref.arg_start as u64, tref.arg_count as u64, true, worklist, top_idx);
-                                        let next_len: u64 = push_closure_item(worklist, l1, true, tref.child_ref);
-                                        drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, next_len, acc, budget - 1u64)
-                                    },
-                                    _ -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64)
+                                    true -> {
+                                        let ti: u64 = item.handle as u64;
+                                        match ti >= type_refs.length {
+                                            true -> CLOSURE_CONST_BINDER,
+                                            false -> {
+                                                let tref: ResolvedTypeRefNode = type_refs[ti];
+                                                match tref.kind {
+                                                    1u32 -> {
+                                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
+                                                        drain(
+                                                            args,
+                                                            arg_handles,
+                                                            type_refs,
+                                                            type_arg_handles,
+                                                            symbols,
+                                                            worklist,
+                                                            top_idx,
+                                                            next_acc,
+                                                            budget - 1u64
+                                                        )
+                                                    },
+                                                    2u32 -> {
+                                                        let pushed: ClosurePushResult = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                                        match pushed.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true ->
+                                                                drain(
+                                                                    args,
+                                                                    arg_handles,
+                                                                    type_refs,
+                                                                    type_arg_handles,
+                                                                    symbols,
+                                                                    worklist,
+                                                                    pushed.len,
+                                                                    acc,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    3u32 -> {
+                                                        let pushed: ClosurePushResult = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                                        match pushed.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true ->
+                                                                drain(
+                                                                    args,
+                                                                    arg_handles,
+                                                                    type_refs,
+                                                                    type_arg_handles,
+                                                                    symbols,
+                                                                    worklist,
+                                                                    pushed.len,
+                                                                    acc,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    4u32 -> {
+                                                        let pushed: ClosurePushResult = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                                        match pushed.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true ->
+                                                                drain(
+                                                                    args,
+                                                                    arg_handles,
+                                                                    type_refs,
+                                                                    type_arg_handles,
+                                                                    symbols,
+                                                                    worklist,
+                                                                    pushed.len,
+                                                                    acc,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    5u32 -> {
+                                                        let extent: u32 = match tref.length_kind {
+                                                            0u32 -> CLOSURE_CLOSED,
+                                                            1u32 -> {
+                                                                let li: u64 = tref.length_symbol as u64;
+                                                                let is_const_decl: bool = tref.length_symbol != ME_ABSENT && li < symbols.length
+                                                                    && symbols[li].kind == SYM_KIND_CONST_DECL;
+                                                                match is_const_decl {
+                                                                    true -> CLOSURE_CLOSED,
+                                                                    false -> {
+                                                                        let bc: u32 = symbol_binder_closure(symbols, tref.length_symbol);
+                                                                        match bc == CLOSURE_CLOSED {
+                                                                            true -> CLOSURE_CONST_BINDER,
+                                                                            false -> bc
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> CLOSURE_CONST_BINDER
+                                                        };
+                                                        let next_acc: u32 = join_closure(acc, extent);
+                                                        let pushed: ClosurePushResult = push_closure_item(worklist, top_idx, true, tref.child_ref);
+                                                        match pushed.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true ->
+                                                                drain(
+                                                                    args,
+                                                                    arg_handles,
+                                                                    type_refs,
+                                                                    type_arg_handles,
+                                                                    symbols,
+                                                                    worklist,
+                                                                    pushed.len,
+                                                                    next_acc,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    6u32 -> {
+                                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
+                                                        let pushed: ClosurePushResult = push_span_items(
+                                                            type_arg_handles,
+                                                            tref.arg_start as u64,
+                                                            tref.arg_count as u64,
+                                                            true,
+                                                            worklist,
+                                                            top_idx
+                                                        );
+                                                        match pushed.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true ->
+                                                                drain(
+                                                                    args,
+                                                                    arg_handles,
+                                                                    type_refs,
+                                                                    type_arg_handles,
+                                                                    symbols,
+                                                                    worklist,
+                                                                    pushed.len,
+                                                                    next_acc,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    7u32 -> {
+                                                        let l1: ClosurePushResult = push_span_items(
+                                                            type_arg_handles,
+                                                            tref.arg_start as u64,
+                                                            tref.arg_count as u64,
+                                                            true,
+                                                            worklist,
+                                                            top_idx
+                                                        );
+                                                        match l1.ok {
+                                                            false -> CLOSURE_CONST_BINDER,
+                                                            true -> {
+                                                                let pushed: ClosurePushResult = push_closure_item(worklist, l1.len, true, tref.child_ref);
+                                                                match pushed.ok {
+                                                                    false -> CLOSURE_CONST_BINDER,
+                                                                    true ->
+                                                                        drain(
+                                                                            args,
+                                                                            arg_handles,
+                                                                            type_refs,
+                                                                            type_arg_handles,
+                                                                            symbols,
+                                                                            worklist,
+                                                                            pushed.len,
+                                                                            acc,
+                                                                            budget - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                 }
-            }
         }
     }
 }
@@ -366,13 +530,13 @@ public machine decide_call_completion(
         args: @[StaticArgNode],
         symbols: @[SymbolEntry]
     ) -> bool
-        requires offset <= count
+        requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
         terminates by count - offset
     {
         match offset == count {
             true -> false,
             false -> {
-                let pos: u64 = start +% offset;
+                let pos: u64 = start + offset;
                 let fills_req: bool = offset < callee_params.length && callee_params[offset].kind == PARAM_KIND_MACHINE;
                 let rejected: bool = match !fills_req && pos < arg_handles.length {
                     true -> {

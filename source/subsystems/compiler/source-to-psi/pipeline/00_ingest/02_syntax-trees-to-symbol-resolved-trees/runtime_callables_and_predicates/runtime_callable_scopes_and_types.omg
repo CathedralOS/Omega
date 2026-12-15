@@ -147,7 +147,11 @@ public machine bind_runtime_callable_scopes(
                                                     opened_parameter_start: existing.opened_parameter_start,
                                                     opened_parameter_count: existing.opened_parameter_count
                                                 };
-                                                bind_loop(scope_table, pending_table, pending_index + 1u64, contract_table, bound_count +% 1u64)
+                                                let next_bound: u64 = match bound_count < 18446744073709551615u64 {
+                                                    true -> bound_count + 1u64,
+                                                    false -> bound_count
+                                                };
+                                                bind_loop(scope_table, pending_table, pending_index + 1u64, contract_table, next_bound)
                                             }
                                         }
                                     }
