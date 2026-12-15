@@ -63,3 +63,17 @@ field-assignment	exit	42
 indexed-stmt-after	refuse	2
 indexed-discard-after	refuse	2
 indexed-assignment	exit	42
+body-unit-empty	exit	42
+body-unit-literal	refuse	1
+body-unit-discard	exit	42
+body-unit-call	refuse	1
+body-unit-tail	exit	42
+body-unit-transition-first	refuse	1
+body-unit-transition-last	refuse	1
+body-unit-transition-empty	exit	42
+body-unit-transition-call	refuse	1
+body-byte-empty	refuse	1
+body-byte-value	exit	42
+body-byte-nested-empty	refuse	1
+body-nested-value	exit	42
+body-nested-empty	refuse	1

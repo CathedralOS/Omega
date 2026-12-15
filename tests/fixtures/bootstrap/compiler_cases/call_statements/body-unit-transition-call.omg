@@ -1,0 +1,5 @@
+machine main() -> u8 { helper(); 42 }
+
+machine helper() { transition false { true -> value(), _ -> {} } }
+
+machine value() -> u8 { 8 }
