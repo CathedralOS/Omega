@@ -365,7 +365,7 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     };
     require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 2u64) == |lf|::LIVE_OK);
 
-    // UseDef operand must be rejected.
+    // UseDef operand and unknown access tags must both be rejected.
     bufs.lf_cops[2u64] = |lf|::ConstraintOperand {
         instruction_id: 2u32,
         operand_ordinal: 0u16,
@@ -377,6 +377,102 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         early_clobber: false
     };
     require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
+
+    bufs.lf_cops[2u64].access = 3u8;
+    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
+
+    // Out-of-bounds edge target/source, OOB substitution range, and vreg >= 64 must fail closed.
+    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
+        source_block: 0u64,
+        target_block: 2u64,
+        sub_start: 0u64,
+        sub_count: 0u64
+    };
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+
+    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
+        source_block: 2u64,
+        target_block: 1u64,
+        sub_start: 0u64,
+        sub_count: 0u64
+    };
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+
+    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
+        source_block: 0u64,
+        target_block: 1u64,
+        sub_start: 8u64,
+        sub_count: 1u64
+    };
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+
+    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
+        source_block: 0u64,
+        target_block: 1u64,
+        sub_start: 0u64,
+        sub_count: 1u64
+    };
+    bufs.lf_subs[0u64] = |lf|::EdgeSubPair { parameter: 64u32, argument: 1u32 };
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+
+    bufs.lf_subs[0u64] = |lf|::EdgeSubPair { parameter: 2u32, argument: 64u32 };
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 2u64, @bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], valid_mask, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+
+    // Nine tied edges (18 distinct virtual registers) plus an untied early-clobber def
+    // on one of those tied registers must still be rejected instead of overflowing the register table.
+    mutable wide_operands: [|lf|::ConstraintOperand; 19];
+    fill_nine_tied_pairs(@mutable wide_operands[..], 0u64);
+    wide_operands[18u64] = |lf|::ConstraintOperand {
+        instruction_id: 20u32,
+        operand_ordinal: 0u16,
+        virtual_register: 1u32,
+        access: |lf|::OP_ACCESS_DEF,
+        class_id: 0u16,
+        has_tied_to: false,
+        tied_to_ordinal: 0u16,
+        early_clobber: true
+    };
+    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 18u64) == |lf|::LIVE_OK);
+    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 19u64) == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+
+    machine fill_nine_tied_pairs(
+        operands: @mutable [|lf|::ConstraintOperand],
+        pair_index: u64
+    )
+        requires pair_index <= 9u64 && operands.length == 19u64
+        terminates by 9u64 - pair_index
+    {
+        match pair_index < 9u64 {
+            false -> {},
+            true -> {
+                let use_slot: u64 = pair_index * 2u64;
+                let def_slot: u64 = use_slot + 1u64;
+                let instruction_id: u32 = (pair_index + 1u64) as u32;
+                let base_vreg: u32 = ((pair_index * 2u64) + 1u64) as u32;
+                operands[use_slot] = |lf|::ConstraintOperand {
+                    instruction_id: instruction_id,
+                    operand_ordinal: 0u16,
+                    virtual_register: base_vreg,
+                    access: |lf|::OP_ACCESS_USE,
+                    class_id: 0u16,
+                    has_tied_to: false,
+                    tied_to_ordinal: 0u16,
+                    early_clobber: false
+                };
+                operands[def_slot] = |lf|::ConstraintOperand {
+                    instruction_id: instruction_id,
+                    operand_ordinal: 1u16,
+                    virtual_register: base_vreg + 1u32,
+                    access: |lf|::OP_ACCESS_DEF,
+                    class_id: 0u16,
+                    has_tied_to: true,
+                    tied_to_ordinal: 0u16,
+                    early_clobber: false
+                };
+                fill_nine_tied_pairs(operands, pair_index + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_machine_effects_catalog_calls_operands_and_transparency(
