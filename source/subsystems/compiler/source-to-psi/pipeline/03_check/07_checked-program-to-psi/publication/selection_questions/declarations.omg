@@ -21,6 +21,7 @@ public const DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT: u32 = 9u32;
 public const DECL_ERR_OUTSIDE_LEXICAL_CONTEXT: u32 = 10u32;
 public const DECL_ERR_COMPETING_CALLABLE_EVIDENCE: u32 = 11u32;
 public const DECL_ERR_FIXED_CORE_ORDINAL_OVERFLOW: u32 = 12u32;
+public const DECL_ERR_SCOPE_SCRATCH_OVERFLOW: u32 = 13u32;
 
 public const PURPOSE_BUILD: u32 = 0u32;
 public const PURPOSE_PRODUCT: u32 = 1u32;
@@ -344,7 +345,7 @@ machine lookup_package_witness_scope(
                     false -> {
                         let row: PackageWitnessScopeRow = rows[midpoint];
                         transition witness_scope_key_is_less(row.declared_owner_slot, row.witness_symbol_slot, target_owner, target_witness) {
-                            true -> lower_bound(rows, target_owner, target_witness, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            true -> lower_bound(rows, target_owner, target_witness, midpoint + 1u64, high, remaining_steps - 1u64),
                             false -> lower_bound(rows, target_owner, target_witness, low, midpoint, remaining_steps - 1u64)
                         }
                     }
@@ -422,7 +423,7 @@ machine machine_owns_state(
     target_state_slot: u32
 ) -> bool {
     let start_index: u64 = state_start as u64;
-    let end_index: u64 = start_index +% (state_count as u64);
+    let end_index: u64 = start_index + (state_count as u64);
     slice_contains_u32_in_range(machine_state_slots, start_index, end_index, target_state_slot)
 }
 
@@ -506,88 +507,92 @@ machine walk_lexical_scopes(
                                             visited_count: visited_count
                                         },
                                     false -> {
-                                        let next_visited: u64 = match visited_count < scratch.length {
-                                            true -> {
-                                                scratch[visited_count] = current_scope;
-                                                visited_count +% 1u64
-                                            },
-                                            false -> visited_count
-                                        };
-                                        let scope_index: u64 = current_scope as u64;
-                                        transition scope_index >= table.length {
+                                        transition visited_count >= scratch.length {
                                             true -> ScopeWalkOutcome {
-                                                    status: DECL_ERR_INVALID_SYMBOL,
+                                                    status: DECL_ERR_SCOPE_SCRATCH_OVERFLOW,
                                                     found: false,
-                                                    visited_count: next_visited
+                                                    visited_count: visited_count
                                                 },
                                             false -> {
-                                                let node: SymbolNodeRow = table[scope_index];
-                                                let owns_target: bool = current_scope == target_owner || machine_owns_state(
-                                                    state_slots,
-                                                    node.machine_state_start,
-                                                    node.machine_state_count,
-                                                    target_owner
-                                                );
-                                                transition owns_target {
-                                                    true -> ScopeWalkOutcome { status: DECL_OK, found: true, visited_count: next_visited },
+                                                scratch[visited_count] = current_scope;
+                                                let next_visited: u64 = visited_count + 1u64;
+                                                let scope_index: u64 = current_scope as u64;
+                                                transition scope_index >= table.length {
+                                                    true -> ScopeWalkOutcome {
+                                                            status: DECL_ERR_INVALID_SYMBOL,
+                                                            found: false,
+                                                            visited_count: next_visited
+                                                        },
                                                     false -> {
-                                                        transition node.kind == SYMBOL_KIND_CALLABLE_CONTRACT {
-                                                            true -> {
-                                                                transition node.callable_lexical_parent_slot == ABSENT_SLOT {
-                                                                    true ->
-                                                                        ScopeWalkOutcome {
-                                                                            status: DECL_ERR_CALLABLE_SCOPE_NO_CONTRACT,
-                                                                            found: false,
-                                                                            visited_count: next_visited
-                                                                        },
-                                                                    false -> {
-                                                                        transition node.callable_parent_ambiguous {
+                                                        let node: SymbolNodeRow = table[scope_index];
+                                                        let owns_target: bool = current_scope == target_owner || machine_owns_state(
+                                                            state_slots,
+                                                            node.machine_state_start,
+                                                            node.machine_state_count,
+                                                            target_owner
+                                                        );
+                                                        transition owns_target {
+                                                            true -> ScopeWalkOutcome { status: DECL_OK, found: true, visited_count: next_visited },
+                                                            false -> {
+                                                                transition node.kind == SYMBOL_KIND_CALLABLE_CONTRACT {
+                                                                    true -> {
+                                                                        transition node.callable_lexical_parent_slot == ABSENT_SLOT {
                                                                             true ->
                                                                                 ScopeWalkOutcome {
-                                                                                    status: DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT,
+                                                                                    status: DECL_ERR_CALLABLE_SCOPE_NO_CONTRACT,
                                                                                     found: false,
                                                                                     visited_count: next_visited
                                                                                 },
-                                                                            false ->
-                                                                                walk_step(
-                                                                                    table,
-                                                                                    state_slots,
-                                                                                    node.callable_lexical_parent_slot,
-                                                                                    target_owner,
-                                                                                    follow_copied,
-                                                                                    scratch,
-                                                                                    start_offset,
-                                                                                    next_visited,
-                                                                                    remaining_steps - 1u64
-                                                                                )
+                                                                            false -> {
+                                                                                transition node.callable_parent_ambiguous {
+                                                                                    true ->
+                                                                                        ScopeWalkOutcome {
+                                                                                            status: DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT,
+                                                                                            found: false,
+                                                                                            visited_count: next_visited
+                                                                                        },
+                                                                                    false ->
+                                                                                        walk_step(
+                                                                                            table,
+                                                                                            state_slots,
+                                                                                            node.callable_lexical_parent_slot,
+                                                                                            target_owner,
+                                                                                            follow_copied,
+                                                                                            scratch,
+                                                                                            start_offset,
+                                                                                            next_visited,
+                                                                                            remaining_steps - 1u64
+                                                                                        )
+                                                                                }
+                                                                            }
                                                                         }
+                                                                    },
+                                                                    false -> {
+                                                                        let next_scope: u32 = match node.conformance_owner_slot != ABSENT_SLOT {
+                                                                            true -> node.conformance_owner_slot,
+                                                                            false ->
+                                                                                match follow_copied == false && node.application_template_slot != ABSENT_SLOT {
+                                                                                    true -> node.application_template_slot,
+                                                                                    false ->
+                                                                                        match follow_copied == false && node.closed_requirement_template_slot != ABSENT_SLOT {
+                                                                                            true -> node.closed_requirement_template_slot,
+                                                                                            false -> node.parent_slot
+                                                                                        }
+                                                                                }
+                                                                        };
+                                                                        walk_step(
+                                                                            table,
+                                                                            state_slots,
+                                                                            next_scope,
+                                                                            target_owner,
+                                                                            follow_copied,
+                                                                            scratch,
+                                                                            start_offset,
+                                                                            next_visited,
+                                                                            remaining_steps - 1u64
+                                                                        )
                                                                     }
                                                                 }
-                                                            },
-                                                            false -> {
-                                                                let next_scope: u32 = match node.conformance_owner_slot != ABSENT_SLOT {
-                                                                    true -> node.conformance_owner_slot,
-                                                                    false ->
-                                                                        match follow_copied == false && node.application_template_slot != ABSENT_SLOT {
-                                                                            true -> node.application_template_slot,
-                                                                            false ->
-                                                                                match follow_copied == false && node.closed_requirement_template_slot != ABSENT_SLOT {
-                                                                                    true -> node.closed_requirement_template_slot,
-                                                                                    false -> node.parent_slot
-                                                                                }
-                                                                        }
-                                                                };
-                                                                walk_step(
-                                                                    table,
-                                                                    state_slots,
-                                                                    next_scope,
-                                                                    target_owner,
-                                                                    follow_copied,
-                                                                    scratch,
-                                                                    start_offset,
-                                                                    next_visited,
-                                                                    remaining_steps - 1u64
-                                                                )
                                                             }
                                                         }
                                                     }
@@ -961,7 +966,7 @@ public machine dedup_callable_declaration(
                     false -> {
                         let entry: CallableDeclarationEntry = entries[midpoint];
                         transition callable_key_is_less(entry.purpose, entry.identity_hash, target_purpose, target_identity) {
-                            true -> lower_bound(entries, target_purpose, target_identity, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            true -> lower_bound(entries, target_purpose, target_identity, midpoint + 1u64, high, remaining_steps - 1u64),
                             false -> lower_bound(entries, target_purpose, target_identity, low, midpoint, remaining_steps - 1u64)
                         }
                     }
