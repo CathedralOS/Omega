@@ -180,8 +180,7 @@ machine shift_right_sym_loop(
     terminates by pos - insert_at
 {
     match pos > insert_at {
-        false -> {
-        },
+        false -> {},
         true -> {
             family[pos] = family[pos - 1u64];
             shift_right_sym_loop(family, insert_at, pos - 1u64)
@@ -378,6 +377,7 @@ machine count_receipts_for_const_loop(
 ) -> u64
     requires slot_len <= slots.length
     requires idx <= slot_len
+    requires acc <= idx
     terminates by slot_len - idx
 {
     match idx < slot_len {
@@ -387,7 +387,7 @@ machine count_receipts_for_const_loop(
                 true -> 1u64,
                 false -> 0u64
             };
-            count_receipts_for_const_loop(slots, slot_len, constant_index, idx + 1u64, acc +% inc)
+            count_receipts_for_const_loop(slots, slot_len, constant_index, idx + 1u64, acc + inc)
         }
     }
 }
@@ -617,37 +617,32 @@ machine subject_coords_reached_loop(
     check_parent: bool
 ) -> bool
     requires reached_len <= reached.length
-    requires rel <= len
+    requires start <= coords.length && len <= coords.length - start && rel <= len
     terminates by len - rel
 {
     match rel < len {
         false -> false,
         true -> {
-            let abs_idx: u64 = start +% rel;
-            match abs_idx < coords.length {
-                false -> false,
-                true -> {
-                    let sym: SymbolKey = coords[abs_idx];
-                    let direct: LookupIndex = family_position(reached, reached_len, sym);
-                    match direct.found {
-                        true -> true,
-                        false ->
-                            match check_parent {
-                                false -> subject_coords_reached_loop(owners, reached, reached_len, coords, start, len, rel + 1u64, check_parent),
-                                true -> {
-                                    let olu: LookupIndex = find_owner_row_loop(owners, sym, 0u64);
-                                    let parent_hit: bool = match olu.found && olu.index < owners.length && owners[olu.index].has_parent {
-                                        true -> family_position(reached, reached_len, owners[olu.index].parent).found,
-                                        false -> false
-                                    };
-                                    match parent_hit {
-                                        true -> true,
-                                        false -> subject_coords_reached_loop(owners, reached, reached_len, coords, start, len, rel + 1u64, check_parent)
-                                    }
-                                }
+            let abs_idx: u64 = start + rel;
+            let sym: SymbolKey = coords[abs_idx];
+            let direct: LookupIndex = family_position(reached, reached_len, sym);
+            match direct.found {
+                true -> true,
+                false ->
+                    match check_parent {
+                        false -> subject_coords_reached_loop(owners, reached, reached_len, coords, start, len, rel + 1u64, check_parent),
+                        true -> {
+                            let olu: LookupIndex = find_owner_row_loop(owners, sym, 0u64);
+                            let parent_hit: bool = match olu.found && olu.index < owners.length && owners[olu.index].has_parent {
+                                true -> family_position(reached, reached_len, owners[olu.index].parent).found,
+                                false -> false
+                            };
+                            match parent_hit {
+                                true -> true,
+                                false -> subject_coords_reached_loop(owners, reached, reached_len, coords, start, len, rel + 1u64, check_parent)
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -662,8 +657,17 @@ machine subject_is_reached(
 ) -> bool
     requires reached_len <= reached.length
 {
-    let check_parent: bool = sel.subject_kind != SUBJECT_BOUNDARY_TRAIT;
-    subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, check_parent)
+    let span_ok: bool = sel.coord_start <= coords.length && sel.coord_len <= coords.length - sel.coord_start;
+    match !span_ok {
+        true -> false,
+        false ->
+            match sel.subject_kind {
+                0u8 -> subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, false),
+                1u8 -> subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
+                2u8 -> subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
+                _ -> false
+            }
+    }
 }
 
 data PushCallsOutcome [copy] {
@@ -869,6 +873,7 @@ machine mark_reached_providers_loop(
     requires reached_len <= reached.length
     requires selections.length <= used.length
     requires idx <= selections.length
+    requires added <= idx
     requires calls_len <= calls.length
     ensures result.calls_len <= calls.length
     terminates by selections.length - idx
@@ -898,7 +903,7 @@ machine mark_reached_providers_loop(
                             used[idx] = true;
                             let enq: PushCallsOutcome = enqueue_provider_calls(conformances, selections[idx], calls, calls_len);
                             match enq.ok {
-                                false -> MarkProvidersOutcome { ok: false, added: added +% 1u64, calls_len: enq.calls_len },
+                                false -> MarkProvidersOutcome { ok: false, added: added + 1u64, calls_len: enq.calls_len },
                                 true ->
                                     mark_reached_providers_loop(
                                         owners,
@@ -909,7 +914,7 @@ machine mark_reached_providers_loop(
                                         selections,
                                         used,
                                         idx + 1u64,
-                                        added +% 1u64,
+                                        added + 1u64,
                                         calls,
                                         enq.calls_len
                                     )
@@ -917,6 +922,22 @@ machine mark_reached_providers_loop(
                         }
                     }
             }
+    }
+}
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    let sum: u128 = (a as u128) + (b as u128);
+    match sum <= 18446744073709551615u128 {
+        true -> CheckedU64 { ok: true, value: sum as u64 },
+        false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
@@ -983,46 +1004,52 @@ machine reached_providers_fixpoint_loop(
                     match m_def.ok {
                         false -> false,
                         true -> {
-                            let total_added: u64 = m_ov.added +% m_def.added;
-                            match total_added == 0u64 {
-                                true -> true,
-                                false ->
-                                    match total_added <= rem_unmatched && rem_unmatched - total_added < rem_unmatched {
-                                        false -> false,
-                                        true -> {
-                                            let fl: FollowCallsOutcome = follow_calls_dfs_loop(
-                                                edges,
-                                                symbols,
-                                                symbols_len,
-                                                visited,
-                                                visited_len,
-                                                calls,
-                                                m_def.calls_len
-                                            );
-                                            match fl.ok {
+                            let added_sum: CheckedU64 = checked_add_u64(m_ov.added, m_def.added);
+                            match !added_sum.ok {
+                                true -> false,
+                                false -> {
+                                    let total_added: u64 = added_sum.value;
+                                    match total_added == 0u64 {
+                                        true -> true,
+                                        false ->
+                                            match total_added <= rem_unmatched && rem_unmatched - total_added < rem_unmatched {
                                                 false -> false,
-                                                true ->
-                                                    reached_providers_fixpoint_loop(
-                                                        owners,
-                                                        conformances,
+                                                true -> {
+                                                    let fl: FollowCallsOutcome = follow_calls_dfs_loop(
                                                         edges,
-                                                        coords,
-                                                        overrides,
-                                                        defaults,
-                                                        override_used,
-                                                        default_used,
                                                         symbols,
-                                                        fl.symbols_len,
-                                                        reached,
-                                                        exp.len,
+                                                        symbols_len,
                                                         visited,
-                                                        fl.visited_len,
+                                                        visited_len,
                                                         calls,
-                                                        rem_unmatched - total_added
-                                                    )
+                                                        m_def.calls_len
+                                                    );
+                                                    match fl.ok {
+                                                        false -> false,
+                                                        true ->
+                                                            reached_providers_fixpoint_loop(
+                                                                owners,
+                                                                conformances,
+                                                                edges,
+                                                                coords,
+                                                                overrides,
+                                                                defaults,
+                                                                override_used,
+                                                                default_used,
+                                                                symbols,
+                                                                fl.symbols_len,
+                                                                reached,
+                                                                exp.len,
+                                                                visited,
+                                                                fl.visited_len,
+                                                                calls,
+                                                                rem_unmatched - total_added
+                                                            )
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
@@ -1040,6 +1067,7 @@ machine count_true_loop(
 ) -> u64
     requires len <= flags.length
     requires idx <= len
+    requires acc <= idx
     terminates by len - idx
 {
     match idx < len {
@@ -1049,7 +1077,7 @@ machine count_true_loop(
                 true -> 1u64,
                 false -> 0u64
             };
-            count_true_loop(flags, len, idx + 1u64, acc +% inc)
+            count_true_loop(flags, len, idx + 1u64, acc + inc)
         }
     }
 }
@@ -1079,33 +1107,38 @@ public machine filter_reached_providers(
     match overrides.length == 0u64 && defaults.length == 0u64 {
         true -> ReachedProvidersOutcome { ok: true, override_count: 0u64, default_count: 0u64 },
         false -> {
-            let total_providers: u64 = overrides.length +% defaults.length;
-            let ok: bool = reached_providers_fixpoint_loop(
-                owners,
-                conformances,
-                edges,
-                coords,
-                overrides,
-                defaults,
-                override_used,
-                default_used,
-                symbols,
-                symbols_len,
-                reached,
-                0u64,
-                visited,
-                0u64,
-                calls,
-                total_providers
-            );
-            match ok {
-                false -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
-                true ->
-                    ReachedProvidersOutcome {
-                        ok: true,
-                        override_count: count_true_loop(@override_used[..], overrides.length, 0u64, 0u64),
-                        default_count: count_true_loop(@default_used[..], defaults.length, 0u64, 0u64)
+            let total_sum: CheckedU64 = checked_add_u64(overrides.length, defaults.length);
+            match !total_sum.ok {
+                true -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
+                false -> {
+                    let ok: bool = reached_providers_fixpoint_loop(
+                        owners,
+                        conformances,
+                        edges,
+                        coords,
+                        overrides,
+                        defaults,
+                        override_used,
+                        default_used,
+                        symbols,
+                        symbols_len,
+                        reached,
+                        0u64,
+                        visited,
+                        0u64,
+                        calls,
+                        total_sum.value
+                    );
+                    match ok {
+                        false -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
+                        true ->
+                            ReachedProvidersOutcome {
+                                ok: true,
+                                override_count: count_true_loop(@override_used[..], overrides.length, 0u64, 0u64),
+                                default_count: count_true_loop(@default_used[..], defaults.length, 0u64, 0u64)
+                            }
                     }
+                }
             }
         }
     }

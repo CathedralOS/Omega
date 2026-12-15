@@ -136,3 +136,40 @@ public machine test_policy_judging_and_shared_layout_policies()
     require_true(!|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pb_bad, |rc|::PUB_INVOCATION).found);
     require_true(!|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pc_single, |rc|::PUB_NONE).found);
 }
+
+public machine test_rejects_unknown_publication_and_malformed_caller_span()
+    satisfies CompileTimeCallsRoundCallersTests::run
+    crashes? Trap
+{
+    let plan: |rc|::PlannedCallRow = make_plan(70u64, 700u64, 9u64, true, 11u64, 99u8, false, true);
+    mutable callers: [|rc|::FrozenCallerRow; 2] = [
+        |rc|::FrozenCallerRow { group_index: 0u64, plan: plan, remaining: 2u64 },
+        |rc|::FrozenCallerRow { group_index: 0u64, plan: plan, remaining: 1u64 }
+    ];
+
+    // Unknown publication tag (99) is never promoted to checked by judge_policy_groups.
+    mutable bad_pub_groups: [|rc|::FrozenGroupRow; 1] = [|rc|::FrozenGroupRow { has_target: true, target_id: 11u64, publication: 99u8, checked: false, caller_start: 0u64, caller_len: 2u64 }];
+    |rc|::judge_policy_groups(@mutable bad_pub_groups[..], 1u64, @callers[..]);
+    require_true(!bad_pub_groups[0u64].checked);
+
+    // Even if a caller supplies checked=true with an unknown publication tag, take_round_caller
+    // refuses to classify it as PROG_CHECKED.
+    bad_pub_groups[0u64] = |rc|::FrozenGroupRow {
+        has_target: true,
+        target_id: 11u64,
+        publication: 99u8,
+        checked: true,
+        caller_start: 0u64,
+        caller_len: 2u64
+    };
+    let tk_bad_pub: |rc|::TakeResult = |rc|::take_round_caller(@bad_pub_groups[..], 1u64, @mutable callers[..], plan, 99u8);
+    require_true(tk_bad_pub.found && tk_bad_pub.program_kind == |rc|::PROG_FROZEN);
+
+    // Wrapping/out-of-range caller span (u64::MAX + 1 wrapping to 0) is rejected by both
+    // judge_policy_groups and take_round_caller instead of indexing callers[0].
+    mutable bad_span_groups: [|rc|::FrozenGroupRow; 1] = [|rc|::FrozenGroupRow { has_target: true, target_id: 11u64, publication: |rc|::PUB_LAYOUT_POLICY_INVOCATION, checked: false, caller_start: 18446744073709551615u64, caller_len: 2u64 }];
+    |rc|::judge_policy_groups(@mutable bad_span_groups[..], 1u64, @callers[..]);
+    require_true(!bad_span_groups[0u64].checked);
+    let tk_bad_span: |rc|::TakeResult = |rc|::take_round_caller(@bad_span_groups[..], 1u64, @mutable callers[..], plan, |rc|::PUB_LAYOUT_POLICY_INVOCATION);
+    require_true(!tk_bad_span.found);
+}
