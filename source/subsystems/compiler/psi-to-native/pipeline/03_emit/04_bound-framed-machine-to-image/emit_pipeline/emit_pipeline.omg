@@ -105,6 +105,7 @@ const ARM64_OPC_STP_X_PRE: u32 = 2843738112u32; // 0xA980_0000 (STP Xt1, Xt2, [X
 const ARM64_OPC_LDP_X_POST: u32 = 2831155200u32; // 0xA8C0_0000 (LDP Xt1, Xt2, [Xn], #imm7*8)
 const ARM64_OPC_STR_X_PRE: u32 = 4160752640u32; // 0xF800_0C00 (STR Xt, [Xn, #simm9]!)
 const ARM64_OPC_LDR_X_POST: u32 = 4164944896u32; // 0xF840_0400 (LDR Xt, [Xn], #simm9)
+const ARM64_OPC_EXTR_X: u32 = 2478833664u32; // 0x93C0_0000 (EXTR Xd, Xn, Xm, #imms; ROR when Xn == Xm)
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -2126,7 +2127,7 @@ machine encode_x86_64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI -> {
+        op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI || op == |selected_ir|::SEL_OP_ROR_RI -> {
             transition dst >= 16u8 || lhs >= 16u8 || inst.shift_amount >= 64u8 {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
@@ -2165,9 +2166,10 @@ machine encode_x86_64_instruction(
                                         true -> 73u8, // 0x49 (REX.W | REX.B)
                                         false -> 72u8 // 0x48 (REX.W)
                                     };
-                                    let modrm_base: u8 = match op == |selected_ir|::SEL_OP_SHL_RI {
-                                        true -> 224u8, // 0xE0 (/4)
-                                        false -> 232u8 // 0xE8 (/5)
+                                    let modrm_base: u8 = match op {
+                                        |selected_ir|::SEL_OP_SHL_RI -> 224u8, // 0xE0 (/4)
+                                        |selected_ir|::SEL_OP_SHR_U_RI -> 232u8, // 0xE8 (/5)
+                                        _ -> 200u8 // 0xC8 (/1 ROR)
                                     };
                                     let modrm: u8 = modrm_base | (dst & 7u8);
                                     match inst.shift_amount == 1u8 {
@@ -3596,7 +3598,7 @@ machine encode_aarch64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI -> {
+        op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI || op == |selected_ir|::SEL_OP_ROR_RI -> {
             transition dst > 30u8 || lhs > 30u8 || inst.shift_amount >= 64u8 {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
@@ -3609,17 +3611,16 @@ machine encode_aarch64_instruction(
                     let next_len: u64 = match sh == 0u32 && dst == lhs {
                         true -> cursor.text_len,
                         false -> {
-                            let word: u32 = match op == |selected_ir|::SEL_OP_SHL_RI {
-                                true ->
-                                    match sh == 0u32 {
-                                        true -> ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32),
-                                        false -> {
-                                            let immr: u32 = (64u32 - sh) & 63u32;
-                                            let imms: u32 = (63u32 - sh) & 63u32;
-                                            ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
-                                        }
-                                    },
-                                false -> ARM64_OPC_UBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                            let word: u32 = match {
+                                sh == 0u32 -> ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32),
+                                op == |selected_ir|::SEL_OP_SHL_RI -> {
+                                    let immr: u32 = (64u32 - sh) & 63u32;
+                                    let imms: u32 = (63u32 - sh) & 63u32;
+                                    ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                                },
+                                op == |selected_ir|::SEL_OP_ROR_RI ->
+                                    ARM64_OPC_EXTR_X | ((lhs as u32) << 16u32) | (sh << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
+                                _ -> ARM64_OPC_UBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
                             };
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         }
