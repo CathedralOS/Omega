@@ -294,6 +294,21 @@ mod tests {
     use selected_instructions::VirtualRegisterId;
 
     #[test]
+    fn unsigned_bounds_do_not_discard_wrapped_negative_words() {
+        let mut graph = AeGraph::with_capacity(8);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let high_bit = graph.add(ENode::ShrUImm(input, 63));
+        let one = graph.add(ENode::Const(1));
+        let mask = graph.add(ENode::Sub(high_bit, one));
+        // Subtraction produces -1 or 0 as signed values. Both are possible
+        // words when the source type supplies the full unsigned range.
+        graph.refine_value_range(mask, ValueRange::new(0, i128::from(u64::MAX)).unwrap());
+        let mut equivalents = Vec::new();
+        collect(&graph, &mut equivalents, &mut Vec::new());
+        assert!(!equivalents.contains(&(mask, ENode::Const(0))));
+    }
+
+    #[test]
     fn crossing_a_byte_boundary_preserves_both_possible_high_bits() {
         let mut eg = AeGraph::with_capacity(8);
         let x = eg.add(ENode::External(VirtualRegisterId(0)));
