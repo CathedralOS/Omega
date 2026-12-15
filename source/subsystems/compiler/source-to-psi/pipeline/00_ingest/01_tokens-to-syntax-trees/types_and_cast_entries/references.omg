@@ -458,20 +458,75 @@ machine after_qualified_argument_head(
     }
 }
 
-// expressions/static_arguments.rs. Only a non-name expression ending at
-// the list delimiter wins the path probe. A plain name stays a type.
-machine committed_argument(
+data ArgumentResult [copy] {
+    case Value;
+    case Name(rest: |input|::ParserCursor);
+    case Rejected;
+}
+
+// expressions/static_arguments.rs. The closing delimiter belongs to the list.
+machine classify_argument(
     stream: @|tokens|::CompactTokenStream,
     table: @|values|::ExpressionTable,
     result: |expressions|::ExpressionResult
-) -> bool {
+) -> ArgumentResult {
     transition result {
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             let index: u64 = handle.arena_index as u64;
-            index > 0 && index <= table.nodes.length && (next == GREATER || next == |input|::PUNCT_COMMA) && !(table.nodes[index - 1] in |values|::ExpressionNode::Name)
+            transition {
+                index == 0 || index > table.nodes.length || (next != GREATER && next != |input|::PUNCT_COMMA) -> ArgumentResult::Rejected,
+                _ -> {
+                    transition table.nodes[index - 1] {
+                        |values|::ExpressionNode::Name { application,.. } -> {
+                            transition |values|::has_application(application) {
+                                true -> ArgumentResult::Rejected,
+                                false -> ArgumentResult::Name { rest: rest }
+                            }
+                        },
+                        _ -> ArgumentResult::Value
+                    }
+                }
+            }
         },
-        _ -> false
+        _ -> ArgumentResult::Rejected
+    }
+}
+
+// The expression parser has already matched the parentheses. Reuse its
+// end cursor and retain only the inner path on the type name page.
+machine grouped_argument_name(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    rest: |input|::ParserCursor,
+    table: @mutable |types|::TypeReferenceTable
+) -> Step {
+    let first: |input|::ParserCursor = skip_groups(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
+    transition |names|::parse_static_name(stream, first, generation, true, table) {
+        |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
+        |names|::NameResult::Expected { site, code } -> expected(site, code),
+        |names|::NameResult::Parsed { name,.. } -> {
+            mutable after: |input|::ParserCursor = rest;
+            after.constant_position = cursor.constant_position;
+            Step::Emit {
+                node: |types|::TypeReferenceNode::Named { name: name },
+                rest: after
+            }
+        }
+    }
+
+    machine skip_groups(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        remaining: u64
+    ) -> |input|::ParserCursor
+        terminates by remaining
+    {
+        transition remaining > 0 && |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
+            true -> skip_groups(stream, |input|::cursor_advance(stream, cursor), remaining - 1),
+            false -> cursor
+        }
     }
 }
 
@@ -1435,7 +1490,7 @@ machine finish_expression(
                         Embedded::CallValue -> {
                             transition {
                                 result in |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-                                committed_argument(stream, @tables.expressions, result) ->
+                                classify_argument(stream, @tables.expressions, result) in ArgumentResult::Value ->
                                     finish_call_value(source, stream, generation, tables, stack, probe, result),
                                 _ -> expected(probe.cursor, GREATER)
                             }
@@ -1444,9 +1499,16 @@ machine finish_expression(
                             transition result {
                                 |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
                                 _ -> {
-                                    transition committed_argument(stream, @tables.expressions, result) {
-                                        true -> static_argument_expression(probe.cursor, result),
-                                        false -> {
+                                    transition classify_argument(stream, @tables.expressions, result) {
+                                        ArgumentResult::Value -> static_argument_expression(probe.cursor, result),
+                                        ArgumentResult::Name { rest } -> {
+                                            rewind_probe(stack, tables, probe);
+                                            transition required {
+                                                true -> grouped_argument_name(stream, probe.cursor, generation, rest, @mutable tables.type_references),
+                                                false -> enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
+                                            }
+                                        },
+                                        ArgumentResult::Rejected -> {
                                             rewind_probe(stack, tables, probe);
                                             argument_fallback(source, stream, probe.cursor, generation, probe.first, required, tables)
                                         }
