@@ -2,6 +2,7 @@
 use super::{Input, IntegerValue, OperationKind, TerminalMachine, ValueId, definition};
 
 pub(super) struct Join {
+    comparison: [ValueId; 3],
     constant: ValueId,
     fallback: u32,
     byte: ValueId,
@@ -67,6 +68,33 @@ impl Input {
                         self.rows[position - 1].kind,
                         "ConditionalBranchU64GreaterOrEqual"
                     );
+                    let compare = &self.rows[position - 2];
+                    assert_eq!(
+                        compare.kind, "CompareI64",
+                        "joined index requires explicit CompareI64 evidence"
+                    );
+                    let values_of = |position: usize| {
+                        self.rows[position]
+                            .operations
+                            .split_terminator(',')
+                            .filter_map(|tag| tag.strip_prefix('v'))
+                            .map(|value| ValueId::new(value.parse().unwrap()).unwrap())
+                            .collect::<Vec<_>>()
+                    };
+                    let comparison: [ValueId; 3] = values_of(position - 2)
+                        .try_into()
+                        .expect("expected two operands and condition");
+                    assert_eq!(values_of(position - 1), [comparison[2]]);
+                    assert_eq!(compare.reads.len(), 2);
+                    for (&register, value) in
+                        compare.reads.iter().zip([comparison[1], comparison[0]])
+                    {
+                        let input = &self.registers[register];
+                        assert_eq!(input.definitions, 1);
+                        let copy = &self.rows[input.producer.unwrap()];
+                        assert_eq!(copy.kind, "CopyI64");
+                        assert_eq!(values_of(input.producer.unwrap()), [value]);
+                    }
                     let immediate = row
                         .kind
                         .strip_prefix("MaterializeI64{value:Signed(")
@@ -76,14 +104,15 @@ impl Input {
                         .parse()
                         .unwrap();
                     assert!(row.reads.is_empty() && values.next().is_none());
-                    assert!(constant.replace((result, immediate)).is_none());
+                    assert!(constant.replace((result, immediate, comparison)).is_none());
                     break;
                 }
             }
         }
-        let (constant, fallback) = constant.expect("missing index fallback");
+        let (constant, fallback, comparison) = constant.expect("missing index fallback");
         let (byte, widened) = byte.expect("missing incoming byte");
         Join {
+            comparison,
             constant,
             fallback,
             byte,
@@ -93,7 +122,12 @@ impl Input {
 }
 
 impl Join {
-    pub(super) fn check(&self, machine: &TerminalMachine, parameter: ValueId) -> u32 {
+    pub(super) fn check(
+        &self,
+        machine: &TerminalMachine,
+        parameter: ValueId,
+        left: ValueId,
+    ) -> (u32, u8) {
         let (block, slot) = machine
             .blocks
             .iter()
@@ -134,14 +168,88 @@ impl Join {
             )
         };
         assert_eq!(*operand, self.byte);
+        let [width, stride, base] = machine.parameters.as_slice() else {
+            panic!("expected three scalar inputs")
+        };
+        for formal in &machine.parameters {
+            let semantic_vocabulary::ScalarType::Integer(kind) = formal.scalar_type else {
+                panic!("noninteger address")
+            };
+            assert_eq!(kind.sign(), semantic_vocabulary::IntegerSign::Unsigned);
+            assert_eq!(kind.bits(), Some(64));
+        }
+        let [expected_width, expected_base, condition] = self.comparison;
+        assert_eq!([expected_width, expected_base], [width.id, base.id]);
         assert!(
-            matches!(
-                definition(machine, self.byte),
-                Some(OperationKind::ByteSequenceRead { .. })
-            ),
-            "expected incoming byte {:?}",
-            definition(machine, self.byte)
+            matches!(definition(machine,condition),Some(OperationKind::IntegerLessOrEqual{left,right}) if *left==width.id && *right==base.id)
         );
-        self.fallback
+        let Some(OperationKind::IntegerWiden { operand }) = definition(machine, left) else {
+            panic!("expected widened left byte")
+        };
+        let read = |value| {
+            let Some(OperationKind::ByteSequenceRead {
+                source,
+                index,
+                length,
+                ..
+            }) = definition(machine, value)
+            else {
+                panic!("expected descriptor read")
+            };
+            assert_eq!(source.place, machine.structural_parameters[0].place);
+            assert!(source.path.is_empty());
+            assert!(
+                matches!(definition(machine,*length),Some(OperationKind::ByteSequenceLength{source:descriptor}) if descriptor==source)
+            );
+            *index
+        };
+        let row = read(*operand);
+        let mut current = row;
+        let mut lane = 0;
+        while current != base.id {
+            let Some(OperationKind::ExactIntegerAdd { left, right, .. }) =
+                definition(machine, current)
+            else {
+                panic!("unexpected row index")
+            };
+            assert_eq!(*right, stride.id);
+            current = *left;
+            lane += 1;
+            assert!(lane <= 2);
+        }
+        let index = read(self.byte);
+        let difference = |value| matches!(definition(machine,value),Some(OperationKind::ExactIntegerSubtract{left,right,..}) if *left==row && *right==width.id);
+        if lane == 0 {
+            assert!(difference(index));
+        } else {
+            let (target, position) = machine
+                .blocks
+                .iter()
+                .find_map(|block| {
+                    Some((
+                        block.id,
+                        block
+                            .parameters
+                            .iter()
+                            .position(|value| value.id == index)?,
+                    ))
+                })
+                .unwrap();
+            let incoming: Vec<_> = machine
+                .blocks
+                .iter()
+                .flat_map(|block| block.terminator.scalar_arguments_to(target))
+                .map(|edge| edge[position])
+                .collect();
+            assert_eq!(incoming.len(), 2);
+            assert!(incoming.iter().any(|&value| difference(value)));
+            assert!(incoming.iter().any(|&value| matches!(
+                definition(machine, value),
+                Some(OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(0)
+                })
+            )));
+        }
+        (self.fallback, lane)
     }
 }

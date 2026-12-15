@@ -1,5 +1,6 @@
 //! Decode the producers of non-byte array indices. A masked index can
 //! survive a diamond, whereas a signed index may be spilled and reloaded.
+mod address;
 mod input;
 use super::consumers::stack_slot;
 use iced_x86::{
@@ -10,7 +11,7 @@ use iced_x86::{
 pub(in crate::aegraph::byte_site_replay) enum Calculation {
     Bias {
         immediate: i64,
-        parameter: Option<u32>,
+        parameter: Option<(u32, u8)>,
     },
     Mask {
         bits: u8,
@@ -66,7 +67,7 @@ impl<'rows> Flow<'rows> {
         position: usize,
         mut index: Register,
         expected: i64,
-        parameter: Option<u32>,
+        parameter: Option<(u32, u8)>,
     ) {
         let mut cursor = position;
         let mut extend = self.prior(cursor);

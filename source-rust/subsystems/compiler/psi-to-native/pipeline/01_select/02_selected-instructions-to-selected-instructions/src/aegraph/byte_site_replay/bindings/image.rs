@@ -185,7 +185,9 @@ impl Index {
                     .any(|block| block.parameters.iter().any(|value| value.id == *right)),
                 parameter.is_some()
             );
-            let parameter = parameter.as_ref().map(|join| join.check(machine, *right));
+            let parameter = parameter
+                .as_ref()
+                .map(|join| join.check(machine, *right, *left));
             Calculation::Bias {
                 immediate,
                 parameter,
