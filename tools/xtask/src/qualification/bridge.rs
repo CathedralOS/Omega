@@ -19,6 +19,7 @@ const REQUIRED: &[&str] = &[
     "test_copy_transfer_replay_pricing_identities_and_dataflow",
     "test_correspondence_binary_facts_and_single_packed",
     "test_flow_dominates_and_branch_bounds",
+    "test_flow_erased_unsigned_sum_and_increment_bounds",
     "test_foreign_result_chain_and_known_bits_bounds_fail_closed",
     "test_indexed_masked_arithmetic",
     "test_known_bits_and_entry_ranges",
@@ -79,6 +80,11 @@ fn comparisons<'report>(
             return Err(format!("missing bridge comparison: {name}"));
         }
     }
+    if let Some(name) = passed.iter().find(|name| !REQUIRED.contains(name)) {
+        return Err(format!(
+            "register bridge comparison {name} in qualification/bridge.rs"
+        ));
+    }
     Ok(passed)
 }
 
@@ -128,9 +134,17 @@ mod tests {
         }
         assert_eq!(comparisons(&report, host).unwrap().len(), REQUIRED.len());
         for name in REQUIRED {
+            let omitted = report
+                .lines()
+                .filter(|line| !line.contains(name))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(comparisons(&omitted, host).is_err());
             assert!(comparisons(&report.replace(name, "replacement"), host).is_err());
         }
+        let extra = format!("`test_extra` in group `AegraphBridgeTests::run` (target `{host}`): ");
         for changed in [
+            format!("{report}test plan for {extra}{PLAN}\ntest {extra}{PASS}\n"),
             report.replacen(PASS, "passed on Psi interpreter", 1),
             report.replacen(PLAN, "native unavailable", 1),
             report.replacen(host, "linux_arm64", 1),
