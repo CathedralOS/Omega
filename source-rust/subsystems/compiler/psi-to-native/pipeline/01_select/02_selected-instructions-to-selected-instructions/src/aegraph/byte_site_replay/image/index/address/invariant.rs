@@ -3,6 +3,11 @@
 use super::{Code, Flow, FlowControl, Instruction, OpKind, Register, State, Value, stack_slot};
 use iced_x86::{InstructionInfoFactory, OpAccess};
 
+pub(super) struct Paths {
+    pub(super) reachable: Vec<bool>,
+    pub(super) edges: Vec<(usize, usize)>,
+    start: usize,
+}
 impl State {
     fn values(&mut self) -> impl Iterator<Item = &mut Value> {
         self.registers.iter_mut().chain(&mut self.slots)
@@ -132,7 +137,7 @@ impl Flow<'_> {
     }
     // Discover all direct successors first. An unknown exit could
     // re-enter the loop, so refuse it before excluding exit-only paths.
-    fn reaching(&self, entry: usize, start: usize, target: usize) -> Vec<bool> {
+    pub(super) fn discover(&self, entry: usize, start: usize) -> Paths {
         let mut reached = vec![false; self.rows.len()];
         let mut pending = vec![start];
         let mut predecessors = Vec::new();
@@ -147,9 +152,20 @@ impl Flow<'_> {
             });
         }
         predecessors.sort_unstable();
-        assert!(reached[target], "unreachable address");
-        reached.fill(false);
-        pending.push(target);
+        Paths {
+            reachable: reached,
+            edges: predecessors,
+            start,
+        }
+    }
+    fn reaching(&self, paths: &Paths, targets: &[usize]) -> Vec<bool> {
+        let predecessors = &paths.edges;
+        let mut pending = targets.to_vec();
+        assert!(
+            targets.iter().all(|&target| paths.reachable[target]),
+            "unreachable address"
+        );
+        let mut reached = vec![false; self.rows.len()];
         while let Some(position) = pending.pop() {
             if std::mem::replace(&mut reached[position], true) {
                 continue;
@@ -170,20 +186,21 @@ impl Flow<'_> {
             assert_eq!(initial, seed, "inconsistent ABI inputs for loop");
             return stable.clone();
         }
-        let stable = self.propagate(entry, header, header, initial, true);
+        let [stable] = self.propagate(&self.discover(entry, header), [header], initial, None);
         self.invariants
             .push((header, initial.clone(), stable.clone()));
         stable
     }
-    pub(super) fn propagate(
+    pub(super) fn propagate<const COUNT: usize>(
         &self,
-        entry: usize,
-        start: usize,
-        target: usize,
+        paths: &Paths,
+        targets: [usize; COUNT],
         initial: &State,
-        advance: bool,
-    ) -> State {
-        let reaches = self.reaching(entry, start, target);
+        masked_update: Option<(usize, usize)>,
+    ) -> [State; COUNT] {
+        let start = paths.start;
+        let advance = masked_update.is_none();
+        let reaches = self.reaching(paths, &targets);
         let mut states = vec![None; self.rows.len()];
         states[start] = Some(Box::new(initial.clone()));
         let mut pending = vec![start];
@@ -193,6 +210,19 @@ impl Flow<'_> {
             let mut state = states[position].as_deref().unwrap().clone();
             let row = self.rows[position];
             state.transfer(row, &mut factory);
+            if let Some((writer, store)) = masked_update {
+                if position == writer || position == store {
+                    // A previously copied mask cannot certify a different read or a second update.
+                    for value in state.values() {
+                        if *value == Value::Masked {
+                            *value = Value::Unknown;
+                        }
+                    }
+                }
+                if position == writer {
+                    state.registers[row.op0_register().number()] = Value::Masked;
+                }
+            }
             let send = |next: usize| {
                 if !reaches[next] {
                     return;
@@ -214,6 +244,6 @@ impl Flow<'_> {
             self.successors(position, send);
         }
         assert!(!advance || returned, "no reachable back edge");
-        *states[target].take().unwrap()
+        targets.map(|target| states[target].as_deref().unwrap().clone())
     }
 }

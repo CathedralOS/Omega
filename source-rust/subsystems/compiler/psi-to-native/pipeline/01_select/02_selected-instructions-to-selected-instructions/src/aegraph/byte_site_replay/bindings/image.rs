@@ -62,7 +62,13 @@ impl Input {
                 .unwrap();
             (
                 row,
-                Some(self.mask_operands(declarations, source.producer.unwrap(), bits, offset)),
+                Some(self.mask_operands(
+                    declarations,
+                    source.producer.unwrap(),
+                    register,
+                    bits,
+                    offset,
+                )),
             )
         };
         let mut references = arithmetic
@@ -385,6 +391,7 @@ impl Index {
                 bits,
                 offset: mask.offset,
                 scalars: mask.scalars,
+                update: mask.store.check(machine, source, result),
             }
         } else {
             let Some(

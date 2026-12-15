@@ -1,6 +1,7 @@
 //! Check byte addresses from a System V entry through a direct prefix.
 //! Loop prefixes are checked with the facts common to all iterations.
 mod invariant;
+mod stores;
 use super::{Flow, stack_slot};
 use iced_x86::{Code, FlowControl, Instruction, Mnemonic, OpKind, Register};
 
@@ -10,6 +11,7 @@ enum Value {
     Unknown,
     Width,
     ParameterIndex,
+    Masked,
     Adjacent(u8),
     Sum(u8, u8),
     Stride,
@@ -152,7 +154,7 @@ impl State {
 }
 
 impl Flow<'_> {
-    pub(super) fn masked_address(&self, position: usize, scalars: u8) {
+    pub(super) fn masked_address(&self, position: usize, scalars: u8, update: super::Update) {
         let frame = self.frame(position);
         let mut state = State::entry(self.rows[frame].immediate(1));
         state.registers.fill(Unknown);
@@ -174,18 +176,7 @@ impl Flow<'_> {
             // Six preserved registers and the return address precede stack arguments.
             state.stack_descriptor = Some(state.slots.len() + 7 + slot - registers.len());
         }
-        let before = self.propagate(frame, frame + 1, position, &state, false);
-        let read = self.rows[position];
-        assert_eq!(
-            before.read(read.memory_base()),
-            Descriptor,
-            "wrong masked base"
-        );
-        assert_eq!(
-            before.read(read.memory_index()),
-            ParameterIndex,
-            "wrong masked index"
-        );
+        self.guarded_store(frame, position, &state, update);
     }
     fn frame(&self, first: usize) -> usize {
         let frame = (0..first)

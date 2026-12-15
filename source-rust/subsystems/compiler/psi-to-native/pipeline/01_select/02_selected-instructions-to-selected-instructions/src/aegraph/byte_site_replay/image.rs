@@ -6,7 +6,7 @@ use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Register};
 mod consumers;
 mod group;
 mod index;
-pub(super) use index::{Calculation, Inputs};
+pub(super) use index::{Calculation, Inputs, Update};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Consumer {
@@ -274,7 +274,7 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     assert_eq!(cursor.next_multiple_of(16), text.len());
     assert!(text[cursor..].iter().all(|&byte| byte == 0));
     eprintln!(
-        "DAG image difference_addresses joined={joined} direct_rows={direct_rows} loop_entries={loop_entries} checked_loop_invariants={loop_entries} masked_sources={masked}"
+        "DAG image difference_addresses joined={joined} direct_rows={direct_rows} loop_entries={loop_entries} checked_loop_invariants={loop_entries} masked_sources={masked} guarded_stores={masked}"
     );
     eprintln!(
         "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered} indexed={indexed} descriptors={descriptors} overwritten={overwritten} loops={loops} views={views}",

@@ -29,9 +29,30 @@ fn direct_prefix(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::aegraph::byte_site_replay) enum Update {
+    Increment,
+    Decrement,
+}
+impl Update {
+    pub(in crate::aegraph::byte_site_replay) fn threshold(self, bits: u8) -> u8 {
+        match self {
+            Self::Increment => (1u8 << bits) - 1,
+            Self::Decrement => 1,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) enum Calculation {
-    Bias { immediate: i64, parameter: Inputs },
-    Mask { bits: u8, offset: u64, scalars: u8 },
+    Bias {
+        immediate: i64,
+        parameter: Inputs,
+    },
+    Mask {
+        bits: u8,
+        offset: u64,
+        scalars: u8,
+        update: Update,
+    },
 }
 
 pub(super) struct Flow<'rows> {
@@ -133,7 +154,15 @@ impl<'rows> Flow<'rows> {
 
     // Walk every predecessor until the first write to any alias. Require
     // a single reaching definition and refuse unmodeled call boundaries.
-    fn mask(&self, position: usize, index: Register, bits: u8, offset: u64, scalars: u8) {
+    fn mask(
+        &self,
+        position: usize,
+        index: Register,
+        bits: u8,
+        offset: u64,
+        scalars: u8,
+        update: Update,
+    ) {
         let mut pending = vec![position];
         let mut visited = vec![false; self.rows.len()];
         let mut factory = InstructionInfoFactory::new();
@@ -194,7 +223,7 @@ impl<'rows> Flow<'rows> {
                 assert_eq!(read.memory_displacement64(), offset);
             }
         }
-        self.masked_address(writer.expect("no reaching index mask") - 1, scalars);
+        self.masked_address(writer.expect("no reaching index mask") - 1, scalars, update);
     }
 
     pub(super) fn check(&mut self, end: u64, calculation: Calculation) {
@@ -213,7 +242,8 @@ impl<'rows> Flow<'rows> {
                 bits,
                 offset,
                 scalars,
-            } => self.mask(position, index, bits, offset, scalars),
+                update,
+            } => self.mask(position, index, bits, offset, scalars, update),
         }
     }
 }
@@ -291,7 +321,9 @@ mod tests {
             0x48, 0x89, 0x7c, 0x24, 8, // save index
             0x48, 0x8b, 0x44, 0x24, 8, // reload index
             0x48, 0x8b, 0x44, 0xc3, 8, // read table word
-            0x83, 0xe0, 31, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
+            0x83, 0xe0, 31, 0x48, 0x83, 0xf8, 1, 0x73, 2, 0xeb, 9, // if nonzero
+            0x48, 0x8d, 0x48, 0xff, 0x48, 0x89, 0x4c, 0xfb, 8, // decrement and store
+            0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
         ];
         verify(
             &bytes,
@@ -299,11 +331,44 @@ mod tests {
                 bits: 5,
                 offset: 8,
                 scalars: 7,
+                update: Update::Decrement,
             },
-            &[(4, 80), (7, 0x74), (14, 16), (18, 0xc2), (18, 0xcb)],
+            &[
+                (4, 80),
+                (7, 0x74),
+                (14, 16),
+                (18, 0xc2),
+                (18, 0xcb),
+                (26, 2),
+                (27, 0x72),
+                (30, 8),
+                (34, 1),
+                (37, 0x44),
+                (38, 0xfa),
+                (39, 16),
+            ],
         );
     }
 
+    #[test]
+    fn byte_masked_update_requires_a_fresh_read_after_store() {
+        verify(
+            &[
+                0x49, 0x8b, 0x44, 0xf8, 8, 0x83, 0xe0, 31, // load and mask
+                0x48, 0x83, 0xf8, 31, 0x73, 9, // skip at limit
+                0x48, 0x8d, 0x48, 1, 0x49, 0x89, 0x4c, 0xf8, 8, 0x75,
+                0xe7, // loop through the load
+                0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
+            ],
+            Calculation::Mask {
+                bits: 5,
+                offset: 8,
+                scalars: 4,
+                update: Update::Increment,
+            },
+            &[(24, 0xef), (24, 0xf5), (24, 0xf9)],
+        );
+    }
     #[test]
     fn byte_masked_index_requires_one_writer_across_both_paths() {
         verify(
@@ -311,12 +376,15 @@ mod tests {
                 0x49, 0x8b, 0x44, 0xf8, 8, // mov rax,[r8+rdi*8+8]
                 0x83, 0xe0, 31, // and eax,31
                 0x74, 2, // skip xor on one path
-                0x31, 0xc9, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
+                0x31, 0xc9, 0x48, 0x83, 0xf8, 31, 0x73, 9, // skip at limit
+                0x48, 0x8d, 0x48, 1, 0x49, 0x89, 0x4c, 0xf8, 8, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48,
+                0x8b, 4, 0xc1,
             ],
             Calculation::Mask {
                 bits: 5,
                 offset: 8,
                 scalars: 4,
+                update: Update::Increment,
             },
             &[
                 (3, 0xf9),
@@ -325,7 +393,12 @@ mod tests {
                 (4, 16),
                 (7, 63),
                 (11, 0xc0),
-                (22, 0xd1),
+                (15, 30),
+                (16, 0x72),
+                (17, 4),
+                (21, 2),
+                (25, 0xf0),
+                (37, 0xd1),
             ],
         );
     }
