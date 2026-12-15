@@ -282,3 +282,281 @@ public machine collect_normalized_entry_ranges(
         }
     }
 }
+
+public data SelectedRegisterRange [copy] {
+    vreg_id: u32;
+    range: |eg|::ValueRange;
+}
+
+public data BlockRangeRefinement [copy] {
+    vreg_id: u32;
+    range: |eg|::ValueRange;
+}
+
+public data SavedEntryRange [copy] {
+    vreg_index: u64;
+    previous: |eg|::ValueRange;
+}
+
+machine lookup_selected_register_range(
+    selected_ranges: @[SelectedRegisterRange],
+    selected_count: u64,
+    vreg_id: u32
+) -> |eg|::ValueRange
+    requires selected_count <= selected_ranges.length
+{
+    scan(selected_ranges, selected_count, vreg_id, 0u64)
+
+    machine scan(
+        selected_ranges: @[SelectedRegisterRange],
+        selected_count: u64,
+        vreg_id: u32,
+        range_index: u64
+    ) -> |eg|::ValueRange
+        requires selected_count <= selected_ranges.length && range_index <= selected_count
+        terminates by selected_count - range_index
+    {
+        transition range_index < selected_count {
+            true ->
+                match selected_ranges[range_index].vreg_id == vreg_id {
+                    true -> selected_ranges[range_index].range,
+                    _ -> scan(selected_ranges, selected_count, vreg_id, range_index + 1u64)
+                },
+            _ -> |eg|::range_none()
+        }
+    }
+}
+
+machine virtual_register_matches_except_id(
+    original: VirtualRegisterSummary,
+    current: VirtualRegisterSummary
+) -> bool {
+    original.origin_kind == current.origin_kind && original.origin_instruction_id == current.origin_instruction_id && original.source_value_id == current.source_value_id
+        && original.scalar_kind == current.scalar_kind && original.integer_sign == current.integer_sign && original.integer_bits == current.integer_bits
+        && original.register_class_id == current.register_class_id
+}
+
+machine next_entry_parameter_index(
+    vregs: @[VirtualRegisterSummary],
+    vreg_count: u64,
+    start_index: u64
+) -> u64
+    requires vreg_count <= vregs.length && start_index <= vreg_count
+    ensures result >= start_index && result <= vreg_count
+    terminates by vreg_count - start_index
+{
+    transition start_index < vreg_count {
+        true ->
+            match vregs[start_index].origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
+                true -> start_index,
+                _ -> next_entry_parameter_index(vregs, vreg_count, start_index + 1u64)
+            },
+        _ -> vreg_count
+    }
+}
+
+// Mirrors `EntryRanges::remap_parameters`: after register compaction in packed
+// promotion, retain selected ranges only for entry parameters whose full
+// declaration still matches apart from their virtual register ID. Block-local
+// refinements and non-parameter instruction results are discarded.
+public machine remap_selected_parameter_ranges(
+    before_machine: u64,
+    after_machine: u64,
+    before_vregs: @[VirtualRegisterSummary],
+    before_count: u64,
+    after_vregs: @[VirtualRegisterSummary],
+    after_count: u64,
+    selected_ranges: @[SelectedRegisterRange],
+    selected_count: u64,
+    out_remapped: @mutable [SelectedRegisterRange]
+) -> u64
+    requires before_count <= before_vregs.length
+    requires after_count <= after_vregs.length
+    requires selected_count <= selected_ranges.length
+    ensures result <= out_remapped.length
+{
+    match before_machine != after_machine || selected_count == 0u64 {
+        true -> 0u64,
+        _ -> walk_parameters(before_vregs, before_count, 0u64, after_vregs, after_count, 0u64, selected_ranges, selected_count, out_remapped, 0u64)
+    }
+
+    machine walk_parameters(
+        before_vregs: @[VirtualRegisterSummary],
+        before_count: u64,
+        before_index: u64,
+        after_vregs: @[VirtualRegisterSummary],
+        after_count: u64,
+        after_index: u64,
+        selected_ranges: @[SelectedRegisterRange],
+        selected_count: u64,
+        out_remapped: @mutable [SelectedRegisterRange],
+        written_count: u64
+    ) -> u64
+        requires before_count <= before_vregs.length && before_index <= before_count
+        requires after_count <= after_vregs.length && after_index <= after_count
+        requires selected_count <= selected_ranges.length
+        requires written_count <= out_remapped.length
+        ensures result <= out_remapped.length
+        terminates by before_count - before_index
+    {
+        let next_before: u64 = before_index;
+        transition next_before < before_count {
+            true -> {
+                let original: VirtualRegisterSummary = before_vregs[next_before];
+                transition original.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
+                    false ->
+                        walk_parameters(
+                            before_vregs,
+                            before_count,
+                            next_before + 1u64,
+                            after_vregs,
+                            after_count,
+                            after_index,
+                            selected_ranges,
+                            selected_count,
+                            out_remapped,
+                            written_count
+                        ),
+                    true -> {
+                        let next_after: u64 = next_entry_parameter_index(after_vregs, after_count, after_index);
+                        transition next_after < after_count {
+                            false -> written_count,
+                            true -> {
+                                let current: VirtualRegisterSummary = after_vregs[next_after];
+                                let found_range: |eg|::ValueRange = lookup_selected_register_range(selected_ranges, selected_count, original.vreg_id);
+                                let next_written: u64 = match found_range.has && virtual_register_matches_except_id(original, current) && written_count < out_remapped.length {
+                                    true -> {
+                                        out_remapped[written_count] = SelectedRegisterRange { vreg_id: current.vreg_id, range: found_range };
+                                        written_count + 1u64
+                                    },
+                                    _ -> written_count
+                                };
+                                walk_parameters(
+                                    before_vregs,
+                                    before_count,
+                                    next_before + 1u64,
+                                    after_vregs,
+                                    after_count,
+                                    next_after + 1u64,
+                                    selected_ranges,
+                                    selected_count,
+                                    out_remapped,
+                                    next_written
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> written_count
+        }
+    }
+}
+
+machine value_range_equal(
+    left: |eg|::ValueRange,
+    right: |eg|::ValueRange
+) -> bool {
+    match left.has != right.has {
+        true -> false,
+        _ ->
+            match left.has {
+                false -> true,
+                true -> left.min_v == right.min_v && left.max_v == right.max_v
+            }
+    }
+}
+
+// Mirrors `aegraph/mod.rs::optimize_graph_body` block-local guard range
+// refinement: intersect block refinements only for single-definition registers
+// and record prior values so `restore_block_local_refinements` restores the
+// exact pre-block table. Fails closed without mutating when `saved_out` is full.
+public machine apply_block_local_refinements(
+    refinements: @[BlockRangeRefinement],
+    refinement_count: u64,
+    def_counts: @[u32],
+    entry_ranges: @mutable [|eg|::ValueRange],
+    saved_out: @mutable [SavedEntryRange]
+) -> u64
+    requires refinement_count <= refinements.length
+    ensures result <= saved_out.length
+{
+    walk_refinements(refinements, refinement_count, def_counts, entry_ranges, saved_out, 0u64, 0u64)
+
+    machine walk_refinements(
+        refinements: @[BlockRangeRefinement],
+        refinement_count: u64,
+        def_counts: @[u32],
+        entry_ranges: @mutable [|eg|::ValueRange],
+        saved_out: @mutable [SavedEntryRange],
+        refinement_index: u64,
+        saved_count: u64
+    ) -> u64
+        requires refinement_count <= refinements.length && refinement_index <= refinement_count
+        requires saved_count <= saved_out.length
+        ensures result <= saved_out.length
+        terminates by refinement_count - refinement_index
+    {
+        transition refinement_index < refinement_count {
+            true -> {
+                let entry: BlockRangeRefinement = refinements[refinement_index];
+                let reg_index: u64 = entry.vreg_id as u64;
+                let next_saved: u64 = match entry.range.has && reg_index < def_counts.length && reg_index < entry_ranges.length {
+                    false -> saved_count,
+                    true ->
+                        match def_counts[reg_index] == 1u32 {
+                            false -> saved_count,
+                            true -> {
+                                let previous: |eg|::ValueRange = entry_ranges[reg_index];
+                                let refined: |eg|::ValueRange = |eg|::range_refine(previous, entry.range);
+                                match !value_range_equal(refined, previous) && saved_count < saved_out.length {
+                                    true -> {
+                                        saved_out[saved_count] = SavedEntryRange { vreg_index: reg_index, previous: previous };
+                                        entry_ranges[reg_index] = refined;
+                                        saved_count + 1u64
+                                    },
+                                    _ -> saved_count
+                                }
+                            }
+                        }
+                };
+                walk_refinements(refinements, refinement_count, def_counts, entry_ranges, saved_out, refinement_index + 1u64, next_saved)
+            },
+            _ -> saved_count
+        }
+    }
+}
+
+// Restores block-local refinements in reverse order (matching `saved_ranges.drain(..).rev()`).
+public machine restore_block_local_refinements(
+    saved: @[SavedEntryRange],
+    saved_count: u64,
+    entry_ranges: @mutable [|eg|::ValueRange]
+)
+    requires saved_count <= saved.length
+{
+    walk_reverse(saved, saved_count, entry_ranges)
+
+    machine walk_reverse(
+        saved: @[SavedEntryRange],
+        remaining: u64,
+        entry_ranges: @mutable [|eg|::ValueRange]
+    )
+        requires remaining <= saved.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let slot: SavedEntryRange = saved[remaining - 1u64];
+                match slot.vreg_index < entry_ranges.length {
+                    true -> {
+                        entry_ranges[slot.vreg_index] = slot.previous;
+                    },
+                    _ -> {}
+                };
+                walk_reverse(saved, remaining - 1u64, entry_ranges)
+            },
+            _ -> {}
+        }
+    }
+}

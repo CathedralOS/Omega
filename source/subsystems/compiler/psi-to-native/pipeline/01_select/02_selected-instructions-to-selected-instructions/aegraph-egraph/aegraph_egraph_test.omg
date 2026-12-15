@@ -1198,3 +1198,102 @@ public machine test_topo_shared_input_shifted_known_bits_and_fail_closed(
     let shru_r: |eg|::ValueRange = |eg|::derive_node_range(@bufs.parent[..], @bufs.ranges[..], |en|::enode_unary(|en|::ENODE_SHR_U_IMM, r_root.class_id, 1u64));
     require_true(shru_r.has && shru_r.min_v == 1i64 && shru_r.max_v == 1i64);
 }
+
+public machine test_parameter_range_remapping_and_block_local_refinements(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    // 1. `#18122`: Compaction moves parameter from vreg 1 to vreg 0 (which previously held a dead result).
+    //    Only the parameter range is remapped to vreg 0; the dead result range is dropped.
+    let dead_result: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 0u32,
+        origin_kind: |er|::VREG_ORIGIN_INSTRUCTION_RESULT,
+        origin_instruction_id: 9u32,
+        source_value_id: 10u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_UNSIGNED,
+        integer_bits: 64u16,
+        register_class_id: 0u16
+    };
+    let param_before: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 1u32,
+        origin_kind: |er|::VREG_ORIGIN_ENTRY_PARAMETER,
+        origin_instruction_id: 0u32,
+        source_value_id: 42u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_UNSIGNED,
+        integer_bits: 64u16,
+        register_class_id: 0u16
+    };
+    let param_after: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 0u32,
+        origin_kind: |er|::VREG_ORIGIN_ENTRY_PARAMETER,
+        origin_instruction_id: 0u32,
+        source_value_id: 42u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_UNSIGNED,
+        integer_bits: 64u16,
+        register_class_id: 0u16
+    };
+    let before_vregs: [|er|::VirtualRegisterSummary; 2] = [dead_result, param_before];
+    let after_vregs: [|er|::VirtualRegisterSummary; 1] = [param_after];
+    let selected: [|er|::SelectedRegisterRange; 2] = [
+        |er|::SelectedRegisterRange { vreg_id: 0u32, range: |eg|::range_new(0i64, 7i64) },
+        |er|::SelectedRegisterRange { vreg_id: 1u32, range: |eg|::range_new(0i64, 255i64) }
+    ];
+    mutable remapped: [|er|::SelectedRegisterRange; 4];
+    let count_ok: u64 = |er|::remap_selected_parameter_ranges(
+        7u64,
+        7u64,
+        @before_vregs[..],
+        2u64,
+        @after_vregs[..],
+        1u64,
+        @selected[..],
+        2u64,
+        @mutable remapped[..]
+    );
+    require_true(count_ok == 1u64 && remapped[0u64].vreg_id == 0u32 && remapped[0u64].range.has && remapped[0u64].range.min_v == 0i64 && remapped[0u64].range.max_v == 255i64);
+
+    // Mismatched machine ID or changed source_value_id drops the range.
+    require_true(|er|::remap_selected_parameter_ranges(7u64, 8u64, @before_vregs[..], 2u64, @after_vregs[..], 1u64, @selected[..], 2u64, @mutable remapped[..]) == 0u64);
+    mutable bad_after: [|er|::VirtualRegisterSummary; 1] = after_vregs;
+    bad_after[0u64].source_value_id = 99u64;
+    require_true(|er|::remap_selected_parameter_ranges(7u64, 7u64, @before_vregs[..], 2u64, @bad_after[..], 1u64, @selected[..], 2u64, @mutable remapped[..]) == 0u64);
+
+    // 2. `#18130`: Block-local guard refinements narrow single-def registers, ignore multi-def registers,
+    //    fail closed when saved_out is full, and restore in reverse order across repeated refinements.
+    let def_counts: [u32; 3] = [1u32, 2u32, 1u32];
+    mutable entry_ranges: [|eg|::ValueRange; 3] = [
+        |eg|::range_new(0i64, 256i64),
+        |eg|::range_new(0i64, 256i64),
+        |eg|::range_none()
+    ];
+    let block_refs: [|er|::BlockRangeRefinement; 4] = [
+        |er|::BlockRangeRefinement { vreg_id: 0u32, range: |eg|::range_new(0i64, 255i64) },
+        |er|::BlockRangeRefinement { vreg_id: 0u32, range: |eg|::range_new(10i64, 100i64) },
+        |er|::BlockRangeRefinement { vreg_id: 1u32, range: |eg|::range_new(0i64, 15i64) },
+        |er|::BlockRangeRefinement { vreg_id: 2u32, range: |eg|::range_new(1i64, 5i64) }
+    ];
+    mutable saved: [|er|::SavedEntryRange; 4];
+    let saved_n: u64 = |er|::apply_block_local_refinements(@block_refs[..], 4u64, @def_counts[..], @mutable entry_ranges[..], @mutable saved[..]);
+    require_true(saved_n == 3u64);
+    require_true(entry_ranges[0u64].has && entry_ranges[0u64].min_v == 10i64 && entry_ranges[0u64].max_v == 100i64);
+    // Multi-def vreg 1 stays unrefined.
+    require_true(entry_ranges[1u64].has && entry_ranges[1u64].min_v == 0i64 && entry_ranges[1u64].max_v == 256i64);
+    // Previously unrefined single-def vreg 2 adopts block refinement.
+    require_true(entry_ranges[2u64].has && entry_ranges[2u64].min_v == 1i64 && entry_ranges[2u64].max_v == 5i64);
+
+    // Reverse restoration returns vreg 0 to [0, 256] (not [0, 255]) and vreg 2 to none.
+    |er|::restore_block_local_refinements(@saved[..], saved_n, @mutable entry_ranges[..]);
+    require_true(entry_ranges[0u64].has && entry_ranges[0u64].min_v == 0i64 && entry_ranges[0u64].max_v == 256i64);
+    require_true(entry_ranges[1u64].has && entry_ranges[1u64].min_v == 0i64 && entry_ranges[1u64].max_v == 256i64);
+    require_true(!entry_ranges[2u64].has);
+
+    // Zero-capacity saved buffer fails closed without mutating entry_ranges.
+    mutable empty_saved: [|er|::SavedEntryRange; 0];
+    let saved_zero: u64 = |er|::apply_block_local_refinements(@block_refs[..], 4u64, @def_counts[..], @mutable entry_ranges[..], @mutable empty_saved[..]);
+    require_true(saved_zero == 0u64 && entry_ranges[0u64].max_v == 256i64 && !entry_ranges[2u64].has);
+}

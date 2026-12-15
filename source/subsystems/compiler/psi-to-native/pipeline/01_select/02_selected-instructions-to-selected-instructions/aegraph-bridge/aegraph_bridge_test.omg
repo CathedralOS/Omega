@@ -6486,3 +6486,162 @@ machine test_byte_sites_and_invocations(
         && call_summary.unexpected_call_count == 1u64);
     require_true(call_summary.duplicate_contract_count == 1u64 && call_summary.orphan_contract_count == 1u64);
 }
+
+public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. `known_bits_from_bounds` fails closed on inverted bounds (min > max).
+    let inv_kb: |kb|::KnownBits = |kb|::known_bits_from_bounds(20u64, 10u64);
+    require_true(inv_kb.known_zeros == 0u64 && inv_kb.known_ones == 0u64);
+    let ok_kb: |kb|::KnownBits = |kb|::known_bits_from_bounds(0u64, 255u64);
+    require_true(ok_kb.known_zeros == 0xFFFFFFFFFFFFFF00u64 && ok_kb.known_ones == 0u64);
+
+    // 2. `#18076` (`byte_foreign_return_follows_the_call_and_every_copy`):
+    //    site 0: foreign call (id 1) -> writes r0
+    //    site 1: CopyI64 (id 2) r0 -> writes r1
+    //    site 2: terminator (id 3, kind OTHER, writes 0) reads r1
+    let zero_s128: |av|::Signed128 = |av|::s128_zero();
+    let sites_ok: [|ba|::BindingSite; 3] = [
+        |ba|::BindingSite {
+            instruction_id: 1u32,
+            kind: |ba|::BIND_SITE_OTHER,
+            shift_amount: 0u8,
+            compare_imm: 0i64,
+            read_count: 0u8,
+            read0: 0u32,
+            read1: 0u32,
+            write_count: 1u8,
+            write0: 0u32,
+            operation_start: 0u32,
+            operation_len: 0u32
+        },
+        |ba|::BindingSite {
+            instruction_id: 2u32,
+            kind: |ba|::BIND_SITE_COPY_I64,
+            shift_amount: 0u8,
+            compare_imm: 0i64,
+            read_count: 1u8,
+            read0: 0u32,
+            read1: 0u32,
+            write_count: 1u8,
+            write0: 1u32,
+            operation_start: 0u32,
+            operation_len: 0u32
+        },
+        |ba|::BindingSite {
+            instruction_id: 3u32,
+            kind: |ba|::BIND_SITE_OTHER,
+            shift_amount: 0u8,
+            compare_imm: 0i64,
+            read_count: 1u8,
+            read0: 1u32,
+            read1: 0u32,
+            write_count: 0u8,
+            write0: 0u32,
+            operation_start: 0u32,
+            operation_len: 0u32
+        }
+    ];
+    let regs_ok: [|ba|::BindingRegister; 2] = [
+        |ba|::BindingRegister {
+            class_id: 0u16,
+            is_unsigned_vector: false,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: false,
+            literal_bits: 0u64,
+            has_copy: false,
+            copy_source: 0u32,
+            unsigned_width: 0u8,
+            has_producer: true,
+            producer_index: 0u32,
+            has_entry_range: false,
+            entry_min: zero_s128,
+            entry_max: zero_s128
+        },
+        |ba|::BindingRegister {
+            class_id: 0u16,
+            is_unsigned_vector: false,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: false,
+            literal_bits: 0u64,
+            has_copy: true,
+            copy_source: 0u32,
+            unsigned_width: 0u8,
+            has_producer: true,
+            producer_index: 1u32,
+            has_entry_range: false,
+            entry_min: zero_s128,
+            entry_max: zero_s128
+        }
+    ];
+    let origins_ok: [|ba|::RegisterOriginMeta; 2] = [
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 64u32,
+            origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 1u32,
+            origin_value: 8u64,
+            origin_parameter_index: 0u32,
+            has_def_param_slot: false,
+            def_param_slot: 0u32,
+            has_source_value_op: false,
+            source_value_op: 0u64
+        },
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 64u32,
+            origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 2u32,
+            origin_value: 8u64,
+            origin_parameter_index: 0u32,
+            has_def_param_slot: false,
+            def_param_slot: 0u32,
+            has_source_value_op: false,
+            source_value_op: 0u64
+        }
+    ];
+    let ok: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]);
+    require_true(ok.status == |ba|::BIND_STATUS_OK && ok.has_result && ok.value_id == 8u64 && ok.scalar_type_tag == 64u32);
+
+    // Multi-block wrapper rejected.
+    require_true(|ba|::verify_foreign_result_chain(2u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK);
+
+    // Void foreign call (write_count == 0) returns OK with has_result == false.
+    mutable void_sites: [|ba|::BindingSite; 3] = sites_ok;
+    void_sites[0u64].write_count = 0u8;
+    let void_res: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(1u64, 0u64, @void_sites[..], @regs_ok[..], @origins_ok[..]);
+    require_true(void_res.status == |ba|::BIND_STATUS_OK && !void_res.has_result);
+
+    // Redirected return (terminator reads r0 instead of r1) rejected.
+    mutable redir_sites: [|ba|::BindingSite; 3] = sites_ok;
+    redir_sites[2u64].read0 = 0u32;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @redir_sites[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REDIRECTED_RETURN);
+
+    // Non-CopyI64 intermediate op rejected.
+    mutable bad_op_sites: [|ba|::BindingSite; 3] = sites_ok;
+    bad_op_sites[1u64].kind = |ba|::BIND_SITE_SIGN_EXTEND_I32;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @bad_op_sites[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+
+    // Wrong writer instruction ID rejected.
+    mutable bad_writer_origins: [|ba|::RegisterOriginMeta; 2] = origins_ok;
+    bad_writer_origins[0u64].origin_instruction = 2u32;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_writer_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
+
+    // Changed result value or scalar type across chain rejected.
+    mutable bad_val_origins: [|ba|::RegisterOriginMeta; 2] = origins_ok;
+    bad_val_origins[0u64].origin_value = 7u64;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_val_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    mutable bad_type_origins: [|ba|::RegisterOriginMeta; 2] = origins_ok;
+    bad_type_origins[0u64].scalar_type_tag = 32u32;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_type_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+
+    // Ambiguous multi-def register rejected.
+    mutable bad_regs: [|ba|::BindingRegister; 2] = regs_ok;
+    bad_regs[1u64].definition_count = 2u32;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @bad_regs[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
+}

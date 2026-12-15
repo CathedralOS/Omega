@@ -233,19 +233,24 @@ public machine known_bits_from_bounds(
     min_value: u64,
     max_value: u64
 ) -> KnownBits {
-    let diff: u64 = min_value ^ max_value;
-    let lz: u64 = leading_zeros_u64(diff);
-    let shift: u64 = match lz <= 64u64 {
-        true -> 64u64 - lz,
-        false -> 64u64
-    };
-    let fixed: u64 = match shift < 64u64 {
-        true -> ALL_ONES_U64 <<% shift,
-        false -> 0u64
-    };
-    KnownBits {
-        known_zeros: bit_not_u64(min_value) & fixed,
-        known_ones: min_value & fixed
+    match min_value > max_value {
+        true -> known_bits_unknown(),
+        false -> {
+            let diff: u64 = min_value ^ max_value;
+            let lz: u64 = leading_zeros_u64(diff);
+            let shift: u64 = match lz <= 64u64 {
+                true -> 64u64 - lz,
+                false -> 64u64
+            };
+            let fixed: u64 = match shift < 64u64 {
+                true -> ALL_ONES_U64 <<% shift,
+                false -> 0u64
+            };
+            KnownBits {
+                known_zeros: bit_not_u64(min_value) & fixed,
+                known_ones: min_value & fixed
+            }
+        }
     }
 }
 
