@@ -1748,3 +1748,23 @@ public machine packed_regular(
 {
     exponential_regular(argument, first, second);
 }
+
+// Build a trace from one checked executable row and the trace of the
+// recursive call. The running sums use the same equations as arithmetic.advance.
+public machine prepend(
+    rest: Steps,
+    state: State,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    stride: |nat|::Nat,
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    discarded: |nat|::Nat,
+    added: |nat|::Nat,
+    lower_sum: |nat|::Nat,
+    upper_sum: |nat|::Nat
+)
+    requires |equations|::LowerStep(state.low, factor, lower, divisor, discarded), |equations|::UpperStep(state.high, factor, upper, divisor, added), |equations|::Accumulated(state.lower_sum, lower, lower_sum), |equations|::Accumulated(state.upper_sum, upper, upper_sum), |proof|::Identity::<Products>(actual_products(rest, factor, |nat|::add(divisor, stride), stride, lower, upper), expected_products(rest, factor, |nat|::add(divisor, stride), stride, lower, upper))
+    ensures |proof|::Identity::<Products>(actual_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: rest }, factor, divisor, stride, state.low, state.high), expected_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: rest }, factor, divisor, stride, state.low, state.high)), |proof|::Identity::<|nat|::Nat>(advance(state, factor, divisor, lower, upper, discarded, added).lower_sum, lower_sum), |proof|::Identity::<|nat|::Nat>(advance(state, factor, divisor, lower, upper, discarded, added).upper_sum, upper_sum)
+{
+}

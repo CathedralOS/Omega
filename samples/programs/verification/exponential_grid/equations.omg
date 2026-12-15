@@ -19,3 +19,8 @@ public let UpperMargin(upper: |nat|::Nat, half: |nat|::Nat, center: |nat|::Nat, 
     |nat|::add(center, half),
     |nat|::add(|nat|::mul(upper, upper), margin)
 );
+
+public let Accumulated(previous: |nat|::Nat, term: |nat|::Nat, total: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(previous, term),
+    total
+);
