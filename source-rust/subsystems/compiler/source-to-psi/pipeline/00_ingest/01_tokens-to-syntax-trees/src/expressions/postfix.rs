@@ -508,8 +508,22 @@ fn try_parse_static_argument<'tokens, 'source>(
         return parse_static_type_argument(syntax_trees, input).map(Some);
     }
     let bracketed = input.at_punctuation(PunctuationKind::LeftBracket);
-    if !bracketed && !input.at_path_head() {
-        return Ok(try_parse_static_value_argument(syntax_trees, input));
+    if !bracketed {
+        let Some(rest) = input.after_static_path() else {
+            return Ok(try_parse_static_value_argument(syntax_trees, input));
+        };
+        // Only an application or a projection can extend the path as a
+        // static name. Leave type and value paths to their own parsers.
+        match rest.first_punctuation() {
+            Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
+                return parse_name_selection(syntax_trees, input, SelectionPosition::Argument);
+            }
+            Some(PunctuationKind::Less | PunctuationKind::ColonColon | PunctuationKind::Dot) => {}
+            _ if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") => {
+                return parse_static_type_argument(syntax_trees, input).map(Some);
+            }
+            _ => return Ok(try_parse_static_value_argument(syntax_trees, input)),
+        }
     }
     let argument_checkpoint = syntax_trees.append_checkpoint();
     if bracketed {

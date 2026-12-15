@@ -471,6 +471,55 @@ fn application_lookahead_leaves_qualified_names_to_the_parser() {
 }
 
 #[test]
+fn static_paths_use_the_storage_of_their_final_operand() {
+    use syntax_trees::types::{TypeConstraintNode, TypeReferenceNode};
+
+    let source = "use wire.omg; machine write_frame() { encode::<|wire|::Frame::Packet /* gap */ in Ready, |wire|::Width + 1, witness.key, Header>() }";
+    let syntax = crate::tests::parse_source(source);
+    let call = syntax
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .expect("encode call");
+    let [packet, width, evidence, header] = call.machine_arguments.as_ref() else {
+        panic!("expected four static operands");
+    };
+    assert!(packet.path.is_empty() && width.path.is_empty() && evidence.path.is_empty());
+    let references = &syntax.type_references;
+    let TypeReferenceNode::Constrained {
+        base_type,
+        constraints,
+    } = references.type_reference(packet.type_reference)
+    else {
+        panic!("expected a constrained packet type");
+    };
+    let TypeReferenceNode::Named(name) = references.type_reference(*base_type) else {
+        panic!("expected a packet name");
+    };
+    assert_eq!(name.as_str(&syntax), "|wire|::Frame::Packet");
+    let [TypeConstraintNode::Domain(domain)] = references.constraints(*constraints) else {
+        panic!("expected one packet domain");
+    };
+    assert_eq!(domain.name.as_str(&syntax), "Ready");
+    let TypeReferenceNode::ConstExpression(expression) =
+        references.type_reference(width.type_reference)
+    else {
+        panic!("expected a width expression");
+    };
+    assert!(matches!(
+        syntax.expressions.expression(*expression),
+        ExpressionNode::Binary(_)
+    ));
+    let projection = evidence.evidence_projection.as_ref().unwrap();
+    assert_eq!(projection.term.as_str(&syntax), "witness");
+    assert_eq!(projection.member.as_str(&syntax), "key");
+    assert_eq!(header.path[0].as_str(&syntax), "Header");
+}
+
+#[test]
 fn static_paths_keep_qualified_heads_and_individual_members() {
     let source = "machine process_batch() { Owner::<| catalog | :: Storage :: load>::field :: value } use catalog.omg;";
     let parsed = crate::tests::parse_source(source);
