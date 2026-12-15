@@ -50,6 +50,12 @@ its eventual merge commit. If a call signature fails, compare the caller
 and callee against the same checkout before editing either. See the
 [resolver mismatch investigation](https://github.com/CathedralOS/Omega/pull/16944).
 
+When scoping manifests, confirm a free Build declaration in each candidate.
+Include generic declarations such as `source/library/system/build.omg`.
+Keep `source/application/commands/build.omg` as implementation source.
+The [shared planner preflight](https://github.com/CathedralOS/Omega/pull/16958)
+caught this file being replaced by a filename-only filter.
+
 ## Find the first broken handoff
 
 1. Start new work at the verified `origin/main` revision per AGENTS.md.

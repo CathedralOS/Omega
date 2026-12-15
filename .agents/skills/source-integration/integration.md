@@ -6,11 +6,11 @@ counting progress. Start with the shared entry selection problem.
 
 ## Scope and evidence
 
-Source snapshot `71248b6759e`. Recount with
-`git ls-files 'source/**/build.omg' | wc -l`. The 1,346 roots comprise 14
+Manifest census at `aa7648a54dd`. Recount candidates with
+`git grep -l -E '^machine build[(<]' -- 'source/**/build.omg' | wc -l`. The 1,346 roots comprise 13
 application, 11 foundation, 6 library, 5 source, 94 package manager, 44
-interpreter and 1,172 compiler roots (56 Build, 1 facade, 417 source to Psi,
-357 Psi and 341 Psi to native). These are package counts, not test results.
+interpreter and 1,173 compiler roots (56 Build, 1 facade, 417 source to Psi,
+358 Psi and 341 Psi to native). Check unmatched files with `git grep -L`. The only exception here is the CLI command implementation. These counts measure declarations.
 
 Paths below are relative to [source](../../../source/). C means
 [subsystems/compiler](../../../source/subsystems/compiler/). The states
@@ -55,7 +55,7 @@ handoff has no result here, and unknown needs investigation.
 
 ## Focused baseline
 
-Linux x86-64, existing Rust debug binary and scoped hosted CLI from
+Linux x86-64 at `71248b6759e`, existing Rust debug binary and scoped hosted CLI from
 [the standalone change](https://github.com/CathedralOS/Omega/pull/16895).
 These measurements describe reused binaries, not parity at this snapshot.
 For each input and engine run `timeout 45 "$cli" run --target linux_x86_64 "$input" </dev/null`
