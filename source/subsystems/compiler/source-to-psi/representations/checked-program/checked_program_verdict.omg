@@ -44,6 +44,8 @@ public data CheckedProgramVerdict {
     value_min: [u64; MAX_CHECKED_VALUES];
     value_max: [u64; MAX_CHECKED_VALUES];
     value_has_bounds: [bool; MAX_CHECKED_VALUES];
+    // Exact arithmetic can be safe even when the result has no unsigned interval.
+    exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
 
@@ -94,6 +96,7 @@ machine clear_bounds(
             verdict.value_min[index] = 0u64;
             verdict.value_max[index] = 0u64;
             verdict.value_has_bounds[index] = false;
+            verdict.exact_arithmetic_proved[index] = false;
             clear_bounds(verdict, index + 1u64)
         },
         false -> {}

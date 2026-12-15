@@ -361,6 +361,10 @@ public machine test_checked_signed_integer_operations(
         "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value + 1i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
         buffers
     );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 0i8; value = value - 1i8; value = value * 3i8; value = value + 2i8; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
 }
 
 public machine test_checked_mixed_order_reaches_both_native_architectures(

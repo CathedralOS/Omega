@@ -1113,6 +1113,66 @@ machine check_projected_write(
     }
 }
 
+// Preserve the complete two's-complement word through local stores. An
+// interval in the nonnegative domain cannot describe a negative result.
+data SignedArithmetic [copy] {
+    known: bool;
+    overflow: bool;
+    word: u64;
+}
+
+machine known_signed_arithmetic(
+    operation: u8,
+    width: u32,
+    left: |s6_kb|::KnownBits,
+    right: |s6_kb|::KnownBits
+) -> SignedArithmetic {
+    let mask: u64 = |s6_kb|::all_bits_u64(width);
+    transition {
+        width == 0 || width > 64 || left.width != width || right.width != width || left.mask != mask || right.mask != mask -> SignedArithmetic { .. },
+        _ -> {
+            let positive_max: u64 = mask / 2u64;
+            let sign: u64 = positive_max +% 1u64;
+            let left_word: u64 = left.value & mask;
+            let right_word: u64 = right.value & mask;
+            let left_negative: bool = (left_word & sign) != 0;
+            let right_negative: bool = (right_word & sign) != 0;
+            match {
+                operation == |lpir|::OP_ADD || operation == |lpir|::OP_SUB -> {
+                    let adding: bool = operation == |lpir|::OP_ADD;
+                    let word: u64 = match adding {
+                        true -> (left_word +% right_word) & mask,
+                        false -> (left_word -% right_word) & mask
+                    };
+                    let sign_changed: bool = ((word & sign) != 0) != left_negative;
+                    let overflow: bool = sign_changed && ((left_negative == right_negative) == adding);
+                    SignedArithmetic { known: true, overflow: overflow, word: word }
+                },
+                operation == |lpir|::OP_MUL -> {
+                    let left_size: u64 = match left_negative {
+                        true -> (0u64 -% left_word) & mask,
+                        false -> left_word
+                    };
+                    let right_size: u64 = match right_negative {
+                        true -> (0u64 -% right_word) & mask,
+                        false -> right_word
+                    };
+                    let limit: u64 = match left_negative != right_negative {
+                        true -> sign,
+                        false -> positive_max
+                    };
+                    SignedArithmetic {
+                        known: true,
+                        overflow: left_size != 0 && right_size > limit / left_size,
+                        word: (left_word *% right_word) & mask
+                    }
+                },
+                _ -> SignedArithmetic { .. }
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1295,9 +1355,36 @@ machine check_instruction(
                         true -> {
                             let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
                             let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
-                            match verdict.value_has_bounds[lhs_slot] && verdict.value_has_bounds[rhs_slot] && verdict.value_max[lhs_slot] <= carrier_max
-                                    && verdict.value_max[rhs_slot] <= carrier_max {
-                                true -> {
+                            let signed: SignedArithmetic = match is_signed {
+                                true ->
+                                    known_signed_arithmetic(
+                                        op,
+                                        effective_width,
+                                        get_value_kb(workspace, inst.arg_a, effective_width),
+                                        get_value_kb(workspace, inst.arg_b, effective_width)
+                                    ),
+                                false -> SignedArithmetic { .. }
+                            };
+                            match {
+                                signed.known && signed.overflow ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        inst.arg_b
+                                    ),
+                                signed.known -> {
+                                    let known: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, signed.word);
+                                    store_value_kb(workspace, verdict, inst_id, known, false);
+                                    match signed.word <= carrier_max {
+                                        true -> |cverdict|::set_value_bounds(verdict, inst_id, signed.word, signed.word),
+                                        false -> {}
+                                    };
+                                    record_discharged_obligation(verdict);
+                                },
+                                verdict.value_has_bounds[lhs_slot] && verdict.value_has_bounds[rhs_slot] && verdict.value_max[lhs_slot] <= carrier_max && verdict.value_max[rhs_slot] <= carrier_max -> {
                                     match {
                                         op == |lpir|::OP_ADD -> {
                                             match verdict.value_max[lhs_slot] <= carrier_max && verdict.value_max[rhs_slot] <= carrier_max - verdict.value_max[lhs_slot]
@@ -1367,6 +1454,12 @@ machine check_instruction(
                                             };
                                         }
                                     };
+                                },
+                                _ -> {}
+                            };
+                            match inst_slot < |cverdict|::MAX_CHECKED_VALUES {
+                                true -> {
+                                    verdict.exact_arithmetic_proved[inst_slot] = |cverdict|::is_ok(verdict) && (signed.known || verdict.value_has_bounds[inst_slot]);
                                 },
                                 false -> {}
                             };
