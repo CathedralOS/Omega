@@ -4424,6 +4424,49 @@ public machine decode_folded_constants(
 // Section 10c: proof_scope (`proof_scope_wire.rs`, Marker 317+ layout)
 // ============================================================================
 
+// A declaration can own a plan machine once, and only a plan machine can
+// own a call summary. Each slot starts empty and can advance once
+// to a planned machine (1), then once to a machine with a summary (2).
+data ProofMachineOwners {
+    first: u64;
+    next: u64;
+    rows: [u8; 512];
+}
+
+machine record_machine_owner(
+    owners: @mutable ProofMachineOwners,
+    declaration: u32,
+    summary: bool
+) -> bool {
+    let id: u64 = declaration as u64;
+    transition id < owners.first {
+        true -> true, // checked in a previous window
+        false -> {
+            let slot: u64 = id - owners.first;
+            transition {
+                slot >= owners.rows.length -> {
+                    match owners.next == 0 || id < owners.next {
+                        true -> {
+                            owners.next = id;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                summary && owners.rows[slot] == 1 -> {
+                    owners.rows[slot] = 2;
+                    true
+                },
+                !summary && owners.rows[slot] == 0 -> {
+                    owners.rows[slot] = 1;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 public machine decode_proof_scope(
     bytes: @[u8],
     offset: u64,
@@ -4479,8 +4522,10 @@ public machine decode_proof_scope(
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 17u64),
         false -> |wire|::ReadU64Result { status: unscoped_recipe.status, value: 0u64 }
     };
+    let plan_start: u64 = reader.offset;
+    mutable machine_owners: ProofMachineOwners = ProofMachineOwners { first: 1, .. };
     let plan_machines_status: u8 = match plan_machine_count.status == |codec|::CODEC_OK {
-        true -> read_plan_machines(@mutable reader, bytes, decl_count.value, plan_machine_count.value),
+        true -> read_plan_machines(@mutable reader, bytes, decl_count.value, plan_machine_count.value, @mutable machine_owners),
         false -> plan_machine_count.status
     };
     let plan_dep_count: |wire|::ReadU64Result = match plan_machines_status == |codec|::CODEC_OK {
@@ -4511,8 +4556,9 @@ public machine decode_proof_scope(
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 12u64),
         false -> |wire|::ReadU64Result { status: candidates_status, value: 0u64 }
     };
+    let summary_start: u64 = reader.offset;
     let summaries_status: u8 = match call_summary_count.status == |codec|::CODEC_OK {
-        true -> read_call_summaries(@mutable reader, bytes, decl_count.value, call_summary_count.value),
+        true -> read_call_summaries(@mutable reader, bytes, decl_count.value, call_summary_count.value, @mutable machine_owners),
         false -> call_summary_count.status
     };
     // `proof_scope_wire.rs` encodes component_count BEFORE pending_evaluation_conditions,
@@ -4533,8 +4579,13 @@ public machine decode_proof_scope(
         true -> read_recursive_components(@mutable reader, bytes, decl_count.value, component_count.value),
         false -> pending_status
     };
-    match components_status != |codec|::CODEC_OK {
-        true -> failed_proof_scope(components_status, offset),
+    let owners_status: u8 = match components_status == |codec|::CODEC_OK {
+        true ->
+            check_remaining_owners(bytes, decl_count.value, plan_start, plan_machine_count.value, summary_start, call_summary_count.value, machine_owners.next),
+        false -> components_status
+    };
+    match owners_status != |codec|::CODEC_OK {
+        true -> failed_proof_scope(owners_status, offset),
         false ->
             ProofScopeResult {
                 status: |codec|::CODEC_OK,
@@ -4944,11 +4995,46 @@ public machine decode_proof_scope(
         }
     }
 
+    // Only revisit the two variable-width lists when a machine ID exceeds
+    // the window. Start at the smallest outstanding ID to skip sparse gaps.
+    machine check_remaining_owners(
+        bytes: @[u8],
+        decl_count: u64,
+        plan_start: u64,
+        plans: u64,
+        summary_start: u64,
+        summaries: u64,
+        first: u64
+    ) -> u8
+        terminates by MAX_U64 - first
+    {
+        transition first == 0 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                mutable owners: ProofMachineOwners = ProofMachineOwners { first: first, .. };
+                mutable plan: |wire|::WireReader = |wire|::WireReader { offset: plan_start };
+                mutable graph: |wire|::WireReader = |wire|::WireReader { offset: summary_start };
+                let status: u8 = read_plan_machines(@mutable plan, bytes, decl_count, plans, @mutable owners);
+                let checked: u8 = match status == |codec|::CODEC_OK {
+                    true -> read_call_summaries(@mutable graph, bytes, decl_count, summaries, @mutable owners),
+                    false -> status
+                };
+                let next: u64 = owners.next;
+                transition {
+                    checked != |codec|::CODEC_OK || next == 0 -> checked,
+                    next <= first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> check_remaining_owners(bytes, decl_count, plan_start, plans, summary_start, summaries, next)
+                }
+            }
+        }
+    }
+
     machine read_plan_machines(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        remaining_machines: u64
+        remaining_machines: u64,
+        owners: @mutable ProofMachineOwners
     ) -> u8
         terminates by remaining_machines
     {
@@ -4972,9 +5058,10 @@ public machine decode_proof_scope(
                     true -> |wire|::read_bool(reader, bytes),
                     false -> |wire|::ReadBoolResult { status: dyn_status, value: false }
                 };
-                match selected.status != |codec|::CODEC_OK {
-                    true -> selected.status,
-                    false -> read_plan_machines(reader, bytes, decl_count, remaining_machines - 1u64)
+                transition {
+                    selected.status != |codec|::CODEC_OK -> selected.status,
+                    !record_machine_owner(owners, machine_decl.value, false) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> read_plan_machines(reader, bytes, decl_count, remaining_machines - 1u64, owners)
                 }
             }
         }
@@ -5124,7 +5211,8 @@ public machine decode_proof_scope(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        remaining_summaries: u64
+        remaining_summaries: u64,
+        owners: @mutable ProofMachineOwners
     ) -> u8
         terminates by remaining_summaries
     {
@@ -5144,9 +5232,10 @@ public machine decode_proof_scope(
                     true -> read_decl_id_list(reader, bytes, decl_count, false, false),
                     false -> calls_status
                 };
-                match cleanup_status != |codec|::CODEC_OK {
-                    true -> cleanup_status,
-                    false -> read_call_summaries(reader, bytes, decl_count, remaining_summaries - 1u64)
+                transition {
+                    cleanup_status != |codec|::CODEC_OK -> cleanup_status,
+                    !record_machine_owner(owners, machine_decl.value, true) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> read_call_summaries(reader, bytes, decl_count, remaining_summaries - 1u64, owners)
                 }
             }
         }
