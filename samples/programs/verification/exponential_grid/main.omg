@@ -8,13 +8,8 @@ use {system}/console.omg;
 machine main()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 {
-    let valid: bool = |arithmetic|::complete(512, true);
-    transition valid {
-        true -> emit(512),
-        _ -> fail()
-    }
-    machine fail() {
-        |process_exit|::ProcessExit::exit_process(1);
+    transition {
+        _ -> emit(512)
     }
 }
 
@@ -23,24 +18,46 @@ machine emit(
 )
     requires remaining <= 512
     terminates by remaining
-    reaches |process_authority|::StandardOutput
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 {
-    let value: u64 = |exponential|::exp_q8_billionths(512 - remaining);
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10) % 10));
-    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1) % 10));
-    |console|::Console::write_byte(10);
+    let index: u64 = 512 - remaining;
+    let value: u64 = |exponential|::exp_q8_billionths(index);
+    let valid: bool = |arithmetic|::accepts(value, index, true);
+    present(value, valid);
     transition {
         remaining == 0 -> done(),
         _ -> emit(remaining - 1)
     }
     machine done() {
+    }
+}
+
+machine present(
+    value: u64,
+    valid: bool
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    transition valid {
+        true -> write(value),
+        _ -> fail()
+    }
+    machine fail() {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+    machine write(
+        value: u64
+    ) {
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10) % 10));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1) % 10));
+        |console|::Console::write_byte(10);
     }
 }
