@@ -6,7 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
-    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi" }));
+    // Register the Psi packages used by execution directly. The aggregate package also schedules unrelated analyses.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/publication" }));
