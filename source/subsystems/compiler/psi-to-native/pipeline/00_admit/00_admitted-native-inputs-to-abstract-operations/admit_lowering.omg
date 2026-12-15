@@ -92,8 +92,8 @@ public machine validate_stage00_admit_envelope(
                             let empty_bodies: [|s0_fes|::BoundaryImplementationRecord; 8];
                             _ = |s0_fes|::verify_selected_logical_body_agreement(empty_bodies, 0u64, empty_bodies, 0u64);
                             let empty_slot: |s0_nee|::ExternalBindingSlot;
-                            let empty_slots: [|s0_nee|::ExternalBindingSlot; 12];
-                            _ = |s0_nee|::classify_direct_external_binding_merge(empty_slot, empty_slots, 0u64);
+                            let empty_slots: [|s0_nee|::ExternalBindingSlot; 0] = [];
+                            _ = |s0_nee|::classify_direct_external_binding_merge(empty_slot, @empty_slots[..]);
                             let empty_header: |s0_pe|::EntryMachineHeader;
                             _ = |s0_pe|::validate_entry_result(empty_header);
                             let empty_method: |s0_prr|::ServiceSchemaMethodRecord;

@@ -71,9 +71,7 @@ fn prepare_published_application<Publisher>(
                         "shared library export `{label}` lacks its checked declaration"
                     ))
                 })?;
-            if !roots.contains(&root) {
-                roots.push(root);
-            }
+            roots.push(root);
             Ok(())
         };
         enum ExportMatch<T> {
