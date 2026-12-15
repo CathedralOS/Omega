@@ -1,0 +1,118 @@
+use publish_canonical_psiart.omg as canon;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+
+public data CanonicalPsiartTestBufs {
+    workspace: |canon|::CanonicalPsiPublishWorkspace;
+    out_bytes: [u8; 16384];
+    decoded_params: [|scalar|::ScalarValue; 64];
+    decoded_ops: [|scalar|::ScalarOperation; 64];
+}
+
+public data CanonicalPsiartTestFn = machine(bufs: @mutable CanonicalPsiartTestBufs) crashes? Trap;
+
+public machine with_canonical_psiart_bufs<const Test: CanonicalPsiartTestFn>()
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait PublishCanonicalPsiartTests {
+    machine run(
+        bufs: @mutable CanonicalPsiartTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 0u32, 0u64, 4u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let v1: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 19u64);
+    let v2: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 23u64);
+    let v3: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_ADD, |tside|::TYPE_U64, v1, v2, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, v3, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: main_sym,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |cverdict|::init_checked_verdict(@mutable verdict);
+
+    // Negative: unadmitted verdict fails closed.
+    let bad_res: |canon|::CanonicalPsiPublishResult = |canon|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!bad_res.ok && bad_res.error_code == |canon|::CANONICAL_PUB_NOT_ADMITTED);
+
+    // Positive: admitted verdict emits sealed canonical `PSIART` v4 bytes!
+    verdict.admitted = true;
+    let res: |canon|::CanonicalPsiPublishResult = |canon|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(res.ok && res.written > 0u64 && res.written <= 16384u64);
+    require_ok(res.entry_machine_id == 1u64 && res.machine_count == 1u64);
+
+    // Verify the exact emitted bytes decode cleanly through `{psi_artifact_codec}/scalar_inspection.omg`
+    // (the exact decoder consumed by `psi-to-native/driver/saved_psi_to_native`)!
+    let load_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    match |inspect|::read(@bufs.out_bytes[0u64..res.written], load_limits, @mutable bufs.decoded_params[..], @mutable bufs.decoded_ops[..]) {
+        |inspect|::Inspection::Program { summary } -> {
+            require_ok(summary.count == 1u64);
+            require_ok(bufs.decoded_ops[0].kind == |scalar|::INTEGER_CONSTANT && bufs.decoded_ops[0].constant == 19u64);
+            require_ok(bufs.decoded_ops[1].kind == |scalar|::INTEGER_CONSTANT && bufs.decoded_ops[1].constant == 23u64);
+            require_ok(bufs.decoded_ops[2].kind == |scalar|::WRAPPING_INTEGER_ADD);
+        },
+        _ -> require_ok(false)
+    };
+}
