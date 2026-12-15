@@ -324,6 +324,7 @@ machine translate_blocks(
     blocks_table: @|scalar_body|::ScalarBlocks,
     ops: @[|scalar_body|::ScalarOperation; 64],
     arguments: @[u64; 64],
+    machine_op_base: u64,
     first_block: u64,
     dest_block_start: u64,
     block_offset: u64,
@@ -331,7 +332,8 @@ machine translate_blocks(
     op_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
-    requires block_offset <= block_count
+    requires machine_op_base <= 64u64
+        && block_offset <= block_count
         && dest_block_start <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS - dest_block_start
         && first_block <= |scalar_body|::MAX_BLOCKS
@@ -349,9 +351,10 @@ machine translate_blocks(
             },
         true -> {
             let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
-            let op_start: u64 = blk.first_op;
+            let local_op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
-            transition blk.param_count != 0u64 || op_start > 64u64 || op_count > 64u64 - op_start || op_count > 64u64 - op_cursor {
+            transition blk.param_count != 0u64 || local_op_start > 64u64 - machine_op_base || op_count > 64u64 - (machine_op_base + local_op_start)
+                    || op_count > 64u64 - op_cursor {
                 true ->
                     BlockTranslationStatus {
                         ok: false,
@@ -361,6 +364,7 @@ machine translate_blocks(
                         total_ops: op_cursor
                     },
                 false -> {
+                    let op_start: u64 = machine_op_base + local_op_start;
                     let ops_ok: bool = translate_scalar_ops(ops, arguments, op_start, op_cursor, 0u64, op_count, out_input);
                     transition !ops_ok {
                         true ->
@@ -437,6 +441,7 @@ machine translate_blocks(
                                         blocks_table,
                                         ops,
                                         arguments,
+                                        machine_op_base,
                                         first_block,
                                         dest_block_start,
                                         block_offset + 1u64,
@@ -458,6 +463,7 @@ machine translate_machines(
     summary: @|scalar_inspection|::ScalarProgram,
     ops: @[|scalar_body|::ScalarOperation; 64],
     arguments: @[u64; 64],
+    entry_machine_id: u64,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -480,9 +486,12 @@ machine translate_machines(
             },
         true -> {
             let machine_summary: |scalar_inspection|::MachineSummary = summary.machines[machine_index];
+            let machine_op_base: u64 = machine_summary.first_operation;
             let first_block: u64 = machine_summary.body.first_block;
             let block_count: u64 = machine_summary.body.block_count;
-            transition !machine_summary.body.ok || machine_summary.body.parameter_count != 0u64 || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
+            let param_count: u64 = machine_summary.body.parameter_count;
+            let bad_params: bool = param_count > 4u64 || (machine_summary.id == entry_machine_id && param_count != 0u64);
+            transition !machine_summary.body.ok || bad_params || machine_op_base > 64u64 || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
                     || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                 true ->
                     BlockTranslationStatus {
@@ -497,6 +506,7 @@ machine translate_machines(
                         @summary.blocks,
                         ops,
                         arguments,
+                        machine_op_base,
                         first_block,
                         block_cursor,
                         0u64,
@@ -515,7 +525,7 @@ machine translate_machines(
                                 machine_id: machine_summary.id,
                                 entry_block_id: machine_summary.body.entry_block,
                                 assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-                                parameter_count: 0u64,
+                                parameter_count: param_count,
                                 result_kind: result_kind,
                                 result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
                                 blocks_start: block_cursor,
@@ -525,6 +535,7 @@ machine translate_machines(
                                 summary,
                                 ops,
                                 arguments,
+                                entry_machine_id,
                                 machine_index + 1u64,
                                 machine_count,
                                 translated.total_blocks,
@@ -572,6 +583,7 @@ public machine compile_psiart_v4_via_canonical_native_pipeline(
                                                 @summary,
                                                 @workspace.operations,
                                                 @workspace.arguments,
+                                                id,
                                                 0u64,
                                                 machine_count,
                                                 0u64,
