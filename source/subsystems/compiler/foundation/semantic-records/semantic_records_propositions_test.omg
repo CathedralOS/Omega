@@ -476,6 +476,51 @@ machine check_unknown(
     require_true(!buffers.eval_table.booleans[index].some);
 }
 
+public machine test_wide_integer_conversions_preserve_the_mathematical_value(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 257u16).value;
+    let unbounded: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
+    let narrow: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
+    let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
+    let source: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @power[..]);
+    let widened: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, unsigned, signed, source);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, widened, source, true);
+    let lifted: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, signed, unbounded, widened);
+    let restored: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, unbounded, unsigned, lifted);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, restored, source, true);
+    let overflow: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, unbounded, narrow, lifted);
+    check_unknown(buffers, narrow, overflow);
+    let negative: u16 = push_limbs(@mutable buffers.scalars_a, unbounded, true, @power[..]);
+    let minimum: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, unbounded, narrow, negative);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, narrow, minimum, negative, true);
+    let underflow: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, narrow, unsigned, minimum);
+    check_unknown(buffers, unsigned, underflow);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 7u64);
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, restored, @buffers.scalars_a, source, @mutable buffers.expr_scratch));
+    let expected: u16 = push_limbs(@mutable buffers.scalars_a, narrow, true, @power[..]);
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, minimum, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
+}
+
+machine push_conversion(
+    buffers: @mutable PropositionsTestBufs,
+    kind: u8,
+    source: |integer_types|::IntegerType,
+    target: |integer_types|::IntegerType,
+    operand: u16
+) -> u16
+    crashes? Trap
+{
+    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(@mutable buffers.scalars_a, kind, source, target, operand);
+    require_true(result.status == |scalar_terms|::SCALAR_OK);
+    result.node_index
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )
