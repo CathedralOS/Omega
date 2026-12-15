@@ -1024,9 +1024,13 @@ machine any_used_overlaps_hole(
         false -> false,
         true -> {
             let u: UsedPlace = used[idx];
-            let hit: bool = match u.root == hole_root && u.seg_start <= u.seg_end && u.seg_end <= used_segs.length {
+            let hit: bool = match u.root == hole_root {
                 false -> false,
-                true -> paths_may_overlap(used_segs, u.seg_start, u.seg_end, debt_segs, hs, he)
+                true ->
+                    match u.seg_start <= u.seg_end && u.seg_end <= used_segs.length {
+                        false -> true,
+                        true -> paths_may_overlap(used_segs, u.seg_start, u.seg_end, debt_segs, hs, he)
+                    }
             };
             match hit {
                 true -> true,

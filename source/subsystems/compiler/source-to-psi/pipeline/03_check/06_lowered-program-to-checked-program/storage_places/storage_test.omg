@@ -904,4 +904,167 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
         @mutable in_wl_tgt[..],
         @mutable wl_tgt[..]
     ) != 0u64);
+
+    // Unknown PlaceOrigin.kind fails resolve_lineage with STATUS_FOREIGN_IDENTITY.
+    let bad_places: [|lin|::PlaceOrigin; 1] = [|lin|::PlaceOrigin { kind: 99u8, root_or_parent: 0u64, segment: |lin|::seg_field(1u64) }];
+    mutable seg_out: [|lin|::Segment; 2];
+    let bad_lin: |lin|::LineageResult = |lin|::resolve_lineage(@bad_places[..], 0u64, @mutable seg_out[..]);
+    assert_true(bad_lin.status == |lin|::STATUS_FOREIGN_IDENTITY);
+
+    // Malformed field_offsets CSR fails closed (true = conservatively overlaps) in fields_intersects and family overlap.
+    let bad_fields: |lin|::OverlappingFields = |lin|::OverlappingFields { field_count: 2u64, edge_count: 1u64 };
+    let bad_f_off: [u64; 3] = [0u64, 9u64, 9u64];
+    let f_sib: [u64; 1] = [1u64];
+    assert_true(|lin|::fields_intersects(bad_fields, @bad_f_off[..], @f_sib[..], 0u64, 1u64));
+    let fam2: |lin|::AddressFamily = |lin|::AddressFamily { count: 2u64 };
+    let roots2: [u64; 2] = [10u64, 10u64];
+    let nats2: [bool; 2] = [false, false];
+    let offs2: [u64; 3] = [0u64, 1u64, 2u64];
+    let l_segs2: [|lin|::Segment; 2] = [|lin|::seg_field(0u64), |lin|::seg_field(1u64)];
+    let r_segs2: [|lin|::Segment; 2] = [|lin|::seg_field(2u64), |lin|::seg_field(3u64)];
+    assert_true(|lin|::overlap_families(
+        bad_fields,
+        @bad_f_off[..],
+        @f_sib[..],
+        fam2,
+        @roots2[..],
+        @nats2[..],
+        @offs2[..],
+        @l_segs2[..],
+        fam2,
+        @roots2[..],
+        @nats2[..],
+        @offs2[..],
+        @r_segs2[..]
+    ));
+
+    // Unknown BoundaryOrigin.kind fails form_storage_boundaries with STATUS_FOREIGN_IDENTITY.
+    let bad_orig: [|lin|::BoundaryOrigin; 1] = [|lin|::BoundaryOrigin { kind: 99u8, place: 0u64, has_after: false, after_call: 0u64, case_id: 0u64 }];
+    mutable ev: [u64; 1];
+    mutable ec: [|lin|::CaseName; 1];
+    mutable ccc: [u64; 1];
+    mutable cco: [u64; 2];
+    mutable ccu: [u64; 1];
+    mutable cci: [|lin|::CallContent; 1];
+    mutable ckc: [u64; 1];
+    mutable cko: [u64; 2];
+    mutable cku: [u64; 1];
+    mutable cki: [|lin|::CaseName; 1];
+    let bad_b: |lin|::StorageBoundariesResult = |lin|::form_storage_boundaries(
+        @bad_orig[..],
+        1u64,
+        1u64,
+        @mutable ev[..],
+        @mutable ec[..],
+        @mutable ccc[..],
+        @mutable cco[..],
+        @mutable ccu[..],
+        @mutable cci[..],
+        @mutable ckc[..],
+        @mutable cko[..],
+        @mutable cku[..],
+        @mutable cki[..]
+    );
+    assert_true(bad_b.status == |lin|::STATUS_FOREIGN_IDENTITY);
+
+    // Backward liveness BFS fails closed (NOT_FOUND) on OOB origin, tiny live buffer, bad pred_offsets, and budget exhaustion.
+    let b_term: [u32; 2] = [2u32, 1u32];
+    let b_flat: [u32; 2] = [0u32, 3u32];
+    let p_off_ok: [u32; 3] = [0u32, 1u32, 2u32];
+    let p_off_bad: [u32; 3] = [0u32, 1u32, 9u32];
+    let p_blk: [u32; 2] = [1u32, 0u32];
+    let u_blk: [u32; 1] = [1u32];
+    let u_pos: [u32; 1] = [1u32];
+    mutable vst: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable lb5: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable lp5: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable sb5: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable sp5: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable lb1: [u32; 1] = [0u32];
+    mutable lp1: [u32; 1] = [0u32];
+    assert_true(|pc|::collect_backward_live_positions_bfs(
+        2u64,
+        5u64,
+        9u64,
+        0u64,
+        @b_term[..],
+        @b_flat[..],
+        @p_off_ok[..],
+        @p_blk[..],
+        1u64,
+        @u_blk[..],
+        @u_pos[..],
+        @mutable vst[..],
+        1u32,
+        @mutable lb5[..],
+        @mutable lp5[..],
+        @mutable sb5[..],
+        @mutable sp5[..]
+    ) == |pc|::NOT_FOUND);
+    assert_true(|pc|::collect_backward_live_positions_bfs(
+        2u64,
+        5u64,
+        0u64,
+        1u64,
+        @b_term[..],
+        @b_flat[..],
+        @p_off_ok[..],
+        @p_blk[..],
+        1u64,
+        @u_blk[..],
+        @u_pos[..],
+        @mutable vst[..],
+        2u32,
+        @mutable lb1[..],
+        @mutable lp1[..],
+        @mutable sb5[..],
+        @mutable sp5[..]
+    ) == |pc|::NOT_FOUND);
+    assert_true(|pc|::collect_backward_live_positions_bfs(
+        2u64,
+        5u64,
+        0u64,
+        1u64,
+        @b_term[..],
+        @b_flat[..],
+        @p_off_bad[..],
+        @p_blk[..],
+        1u64,
+        @u_blk[..],
+        @u_pos[..],
+        @mutable vst[..],
+        3u32,
+        @mutable lb5[..],
+        @mutable lp5[..],
+        @mutable sb5[..],
+        @mutable sp5[..]
+    ) == |pc|::NOT_FOUND);
+    assert_true(|pc|::collect_backward_live_positions_bfs(
+        2u64,
+        0u64,
+        0u64,
+        1u64,
+        @b_term[..],
+        @b_flat[..],
+        @p_off_ok[..],
+        @p_blk[..],
+        1u64,
+        @u_blk[..],
+        @u_pos[..],
+        @mutable vst[..],
+        4u32,
+        @mutable lb5[..],
+        @mutable lp5[..],
+        @mutable sb5[..],
+        @mutable sp5[..]
+    ) == |pc|::NOT_FOUND);
+
+    // merge_sorted_origin_sets fails closed (merged_count == NOT_FOUND) when output buffer overflows.
+    let dst_o: [u32; 2] = [2u32, 6u32];
+    let src_tail: [u32; 2] = [10u32, 20u32];
+    let src_mix: [u32; 2] = [1u32, 5u32];
+    mutable tiny_out: [u32; 2] = [0u32, 0u32];
+    assert_true(|pc|::merge_sorted_origin_sets(0u64, @dst_o[..], 2u64, @src_tail[..], @mutable tiny_out[0u64..1u64]).merged_count == |pc|::NOT_FOUND);
+    assert_true(|pc|::merge_sorted_origin_sets(2u64, @dst_o[..], 2u64, @src_tail[..], @mutable tiny_out[..]).merged_count == |pc|::NOT_FOUND);
+    assert_true(|pc|::merge_sorted_origin_sets(2u64, @dst_o[..], 2u64, @src_mix[..], @mutable tiny_out[..]).merged_count == |pc|::NOT_FOUND);
 }
