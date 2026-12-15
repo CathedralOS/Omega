@@ -68,6 +68,8 @@ data MachineCheckWorkspace {
     out_cyclic: [u8; MAX_MACHINE_BLOCKS];
     dom_mask: [u64; MAX_MACHINE_BLOCKS];
     block_checked: [bool; MAX_MACHINE_BLOCKS];
+    normal_entry: [bool; MAX_MACHINE_BLOCKS];
+    normal_path: bool;
     exit_init: [bool; MAX_BLOCK_LOCAL_SLOTS];
     exit_has_bounds: [bool; MAX_BLOCK_LOCAL_SLOTS];
     exit_min: [u64; MAX_BLOCK_LOCAL_SLOTS];
@@ -171,6 +173,7 @@ machine reset_machine_workspace(
             true -> {
                 workspace.dom_mask[block_index] = 0u64;
                 workspace.block_checked[block_index] = false;
+                workspace.normal_entry[block_index] = false;
                 workspace.out_cyclic[block_index] = 0u8;
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
@@ -1549,6 +1552,7 @@ machine check_instruction(
                             let caller: CrashContract = contract_for(workspace, machine_idx);
                             let called: CrashContract = contract_for(workspace, callee_id);
                             match {
+                                !workspace.normal_path -> {},
                                 called.trap.may_crash && !caller.trap.unconditional ->
                                     |cverdict|::record_refusal(
                                         verdict,
@@ -1567,6 +1571,9 @@ machine check_instruction(
                                         inst_id,
                                         |lpir|::CRASH_ABORT
                                     ),
+                                called.guaranteed -> {
+                                    workspace.normal_path = false;
+                                },
                                 _ -> {}
                             };
                         }
@@ -1769,14 +1776,15 @@ machine check_block(
                     let routes: CrashContract = contract_for(workspace, machine_idx);
                     let covered: bool = (blk.term_val_a == |lpir|::CRASH_TRAP && routes.trap.unconditional) || (blk.term_val_a == |lpir|::CRASH_ABORT
                         && routes.abort.unconditional);
-                    match covered {
-                        true -> record_discharged_obligation(verdict),
-                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_id, 0, blk.term_val_a)
+                    match {
+                        !workspace.normal_path -> {},
+                        covered -> record_discharged_obligation(verdict),
+                        _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_id, 0, blk.term_val_a)
                     };
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: CrashContract = contract_for(workspace, machine_idx);
-                    match routes.guaranteed {
+                    match workspace.normal_path && routes.guaranteed {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_NORMAL_RETURN, machine_idx, block_id, 0, 0),
                         false -> {}
                     };
@@ -1829,6 +1837,51 @@ machine check_block(
         },
         false -> {}
     };
+
+    // Keep structural, SSA and storage checks on both arms. Only propagate
+    // crash and normal-return obligations along feasible control-flow edges.
+    match |cverdict|::is_ok(verdict) && workspace.normal_path && block_slot >= block_local_slot {
+        false -> {},
+        true -> {
+            let first: u64 = block_slot - block_local_slot;
+            match {
+                blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
+                blk.terminator_kind == |lpir|::TERM_BRANCH -> {
+                    let condition: u64 = blk.term_val_a as u64;
+                    let known: bool = condition > 0 && condition <= program.inst_count as u64 && condition <= program.insts.length && program.insts[condition - 1].op == |lpir|::OP_CONST_BOOL
+                        && program.insts[condition - 1].imm_u64 <= 1;
+                    match known && condition > 0 && condition <= program.insts.length {
+                        true -> {
+                            let taken: u32 = match program.insts[condition - 1].imm_u64 == 1 {
+                                true -> blk.term_target_true,
+                                false -> blk.term_target_false
+                            };
+                            mark_successor(workspace, first, taken);
+                        },
+                        false -> {
+                            mark_successor(workspace, first, blk.term_target_true);
+                            mark_successor(workspace, first, blk.term_target_false);
+                        }
+                    };
+                },
+                _ -> {}
+            };
+        }
+    };
+
+    machine mark_successor(
+        workspace: @mutable MachineCheckWorkspace,
+        first: u64,
+        target: u32
+    ) {
+        let id: u64 = target as u64;
+        match id > first && id - first <= MAX_MACHINE_BLOCKS {
+            true -> {
+                workspace.normal_entry[(id - first) - 1] = true;
+            },
+            false -> {}
+        };
+    }
 
     machine loop_insts(
         program: @|lpir|::LoweredProgram,
@@ -2183,6 +2236,7 @@ public machine check_lowered_program(
                         };
                         match reachable_block {
                             true -> {
+                                workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
                                 workspace.dom_mask[block_local_slot] = compute_block_dominator_mask(block_local_slot, entry_local_slot, workspace);
                                 check_block(
                                     program,
