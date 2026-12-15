@@ -504,15 +504,16 @@ public machine test_ranking_inputs_refuse_the_first_unbound_name()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
 {
-    unbound("machine f() terminates by (later, other) { let later: u64 = 1u64; }", 27);
-    unbound("machine f(n: u64) terminates by n -> Order(later) {}", 43);
-    unbound("machine f(n: u64) terminates by n in later..n {}", 37);
-    unbound("machine f(n: u64) terminates by n in n..=later {}", 41);
-    unbound("machine f() { machine g() terminates by later {} }", 40);
+    unbound("machine f() terminates by (later, other) { let later: u64 = 1u64; }", 27, 32);
+    unbound("machine f(n: u64) terminates by n -> Order(later) {}", 43, 48);
+    unbound("machine f(n: u64) terminates by n in later..n {}", 37, 42);
+    unbound("machine f(n: u64) terminates by n in n..=later {}", 41, 46);
+    unbound("machine f() { machine g() terminates by later {} }", 40, 45);
 
     machine unbound(
         bytes: @[u8],
-        start: u64
+        start: u64,
+        end: u64
     )
         crashes? Trap
     {
@@ -521,6 +522,6 @@ public machine test_ranking_inputs_refuse_the_first_unbound_name()
         check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
         check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
-        check(symbols.refusal.span_start == start && symbols.refusal.span_end == start + 5);
+        check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);
     }
 }
