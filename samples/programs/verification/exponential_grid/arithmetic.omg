@@ -115,7 +115,47 @@ machine encloses(
     transition {
         low * divisor > previous_low * index -> false,
         previous_high * index > high * divisor -> false,
-        _ -> true
+        _ -> verified(previous_low, previous_high, index, divisor, low, high)
+    }
+    machine verified(
+        previous_low: u64,
+        previous_high: u64,
+        index: u64,
+        divisor: u64,
+        low: u64,
+        high: u64
+    ) -> bool
+        requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
+    {
+        _ = remainders(previous_low, previous_high, index, divisor, low, high);
+        transition {
+            _ -> true
+        }
+    }
+}
+
+// The two remainders are exactly the witnesses used by advance_bounds.
+public data Remainders {
+    discarded: u64;
+    added: u64;
+}
+
+public machine remainders(
+    previous_low: u64,
+    previous_high: u64,
+    index: u64,
+    divisor: u64,
+    low: u64,
+    high: u64
+) -> Remainders
+    requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
+    ensures |proof|::Identity::<|nat|::Nat>((embed(previous_low) * embed(index)) as |nat|::Nat, (embed(low) * embed(divisor) + embed(result.discarded)) as |nat|::Nat), |proof|::Identity::<|nat|::Nat>((embed(high) * embed(divisor)) as |nat|::Nat, (embed(previous_high) * embed(index) + embed(result.added)) as |nat|::Nat)
+{
+    transition {
+        _ -> Remainders {
+                discarded: previous_low * index - low * divisor,
+                added: high * divisor - previous_high * index
+            }
     }
 }
 
