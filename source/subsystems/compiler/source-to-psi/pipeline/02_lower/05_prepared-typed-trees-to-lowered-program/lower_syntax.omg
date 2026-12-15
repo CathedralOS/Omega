@@ -438,9 +438,10 @@ machine push_expr_handles(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
+    transition {
+        span.count == 0u32 -> {},
+        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
             transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
@@ -480,9 +481,10 @@ machine push_struct_fields(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
+    transition {
+        span.count == 0u32 -> {},
+        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
             transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
@@ -522,9 +524,10 @@ machine push_stmt_handles_rev(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
+    transition {
+        span.count == 0u32 -> {},
+        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
             transition base <= handles.length && count <= handles.length - base {
@@ -568,9 +571,13 @@ machine append_call_args_from_span(
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
     let args_start: u32 = program.arg_count;
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> args_start,
-        false -> {
+    transition {
+        span.count == 0u32 -> args_start,
+        span.start.arena_index == 0u32 -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+            args_start
+        },
+        _ -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
             transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
@@ -1112,7 +1119,10 @@ machine finish_lower_expr(
                                     }
                                 },
                                 |exprs|::ExpressionNode::Block { value } -> get_expr_val(val_map, value.tail),
-                                _ -> |lpir|::VALUE_NONE
+                                _ -> {
+                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32);
+                                    |lpir|::VALUE_NONE
+                                }
                             }
                         }
                     };
@@ -1852,7 +1862,7 @@ machine drain_lower_worklist(
                                                         }
                                                     };
                                                 },
-                                                _ -> {}
+                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32)
                                             };
                                         }
                                     };
@@ -1901,13 +1911,13 @@ machine drain_lower_worklist(
                                                         program
                                                     );
                                                 },
-                                                _ -> {}
+                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                                             };
                                         },
-                                        false -> {}
+                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                                     };
                                 },
-                                false -> {}
+                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                             };
                             block_id
                         },
@@ -2066,7 +2076,14 @@ machine drain_lower_worklist(
                                                                                 _ -> {}
                                                                             };
                                                                         },
-                                                                        false -> {}
+                                                                        false ->
+                                                                            |lpir|::record_refusal(
+                                                                                program,
+                                                                                |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                                                                                0u64,
+                                                                                0u64,
+                                                                                0u32
+                                                                            )
                                                                     };
                                                                 },
                                                                 false -> {}
@@ -2074,17 +2091,20 @@ machine drain_lower_worklist(
                                                         }
                                                     };
                                                 },
-                                                _ -> {}
+                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                                             };
                                         },
-                                        false -> {}
+                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                                     };
                                 },
-                                false -> {}
+                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                             };
                             block_id
                         },
-                        _ -> block_id
+                        _ -> {
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, work.kind as u32);
+                            block_id
+                        }
                     }
                 }
             };
@@ -2101,9 +2121,10 @@ machine enqueue_nested_lower(
     stack: @mutable MachineLowerStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
+    transition {
+        span.count == 0u32 -> {},
+        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_sym),
+        _ -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
             transition base <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - base {
@@ -2184,15 +2205,19 @@ machine lower_single_machine(
 
                     // Lower parameters into locals + OP_PARAM instructions.
                     let pspan: |rel|::PageHandleSpan = declaration.parameters;
-                    match pspan.count > 0u32 && pspan.start.arena_index != 0u32 {
-                        true -> {
-                            let pbase: u64 = (pspan.start.arena_index - 1u32) as u64;
-                            let pcount: u64 = pspan.count as u64;
-                            match pbase <= parameters.items.length && pcount <= parameters.items.length - pbase {
-                                true -> lower_params(resolved, typed, parameters, machine_sym, entry_block, pbase, 0u64, pcount, program),
-                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym)
-                            };
-                        },
+                    match pspan.count > 0u32 {
+                        true ->
+                            match pspan.start.arena_index == 0u32 {
+                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym),
+                                false -> {
+                                    let pbase: u64 = (pspan.start.arena_index - 1u32) as u64;
+                                    let pcount: u64 = pspan.count as u64;
+                                    match pbase <= parameters.items.length && pcount <= parameters.items.length - pbase {
+                                        true -> lower_params(resolved, typed, parameters, machine_sym, entry_block, pbase, 0u64, pcount, program),
+                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym)
+                                    };
+                                }
+                            },
                         false -> {}
                     };
 
@@ -2407,7 +2432,12 @@ public machine lower_machine(
         terminates by fuel
     {
         transition fuel == 0u64 || stack.len == 0u64 || !|lpir|::is_ok(program) {
-            true -> {},
+            true -> {
+                match fuel == 0u64 && stack.len > 0u64 && |lpir|::is_ok(program) {
+                    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                    false -> {}
+                };
+            },
             false -> {
                 let top_idx: u64 = stack.len - 1u64;
                 stack.len = top_idx;
@@ -2421,10 +2451,10 @@ public machine lower_machine(
                                 lower_single_machine(source, tables, resolved, typed, prepared, parameters, clauses, nested_decl, item.machine_sym, program);
                                 enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, program);
                             },
-                            false -> {}
+                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, item.machine_sym)
                         };
                     },
-                    false -> {}
+                    false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
                 drain_nested(source, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
             }
