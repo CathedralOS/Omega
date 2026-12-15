@@ -330,24 +330,34 @@ public machine test_prelude_selects_only_admitted_build_sources()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "build.omg<build-prelude><build-prelude>/Build/mod.omg<build-prelude>/RequiredOutput/mod.omg<build-prelude>/ProductTypeSchema/mod.omg<build-prelude>/ProductProviderRef/mod.omg<build-prelude>/TestGroup/mod.omg<build-prelude>/BuildLog/mod.omg<build-prelude>/BuildDeclarations/mod.omg<build-prelude>/Optimizations/mod.omgmachine build() {}";
-    mutable files: [|custody|::SourceFile; 10];
-    files[0] = file(0, 0, 9, 317);
-    files[1] = file(1, 9, 15, 317);
-    files[2] = file(2, 24, 29, 317);
-    files[3] = file(3, 53, 38, 317);
-    files[4] = file(4, 91, 41, 317);
-    files[5] = file(5, 132, 42, 317);
-    files[6] = file(6, 174, 33, 317);
-    files[7] = file(7, 207, 32, 317);
-    files[8] = file(8, 239, 41, 317);
-    files[9] = file(9, 280, 37, 317);
-    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
     mutable selection: |sources|::SourceSelection;
+    mutable files: [|custody|::SourceFile; 10];
+    mutable pool: [u8; 131072];
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[0].path = |custody|::TextSpan { start: 0, len: 9 };
+    files[0].source = |custody|::TextSpan { start: 9, len: 18 };
+    let entry: @[u8] = "build.omgmachine build() {}";
+    seed(@mutable pool[..], entry, 0);
     selection.kind = |sources|::SEL_EXPLICIT;
-    selection.flag_len = 10;
+    selection.flag_len = 1;
     selection.flags[0] = true;
     let decision: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, has_alias_for: true, alias_source_id: 0 };
+    let short_pool: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..28], 27, @mutable selection);
+    let short_rows: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..9], 1, @mutable pool[..], 27, @mutable selection);
+    require_true(short_pool.units.status == |prelude|::PRELUDE_CAPACITY && short_rows.units.status == |prelude|::PRELUDE_CAPACITY);
+    require_true(selection.flag_len == 1 && !selection.flags[1] && files[1].path.len == 0 && pool[27] == 0);
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..], 27, @mutable selection);
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 10 && prepared.byte_count > 27 && selection.flag_len == 10);
+    require_true(|prelude|::prelude_selected(@prepared.units, @selection) && pool[0] == 98 && pool[26] == 125);
+    selection.flags[1] = false;
+    selection.flags[9] = false;
+    let original: u8 = pool[42];
+    pool[42] = 0;
+    let altered: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], @pool[..], @mutable selection);
+    require_true(altered.status == |prelude|::PRELUDE_INVALID_SOURCE && !selection.flags[1]);
+    pool[42] = original;
+    let bytes: @[u8] = @pool[..];
     let disabled: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { .. };
     let skipped: |prelude|::PreludeSources = |prelude|::install_prelude(disabled, 0, @files[..], bytes, @mutable selection);
     require_true(skipped.status == |prelude|::PRELUDE_OK && skipped.count == 0 && !selection.flags[1]);
@@ -366,10 +376,11 @@ public machine test_prelude_selects_only_admitted_build_sources()
     let wrong_scope: |prelude|::PreludeSources = |prelude|::bind_prelude(decision, 0, @files[..], bytes);
     require_true(wrong_scope.status == |prelude|::PRELUDE_INVALID_SOURCE);
     files[9].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-    files[9].source.len = 19;
+    let saved_length: u64 = files[9].source.len;
+    files[9].source.len = 131073;
     let truncated: |prelude|::PreludeSources = |prelude|::bind_prelude(decision, 0, @files[..], bytes);
     require_true(truncated.status == |prelude|::PRELUDE_INVALID_SOURCE);
-    files[9].source.len = 18;
+    files[9].source.len = saved_length;
     selection.flags[0] = false;
     let unselected: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], bytes, @mutable selection);
     require_true(unselected.status == |prelude|::PRELUDE_UNSELECTED && !selection.flags[9]);
@@ -381,18 +392,22 @@ public machine test_prelude_selects_only_admitted_build_sources()
     selection.flags[2] = false;
     require_true(!|prelude|::prelude_selected(@installed, @selection));
 
-    machine file(
-        index: u64,
-        start: u64,
-        length: u64,
-        body: u64
-    ) -> |custody|::SourceFile {
-        mutable row: |custody|::SourceFile;
-        row.source_id.index = index;
-        row.path = |custody|::TextSpan { start: start, len: length };
-        row.source = |custody|::TextSpan { start: body, len: 18 };
-        row.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-        row.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-        row
+    machine seed(
+        pool: @mutable [u8],
+        entry: @[u8],
+        index: u64
+    )
+        requires index <= entry.length
+        terminates by entry.length - index
+    {
+        transition {
+            index >= entry.length || index >= pool.length -> done(),
+            _ -> {
+                pool[index] = entry[index];
+                seed(pool, entry, index + 1)
+            }
+        }
+        machine done() {
+        }
     }
 }

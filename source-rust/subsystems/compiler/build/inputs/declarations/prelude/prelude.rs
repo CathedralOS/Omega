@@ -110,4 +110,36 @@ mod shared_tests {
             assert_eq!(os.as_str(), ss.as_ref());
         }
     }
+
+    #[test]
+    fn hosted_build_prelude_matches_installed_sources() {
+        // The hosted compiler must work without a Rust checkout. Its literal
+        // slices preserve every byte, including the virtual files' newlines.
+        let installed = shared_build_prelude();
+        let units = std::iter::once(("<build-prelude>".to_owned(), &installed.declarations)).chain(
+            installed.modules.iter().map(|(namespace, source)| {
+                (format!("<build-prelude>/{namespace}/mod.omg"), source)
+            }),
+        );
+        let count = installed.modules.len() + 1;
+        let mut paths = String::new();
+        let mut sources = String::new();
+        for (slot, (path, source)) in units.enumerate() {
+            use std::fmt::Write;
+            writeln!(paths, "        {slot} -> {path:?},").unwrap();
+            writeln!(sources, "        {slot} ->\n            {source:?},").unwrap();
+        }
+        let snapshot = format!(
+            "// Installed virtual sources. See hosted_build_prelude_matches_installed_sources.\npublic const UNIT_COUNT: u64 = {count};\n\n\
+             public machine unit_path(\n    slot: u64\n) -> @[u8] {{\n    match slot {{\n{paths}        _ -> \"\"\n    }}\n}}\n\n\
+             public machine unit_source(\n    slot: u64\n) -> @[u8] {{\n    match slot {{\n{sources}        _ -> \"\"\n    }}\n}}\n"
+        );
+        let hosted = include_str!(
+            "../../../../../../../source/subsystems/compiler/build/inputs/build-execution-inputs/installed_prelude.omg"
+        );
+        assert!(
+            hosted == snapshot,
+            "Hosted Build sources differ. Expected installed_prelude.omg follows.\n{snapshot}End of installed_prelude.omg"
+        );
+    }
 }
