@@ -75,7 +75,7 @@ public machine is_plain_qualified_identifier_path(
             false -> {
                 let current_byte: u8 = path_bytes[byte_index];
                 match is_identifier_byte(current_byte) {
-                    true -> scan_path(path_bytes, byte_index + 1u64, segment_length +% 1u32),
+                    true -> scan_path(path_bytes, byte_index + 1u64, 1u32),
                     false ->
                         match current_byte == 58u8 && segment_length > 0u32 {
                             false -> false,
@@ -152,7 +152,7 @@ public machine collect_parameter_domain_constraints(
             true -> output_count,
             false -> {
                 output_domain_symbols[output_count] = constraint_domain_symbols[offset];
-                append_constraints(constraint_domain_symbols, offset +% 1u64, remaining - 1u64, output_domain_symbols, output_count +% 1u64)
+                append_constraints(constraint_domain_symbols, offset + 1u64, remaining - 1u64, output_domain_symbols, output_count + 1u64)
             }
         }
     }

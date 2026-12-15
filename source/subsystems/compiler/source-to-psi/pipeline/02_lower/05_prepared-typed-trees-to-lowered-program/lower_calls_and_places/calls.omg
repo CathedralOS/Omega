@@ -724,7 +724,13 @@ machine count_owner_callbacks_loop(
             let owner_slot: u64 = raw_owners[row_index];
             match owner_slot < owner_count && owner_slot + 1u64 < callback_offsets.length {
                 true -> {
-                    callback_offsets[owner_slot + 1u64] = callback_offsets[owner_slot + 1u64] +% 1u64;
+                    let cur: u64 = callback_offsets[owner_slot + 1u64];
+                    match cur < 18446744073709551615u64 {
+                        true -> {
+                            callback_offsets[owner_slot + 1u64] = cur + 1u64;
+                        },
+                        false -> {}
+                    }
                 },
                 false -> {}
             };
@@ -748,7 +754,11 @@ machine prefix_sum_callbacks_loop(
         false -> {
             let next_slot: u64 = owner_index + 1u64;
             write_cursors[owner_index] = running_total;
-            let next_total: u64 = running_total +% callback_offsets[next_slot];
+            let count: u64 = callback_offsets[next_slot];
+            let next_total: u64 = match running_total <= 18446744073709551615u64 - count {
+                true -> running_total + count,
+                false -> 18446744073709551615u64
+            };
             callback_offsets[next_slot] = next_total;
             prefix_sum_callbacks_loop(owner_count, callback_offsets, write_cursors, next_slot, next_total)
         }
@@ -785,7 +795,7 @@ machine scatter_callbacks_loop(
                             flat_sites[write_index] = raw_sites[row_index];
                             flat_params[write_index] = raw_params[row_index];
                             flat_callees[write_index] = raw_callees[row_index];
-                            write_cursors[owner_slot] = write_index +% 1u64;
+                            write_cursors[owner_slot] = write_index + 1u64;
                         },
                         false -> {}
                     }

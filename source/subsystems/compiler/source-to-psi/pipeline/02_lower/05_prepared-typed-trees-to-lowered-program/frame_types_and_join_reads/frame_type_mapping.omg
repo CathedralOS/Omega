@@ -130,7 +130,10 @@ public machine rebind_path_segments_in_place(
                             segment_kind: segment.segment_kind,
                             segment_identifier: rebound_identifier
                         };
-                        changed_count +% 1u32
+                        match changed_count < 4294967295u32 {
+                            true -> changed_count + 1u32,
+                            false -> 4294967295u32
+                        }
                     },
                     false -> changed_count
                 };
@@ -406,21 +409,19 @@ machine spill_inline_id_entries_loop(
     count: u64,
     slots: @mutable [IdentifierMapSlot],
     entry_index: u64
-)
+) -> bool
     requires count <= entries.length && slots.length > 0u64 && entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
             let slot_count: u64 = slots.length;
             let start_slot: u64 = frame_identifier_hash(entries[entry_index].source_identifier) % slot_count;
-            let ignored: bool = insert_id_slot_open_loop(slots, entry_index, start_slot, slot_count);
-            match ignored {
-                true -> {},
-                false -> {}
-            };
-            spill_inline_id_entries_loop(entries, count, slots, entry_index + 1u64)
+            match insert_id_slot_open_loop(slots, entry_index, start_slot, slot_count) {
+                false -> false,
+                true -> spill_inline_id_entries_loop(entries, count, slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -456,21 +457,37 @@ public machine identifier_map_insert_open(
                         target_identifier: target_identifier
                     };
                     let next_count: u64 = current_count + 1u64;
-                    id_map.entry_count = next_count;
                     match id_map.spilled {
                         false ->
                             match next_count > INLINE_ID_MAP_LIMIT {
-                                true -> {
-                                    spill_inline_id_entries_loop(entries, next_count, slots, 0u64);
-                                    id_map.spilled = true;
+                                true ->
+                                    match next_count <= slots.length {
+                                        false -> false,
+                                        true ->
+                                            match spill_inline_id_entries_loop(entries, next_count, slots, 0u64) {
+                                                false -> false,
+                                                true -> {
+                                                    id_map.entry_count = next_count;
+                                                    id_map.spilled = true;
+                                                    true
+                                                }
+                                            }
+                                    },
+                                false -> {
+                                    id_map.entry_count = next_count;
                                     true
-                                },
-                                false -> true
+                                }
                             },
                         true -> {
                             let slot_count: u64 = slots.length;
                             let start_slot: u64 = frame_identifier_hash(source_identifier) % slot_count;
-                            insert_id_slot_open_loop(slots, current_count, start_slot, slot_count)
+                            match insert_id_slot_open_loop(slots, current_count, start_slot, slot_count) {
+                                false -> false,
+                                true -> {
+                                    id_map.entry_count = next_count;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
