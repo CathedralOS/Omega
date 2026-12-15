@@ -1,0 +1,246 @@
+use {backend_target}/target_profile.omg as targets;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as contracts;
+use {wire}/blake3.omg;
+use entry_contract_seed.omg as seed;
+use package_selection_and_contracts.omg as selection;
+
+public data Storage {
+    bytes: [u8; 204800];
+    sources: |seed|::EntryContractSeeds;
+    suppliers: [u8; 12];
+}
+
+public trait InstalledContractTests {
+    machine run(
+        storage: @mutable Storage
+    )
+        crashes? Trap;
+}
+
+public data ContractTest = machine(storage: @mutable Storage) crashes? Trap;
+
+public machine with_storage<const Test: ContractTest>()
+    crashes? Trap
+{
+    mutable storage: Storage;
+    storage.bytes[0] = 57;
+    Test(@mutable storage)
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Physical source commitments read from the Rust --emit-psi program entry
+// contract for each of the twelve installed target packages.
+machine rust_commitment(
+    package: u8
+) -> [u8; 32] {
+    match package {
+        1 -> "\x94\xaf\x6c\x23\x9d\xff\x1e\x3e\x0b\xf3\x21\x82\x0c\xc3\x9c\x4f\x4d\x1d\xc1\xcb\x34\xfc\x9c\xcd\x3a\x87\xe5\xd7\xc3\xb0\xd5\xb7",
+        2 -> "\xc8\xea\xa1\x4f\x31\x57\xfa\xdc\x92\x64\xb8\x1e\xb2\x4f\x42\x40\xa6\x74\x9d\x24\x11\x58\x63\xdd\x60\x3c\x9c\x16\xdb\x95\x17\x17",
+        3 -> "\x4e\xb6\x57\xd6\x17\x46\x6c\xb6\x2f\xf3\x08\x77\x28\x69\x8e\xc0\xb5\x7f\x18\x56\x00\x1d\xb1\xa8\xa2\x26\x3a\xf7\xa9\x9b\xdd\x3f",
+        4 -> "\x43\x06\x3f\x34\xce\x8c\x87\xca\x08\x6a\x4f\xe9\xe8\x2e\x3b\xe3\x2e\x99\x06\xf8\xc0\x22\xa7\xc4\x75\xca\x7f\x54\x8e\xcb\xd6\xad",
+        5 -> "\x86\xb1\x10\x5a\x78\xd4\x8e\x0e\xda\xd8\x28\xfe\x9b\x28\xd3\xf1\x06\x3d\x24\xc6\x11\xb7\x61\x62\xc8\x7f\x23\x43\x0f\x83\x11\x0f",
+        6 -> "\x2f\x67\xb1\xd2\x6a\xd6\xfe\xf0\x12\x6b\x1a\xaa\x5b\x80\xb2\x53\x4b\x65\xbf\x48\x9d\xf2\xab\x35\xab\x40\x5e\xdc\x95\xfe\x04\x72",
+        7 -> "\xeb\x8a\xb2\xb0\xce\xc3\x1e\xb5\x87\x69\xe1\x05\x37\x6d\xcc\xf4\x95\x5a\x6d\x24\xb3\x29\xb6\x93\x44\xf6\x14\x61\xf4\xc4\xa6\xd5",
+        8 -> "\x79\x39\x64\xd1\xb4\xb7\xe1\xbb\xdd\xf4\x7a\x0e\xf4\xe1\xa2\x3e\xbf\x22\x35\x67\xa2\xf4\x65\x76\xd5\x2e\xea\xfa\x82\x6b\xf6\x6e",
+        9 -> "\x84\x08\xd4\x06\x8c\xf4\x73\x71\x95\x41\x50\x05\x79\x9a\xbf\xb4\xe6\x72\x5c\xab\x7e\x15\x0c\x59\xac\x3a\x52\x8d\x08\x36\xe6\x7f",
+        10 -> "\x33\x6e\x3a\x4b\x6c\xec\x04\xae\xe4\x8e\x08\xa2\x03\x6b\xed\x3f\x51\xc9\x67\xa1\xb2\x90\x14\x98\x75\x0f\xcc\x0a\xac\xdd\x82\x35",
+        11 -> "\xdb\x8d\x68\x32\x09\xcd\x9f\x55\x77\x42\xf4\x52\x9a\x0f\x07\x4f\x5a\x66\xc2\x90\x5b\xaa\x3a\xa3\x1f\xb9\x14\xa5\xe9\xae\xc3\x77",
+        12 -> "\x0b\x13\x55\x90\x09\x4d\x11\x71\xd7\x03\xb6\xe6\xbf\x39\x31\xef\x62\xa7\x4e\x4b\x0f\x07\xe9\xdb\x98\x81\x04\x53\x84\x1c\x48\x37",
+        _ -> {
+            mutable absent: [u8; 32];
+            absent
+        }
+    }
+}
+
+public machine default_product_contracts(
+    storage: @mutable Storage
+)
+    satisfies InstalledContractTests::run
+    crashes? Trap
+{
+    let empty: [|selection|::BindingSlotDescriptor; 0] = [];
+    let status: u8 = |seed|::seed_entry_contracts(true, @empty[..], false, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    require_true(status == |selection|::SEED_OK && storage.bytes[0] == 57);
+    require_true(storage.sources.file_count == 20 && storage.sources.plan.toolchain_seeded_count == 12 && storage.sources.installed_mask == 4095);
+    check_profiles(storage, 0)
+
+    machine check_profiles(
+        storage: @Storage,
+        index: u64
+    )
+        requires index <= 15
+        crashes? Trap
+        terminates by 15 - index
+    {
+        transition index < 15 {
+            false -> {},
+            true -> {
+                let profile: u8 = |targets|::PROFILE_ALL_ORDER[index];
+                let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
+                let package: u8 = slot.physical_contract_package;
+                mutable projection: |driver|::SourceTargetProfile;
+                let found: bool = |seed|::project_installed_contract(@storage.sources, profile, @mutable projection);
+                require_true(found == (package != 0) && projection.has_entry_contract == found);
+                match found && package > 0 && package <= 12 {
+                    true -> {
+                        let expected: |blake3|::Hash = |blake3|::Hash { bytes: rust_commitment(package) };
+                        let actual: |blake3|::Hash = |blake3|::Hash { bytes: projection.entry_contract.source_digest };
+                        require_true(|blake3|::hash_eq(@expected, @actual));
+                        let source: |driver|::EntryContractSourceFile = storage.sources.files[(package - 1) as u64];
+                        require_true(|driver|::entry_contract_owns_file(projection.entry_contract, source, @storage.bytes[..]));
+                    },
+                    false -> {}
+                };
+                check_profiles(storage, index + 1)
+            }
+        }
+    }
+}
+
+machine binding(
+    kind: u8
+) -> |selection|::BindingSlotDescriptor {
+    |selection|::BindingSlotDescriptor {
+        is_known_entry_slot: true,
+        has_physical_contract: true,
+        contract_kind: kind
+    }
+}
+
+public machine selected_linux_source(
+    storage: @mutable Storage
+)
+    satisfies InstalledContractTests::run
+    crashes? Trap
+{
+    let bindings: [|selection|::BindingSlotDescriptor; 3] = [
+        binding(|selection|::CONTRACT_LINUX_X86_64),
+        binding(|selection|::CONTRACT_LINUX_X86_64),
+        binding(|selection|::CONTRACT_WINDOWS_X64)
+    ];
+    storage.suppliers[5] = |selection|::SUPPLIER_UNIQUE;
+    let status: u8 = |seed|::seed_entry_contracts(
+        false,
+        @bindings[..],
+        false,
+        @storage.suppliers,
+        91,
+        37,
+        @mutable storage.bytes[..],
+        1,
+        @mutable storage.sources
+    );
+    require_true(status == |selection|::SEED_OK && storage.sources.file_count == 3 && storage.sources.plan.package_seeded_count == 1);
+    require_true(storage.sources.package_contracts[0] == |selection|::CONTRACT_WINDOWS_X64);
+    mutable profile: |driver|::SourceTargetProfile;
+    require_true(!|seed|::project_installed_contract(@storage.sources, |targets|::PROFILE_WINDOWS_X64, @mutable profile));
+    require_true(|seed|::project_installed_contract(@storage.sources, |targets|::PROFILE_LINUX_X64, @mutable profile));
+    require_true(!|seed|::project_installed_contract(@storage.sources, |targets|::PROFILE_LINUX_X64, @mutable profile));
+    profile.primary_slot.has_boundary_schema = true;
+    profile.primary_slot.boundary_schema_id = 71;
+    let traits: [|contracts|::BoundaryTraitCandidate; 1] = [|contracts|::BoundaryTraitCandidate { symbol_id: 8, is_boundary: true, source_id: 37, has_top_level_parent: true, declaration_path_id: 71 }];
+    let accepted: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(
+        profile,
+        false,
+        0,
+        @storage.bytes[..],
+        @storage.sources.files[..3],
+        @traits[..]
+    );
+    require_true(accepted.status == |contracts|::SCHEMA_SELECT_OK && accepted.schema_symbol_id == 8);
+    let start: u64 = storage.sources.files[0].source.offset;
+    match start < storage.bytes.length {
+        true -> {
+            storage.bytes[start] = 0;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let rejected: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(
+        profile,
+        false,
+        0,
+        @storage.bytes[..],
+        @storage.sources.files[..3],
+        @traits[..]
+    );
+    require_true(rejected.status == |contracts|::SCHEMA_SELECT_FILE_NOT_UNIQUE);
+}
+
+public machine failed_capture_preserves_prefix(
+    storage: @mutable Storage
+)
+    satisfies InstalledContractTests::run
+    crashes? Trap
+{
+    let bindings: [|selection|::BindingSlotDescriptor; 1] = [binding(|selection|::CONTRACT_UEFI_X64)];
+    let ok: u8 = |seed|::seed_entry_contracts(false, @bindings[..], false, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    require_true(ok == |selection|::SEED_OK && storage.sources.file_count == 8);
+    let short: u8 = |seed|::seed_entry_contracts(
+        false,
+        @bindings[..],
+        false,
+        @storage.suppliers,
+        91,
+        37,
+        @mutable storage.bytes[..16000],
+        1,
+        @mutable storage.sources
+    );
+    require_true(short == |selection|::SEED_ERR_CAPACITY && storage.sources.file_count == 0 && storage.sources.byte_count == 1 && storage.bytes[0] == 57);
+    mutable profile: |driver|::SourceTargetProfile;
+    require_true(!|seed|::project_installed_contract(@storage.sources, |targets|::PROFILE_UEFI_X64, @mutable profile));
+    storage.suppliers[0] = |selection|::SUPPLIER_ERR_AMBIGUOUS;
+    let conflict: u8 = |seed|::seed_entry_contracts(
+        false,
+        @bindings[..],
+        false,
+        @storage.suppliers,
+        91,
+        37,
+        @mutable storage.bytes[..],
+        1,
+        @mutable storage.sources
+    );
+    require_true(conflict == |selection|::SEED_ERR_AMBIGUOUS_SUPPLIER && storage.sources.installed_mask == 0 && storage.sources.file_count == 0);
+}
+
+public machine invalid_contract_coordinates(
+    storage: @mutable Storage
+)
+    satisfies InstalledContractTests::run
+    crashes? Trap
+{
+    let invalid: [|selection|::BindingSlotDescriptor; 1] = [binding(12)];
+    let unknown: u8 = |seed|::seed_entry_contracts(
+        false,
+        @invalid[..],
+        false,
+        @storage.suppliers,
+        91,
+        37,
+        @mutable storage.bytes[..],
+        1,
+        @mutable storage.sources
+    );
+    require_true(unknown == |selection|::SEED_ERR_UNKNOWN_SLOT);
+    storage.suppliers[0] = 3;
+    let empty: [|selection|::BindingSlotDescriptor; 0] = [];
+    let refused: u8 = |seed|::seed_entry_contracts(true, @empty[..], false, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    require_true(refused == |selection|::SEED_ERR_INVALID_SUPPLIER && storage.sources.plan.toolchain_seeded_count == 0 && storage.sources.file_count == 0);
+}

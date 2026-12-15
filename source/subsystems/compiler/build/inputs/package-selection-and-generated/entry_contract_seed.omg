@@ -1,0 +1,234 @@
+// The compiler supplies a virtual .target-entry-contracts root when no
+// resolved package supplies the exact closure. Package seeds stay separate.
+// Mirrors package_selection/{entry_contract_seed,source_targets}.rs.
+use {backend_target}/entry_contract.omg as installed;
+use {backend_target}/target_profile.omg as targets;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/digest_encoder.omg as digest;
+use {wire}/record_views.omg as views;
+use installed_contracts.omg as embedded;
+use package_selection_and_contracts.omg as selection;
+
+public data EntryContractSeeds {
+    plan: |selection|::SeedPlanOutcome;
+    package_contracts: [u8; 12];
+    installed_mask: u16;
+    descriptors: [|driver|::SourceEntryContractDescriptor; 12];
+    files: [|driver|::EntryContractSourceFile; |installed|::CONTRACT_SOURCE_COUNT];
+    file_count: u64;
+    byte_count: u64;
+}
+
+// Build contract bits start at zero. Target package tags start at one
+// because the target catalog also has a no-physical-contract tag.
+machine collect_defaults(
+    defaults: @mutable [u8; 15],
+    index: u64,
+    count: u64
+) -> u64
+    requires count <= index, index <= 15
+    ensures result <= 15
+    terminates by 15 - index
+{
+    transition index < 15 {
+        false -> count,
+        true -> {
+            let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_ALL_ORDER[index]);
+            transition slot.physical_contract_package == |targets|::ENTRY_CONTRACT_PKG_NONE {
+                true -> collect_defaults(defaults, index + 1, count),
+                false -> {
+                    defaults[count] = slot.physical_contract_package - 1;
+                    collect_defaults(defaults, index + 1, count + 1)
+                }
+            }
+        }
+    }
+}
+
+// The first twelve files are the package entries. The shared calling source
+// belongs to every closure, entry_shapes to all except UEFI, and the remaining
+// six files to UEFI alone. Seed each common dependency exactly once.
+machine required(
+    mask: u16,
+    index: u64
+) -> bool {
+    let firmware: u16 = |selection|::contract_bit(|selection|::CONTRACT_UEFI_X64);
+    transition {
+        index < |installed|::ENTRY_PKG_COUNT -> (mask & |selection|::contract_bit(index as u8)) != 0,
+        index == |installed|::ENTRY_PKG_COUNT -> mask != 0,
+        index == |installed|::ENTRY_PKG_COUNT + 1 -> mask != 0 && mask != firmware,
+        _ -> (mask & firmware) != 0
+    }
+}
+
+// All spans address the caller's single byte arena. The active prefix is
+// unchanged on failure. first_source_id follows the caller's existing files.
+public machine seed_entry_contracts(
+    has_target_selected_entry: bool,
+    bindings: @[|selection|::BindingSlotDescriptor],
+    allow_non_entry_slots: bool,
+    supplier_status_by_contract: @[u8; 12],
+    installed_root_id: u64,
+    first_source_id: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    output: @mutable EntryContractSeeds
+) -> u8 {
+    output.file_count = 0;
+    output.byte_count = byte_count;
+    output.installed_mask = 0;
+    mutable defaults: [u8; 15];
+    let default_count: u64 = match has_target_selected_entry {
+        true -> collect_defaults(@mutable defaults, 0, 0),
+        false -> 0
+    };
+    mutable toolchain: [u8; 12];
+    let plan: |selection|::SeedPlanOutcome = |selection|::collect_and_partition_seed_contracts(
+        has_target_selected_entry,
+        @defaults[..],
+        default_count,
+        bindings,
+        bindings.length,
+        allow_non_entry_slots,
+        @supplier_status_by_contract[..],
+        @mutable output.package_contracts[..],
+        @mutable toolchain[..]
+    );
+    output.plan = plan;
+    transition {
+        plan.status != |selection|::SEED_OK -> {
+            output.plan = |selection|::SeedPlanOutcome { status: plan.status, .. };
+            plan.status
+        },
+        plan.toolchain_seeded_count > toolchain.length || byte_count > bytes.length -> refuse(output),
+        _ -> {
+            let mask: u16 = |selection|::contract_mask(@toolchain[..plan.toolchain_seeded_count]);
+            transition append_files(mask, installed_root_id, first_source_id, bytes, output, 0) {
+                true -> {
+                    output.installed_mask = mask;
+                    |selection|::SEED_OK
+                },
+                false -> {
+                    output.byte_count = byte_count;
+                    output.file_count = 0;
+                    refuse(output)
+                }
+            }
+        }
+    }
+
+    machine refuse(
+        output: @mutable EntryContractSeeds
+    ) -> u8 {
+        output.plan = |selection|::SeedPlanOutcome { status: |selection|::SEED_ERR_CAPACITY, .. };
+        |selection|::SEED_ERR_CAPACITY
+    }
+}
+
+machine append_files(
+    mask: u16,
+    root_id: u64,
+    first_source_id: u64,
+    bytes: @mutable [u8],
+    output: @mutable EntryContractSeeds,
+    index: u64
+) -> bool
+    requires index <= |installed|::CONTRACT_SOURCE_COUNT
+    terminates by |installed|::CONTRACT_SOURCE_COUNT - index
+{
+    transition {
+        index == |installed|::CONTRACT_SOURCE_COUNT -> true,
+        !required(mask, index) -> append_files(mask, root_id, first_source_id, bytes, output, index + 1),
+        !append_file(index, root_id, first_source_id, bytes, output) -> false,
+        _ -> append_files(mask, root_id, first_source_id, bytes, output, index + 1)
+    }
+}
+
+machine append_file(
+    index: u64,
+    root_id: u64,
+    first_source_id: u64,
+    bytes: @mutable [u8],
+    output: @mutable EntryContractSeeds
+) -> bool {
+    let row: u64 = output.file_count;
+    let start: u64 = output.byte_count;
+    let path: @[u8] = |installed|::contract_source(index);
+    let source: @[u8] = |embedded|::installed_source(index);
+    transition {
+        row >= output.files.length || first_source_id > 18446744073709551615u64 - row -> false,
+        path.length == 0 || source.length == 0 -> false,
+        _ -> {
+            let route: |codec|::WriteResult = |codec|::write_bytes(bytes, start, path);
+            let text: |codec|::WriteResult = |codec|::write_bytes(bytes, route.next_pos, source);
+            let relative: |views|::FieldSpan = |views|::FieldSpan { offset: start, length: path.length };
+            transition {
+                !route.ok || !text.ok -> false,
+                _ -> {
+                    output.files[row] = |driver|::EntryContractSourceFile {
+                        source_id: first_source_id + row,
+                        package_root_id: root_id,
+                        relative_path_matches_root: true,
+                        relative_source: relative,
+                        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+                        origin_kind: |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+                        resolution_stratum: |custody|::STRATUM_BASE,
+                        source: |views|::FieldSpan { offset: route.next_pos, length: source.length },
+                        is_selected: true,
+                        ..
+                    };
+                    output.file_count = row + 1;
+                    output.byte_count = text.next_pos;
+                    transition index < |installed|::ENTRY_PKG_COUNT {
+                        false -> true,
+                        true -> {
+                            let package: u8 = (index + 1) as u8;
+                            let manifest: @[u8] = |installed|::entry_pkg_manifest_identity(package);
+                            let name: |codec|::WriteResult = |codec|::write_bytes(bytes, text.next_pos, manifest);
+                            mutable encoder: |digest|::DomainDigestEncoder;
+                            let commitment: |installed|::EntryContractDigest = |installed|::entry_contract_digest_for_source(@mutable encoder, package, source);
+                            transition name.ok && commitment.valid && index < output.descriptors.length {
+                                false -> false,
+                                true -> {
+                                    output.descriptors[index] = |driver|::SourceEntryContractDescriptor {
+                                        installed_root_id: root_id,
+                                        manifest_identity: |views|::FieldSpan { offset: text.next_pos, length: manifest.length },
+                                        relative_source: relative,
+                                        source_digest: commitment.bytes,
+                                        ..
+                                    };
+                                    output.byte_count = name.next_pos;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The primary and alternate slots of a profile share a physical package.
+// The source driver selects the boundary schema for the authored slot.
+public machine project_installed_contract(
+    seeds: @EntryContractSeeds,
+    profile: u8,
+    target: @mutable |driver|::SourceTargetProfile
+) -> bool {
+    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
+    let package: u64 = slot.physical_contract_package as u64;
+    transition {
+        seeds.plan.status != |selection|::SEED_OK || target.has_entry_contract -> false,
+        !slot.exists || package == 0 || package > seeds.descriptors.length -> false,
+        (seeds.installed_mask & |selection|::contract_bit((package - 1) as u8)) == 0 -> false,
+        _ -> {
+            target.entry_contract = seeds.descriptors[package - 1];
+            target.has_entry_contract = true;
+            true
+        }
+    }
+}

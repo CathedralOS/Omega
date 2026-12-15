@@ -36,6 +36,7 @@ public const SEED_OK: u8 = 0u8;
 public const SEED_ERR_UNKNOWN_SLOT: u8 = 1u8;
 public const SEED_ERR_AMBIGUOUS_SUPPLIER: u8 = 2u8;
 public const SEED_ERR_CAPACITY: u8 = 3u8;
+public const SEED_ERR_INVALID_SUPPLIER: u8 = 4u8;
 
 public const ROUTE_EMPTY: u8 = 0u8;
 public const ROUTE_BUNDLED_CORE: u8 = 1u8;
@@ -308,7 +309,7 @@ public machine collect_and_partition_seed_contracts(
         true -> append_default_contracts(default_contracts, default_len, 0u64, @mutable collected[..], 0u64, 0u16),
         _ -> 0u64
     };
-    let mask_after_defaults: u16 = compute_contract_mask(@collected[..], after_defaults, 0u64, 0u16);
+    let mask_after_defaults: u16 = contract_mask(@collected[..after_defaults]);
     collect_binding_contracts(
         bindings,
         binding_len,
@@ -356,6 +357,12 @@ machine append_default_contracts(
             }
         }
     }
+}
+
+public machine contract_mask(
+    contracts: @[u8]
+) -> u16 {
+    compute_contract_mask(contracts, contracts.length, 0, 0)
 }
 
 machine compute_contract_mask(
@@ -449,8 +456,9 @@ machine collect_binding_contracts(
                             ),
                         false -> {
                             let bit: u16 = contract_bit(b.contract_kind);
-                            transition bit == 0u16 || (seen_mask & bit) != 0u16 {
-                                true ->
+                            transition {
+                                bit == 0 -> SeedPlanOutcome { status: SEED_ERR_UNKNOWN_SLOT, seen_mask: seen_mask, .. },
+                                (seen_mask & bit) != 0 ->
                                     collect_binding_contracts(
                                         bindings,
                                         binding_len,
@@ -463,7 +471,7 @@ machine collect_binding_contracts(
                                         out_package_contracts,
                                         out_toolchain_contracts
                                     ),
-                                false -> {
+                                _ -> {
                                     transition written == collected.length {
                                         true ->
                                             SeedPlanOutcome {
@@ -535,15 +543,16 @@ machine partition_seeded_contracts(
                     },
                 false -> {
                     let st: u8 = supplier_status_by_contract[ci];
-                    transition st == SUPPLIER_ERR_AMBIGUOUS {
-                        true ->
+                    transition {
+                        st > SUPPLIER_ERR_AMBIGUOUS -> SeedPlanOutcome { status: SEED_ERR_INVALID_SUPPLIER, seen_mask: seen_mask, .. },
+                        st == SUPPLIER_ERR_AMBIGUOUS ->
                             SeedPlanOutcome {
                                 status: SEED_ERR_AMBIGUOUS_SUPPLIER,
                                 package_seeded_count: pkg_len,
                                 toolchain_seeded_count: tc_len,
                                 seen_mask: seen_mask
                             },
-                        false -> {
+                        _ -> {
                             transition st == SUPPLIER_UNIQUE {
                                 true -> {
                                     transition pkg_len == out_pkg.length {
@@ -632,8 +641,7 @@ machine sort_captured_entries(
     terminates by len - idx
 {
     transition idx == len {
-        true -> {
-        },
+        true -> {},
         false -> {
             let item: CapturedEntryKeyed = entries[idx];
             sift_captured_left(entries, idx, item);
