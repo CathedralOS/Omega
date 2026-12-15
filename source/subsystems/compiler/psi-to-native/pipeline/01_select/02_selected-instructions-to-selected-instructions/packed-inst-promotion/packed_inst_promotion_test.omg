@@ -344,6 +344,54 @@ public machine test_aarch64_bitops_pack_guards()
         @mutable transfers[..]
     );
     require_true(summary_xor_only.bsl_folds == 0u64 && summary_xor_only.bic_folds == 0u64);
+
+    // Undersized multi_def slice (vreg >= multi_def.length) must fail closed and block folding.
+    mutable oob_md_insts: [|bitops|::BitopsPackInst; 3] = [
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
+        make_bitops_inst(|bitops|::BITOPS_KIND_AND_U32X4, 3u32, 4u32, 5u32, false),
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U64X2, 2u32, 5u32, 6u32, false)
+    ];
+    let short_use_counts: [u64; 12] = [
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64
+    ];
+    let summary_oob_md: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
+        @mutable oob_md_insts[..],
+        3u64,
+        keys,
+        @short_use_counts[..],
+        @multi_def[0u64..6u64],
+        @mutable xors[..],
+        @mutable ands[..],
+        @mutable ones[..],
+        @mutable transfers[..]
+    );
+    require_true(summary_oob_md.bsl_folds == 0u64 && oob_md_insts[2u64].kind == |bitops|::BITOPS_KIND_XOR_U64X2);
+
+    // Undersized transfers_out (capacity 1 < 2 needed for BSL) must not rewrite the instruction.
+    let summary_short_xfer: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
+        @mutable oob_md_insts[..],
+        3u64,
+        keys,
+        @short_use_counts[..],
+        @multi_def[..],
+        @mutable xors[..],
+        @mutable ands[..],
+        @mutable ones[..],
+        @mutable transfers[0u64..1u64]
+    );
+    require_true(summary_short_xfer.bsl_folds == 0u64 && summary_short_xfer.transfer_count == 0u64);
+    require_true(oob_md_insts[2u64].kind == |bitops|::BITOPS_KIND_XOR_U64X2);
 }
 
 public machine test_packed_key_and_op_eligibility()
@@ -365,6 +413,9 @@ public machine test_packed_key_and_op_eligibility()
     // Movemask requires store key, >= 2 operands, and valid addresses.
     require_true(|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_MOVEMASK_U8X16, 2u64, ext_nonzero, local_zero));
     require_true(!|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_MOVEMASK_U8X16, 2u64, unresolved, local_zero));
+    // Unknown packed op kind must fail closed.
+    require_true(!|promo|::can_promote_packed_keys(keys, 99u8));
+    require_true(!|promo|::can_promote_packed_op(keys, 99u8, 2u64, local_zero, local_zero));
 
     // Disabling address_offset rejects non-zero offset external pointers.
     keys.has_address_offset = false;
@@ -464,7 +515,7 @@ public machine test_packed_fusion_and_promotion_plans()
     );
     require_true(self_or_impure.action == |promo|::EMIT_ACTION_STANDARD_REG_OP);
 
-    // 3. BitXorU64x2 fuses with clmul_origin(v6) -> ClmulXor(1, 2, 7).
+    // 3. BitXorU64x2 fuses with clmul_origin(v6) -> ClmulXor(1, 2, 7); self-XOR (v6 ^ v6) must not fuse.
     let clmul_xor: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
         keys,
         |promo|::PACKED_OP_BIT_XOR_U64X2,
@@ -479,6 +530,19 @@ public machine test_packed_fusion_and_promotion_plans()
     );
     require_true(clmul_xor.action == |promo|::EMIT_ACTION_FUSED_CLMUL_XOR_U64X2);
     require_true(clmul_xor.fused_op_0 == 1u32 && clmul_xor.fused_op_1 == 2u32 && clmul_xor.fused_op_2 == 7u32);
+    let clmul_self_xor: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
+        keys,
+        |promo|::PACKED_OP_BIT_XOR_U64X2,
+        6u32,
+        6u32,
+        true,
+        0u64,
+        local_zero,
+        @bit_and_origin[..],
+        @bit_andnot_origin[..],
+        @clmul_origin[..]
+    );
+    require_true(clmul_self_xor.action == |promo|::EMIT_ACTION_STANDARD_REG_OP);
 
     // 4. PackedLoadI16x4ZeroExtend with 0 remapped reads and impure provenance forces load.
     let zext_fallback: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
