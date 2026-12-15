@@ -1521,3 +1521,37 @@ public machine test_nested_transition_refuses_missing_or_closed_exits()
     let closed: @[u8] = "machine choose(a: bool, b: bool) -> u64 crashes? Trap { transition a { true -> { crash Trap; transition b { true -> 1u64, _ -> 2u64 } }, _ -> 3u64 } }";
     check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
+
+public machine test_applied_case_payloads_keep_their_receiver()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let product: @[u8] = "data Product<'s> { case App(name: @'s[u8]); case Empty; } data Plan<'s> { product: Product<'s>; } machine set<'a>(p: @mutable Plan<'a>) { p.product = Product::App { name: \"demo\" }; }";
+    check(|envelope|::parse_through_check_text(product, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let empty: @[u8] = "data Product<'s> { case App(name: @'s[u8]); case Empty; } machine get<'a>() -> Product<'a> { Product::Empty }";
+    check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+    let generic: @[u8] = "data Choice<T> { case Some(value: T); case None; } machine wrap(n: u64) -> Choice<u64> { Choice::Some { value: n } }";
+    check(|envelope|::parse_through_check_text(generic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.typed.field_application_count == 1);
+    check(work.typed.field_applications[0].type_id == |types|::TYPE_U64);
+    work.typed.field_applications[0].type_id = |types|::TYPE_BOOL;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
+
+public machine test_applied_record_projections_require_the_exact_application()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Box<T> { value: T; } machine flags(a: @Box<bool>) -> bool { a.value } machine count(b: @Box<u64>) -> u64 { b.value }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.typed.field_application_count == 2);
+    check(work.typed.field_applications[0].symbol == work.typed.field_applications[1].symbol);
+    check(work.typed.field_applications[0].receiver != work.typed.field_applications[1].receiver);
+    work.typed.field_application_count = 1;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}

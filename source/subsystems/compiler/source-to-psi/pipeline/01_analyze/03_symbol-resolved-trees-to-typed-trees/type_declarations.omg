@@ -1359,6 +1359,16 @@ public machine type_data_definition(
                 },
                 false -> {}
             };
+            let id: u64 = data_sym as u64;
+            match id > 0 && id <= typed.data_parameters.length {
+                true -> {
+                    typed.data_parameters[id - 1] = |tside|::DataParameters {
+                        arguments: definition.generics.type_parameters.count,
+                        lifetimes: definition.generics.lifetime_parameters.count
+                    };
+                },
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
+            };
             bind_const_parameters(tables, resolved, data_sym, definition.generics.type_parameters, 0, typed);
             let data_ty: u32 = get_sym_type(typed, data_sym);
             let members_span: |rel|::PageHandleSpan = definition.members;
