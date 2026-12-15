@@ -3,6 +3,7 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use references.omg as refs;
+use expression_lists.omg as lists;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/mathematics.omg as math;
@@ -66,55 +67,24 @@ machine push_type(
     }
 }
 
-// Each application closes its argument range before the next suffix.
-machine applications(
+// Publish the application only after all nested expressions and the closing
+// parenthesis have been accepted, as in fold_type_applications.
+machine application(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    callee: |spans|::PageHandle,
-    first: u32,
-    allow_empty: bool,
-    fuel: u64
-) -> Read
-    terminates by fuel
-    crashes? Trap
-{
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
-        fuel == 0 -> Read::Incomplete,
-        code == CLOSE && allow_empty -> {
-            let node: |math|::TypeNode = |math|::TypeNode::Application {
-                callee: callee,
-                arguments: |spans|::page_handle_span(first, tables.mathematics.used.arguments, generation)
-            };
-            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            push_type(@mutable tables.mathematics, node, generation, after)
+    callee: |spans|::PageHandle
+) -> Read {
+    transition |lists|::parse_expression_list(source, stream, cursor, generation, |lists|::ListKind::TypeApplication, tables) {
+        |lists|::Result::Parsed { span, rest } -> {
+            let node: |math|::TypeNode = |math|::TypeNode::Application { callee: callee, arguments: span };
+            push_type(@mutable tables.mathematics, node, generation, rest)
         },
-        _ -> {
-            let result: Read = term(source, stream, cursor, generation, tables);
-            transition result {
-                Read::Parsed { handle, rest } -> {
-                    let slot: u32 = tables.mathematics.used.arguments;
-                    let next: u8 = |input|::cursor_code(stream, rest);
-                    transition {
-                        (slot as u64) >= tables.mathematics.arguments.length -> Read::Incomplete,
-                        next != CLOSE && next != |input|::PUNCT_COMMA -> Read::Refused { error: Error::Expected { code: CLOSE }, site: rest },
-                        _ -> {
-                            tables.mathematics.arguments[slot as u64] = handle;
-                            tables.mathematics.used.arguments = slot + 1u32;
-                            let tail: |input|::ParserCursor = match next == CLOSE {
-                                true -> rest,
-                                false -> |input|::cursor_advance(stream, rest)
-                            };
-                            applications(source, stream, tail, generation, tables, callee, first, next == CLOSE, fuel - 1)
-                        }
-                    }
-                },
-                _ -> result
-            }
-        }
+        |lists|::Result::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
+        |lists|::Result::Expression { error, site } -> Read::Refused { error: Error::Expression { issue: error }, site: site },
+        |lists|::Result::Incomplete -> Read::Incomplete
     }
 }
 
@@ -191,9 +161,9 @@ machine advance(
     crashes? Trap
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition step {
         Step::Atom -> {
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition {
                 code == OPEN && |input|::cursor_code(stream, after) != CLOSE -> {
                     let colon: |input|::ParserCursor = |input|::cursor_advance(stream, after);
@@ -245,13 +215,16 @@ machine advance(
             transition {
                 code == ARROW && depth < frames.length -> {
                     frames[depth] = Frame::Arrow { binder: binder, domain: handle };
-                    Progress::Next { cursor: after, depth: depth + 1, step: Step::Atom }
+                    Progress::Next {
+                        cursor: |input|::cursor_advance(stream, cursor),
+                        depth: depth + 1,
+                        step: Step::Atom
+                    }
                 },
                 code == ARROW -> Progress::Done { result: Read::Incomplete },
                 binder.kind != |ids|::IDENT_KIND_MISSING -> Progress::Done { result: Read::Refused { error: Error::Arrow, site: cursor } },
                 code == OPEN -> {
-                    let first: u32 = tables.mathematics.used.arguments;
-                    let applied: Read = applications(source, stream, after, generation, tables, handle, first, true, |tokens|::COMPACT_MAX_TOKENS);
+                    let applied: Read = application(source, stream, cursor, generation, tables, handle);
                     transition applied {
                         Read::Parsed { handle as node, rest } ->
                             Progress::Next {
@@ -282,8 +255,9 @@ machine advance(
                                 code != CLOSE -> Progress::Done {
                                         result: Read::Refused { error: Error::Expected { code: CLOSE }, site: cursor }
                                     },
-                                _ -> Progress::Next {
-                                        cursor: after,
+                                _ ->
+                                    Progress::Next {
+                                        cursor: |input|::cursor_advance(stream, cursor),
                                         depth: depth - 1,
                                         step: Step::Domain { handle: handle, binder: binder }
                                     }

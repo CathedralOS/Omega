@@ -1,4 +1,4 @@
-use crate::expressions::parse::parse_expression_handle;
+use crate::expressions::parse::{ListKind, parse_expression_handle, parse_expression_list};
 use crate::parameters::generics::{GenericParameterSyntax, parse_generic_parameters};
 use crate::parameters::relevance::parse_binding_relevance_brackets;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -267,24 +267,8 @@ fn fold_type_applications<'tokens, 'source>(
     mut input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, MathematicalTypeHandle> {
     while input.at_punctuation(PunctuationKind::LeftParen) {
-        let mut rest = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-        let mut arguments = Vec::new();
-        if !rest.at_punctuation(PunctuationKind::RightParen) {
-            loop {
-                let (argument, after) = parse_expression_handle(syntax_trees, rest)?;
-                arguments.push(argument);
-                rest = after;
-                if rest.at_punctuation(PunctuationKind::Comma) {
-                    rest = rest.take_punctuation(PunctuationKind::Comma, ",")?;
-                    continue;
-                }
-                break;
-            }
-        }
-        let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
-        let arguments = syntax_trees
-            .expressions
-            .insert_expression_handles(arguments);
+        let (arguments, rest) =
+            parse_expression_list(syntax_trees, input, ListKind::TypeApplication)?;
         domain = syntax_trees
             .items
             .insert_mathematical_type(MathematicalTypeNode::Application {

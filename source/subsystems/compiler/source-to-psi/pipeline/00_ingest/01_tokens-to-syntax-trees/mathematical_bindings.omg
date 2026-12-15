@@ -1,6 +1,6 @@
 // declarations/mathematical_bindings.rs. A definition and its binders own
-// contiguous ranges on the file page. Type applications can contain full
-// expressions, so their argument handles have a separate list.
+// contiguous ranges on the file page. Type applications share the expression
+// handle page with the calls nested in their arguments.
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
@@ -10,7 +10,6 @@ use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/relocation.omg as spans;
-use {syntax_trees_text}/identifiers.omg as ids;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 const OPEN: u8 = |input|::PUNCT_LEFT_PAREN;
