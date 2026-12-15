@@ -214,82 +214,170 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
     (found || required_root.is_some()).then_some(found)
 }
 
-// Only two witnessed instructions, with no use of the intermediate
-// except the shift. An explicit mask and exactly one external leaf let
-// us identify the demanded root even if neither shift form survives.
-// An elided mask needs another argument about the input range.
-fn masked_source(input: &Input, rows: &[Site], incoming: &str) -> Option<(usize, u32)> {
-    let [mask, shift] = rows else { return None };
-    let width = mask
-        .kind
-        .strip_prefix("BitwiseAndI64Mask{width:")?
-        .strip_suffix('}')?
-        .parse::<u32>()
-        .ok()?;
-    let [intermediate] = mask.writes.as_slice() else {
-        return None;
-    };
-    let [result] = shift.writes.as_slice() else {
-        return None;
-    };
-    let output = &input.registers[*result];
-    let mask_row = incoming.split_once(';')?.0;
-    let references = mask_row.rsplit_once('~')?.1;
-    if !(1..=31).contains(&width)
-        || references
-            .split(',')
-            .any(|reference| reference.starts_with('o'))
-        || shift.reads != [*intermediate]
-        || input.registers[*intermediate].uses != 1
-        || output.class != 0
-        || !output.integer
-        || output.definitions != 1
-        || output.uses == 0
-    {
-        return None;
-    }
-    Some((external(input, rows, 0)?, width))
+// Match a single-use producer to the graph by its incoming operand,
+// independently of unrelated outputs and the order of the selected actions.
+struct Producer {
+    prefix: &'static str,
+    amount: u32,
+    bytes: u32,
 }
 
-fn masked_pair(
-    choices: &Graph,
-    operands: &str,
-    source: usize,
-    width: u32,
-    shift: u32,
-) -> Option<bool> {
-    let leaf = input_class(choices, operands, source)?;
-    if operands.split_terminator(',').count() != 1 {
-        return None;
+impl Producer {
+    fn read(kind: &str) -> Option<Self> {
+        let field = |prefix| {
+            kind.strip_prefix(prefix)?
+                .strip_suffix('}')?
+                .parse::<u32>()
+                .ok()
+        };
+        if let Some(width @ 1..=31) = field("BitwiseAndI64Mask{width:") {
+            return Some(Self {
+                prefix: "AndMask(_,",
+                amount: width,
+                bytes: if width <= 7 { 5 } else { 8 },
+            });
+        }
+        let count = field("ShiftRightU64Immediate{shift:")?;
+        (1..=63).contains(&count).then_some(Self {
+            prefix: "ShrUImm(_,",
+            amount: count,
+            bytes: if count == 1 { 6 } else { 7 },
+        })
     }
-    let mut masks = choices
-        .classes
-        .iter()
-        .enumerate()
-        .flat_map(|(index, class)| {
+
+    fn verify(&self, graph: &Graph, leaf: usize, shift: u32, root: usize) -> Option<bool> {
+        let mut producers = graph.classes.iter().enumerate().flat_map(|(index, class)| {
             class
                 .iter()
-                .filter(|action| action.name.starts_with("AndMask("))
+                .filter(|action| action.name.starts_with(self.prefix))
                 .map(move |action| (index, action))
         });
-    let (child, mask) = masks.next()?;
-    // AND on a distinct low non-accumulator register follows a move.
-    // Its mask fits a signed byte through width seven.
-    let mask_bytes = if width <= 7 { 5 } else { 8 };
-    let [root] = choices.roots.as_slice() else {
-        return Some(false);
-    };
-    if masks.next().is_some()
-        || choices.classes[child].len() != 1
-        || mask.name != format!("AndMask(_,{width})~1")
-        || mask.bytes != Some(mask_bytes)
-        || mask.children != [leaf]
-        || *root == leaf
-        || *root == child
-    {
-        return Some(false);
+        let (child, producer) = producers.next()?;
+        if producers.next().is_some()
+            || graph.classes[child].len() != 1
+            || producer.name != format!("{}{})~1", self.prefix, self.amount)
+            || producer.bytes != Some(self.bytes)
+            || producer.children != [leaf]
+            || child == leaf
+            || root == leaf
+            || root == child
+            || root >= graph.classes.len()
+        {
+            return Some(false);
+        }
+        pair(graph, child, shift, Some(root))
     }
-    pair(choices, child, shift, Some(*root))
+}
+
+// Follow a single chain of copies to a demanded result. Branching or
+// arithmetic users need a separate proof of the surviving class.
+fn output_index(
+    input: &Input,
+    rows: &[Site],
+    demands: &[usize],
+    mut position: usize,
+) -> Option<usize> {
+    loop {
+        let output = rows[position].writes[0];
+        let register = &input.registers[output];
+        if !register.integer || register.class != 0 || register.definitions != 1 {
+            return None;
+        }
+        if let Ok(index) = demands.binary_search(&position) {
+            return Some(index);
+        }
+        if register.uses != 1 {
+            return None;
+        }
+        position += 1;
+        position += rows[position..]
+            .iter()
+            .position(|site| site.kind == "CopyI64" && site.reads == [output])?;
+    }
+}
+
+struct Incoming<'region> {
+    rows: &'region [Site],
+    instructions: &'region str,
+    retained: &'region str,
+    indexed_scalar: bool,
+}
+
+fn produced_shift(
+    input: &Input,
+    region: &Incoming<'_>,
+    position: usize,
+    demands: &[usize],
+    graph: &Graph,
+    leaves: &str,
+) -> Option<(usize, Option<bool>)> {
+    let rows = region.rows;
+    let mut consumer = position;
+    let (index, producer, fields) = loop {
+        let [intermediate] = rows[consumer].reads.as_slice() else {
+            return None;
+        };
+        let register = &input.registers[*intermediate];
+        if register.uses != 1
+            || register.class != 0
+            || !register.integer
+            || register.definitions != 1
+        {
+            return None;
+        }
+        let index = rows[..consumer]
+            .iter()
+            .position(|site| site.writes == [*intermediate])?;
+        let fields = region
+            .instructions
+            .split_terminator(';')
+            .nth(index)?
+            .split('~')
+            .collect::<Vec<_>>();
+        if !references_preserved(fields[8], region.retained, region.indexed_scalar) {
+            return None;
+        }
+        if rows[index].kind != "CopyI64" {
+            break (index, Producer::read(&rows[index].kind)?, fields);
+        }
+        if fields[4..8] != ["3", "[]", "[]", "[]"] {
+            return None;
+        }
+        consumer = index;
+    };
+    let source = external(input, rows, index)?;
+    let leaf = input_class(graph, leaves, source)?;
+    let output = output_index(input, rows, demands, position)?;
+    if graph.roots.len() != demands.len()
+        || fields[4] != producer.bytes.to_string()
+        || fields[5..8] != ["[]", "[]", "[RegisterUnitId(96)]"]
+    {
+        return Some((source, Some(false)));
+    }
+    let valid = producer.verify(graph, leaf, amount(&rows[position])?, graph.roots[output]);
+    Some((source, valid))
+}
+
+// consume has checked the incoming references against the register inventory
+// and the placement of the reference union. A shift is not an exact operation:
+// never infer discharge from its wrapping arithmetic. Require every referenced
+// obligation to survive, as well as an independent indexed scalar verdict.
+fn references_preserved(references: &str, retained: &str, checked: bool) -> bool {
+    references
+        .split_terminator(',')
+        .filter(|id| id.starts_with('o'))
+        .all(|id| {
+            checked
+                && id[1..]
+                    .parse::<u32>()
+                    .is_ok_and(|number| id == format!("o{number}"))
+                && (retained == "="
+                    || retained.split_terminator(';').any(|row| {
+                        row.split('~')
+                            .nth(8)
+                            .is_some_and(|items| items.split_terminator(',').any(|item| item == id))
+                    }))
+        })
 }
 
 impl Input {
@@ -298,6 +386,7 @@ impl Input {
         span: &Span,
         witness: &str,
         region: &str,
+        indexed_scalar: bool,
         totals: &mut ShiftCatalog,
     ) {
         let start = self.blocks[span.block] + span.start;
@@ -310,6 +399,13 @@ impl Input {
         let live = fields.next().unwrap();
         let incoming = fields.nth(1).unwrap();
         let leaves = fields.next().unwrap();
+        let retained = fields.next().unwrap();
+        let evidence = Incoming {
+            rows,
+            instructions: incoming,
+            retained,
+            indexed_scalar,
+        };
         let mut capture = region.splitn(5, ' ');
         let mode = capture.next().unwrap();
         let key = capture.nth(3);
@@ -318,17 +414,30 @@ impl Input {
         for (position, (row, raw)) in rows.iter().zip(incoming.split_terminator(';')).enumerate() {
             let Some(shift) = amount(row) else { continue };
             totals.observed += 1;
+            let skipped = |reason: &str| {
+                if std::env::var_os("OMEGA_DAG_EXPLAIN").is_some() {
+                    eprintln!(
+                        "DAG shift skipped {span:?} instruction={} shift={shift} reason={reason}",
+                        row.id
+                    );
+                }
+            };
             if class != "0"
                 || !(1..=63).contains(&shift)
                 || !matches!(mode, "keep" | "rewrite")
                 || !flags_dead(live)
             {
+                skipped("target, count, mode or live flags");
                 continue;
             }
-            let Some(key) = key else { continue };
+            let Some(key) = key else {
+                skipped("missing graph");
+                continue;
+            };
 
             let fields = raw.split('~').collect::<Vec<_>>();
-            if fields[8].split(',').any(|id| id.starts_with('o')) {
+            if !references_preserved(fields[8], retained, indexed_scalar) {
+                skipped("unproved reference transport");
                 continue;
             }
             let graph = parsed.get_or_insert_with(|| graph(key));
@@ -338,24 +447,23 @@ impl Input {
                     source,
                     demanded_pair(graph, leaves, source, shift, positions, position),
                 )
-            } else if position == 1
-                && let Some((source, width)) = masked_source(self, rows, incoming)
-            {
-                let mask = incoming
-                    .split_once(';')
-                    .unwrap()
-                    .0
-                    .split('~')
-                    .collect::<Vec<_>>();
-                let valid = masked_pair(graph, leaves, source, width, shift).map(|valid| {
-                    let bytes = if width <= 7 { "5" } else { "8" };
-                    valid && mask[4] == bytes && mask[5..8] == ["[]", "[]", "[RegisterUnitId(96)]"]
-                });
-                (source, valid)
+            } else if let Some(result) = produced_shift(
+                self,
+                &evidence,
+                position,
+                demands.get_or_insert_with(|| demanded_positions(self, rows)),
+                graph,
+                leaves,
+            ) {
+                result
             } else {
+                skipped("unbound producer or output");
                 continue;
             };
-            let Some(valid) = valid else { continue };
+            let Some(valid) = valid else {
+                skipped("unresolved graph binding");
+                continue;
+            };
             totals.examined += 1;
             let shift_bytes = if shift == 1 { "6" } else { "7" };
             if !valid
@@ -475,7 +583,7 @@ mod tests {
             };
             let mut counts = ShiftCatalog::default();
             assert!(input.consume(&span, body, &mut Premises::default()));
-            input.shifts(&span, body, region, &mut counts);
+            input.shifts(&span, body, region, false, &mut counts);
             (counts.observed, counts.examined, counts.failed)
         };
         assert_eq!(audit(witness, original), (1, 1, 0));
@@ -531,6 +639,23 @@ mod tests {
         assert_eq!(demanded_pair(&folded, "81,", 81, 8, &[2], 2), Some(false));
     }
     #[test]
+    fn logical_producer_requires_its_register_price_and_demanded_root() {
+        let producer = super::Producer::read("ShiftRightU64Immediate{shift:4}").unwrap();
+        let key = "0,1 input~0@0|MulImm(_,4)~3@4,2;ShlImm(_,2)~1@7,2|ShrUImm(_,4)~1@7,3|input~0@0";
+        let verify = |text: &str| producer.verify(&graph(text), 3, 2, 1);
+        assert_eq!(verify(key), Some(true));
+        for changed in [
+            key.replace("~1@7,3", "~1@7,0"),
+            key.replace("~1@7,3", "~1@6,3"),
+            key.replace("_,4)~1", "_,5)~1"),
+            key.replace("MulImm(_,4)~3@4,2;", ""),
+        ] {
+            assert_eq!(verify(&changed), Some(false));
+        }
+        assert_eq!(producer.verify(&graph(key), 3, 2, 0), Some(false));
+    }
+
+    #[test]
     fn the_only_demanded_shift_needs_both_forms_on_the_mask() {
         use super::{Input, ShiftCatalog, Span};
         use crate::aegraph::byte_replay::correspondence::Premises;
@@ -558,7 +683,7 @@ mod tests {
             };
             let mut counts = ShiftCatalog::default();
             assert!(input.consume(&span, body, &mut Premises::default()));
-            input.shifts(&span, body, region, &mut counts);
+            input.shifts(&span, body, region, false, &mut counts);
             (counts.observed, counts.examined, counts.failed)
         };
         assert_eq!(audit(witness, original), (1, 1, 0));
@@ -593,7 +718,12 @@ mod tests {
             );
         }
         let add_only = graph("0 Add(_,_)~1@4,1,1|AndMask(_,7)~1@5,2|input~0@0");
-        assert_eq!(super::masked_pair(&add_only, "32,", 32, 7, 1), Some(false));
+        assert_eq!(
+            super::Producer::read("BitwiseAndI64Mask{width:7}")
+                .unwrap()
+                .verify(&add_only, 2, 1, 0),
+            Some(false)
+        );
         assert_eq!(
             audit(
                 witness,
@@ -601,5 +731,19 @@ mod tests {
             ),
             (1, 0, 0)
         );
+    }
+
+    #[test]
+    fn shift_references_need_indexed_correspondence_and_retained_identifiers() {
+        use super::references_preserved;
+        let retained = "7~CopyI64~1.0.Use,2.0.Def,~0~3~[]~[]~[]~v1,o1,o13,;";
+        assert!(references_preserved("v1,o1,o13,", retained, true));
+        assert!(references_preserved("o1,", "=", true));
+        assert!(!references_preserved("o1,", "=", false));
+        assert!(!references_preserved("o1,", retained, false));
+        for broken in ["o3,", "o1,o2,", "o01,", "o,"] {
+            assert!(!references_preserved(broken, retained, true));
+        }
+        assert!(!references_preserved("o1,", "", true));
     }
 }
