@@ -162,6 +162,15 @@ public data DomainPredicate [copy] {
     facts: |rel|::PageHandleSpan;
 }
 
+// Indexed by machine symbol. The handles refer to the declaring page's
+// existing expressions and their corresponding TypedPage rows.
+public data RankingExpressionCustody [copy] {
+    subjects: |rel|::PageHandleSpan;
+    view: |symbols|::RankingViewSelection;
+    view_arguments: |rel|::PageHandleSpan;
+    rank_range: |rel|::PageHandle;
+}
+
 public data TypedSyntaxSideTable {
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
@@ -171,6 +180,7 @@ public data TypedSyntaxSideTable {
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
+    ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
     fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
@@ -662,6 +672,7 @@ public machine init_typed_side_table(
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
+    typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
     typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
     typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
