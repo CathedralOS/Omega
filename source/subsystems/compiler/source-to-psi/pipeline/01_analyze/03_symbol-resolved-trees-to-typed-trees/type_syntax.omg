@@ -3,6 +3,7 @@
 
 use type_declarations.omg;
 use policy_casts.omg;
+use record_casts.omg;
 use policy_operators.omg;
 use projection_embeddings.omg as projections;
 use field_types.omg;
@@ -795,7 +796,9 @@ machine push_struct_field_exprs(
     {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
-                push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.fields[base + offset].value, 0u32, 0u32, typed);
+                // A record cast is accounted once the receiving field is known.
+                let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, tables.expressions.fields[base + offset].value);
+                push_expr_work(stack, WORK_EXPR_EXPAND, operand, 0u32, 0u32, typed);
                 loop (tables, base, offset + 1u64, count, stack, typed)
             },
             false -> {}
@@ -1792,6 +1795,29 @@ machine check_struct_literal_fields(
                     false -> {
                         seen[field_slot - 1] = true;
                         let expected_ty: u32 = field_type(resolved, typed, receiver, field_sym);
+                        let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, field_init.value);
+                        let base_ty: u32 = get_expr_type(typed, operand);
+                        match operand.arena_index != field_init.value.arena_index && !|record_casts|::account(
+                                source,
+                                tables,
+                                resolved,
+                                field_sym,
+                                expected_ty,
+                                field_init.value,
+                                operand,
+                                typed
+                            ) {
+                            true ->
+                                |tside|::record_refusal(
+                                    typed,
+                                    |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                    expr_span_start(tables, field_init.value),
+                                    expr_span_end(tables, field_init.value),
+                                    expected_ty,
+                                    base_ty
+                                ),
+                            false -> {}
+                        };
                         let actual_ty: u32 = destination_type(tables, resolved, field_init.value, expected_ty, typed);
                         match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {
                             true -> {},

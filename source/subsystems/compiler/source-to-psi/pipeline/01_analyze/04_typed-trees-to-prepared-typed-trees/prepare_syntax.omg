@@ -920,6 +920,31 @@ machine push_item(
     }
 }
 
+// Field initializers can contain proof obligations of their own. Visit
+// them in source order before finishing the enclosing record.
+machine push_record_fields(
+    table: @|exprs|::ExpressionTable,
+    fields: |rel|::PageHandleSpan,
+    remaining: u32,
+    require_const: bool,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    terminates by remaining
+{
+    let first: u64 = fields.start.arena_index as u64;
+    let end: u64 = first + (remaining as u64);
+    transition {
+        remaining == 0 || !|pside|::is_ok(prepared) -> {},
+        first == 0 || end < 2 || end - 2 >= table.fields.length || end - 2 >= (table.field_count as u64) ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            push_work(stack, WORK_EXPR_EXPAND, table.fields[end - 2].value, require_const, prepared);
+            push_record_fields(table, fields, remaining - 1, require_const, stack, prepared)
+        }
+    }
+}
+
 machine push_expr_handles(
     handles: @[|rel|::PageHandle],
     span: |rel|::PageHandleSpan,
@@ -2023,9 +2048,20 @@ machine finish_prep_expr(
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> {
                             let cast_val: |pside|::ConstValue = get_expr_const(prepared, expression.value);
-                            match cast_val.kind == |pside|::CONST_NONE && require_const {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                false -> {}
+                            // A record domain addition needs its establishment and custody
+                            // proofs. Do not prepare it as a transparent carrier cast.
+                            match {
+                                |semantics|::cast_form_has_entry(expression.form) && |tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_DATA ->
+                                    |pside|::record_refusal(
+                                        prepared,
+                                        |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,
+                                        span_start,
+                                        span_end,
+                                        typed.membership_domains[expr_slot]
+                                    ),
+                                cast_val.kind == |pside|::CONST_NONE && require_const ->
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                _ -> {}
                             };
                             cast_val
                         },
@@ -2310,6 +2346,15 @@ machine drain_prep_worklist(
                                                     push_domain_indices(tables, typed, indices.start.arena_index, indices.count, stack, prepared);
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, false, prepared);
                                                 },
+                                                |exprs|::ExpressionNode::StructLiteral { value } ->
+                                                    push_record_fields(
+                                                        @tables.expressions,
+                                                        value.fields,
+                                                        value.fields.count,
+                                                        work.require_const,
+                                                        stack,
+                                                        prepared
+                                                    ),
                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
                                                     push_expr_handles(@tables.expressions.expression_handles[..], elements, work.require_const, stack, prepared),
                                                 |exprs|::ExpressionNode::Block { value } -> {
