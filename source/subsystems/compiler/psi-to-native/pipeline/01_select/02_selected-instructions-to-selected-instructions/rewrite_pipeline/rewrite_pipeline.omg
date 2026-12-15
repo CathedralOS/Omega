@@ -2488,21 +2488,24 @@ machine rewrite_blocks_loop(
                             };
                             // Propagate in-block copy aliases into the block terminator before branch folding.
                             let raw_term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
-                            match raw_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || raw_term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH {
+                            match raw_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || raw_term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
+                                    || raw_term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH {
                                 true -> {
                                     program.terminators[block_cursor].condition_vreg = resolve_copy_alias(constants, raw_term.condition_vreg);
                                 },
                                 false -> {}
                             };
                             // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`,
-                            // or fold constant-condition `SEL_TERM_COND_BRANCH` directly into `SEL_TERM_JUMP`.
+                            // or fold constant-condition `SEL_TERM_COND_BRANCH` / `SEL_TERM_TEST_BIT_BRANCH` directly into `SEL_TERM_JUMP`.
                             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
                             let is_cond_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
-                            transition is_cond_branch && !is_valid_ccmp_cond(term.branch_condition_kind) {
+                            let is_test_bit_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                            transition (is_cond_branch && !is_valid_ccmp_cond(term.branch_condition_kind)) || (is_test_bit_branch && term.branch_condition_kind >= 128u64) {
                                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION, block_cursor),
                                 false -> {
                                     let can_fold_const_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
                                         || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS && constants.known[term.condition_vreg];
+                                    let can_fold_const_test_bit: bool = is_test_bit_branch && term.condition_vreg < MAX_REWRITE_VREGS && constants.known[term.condition_vreg];
                                     let can_fold_const_fused: bool = term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && constants.has_const_flags
                                         && is_valid_ccmp_cond(term.branch_condition_kind);
                                     match {
@@ -2512,6 +2515,26 @@ machine rewrite_blocks_loop(
                                                 true -> cond_val != 0u64,
                                                 false -> cond_val == 0u64
                                             };
+                                            let resolved_target: u64 = match branch_taken {
+                                                true -> term.taken_target_block,
+                                                false -> term.fallthrough_target_block
+                                            };
+                                            program.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                                condition_vreg: 0u64,
+                                                branch_condition_kind: 0u64,
+                                                taken_target_block: resolved_target,
+                                                fallthrough_target_block: 0u64,
+                                                inverted_condition_code: 0u8
+                                            };
+                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                        },
+                                        can_fold_const_test_bit && term.condition_vreg < MAX_REWRITE_VREGS -> {
+                                            let cond_val: u64 = constants.values[term.condition_vreg];
+                                            let bit_pos: u64 = term.branch_condition_kind & 63u64;
+                                            let want_nonzero: bool = (term.branch_condition_kind & 64u64) != 0u64;
+                                            let bit_set: bool = ((cond_val >> bit_pos) & 1u64) != 0u64;
+                                            let branch_taken: bool = bit_set == want_nonzero;
                                             let resolved_target: u64 = match branch_taken {
                                                 true -> term.taken_target_block,
                                                 false -> term.fallthrough_target_block
@@ -2552,8 +2575,35 @@ machine rewrite_blocks_loop(
                                             match fused_branch {
                                                 true -> {},
                                                 false -> {
-                                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
-                                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                    let can_fuse_tbz: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
+                                                        || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[term.condition_vreg]
+                                                        && (constants.imm_def_opcode[term.condition_vreg] == |selected_ir|::SEL_OP_AND_RI || constants.imm_def_opcode[term.condition_vreg] == |selected_ir|::SEL_OP_AND_MASK);
+                                                    match can_fuse_tbz && term.condition_vreg < MAX_REWRITE_VREGS {
+                                                        true -> {
+                                                            let mask_val: u64 = constants.imm_def_imm[term.condition_vreg];
+                                                            let bit_idx: u8 = power_of_two_shift(mask_val);
+                                                            match mask_val != 0u64 && bit_idx < 64u8 {
+                                                                true -> {
+                                                                    let want_nz: u64 = match term.branch_condition_kind == 2u64 {
+                                                                        true -> 64u64,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                                                                    program.terminators[block_cursor].condition_vreg = constants.imm_def_src[term.condition_vreg];
+                                                                    program.terminators[block_cursor].branch_condition_kind = want_nz | (bit_idx as u64);
+                                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                                                },
+                                                                false -> {
+                                                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
+                                                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                                }
+                                                            };
+                                                        },
+                                                        false -> {
+                                                            let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
+                                                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                        }
+                                                    };
                                                 }
                                             };
                                         },
@@ -2711,7 +2761,7 @@ machine mark_range_vreg_uses(
                     mark_block_instructions_uses(program, start_pos, start_pos + inst_len, uses);
                     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
                     let term_reads_vreg: bool = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
-                        || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                        || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
                     match term_reads_vreg && term.condition_vreg < MAX_REWRITE_VREGS {
                         true -> {
                             uses.used[term.condition_vreg] = true;
@@ -2934,7 +2984,7 @@ machine expand_reachable_once(
                             }
                         },
                         false ->
-                            match kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                            match kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH {
                                 true -> {
                                     let taken_slot: u64 = find_block_slot_by_id(program, block_start, block_end, term.taken_target_block);
                                     let fall_slot: u64 = find_block_slot_by_id(program, block_start, block_end, term.fallthrough_target_block);
@@ -3154,7 +3204,8 @@ machine thread_empty_jump_trampolines_in_range(
                         };
                     },
                     false ->
-                        match term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                        match term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                                || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH {
                             true -> {
                                 let resolved_taken: u64 = resolve_jump_target_in_range(
                                     target,
