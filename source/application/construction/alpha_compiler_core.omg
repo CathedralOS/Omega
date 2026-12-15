@@ -3203,6 +3203,22 @@ public machine slot_result(
     }
 }
 
+// Array selectors accept any integer carrier. Byte view indices and
+// both endpoints of a range use the core u64 parameter. Preserve this
+// requirement for calls whose result type is not yet known.
+public machine check_selector(
+    st: @mutable CompilerState,
+    view_index: bool
+) {
+    let kind: u64 = st.last_expr_kind;
+    let shape: u64 = scalar_shape(kind);
+    transition {
+        kind != EXPR_CALL && (shape < EXPR_INTEGER || shape > SCALAR_U64) -> set_err(st, ERR_TYPING),
+        view_index -> check_scalar_value(st, SCALAR_U64),
+        _ -> check_integer_subject(st)
+    }
+}
+
 public machine check_integer_subject(
     st: @mutable CompilerState
 ) {
