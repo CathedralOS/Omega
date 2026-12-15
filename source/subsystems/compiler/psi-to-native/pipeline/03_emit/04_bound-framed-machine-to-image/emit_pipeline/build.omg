@@ -6,6 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "emit_native_pipeline" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/bound-framed-machine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/isa-x86_64" }));
