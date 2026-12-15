@@ -15,6 +15,7 @@ public const CANON_ERR_ROW_LIMIT: u8 = 2u8;
 public const CANON_ERR_PATH_BYTES: u8 = 3u8;
 public const CANON_ERR_CONTENT_BYTES: u8 = 4u8;
 public const CANON_ERR_CAPACITY: u8 = 5u8;
+public const CANON_ERR_INVALID_ROW: u8 = 6u8;
 
 public const SNAPSHOT_ROW_LIMIT: u64 = 65536u64;
 public const SNAPSHOT_PATH_BYTE_LIMIT: u64 = 16777216u64;
@@ -125,56 +126,66 @@ public machine append_capture_row(
 ) -> AppendRowResult
     requires len <= rows.length
 {
-    match len >= row_limit {
+    match row.kind > SNAP_ROW_SYMLINK {
         true -> AppendRowResult {
-                status: CANON_ERR_ROW_LIMIT,
+                status: CANON_ERR_INVALID_ROW,
                 new_len: len,
                 path_bytes: path_bytes,
                 content_bytes: content_bytes
             },
         false ->
-            match len >= rows.length {
+            match len >= row_limit {
                 true -> AppendRowResult {
-                        status: CANON_ERR_CAPACITY,
+                        status: CANON_ERR_ROW_LIMIT,
                         new_len: len,
                         path_bytes: path_bytes,
                         content_bytes: content_bytes
                     },
-                false -> {
-                    let p_res: CeilingChargeResult = charge_capture_path_bytes(path_bytes, row.path.len, path_limit);
-                    match !p_res.ok {
+                false ->
+                    match len >= rows.length {
                         true -> AppendRowResult {
-                                status: CANON_ERR_PATH_BYTES,
+                                status: CANON_ERR_CAPACITY,
                                 new_len: len,
                                 path_bytes: path_bytes,
                                 content_bytes: content_bytes
                             },
                         false -> {
-                            let charge_amt: u64 = match row.kind == SNAP_ROW_DIR {
-                                true -> 0u64,
-                                false -> row.logical_byte_length
-                            };
-                            let c_res: CeilingChargeResult = charge_canonical_source_content(content_bytes, charge_amt, content_limit);
-                            match !c_res.ok {
+                            let p_res: CeilingChargeResult = charge_capture_path_bytes(path_bytes, row.path.len, path_limit);
+                            match !p_res.ok {
                                 true -> AppendRowResult {
-                                        status: CANON_ERR_CONTENT_BYTES,
+                                        status: CANON_ERR_PATH_BYTES,
                                         new_len: len,
                                         path_bytes: path_bytes,
                                         content_bytes: content_bytes
                                     },
                                 false -> {
-                                    rows[len] = row;
-                                    AppendRowResult {
-                                        status: CANON_OK,
-                                        new_len: len + 1u64,
-                                        path_bytes: p_res.total,
-                                        content_bytes: c_res.total
+                                    let charge_amt: u64 = match row.kind == SNAP_ROW_DIR {
+                                        true -> 0u64,
+                                        false -> row.logical_byte_length
+                                    };
+                                    let c_res: CeilingChargeResult = charge_canonical_source_content(content_bytes, charge_amt, content_limit);
+                                    match !c_res.ok {
+                                        true ->
+                                            AppendRowResult {
+                                                status: CANON_ERR_CONTENT_BYTES,
+                                                new_len: len,
+                                                path_bytes: path_bytes,
+                                                content_bytes: content_bytes
+                                            },
+                                        false -> {
+                                            rows[len] = row;
+                                            AppendRowResult {
+                                                status: CANON_OK,
+                                                new_len: len + 1u64,
+                                                path_bytes: p_res.total,
+                                                content_bytes: c_res.total
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -378,6 +389,28 @@ machine find_first_duplicate(
     }
 }
 
+machine rows_valid_spans_and_kinds(
+    pool: @[u8],
+    rows: @[SnapshotMetadataRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true -> {
+            let r: SnapshotMetadataRow = rows[idx];
+            match r.kind <= SNAP_ROW_SYMLINK && r.path.start <= pool.length && r.path.len <= pool.length - r.path.start {
+                false -> false,
+                true -> rows_valid_spans_and_kinds(pool, rows, len, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `canonicalize_capture_rows`:
 // 1. O(N) fast path if already strictly sorted (zero swaps).
 // 2. Otherwise sort in place and reject any duplicate path.
@@ -388,23 +421,39 @@ public machine canonicalize_capture_rows(
 ) -> CanonicalizeRowsResult
     requires len <= rows.length
 {
-    match len <= 1u64 {
-        true -> CanonicalizeRowsResult { status: CANON_OK, fast_path: true, duplicate_index: len },
+    match len > 1073741824u64 {
+        true -> CanonicalizeRowsResult {
+                status: CANON_ERR_CAPACITY,
+                fast_path: false,
+                duplicate_index: len
+            },
         false ->
-            match rows_strictly_sorted(pool, rows, len) {
-                true -> CanonicalizeRowsResult { status: CANON_OK, fast_path: true, duplicate_index: len },
-                false -> {
-                    sort_rows_heapsort(pool, rows, len);
-                    let dup: u64 = find_first_duplicate(pool, rows, len, 0u64);
-                    match dup < len {
-                        true -> CanonicalizeRowsResult {
-                                status: CANON_ERR_DUPLICATE,
-                                fast_path: false,
-                                duplicate_index: dup
-                            },
-                        false -> CanonicalizeRowsResult { status: CANON_OK, fast_path: false, duplicate_index: len }
+            match !rows_valid_spans_and_kinds(pool, @rows[..], len, 0u64) {
+                true -> CanonicalizeRowsResult {
+                        status: CANON_ERR_INVALID_ROW,
+                        fast_path: false,
+                        duplicate_index: len
+                    },
+                false ->
+                    match len <= 1u64 {
+                        true -> CanonicalizeRowsResult { status: CANON_OK, fast_path: true, duplicate_index: len },
+                        false ->
+                            match rows_strictly_sorted(pool, rows, len) {
+                                true -> CanonicalizeRowsResult { status: CANON_OK, fast_path: true, duplicate_index: len },
+                                false -> {
+                                    sort_rows_heapsort(pool, rows, len);
+                                    let dup: u64 = find_first_duplicate(pool, rows, len, 0u64);
+                                    match dup < len {
+                                        true -> CanonicalizeRowsResult {
+                                                status: CANON_ERR_DUPLICATE,
+                                                fast_path: false,
+                                                duplicate_index: dup
+                                            },
+                                        false -> CanonicalizeRowsResult { status: CANON_OK, fast_path: false, duplicate_index: len }
+                                    }
+                                }
+                            }
                     }
-                }
             }
     }
 }
@@ -420,7 +469,7 @@ public machine contains_required_member(
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
 {
-    match len == 0u64 {
+    match len == 0u64 || !rows_strictly_sorted(pool, rows, len) {
         true -> false,
         false -> {
             let f_start: u64 = rows[0u64].path.start;

@@ -2174,4 +2174,126 @@ public machine test_package_review_fail_closed_soundness(
     mutable out_demands: [|rr|::RepresentationDemandRow; 4];
     let dedup_res: |rr|::CollectDemandsOutcome = |rr|::collect_representation_demands(@raw_demands[..], @mutable out_demands[..]);
     require_true(dedup_res.status == |rr|::REPR_OK && dedup_res.count == 2u64);
+
+    // 5. Declarations/callables fail-closed checks: unsorted toolchain sources, unknown tags, unknown crash causes, atomic service-reach output.
+    let unsorted_tc: [|dc|::ToolchainSourceRow; 2] = [
+        |dc|::ToolchainSourceRow { source_id: 20u32, digest: zero_digest },
+        |dc|::ToolchainSourceRow { source_id: 10u32, digest: zero_digest }
+    ];
+    require_true(|dc|::lookup_toolchain_source(@unsorted_tc[..], 20u32).status == |dc|::DC_ERR_INVALID_INPUT);
+    require_true(|dc|::evaluate_dependency_custody(true, false, true, 0u8, true, 5u8, false, false, zero_digest, zero_digest, true, true).status == |dc|::DC_ERR_INVALID_INPUT);
+    require_true(|dc|::evaluate_dependency_custody(true, false, true, 2u8, true, |dc|::SYM_KIND_NOMINAL, false, false, zero_digest, zero_digest, true, true).status == |dc|::DC_ERR_INVALID_INPUT);
+
+    let bad_cause_rows: [|dc|::CrashRouteSummary; 1] = [|dc|::CrashRouteSummary { cause: 99u8, is_truth_only: true, contains_truth: true }];
+    mutable bad_crash_scratch: [|dc|::CrashRouteSummary; 2];
+    require_true(|dc|::reconcile_published_crash_routes(@bad_cause_rows[..], @bad_cause_rows[..], @mutable bad_crash_scratch[..]).status == |dc|::DC_ERR_INVALID_INPUT);
+
+    let svc_nodes: [|dc|::ServiceParentNode; 1] = [|dc|::ServiceParentNode { service_id: 10u32, parents_start: 0u64, parents_len: 1u64 }];
+    let svc_parents: [u32; 1] = [99u32];
+    let svc_direct: [u32; 1] = [10u32];
+    mutable svc_pending: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable svc_out: [u32; 4] = [777u32, 888u32, 0u32, 0u32];
+    let svc_err: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @svc_nodes[..],
+        @svc_parents[..],
+        @svc_direct[..],
+        @mutable svc_pending[..],
+        @mutable svc_out[..]
+    );
+    require_true(svc_err.status == |dc|::DC_ERR_MISSING_SERVICE_DECL && svc_err.reach_count == 0u64 && svc_out[0u64] == 777u32);
+
+    // 6. Domains review fail-closed checks: pre-validated routes, unknown issuance_kind, unsorted governed_fields/decls, atomic atoms_out.
+    let bad_routes: [|dom|::EstablishmentRouteRow; 2] = [
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_EXACT_MACHINE,
+            primary_key: 1u64,
+            secondary_key: 2u64
+        },
+        |dom|::EstablishmentRouteRow { kind: 99u8, primary_key: 3u64, secondary_key: 4u64 }
+    ];
+    mutable out_routes: [|dom|::EstablishmentRouteRow; 2] = [
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_CHECKED_REQUIREMENT,
+            primary_key: 55u64,
+            secondary_key: 66u64
+        },
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_CHECKED_REQUIREMENT,
+            primary_key: 77u64,
+            secondary_key: 88u64
+        }
+    ];
+    let r_route_err: |dom|::ReviewRoutesOutcome = |dom|::review_establishment_routes(@bad_routes[..], @mutable out_routes[..]);
+    require_true(r_route_err.status == |dom|::DOMAIN_ERR_INVALID_ROUTE && r_route_err.count == 0u64 && out_routes[0u64].primary_key == 55u64);
+
+    require_true(|dom|::validate_domain_issuance_and_access(true, |dom|::ACCESS_JUDGMENT_CHECKED, 0u64, 2u8, false).status == |dom|::DOMAIN_ERR_INVALID_INPUT);
+
+    let unsorted_fields: [|dom|::GovernedFieldRow; 2] = [
+        |dom|::GovernedFieldRow {
+            handle: 20u32,
+            has_owner_case: false,
+            owner_case_is_case_node: false,
+            case_name_id: 0u32,
+            field_name_id: 1u32
+        },
+        |dom|::GovernedFieldRow {
+            handle: 10u32,
+            has_owner_case: false,
+            owner_case_is_case_node: false,
+            case_name_id: 0u32,
+            field_name_id: 2u32
+        }
+    ];
+    require_true(|dom|::resolve_domain_access_region(1u32, @unsorted_fields[..], 20u32).status == |dom|::DOMAIN_ERR_INVALID_INPUT);
+
+    let unsorted_decls: [|dom|::DomainDeclGraphRow; 2] = [
+        |dom|::DomainDeclGraphRow {
+            symbol_id: 20u32,
+            is_alias: false,
+            has_checked_instance: true,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |dom|::DomainDeclGraphRow {
+            symbol_id: 10u32,
+            is_alias: false,
+            has_checked_instance: true,
+            child_start: 0u64,
+            child_len: 0u64
+        }
+    ];
+    let init_edge: [|dom|::DomainInstanceEdge; 1] = [|dom|::DomainInstanceEdge { symbol_id: 10u32, semantic_id: 1u32 }];
+    let missing_child: [|dom|::DomainInstanceEdge; 1] = [|dom|::DomainInstanceEdge { symbol_id: 99u32, semantic_id: 2u32 }];
+    mutable dom_pending: [|dom|::DomainInstanceEdge; 4];
+    mutable dom_included: [|dom|::DomainInstanceEdge; 4];
+    mutable dom_atoms: [|dom|::DomainInstanceEdge; 4] = [
+        |dom|::DomainInstanceEdge { symbol_id: 555u32, semantic_id: 666u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 0u32, semantic_id: 0u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 0u32, semantic_id: 0u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 0u32, semantic_id: 0u32 }
+    ];
+    let exp_unsorted: |dom|::ExpandRequirementsOutcome = |dom|::expand_domain_requirements(
+        false,
+        @init_edge[..],
+        @unsorted_decls[..],
+        @missing_child[..],
+        @mutable dom_pending[..],
+        @mutable dom_included[..],
+        @mutable dom_atoms[..],
+        16u64
+    );
+    require_true(exp_unsorted.status == |dom|::DOMAIN_ERR_INVALID_INPUT && exp_unsorted.atom_count == 0u64 && dom_atoms[0u64].symbol_id == 555u32);
+
+    let valid_decls_missing_child: [|dom|::DomainDeclGraphRow; 1] = [|dom|::DomainDeclGraphRow { symbol_id: 10u32, is_alias: false, has_checked_instance: true, child_start: 0u64, child_len: 1u64 }];
+    let exp_err: |dom|::ExpandRequirementsOutcome = |dom|::expand_domain_requirements(
+        false,
+        @init_edge[..],
+        @valid_decls_missing_child[..],
+        @missing_child[..],
+        @mutable dom_pending[..],
+        @mutable dom_included[..],
+        @mutable dom_atoms[..],
+        16u64
+    );
+    require_true(exp_err.status == |dom|::DOMAIN_ERR_MISSING_REQUIRED_DECL && exp_err.atom_count == 0u64 && dom_atoms[0u64].symbol_id == 555u32);
 }

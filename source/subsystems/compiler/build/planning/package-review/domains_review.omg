@@ -58,6 +58,7 @@ public const DOMAIN_ERR_MISSING_REQUIRED_DECL: u8 = 7u8;
 public const DOMAIN_ERR_MISSING_CHECKED_INSTANCE: u8 = 8u8;
 public const DOMAIN_ERR_CAPACITY: u8 = 9u8;
 public const DOMAIN_ERR_INVALID_ROUTE: u8 = 10u8;
+public const DOMAIN_ERR_INVALID_INPUT: u8 = 11u8;
 
 // ---------------------------------------------------------------------------
 // 1. Establishment route sorting & deduplication (`review_establishment_routes`)
@@ -116,8 +117,7 @@ machine sort_routes(
             insert_route(rows, i);
             sort_routes(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_route(
@@ -137,12 +137,10 @@ machine sort_routes(
                         rs[j] = tmp;
                         insert_route(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -187,40 +185,52 @@ public machine review_establishment_routes(
 ) -> ReviewRoutesOutcome {
     match raw.length > out.length {
         true -> ReviewRoutesOutcome { status: DOMAIN_ERR_CAPACITY, count: 0u64 },
-        _ -> {
-            let copied: u8 = copy_and_check(raw, out, 0u64);
-            match copied != DOMAIN_OK {
-                true -> ReviewRoutesOutcome { status: copied, count: 0u64 },
-                _ -> {
+        _ ->
+            match check_route_kinds(raw, 0u64) {
+                false -> ReviewRoutesOutcome { status: DOMAIN_ERR_INVALID_ROUTE, count: 0u64 },
+                true -> {
+                    copy_routes(raw, out, 0u64);
                     sort_routes(out, raw.length, 0u64);
                     let unique: u64 = dedup_routes(out, raw.length, 0u64, 0u64);
                     ReviewRoutesOutcome { status: DOMAIN_OK, count: unique }
                 }
             }
+    }
+
+    machine check_route_kinds(
+        src: @[EstablishmentRouteRow],
+        idx: u64
+    ) -> bool
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                let k: u8 = src[idx].kind;
+                let valid_kind: bool = k == ROUTE_CHECKED_REQUIREMENT || k == ROUTE_BOUNDARY_REQUIREMENT || k == ROUTE_EXACT_MACHINE;
+                match valid_kind {
+                    false -> false,
+                    true -> check_route_kinds(src, idx + 1u64)
+                }
+            },
+            _ -> true
         }
     }
 
-    machine copy_and_check(
+    machine copy_routes(
         src: @[EstablishmentRouteRow],
         dst: @mutable [EstablishmentRouteRow],
         idx: u64
-    ) -> u8
+    )
         requires idx <= src.length && src.length <= dst.length
         terminates by src.length - idx
     {
         transition idx < src.length {
             true -> {
-                let r: EstablishmentRouteRow = src[idx];
-                let valid_kind: bool = r.kind == ROUTE_CHECKED_REQUIREMENT || r.kind == ROUTE_BOUNDARY_REQUIREMENT || r.kind == ROUTE_EXACT_MACHINE;
-                match !valid_kind {
-                    true -> DOMAIN_ERR_INVALID_ROUTE,
-                    _ -> {
-                        dst[idx] = r;
-                        copy_and_check(src, dst, idx + 1u64)
-                    }
-                }
+                dst[idx] = src[idx];
+                copy_routes(src, dst, idx + 1u64)
             },
-            _ -> DOMAIN_OK
+            _ -> {}
         }
     }
 }
@@ -264,10 +274,18 @@ public machine validate_domain_issuance_and_access(
                                 has_access_plan: false
                             },
                         _ ->
-                            DomainIssuanceAccessVerdict {
-                                status: DOMAIN_OK,
-                                has_restricted_issuance: issuance_kind == ISSUANCE_ONLY,
-                                has_access_plan: has_operation_rules
+                            match issuance_kind > ISSUANCE_ONLY {
+                                true -> DomainIssuanceAccessVerdict {
+                                        status: DOMAIN_ERR_INVALID_INPUT,
+                                        has_restricted_issuance: false,
+                                        has_access_plan: false
+                                    },
+                                false ->
+                                    DomainIssuanceAccessVerdict {
+                                        status: DOMAIN_OK,
+                                        has_restricted_issuance: issuance_kind == ISSUANCE_ONLY,
+                                        has_access_plan: has_operation_rules
+                                    }
                             }
                     }
             }
@@ -288,6 +306,27 @@ public data AccessRegionResolution [copy] {
     has_case_name: bool;
     case_name_id: u32;
     field_name_id: u32;
+}
+
+machine governed_fields_strictly_sorted(
+    fields: @[GovernedFieldRow],
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    match idx < fields.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> governed_fields_strictly_sorted(fields, 1u64),
+                false ->
+                    match fields[idx - 1u64].handle < fields[idx].handle {
+                        false -> false,
+                        true -> governed_fields_strictly_sorted(fields, idx + 1u64)
+                    }
+            }
+    }
 }
 
 machine search_governed_field(
@@ -374,48 +413,58 @@ public machine resolve_domain_access_region(
     governed_fields: @[GovernedFieldRow],
     handle: u32
 ) -> AccessRegionResolution {
-    match handle == schema_root {
+    match !governed_fields_strictly_sorted(governed_fields, 0u64) {
         true -> AccessRegionResolution {
-                status: DOMAIN_OK,
-                is_subject: true,
+                status: DOMAIN_ERR_INVALID_INPUT,
+                is_subject: false,
                 has_case_name: false,
                 case_name_id: 0u32,
                 field_name_id: 0u32
             },
-        _ -> {
-            let idx: u64 = search_governed_field_fast(governed_fields, handle);
-            match idx < governed_fields.length {
-                true -> {
-                    let f: GovernedFieldRow = governed_fields[idx];
-                    match f.has_owner_case && !f.owner_case_is_case_node {
-                        true ->
+        false ->
+            match handle == schema_root {
+                true -> AccessRegionResolution {
+                        status: DOMAIN_OK,
+                        is_subject: true,
+                        has_case_name: false,
+                        case_name_id: 0u32,
+                        field_name_id: 0u32
+                    },
+                _ -> {
+                    let idx: u64 = search_governed_field_fast(governed_fields, handle);
+                    match idx < governed_fields.length {
+                        true -> {
+                            let f: GovernedFieldRow = governed_fields[idx];
+                            match f.has_owner_case && !f.owner_case_is_case_node {
+                                true ->
+                                    AccessRegionResolution {
+                                        status: DOMAIN_ERR_INVALID_OWNER_CASE,
+                                        is_subject: false,
+                                        has_case_name: false,
+                                        case_name_id: 0u32,
+                                        field_name_id: 0u32
+                                    },
+                                _ ->
+                                    AccessRegionResolution {
+                                        status: DOMAIN_OK,
+                                        is_subject: false,
+                                        has_case_name: f.has_owner_case,
+                                        case_name_id: f.case_name_id,
+                                        field_name_id: f.field_name_id
+                                    }
+                            }
+                        },
+                        _ ->
                             AccessRegionResolution {
-                                status: DOMAIN_ERR_INVALID_OWNER_CASE,
+                                status: DOMAIN_ERR_MISSING_GOVERNED_FIELD,
                                 is_subject: false,
                                 has_case_name: false,
                                 case_name_id: 0u32,
                                 field_name_id: 0u32
-                            },
-                        _ ->
-                            AccessRegionResolution {
-                                status: DOMAIN_OK,
-                                is_subject: false,
-                                has_case_name: f.has_owner_case,
-                                case_name_id: f.case_name_id,
-                                field_name_id: f.field_name_id
                             }
                     }
-                },
-                _ ->
-                    AccessRegionResolution {
-                        status: DOMAIN_ERR_MISSING_GOVERNED_FIELD,
-                        is_subject: false,
-                        has_case_name: false,
-                        case_name_id: 0u32,
-                        field_name_id: 0u32
-                    }
+                }
             }
-        }
     }
 }
 
@@ -631,8 +680,7 @@ machine sort_edges(
             insert_edge(rows, i);
             sort_edges(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_edge(
@@ -652,12 +700,10 @@ machine sort_edges(
                         rs[j] = tmp;
                         insert_edge(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -695,6 +741,55 @@ machine dedup_edges(
     }
 }
 
+machine decls_strictly_sorted(
+    decls: @[DomainDeclGraphRow],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> decls_strictly_sorted(decls, 1u64),
+                false ->
+                    match decls[idx - 1u64].symbol_id < decls[idx].symbol_id {
+                        false -> false,
+                        true -> decls_strictly_sorted(decls, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine collect_non_alias_atoms(
+    ds: @[DomainDeclGraphRow],
+    included: @[DomainInstanceEdge],
+    included_len: u64,
+    idx: u64,
+    atoms: @mutable [DomainInstanceEdge],
+    write_len: u64
+) -> u64
+    requires included_len <= included.length && idx <= included_len && write_len <= atoms.length
+    ensures result <= atoms.length
+    terminates by included_len - idx
+{
+    transition idx < included_len {
+        false -> write_len,
+        true -> {
+            let item: DomainInstanceEdge = included[idx];
+            let didx: u64 = find_decl_row_fast(ds, item.symbol_id);
+            match didx < ds.length && !ds[didx].is_alias && write_len < atoms.length {
+                true -> {
+                    atoms[write_len] = item;
+                    collect_non_alias_atoms(ds, included, included_len, idx + 1u64, atoms, write_len + 1u64)
+                },
+                false -> collect_non_alias_atoms(ds, included, included_len, idx + 1u64, atoms, write_len)
+            }
+        }
+    }
+}
+
 // Mirrors `domains.rs::domain_requirements`: expands transparent aliases and
 // inherited domain applications using a cycle-safe `included` set, producing
 // sorted deduplicated leaf domain atoms (`Alias` vs `Inherited`).
@@ -712,16 +807,24 @@ public machine expand_domain_requirements(
         true -> DOMAIN_REQ_ALIAS,
         _ -> DOMAIN_REQ_INHERITED
     };
-    match initial_pending.length > pending_buf.length {
+    match !decls_strictly_sorted(decls, 0u64) {
         true -> ExpandRequirementsOutcome {
-                status: DOMAIN_ERR_CAPACITY,
+                status: DOMAIN_ERR_INVALID_INPUT,
                 kind: req_kind,
                 atom_count: 0u64
             },
-        _ -> {
-            seed_pending(initial_pending, pending_buf, 0u64);
-            drain(req_kind, decls, edges, pending_buf, initial_pending.length, included_buf, 0u64, atoms_out, 0u64, step_budget)
-        }
+        false ->
+            match initial_pending.length > pending_buf.length {
+                true -> ExpandRequirementsOutcome {
+                        status: DOMAIN_ERR_CAPACITY,
+                        kind: req_kind,
+                        atom_count: 0u64
+                    },
+                _ -> {
+                    seed_pending(initial_pending, pending_buf, 0u64);
+                    drain(req_kind, decls, edges, pending_buf, initial_pending.length, included_buf, 0u64, atoms_out, 0u64, step_budget)
+                }
+            }
     }
 
     machine seed_pending(
@@ -737,8 +840,7 @@ public machine expand_domain_requirements(
                 dst[idx] = src[idx];
                 seed_pending(src, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -785,7 +887,7 @@ public machine expand_domain_requirements(
                                                             next_pending
                                                         );
                                                         match pushed.status != DOMAIN_OK {
-                                                            true -> ExpandRequirementsOutcome { status: pushed.status, kind: kind, atom_count: atom_len },
+                                                            true -> ExpandRequirementsOutcome { status: pushed.status, kind: kind, atom_count: 0u64 },
                                                             _ ->
                                                                 drain(
                                                                     kind,
@@ -801,11 +903,10 @@ public machine expand_domain_requirements(
                                                                 )
                                                         }
                                                     },
-                                                    _ ->
-                                                        ExpandRequirementsOutcome {
+                                                    _ -> ExpandRequirementsOutcome {
                                                             status: DOMAIN_ERR_MISSING_REQUIRED_DECL,
                                                             kind: kind,
-                                                            atom_count: atom_len
+                                                            atom_count: 0u64
                                                         }
                                                 },
                                             _ ->
@@ -814,12 +915,11 @@ public machine expand_domain_requirements(
                                                         ExpandRequirementsOutcome {
                                                             status: DOMAIN_ERR_MISSING_CHECKED_INSTANCE,
                                                             kind: kind,
-                                                            atom_count: atom_len
+                                                            atom_count: 0u64
                                                         },
                                                     _ ->
                                                         match atom_len < atoms.length {
                                                             true -> {
-                                                                atoms[atom_len] = item;
                                                                 let next_atoms: u64 = atom_len + 1u64;
                                                                 match decl.child_start <= es.length && decl.child_len <= es.length - decl.child_start {
                                                                     true -> {
@@ -836,7 +936,7 @@ public machine expand_domain_requirements(
                                                                                 ExpandRequirementsOutcome {
                                                                                     status: pushed.status,
                                                                                     kind: kind,
-                                                                                    atom_count: next_atoms
+                                                                                    atom_count: 0u64
                                                                                 },
                                                                             _ ->
                                                                                 drain(
@@ -857,15 +957,11 @@ public machine expand_domain_requirements(
                                                                         ExpandRequirementsOutcome {
                                                                             status: DOMAIN_ERR_MISSING_REQUIRED_DECL,
                                                                             kind: kind,
-                                                                            atom_count: next_atoms
+                                                                            atom_count: 0u64
                                                                         }
                                                                 }
                                                             },
-                                                            _ -> ExpandRequirementsOutcome {
-                                                                    status: DOMAIN_ERR_CAPACITY,
-                                                                    kind: kind,
-                                                                    atom_count: atom_len
-                                                                }
+                                                            _ -> ExpandRequirementsOutcome { status: DOMAIN_ERR_CAPACITY, kind: kind, atom_count: 0u64 }
                                                         }
                                                 }
                                         }
@@ -873,28 +969,21 @@ public machine expand_domain_requirements(
                                     _ -> ExpandRequirementsOutcome {
                                             status: DOMAIN_ERR_MISSING_REQUIRED_DECL,
                                             kind: kind,
-                                            atom_count: atom_len
+                                            atom_count: 0u64
                                         }
                                 }
                             },
-                            _ -> ExpandRequirementsOutcome {
-                                    status: DOMAIN_ERR_CAPACITY,
-                                    kind: kind,
-                                    atom_count: atom_len
-                                }
+                            _ -> ExpandRequirementsOutcome { status: DOMAIN_ERR_CAPACITY, kind: kind, atom_count: 0u64 }
                         }
                 }
             },
             _ ->
                 match pending_len > 0u64 {
-                    true -> ExpandRequirementsOutcome {
-                            status: DOMAIN_ERR_CAPACITY,
-                            kind: kind,
-                            atom_count: atom_len
-                        },
+                    true -> ExpandRequirementsOutcome { status: DOMAIN_ERR_CAPACITY, kind: kind, atom_count: 0u64 },
                     _ -> {
-                        sort_edges(atoms, atom_len, 0u64);
-                        let unique: u64 = dedup_edges(atoms, atom_len, 0u64, 0u64);
+                        let written: u64 = collect_non_alias_atoms(ds, @included[..], included_len, 0u64, atoms, 0u64);
+                        sort_edges(atoms, written, 0u64);
+                        let unique: u64 = dedup_edges(atoms, written, 0u64, 0u64);
                         ExpandRequirementsOutcome { status: DOMAIN_OK, kind: kind, atom_count: unique }
                     }
                 }

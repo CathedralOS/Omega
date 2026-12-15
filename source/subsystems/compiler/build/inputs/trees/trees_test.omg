@@ -455,6 +455,37 @@ public machine test_namespace_digest_and_memory_tree()
     require_true(r_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
     let r_miss: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @m_files[..], 2u64, @m_dirs[..], 2u64, p_gen_a);
     require_true(r_miss.status == |nmt|::MEMFS_ERR_NOT_FOUND);
+
+    // 4. Negative twins: unknown namespace kind, unsorted namespace/memfs tables, and atomic capacity overflow.
+    let n_bad_kind: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 3u64, p_gen_sub_x, 3u8);
+    require_true(n_bad_kind.status == |nmt|::NS_ERR_INVALID_INPUT && n_bad_kind.new_len == 3u64);
+    mutable unsorted_ns: [|nmt|::NamespaceEntry; 2] = [
+        |nmt|::NamespaceEntry { path: p_tool, kind: |nmt|::NS_KIND_FILE },
+        |nmt|::NamespaceEntry { path: p_gen, kind: |nmt|::NS_KIND_DIR }
+    ];
+    let n_unsorted: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable unsorted_ns[..], 2u64, p_gen_a, |nmt|::NS_KIND_FILE);
+    require_true(n_unsorted.status == |nmt|::NS_ERR_INVALID_INPUT && n_unsorted.new_len == 2u64);
+
+    // Parent-dir capacity overflow fails closed without mutating dirs or files.
+    mutable tiny_dirs: [|nmt|::PathSpan; 1] = [p_tool];
+    mutable tiny_files: [|nmt|::MemFileEntry; 2] = [empty_mf, empty_mf];
+    let w_dir_cap: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable tiny_files[..], 0u64, @mutable tiny_dirs[..], 0u64, p_gen_sub_x, 7u32);
+    require_true(w_dir_cap.status == |nmt|::MEMFS_ERR_CAPACITY && w_dir_cap.new_files == 0u64 && w_dir_cap.new_dirs == 0u64);
+    require_true(tiny_dirs[0u64].start == p_tool.start && tiny_dirs[0u64].len == p_tool.len);
+
+    // File-table capacity overflow fails closed without inserting parent directories into dirs.
+    mutable cap_dirs: [|nmt|::PathSpan; 4] = [p_tool, empty_span, empty_span, empty_span];
+    mutable full_files: [|nmt|::MemFileEntry; 1] = [|nmt|::MemFileEntry { path: p_tool, content_id: 1u32 }];
+    let w_file_cap: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable full_files[..], 1u64, @mutable cap_dirs[..], 0u64, p_gen_sub_x, 9u32);
+    require_true(w_file_cap.status == |nmt|::MEMFS_ERR_CAPACITY && w_file_cap.new_files == 1u64 && w_file_cap.new_dirs == 0u64);
+    require_true(cap_dirs[0u64].start == p_tool.start && cap_dirs[0u64].len == p_tool.len);
+
+    let unsorted_files: [|nmt|::MemFileEntry; 2] = [
+        |nmt|::MemFileEntry { path: p_tool, content_id: 1u32 },
+        |nmt|::MemFileEntry { path: p_gen, content_id: 2u32 }
+    ];
+    let r_unsorted: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @unsorted_files[..], 2u64, @m_dirs[..], 0u64, p_tool);
+    require_true(r_unsorted.status == |nmt|::MEMFS_ERR_INVALID_INPUT);
 }
 
 public machine test_flat_source_snapshot_rows()
@@ -527,6 +558,7 @@ public machine test_flat_source_snapshot_rows()
 
     // 2. Unsorted capture sorts in place into canonical byte order.
     mutable unsorted_rows: [|ssr|::SnapshotMetadataRow; 5] = [r_z, r_b, r_root, r_dir, r_a];
+    require_true(!|ssr|::contains_required_member(@pool[..], @unsorted_rows[..], 5u64, p_z));
     let c_sort: |ssr|::CanonicalizeRowsResult = |ssr|::canonicalize_capture_rows(@pool[..], @mutable unsorted_rows[..], 5u64);
     require_true(c_sort.status == |ssr|::CANON_OK && !c_sort.fast_path);
     require_true(unsorted_rows[0u64].path.len == 0u64);
@@ -541,13 +573,26 @@ public machine test_flat_source_snapshot_rows()
     let c_dup: |ssr|::CanonicalizeRowsResult = |ssr|::canonicalize_capture_rows(@pool[..], @mutable dup_rows[..], 4u64);
     require_true(c_dup.status == |ssr|::CANON_ERR_DUPLICATE && !c_dup.fast_path && c_dup.duplicate_index == 2u64);
 
-    // 4. Negative twins: row-limit, path-byte ceiling, and content-byte ceiling rejections.
+    // 4. Negative twins: row-limit, path-byte ceiling, content-byte ceiling, unknown kind, and single-row OOB span rejections.
     let e_row: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 4u64, 17u64, 64u64, 35u64, 100u64, r_z);
     require_true(e_row.status == |ssr|::CANON_ERR_ROW_LIMIT);
     let e_path: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 20u64, 35u64, 100u64, r_z);
     require_true(e_path.status == |ssr|::CANON_ERR_PATH_BYTES);
     let e_content: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 39u64, r_z);
     require_true(e_content.status == |ssr|::CANON_ERR_CONTENT_BYTES);
+
+    let r_bad_kind: |ssr|::SnapshotMetadataRow = |ssr|::SnapshotMetadataRow {
+        path: p_z,
+        kind: 3u8,
+        executable: false,
+        logical_byte_length: 1u64,
+        digest_tag: 0u64
+    };
+    require_true(|ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 100u64, r_bad_kind).status == |ssr|::CANON_ERR_INVALID_ROW);
+    mutable bad_single: [|ssr|::SnapshotMetadataRow; 1] = [r_bad_kind];
+    require_true(|ssr|::canonicalize_capture_rows(@pool[..], @mutable bad_single[..], 1u64).status == |ssr|::CANON_ERR_INVALID_ROW);
+    mutable oob_single: [|ssr|::SnapshotMetadataRow; 1] = [|ssr|::SnapshotMetadataRow { path: |nmt|::PathSpan { start: 20u64, len: 5u64 }, kind: |ssr|::SNAP_ROW_FILE, executable: false, logical_byte_length: 1u64, digest_tag: 0u64 }];
+    require_true(|ssr|::canonicalize_capture_rows(@pool[..], @mutable oob_single[..], 1u64).status == |ssr|::CANON_ERR_INVALID_ROW);
 }
 
 public machine test_required_outputs_roster()
