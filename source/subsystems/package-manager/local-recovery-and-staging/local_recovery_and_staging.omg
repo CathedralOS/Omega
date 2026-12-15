@@ -22,6 +22,7 @@ public const STAGE_OK: u64 = 0u64;
 public const STAGE_ERR_NOT_REGULAR_FILE: u64 = 1u64;
 public const STAGE_ERR_SOURCE_CHANGED: u64 = 2u64;
 public const STAGE_ERR_TOO_MANY_BYTES: u64 = 3u64;
+public const STAGE_ERR_INVALID_INPUT: u64 = 4u64;
 
 public data RecoveryTimingsSummary [copy] {
     direct_lookups: u64;
@@ -244,15 +245,39 @@ public machine plan_direct_recovery_lookup(
     }
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
+machine entry_kind_is_valid(
+    kind: u64
+) -> bool {
+    kind == ENTRY_KIND_DIRECTORY || kind == ENTRY_KIND_FILE || kind == ENTRY_KIND_SYMLINK
+}
+
+machine staged_entries_valid_and_sorted_loop(
+    entries: @[StagedEntry; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= 8u64
+    terminates by count - idx
 {
-    transition (value > limit) {
-        true -> limit,
-        false -> value
+    transition idx < count {
+        false -> true,
+        true -> {
+            let entry: StagedEntry = entries[idx];
+            transition entry_kind_is_valid(entry.kind) {
+                false -> false,
+                true -> {
+                    transition idx > 0u64 {
+                        false -> staged_entries_valid_and_sorted_loop(entries, count, idx + 1u64),
+                        true -> {
+                            transition entries[idx - 1u64].path_id < entry.path_id {
+                                false -> false,
+                                true -> staged_entries_valid_and_sorted_loop(entries, count, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -342,12 +367,10 @@ public machine plan_staged_file_replacement(
     current_total_bytes: u64,
     max_bytes: u64
 ) -> StageReplacementPlan {
-    let count: u64 = cap_u64(raw_count, 8u64);
-    let found: u64 = lookup_captured_entry_index(entries, count, target_path_id);
-    transition (found >= count || found >= 8u64) {
+    transition (raw_count > 8u64) {
         true ->
             StageReplacementPlan {
-                status: STAGE_ERR_NOT_REGULAR_FILE,
+                status: STAGE_ERR_INVALID_INPUT,
                 matched_index: 8u64,
                 proposed_bytes: current_total_bytes,
                 replacement_digest: 0u64,
@@ -355,33 +378,34 @@ public machine plan_staged_file_replacement(
                 rehashed_entries: 0u64
             },
         false -> {
-            let entry: StagedEntry = entries[found];
-            transition (entry.kind != ENTRY_KIND_FILE) {
-                true ->
+            transition staged_entries_valid_and_sorted_loop(entries, raw_count, 0u64) {
+                false ->
                     StageReplacementPlan {
-                        status: STAGE_ERR_NOT_REGULAR_FILE,
-                        matched_index: found,
+                        status: STAGE_ERR_INVALID_INPUT,
+                        matched_index: 8u64,
                         proposed_bytes: current_total_bytes,
                         replacement_digest: 0u64,
                         skip_tree_rehash: false,
                         rehashed_entries: 0u64
                     },
-                false -> {
-                    transition (entry.content_digest != expected_digest) {
+                true -> {
+                    let found: u64 = lookup_captured_entry_index(entries, raw_count, target_path_id);
+                    transition (found >= raw_count) {
                         true ->
                             StageReplacementPlan {
-                                status: STAGE_ERR_SOURCE_CHANGED,
-                                matched_index: found,
+                                status: STAGE_ERR_NOT_REGULAR_FILE,
+                                matched_index: 8u64,
                                 proposed_bytes: current_total_bytes,
                                 replacement_digest: 0u64,
                                 skip_tree_rehash: false,
                                 rehashed_entries: 0u64
                             },
                         false -> {
-                            transition (current_total_bytes < entry.byte_len) {
+                            let entry: StagedEntry = entries[found];
+                            transition (entry.kind != ENTRY_KIND_FILE) {
                                 true ->
                                     StageReplacementPlan {
-                                        status: STAGE_ERR_TOO_MANY_BYTES,
+                                        status: STAGE_ERR_NOT_REGULAR_FILE,
                                         matched_index: found,
                                         proposed_bytes: current_total_bytes,
                                         replacement_digest: 0u64,
@@ -389,11 +413,10 @@ public machine plan_staged_file_replacement(
                                         rehashed_entries: 0u64
                                     },
                                 false -> {
-                                    let without_old: u64 = current_total_bytes - entry.byte_len;
-                                    transition (without_old > U64_MAX_VALUE - replacement_len) {
+                                    transition (entry.content_digest != expected_digest) {
                                         true ->
                                             StageReplacementPlan {
-                                                status: STAGE_ERR_TOO_MANY_BYTES,
+                                                status: STAGE_ERR_SOURCE_CHANGED,
                                                 matched_index: found,
                                                 proposed_bytes: current_total_bytes,
                                                 replacement_digest: 0u64,
@@ -401,8 +424,7 @@ public machine plan_staged_file_replacement(
                                                 rehashed_entries: 0u64
                                             },
                                         false -> {
-                                            let proposed: u64 = without_old + replacement_len;
-                                            transition (proposed > max_bytes) {
+                                            transition (current_total_bytes < entry.byte_len) {
                                                 true ->
                                                     StageReplacementPlan {
                                                         status: STAGE_ERR_TOO_MANY_BYTES,
@@ -413,25 +435,66 @@ public machine plan_staged_file_replacement(
                                                         rehashed_entries: 0u64
                                                     },
                                                 false -> {
-                                                    transition (replacement_bytes_identical) {
+                                                    let without_old: u64 = current_total_bytes - entry.byte_len;
+                                                    transition (without_old > U64_MAX_VALUE - replacement_len) {
                                                         true ->
                                                             StageReplacementPlan {
-                                                                status: STAGE_OK,
+                                                                status: STAGE_ERR_TOO_MANY_BYTES,
                                                                 matched_index: found,
-                                                                proposed_bytes: proposed,
-                                                                replacement_digest: expected_digest,
-                                                                skip_tree_rehash: true,
+                                                                proposed_bytes: current_total_bytes,
+                                                                replacement_digest: 0u64,
+                                                                skip_tree_rehash: false,
                                                                 rehashed_entries: 0u64
                                                             },
-                                                        false ->
-                                                            StageReplacementPlan {
-                                                                status: STAGE_OK,
-                                                                matched_index: found,
-                                                                proposed_bytes: proposed,
-                                                                replacement_digest: replacement_digest,
-                                                                skip_tree_rehash: false,
-                                                                rehashed_entries: count
+                                                        false -> {
+                                                            let proposed: u64 = without_old + replacement_len;
+                                                            transition (proposed > max_bytes) {
+                                                                true ->
+                                                                    StageReplacementPlan {
+                                                                        status: STAGE_ERR_TOO_MANY_BYTES,
+                                                                        matched_index: found,
+                                                                        proposed_bytes: current_total_bytes,
+                                                                        replacement_digest: 0u64,
+                                                                        skip_tree_rehash: false,
+                                                                        rehashed_entries: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    transition (replacement_bytes_identical) {
+                                                                        true -> {
+                                                                            transition (replacement_len == entry.byte_len && replacement_digest == expected_digest) {
+                                                                                false ->
+                                                                                    StageReplacementPlan {
+                                                                                        status: STAGE_ERR_SOURCE_CHANGED,
+                                                                                        matched_index: found,
+                                                                                        proposed_bytes: current_total_bytes,
+                                                                                        replacement_digest: 0u64,
+                                                                                        skip_tree_rehash: false,
+                                                                                        rehashed_entries: 0u64
+                                                                                    },
+                                                                                true ->
+                                                                                    StageReplacementPlan {
+                                                                                        status: STAGE_OK,
+                                                                                        matched_index: found,
+                                                                                        proposed_bytes: proposed,
+                                                                                        replacement_digest: expected_digest,
+                                                                                        skip_tree_rehash: true,
+                                                                                        rehashed_entries: 0u64
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            StageReplacementPlan {
+                                                                                status: STAGE_OK,
+                                                                                matched_index: found,
+                                                                                proposed_bytes: proposed,
+                                                                                replacement_digest: replacement_digest,
+                                                                                skip_tree_rehash: false,
+                                                                                rehashed_entries: raw_count
+                                                                            }
+                                                                    }
+                                                                }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }

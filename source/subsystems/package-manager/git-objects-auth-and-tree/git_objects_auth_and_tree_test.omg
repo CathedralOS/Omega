@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -405,8 +404,7 @@ machine push_entries_loop(
     terminates by limit - idx
 {
     transition (idx >= limit || idx >= 20u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let tag: u8 = (65u64 + idx) as u8;
             let name: [u8; 16] = make_indexed_name(tag);
@@ -433,8 +431,7 @@ machine verify_entries_loop(
     terminates by limit - idx
 {
     transition (idx >= limit || idx >= 20u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let tag: u8 = (65u64 + idx) as u8;
             let name: [u8; 16] = make_indexed_name(tag);
@@ -492,4 +489,65 @@ public machine test_flat_git_directory_index_linear_and_open_addressed()
     assert_eq_u64(active_after_clear, 0u64);
     let first: [u8; 16] = make_indexed_name(65u8);
     assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @first, 7u64), 0u64);
+}
+
+public machine test_git_auth_and_tree_fail_closed_boundaries()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+{
+    let main_omg: [u8; 16] = [
+        109u8,
+        97u8,
+        105u8,
+        110u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    // Over-long component (> 16 bytes) rejected instead of silently truncated.
+    assert_eq_u64(|goat|::validate_portable_git_component(@main_omg, 17u64), |goat|::COMP_ERR_FORBIDDEN_CHAR);
+
+    // Symlink depth > 255 must not wrap via 8-bit masking (depth 256 + ".." stays at 255).
+    let dotdot_once: [u64; 8] = [|goat|::STEP_DOTDOT, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|goat|::validate_git_symlink_depth(256u64, @dotdot_once, 1u64), |goat|::SYMLINK_OK);
+
+    // Unknown step tag and over-long step count fail closed.
+    let unknown_step: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|goat|::validate_git_symlink_depth(2u64, @unknown_step, 1u64), |goat|::SYMLINK_ERR_BAD_COMPONENT);
+    assert_eq_u64(|goat|::validate_git_symlink_depth(2u64, @dotdot_once, 9u64), |goat|::SYMLINK_ERR_BAD_COMPONENT);
+
+    // Over-long entry name in tree-order check fails closed even for a single entry.
+    let overlong_single: [|goat|::GitDirectoryEntrySummary; 1] = [|goat|::GitDirectoryEntrySummary { name: main_omg, name_length: 17u64, is_tree: false }];
+    let single_ok: u64 = match |goat|::entries_already_in_git_tree_order(@overlong_single[..], 1u64) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(single_ok, 0u64);
+
+    // Flat directory rejects over-long names on push and lookup, and ignores stale bucket slots >= entry_count.
+    mutable dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
+    |goat|::flat_git_dir_reset(@mutable dir);
+    let overlong_entry: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary { name: main_omg, name_length: 17u64, is_tree: false };
+    let pushed_overlong: u64 = match |goat|::flat_git_dir_push_unique(@mutable dir, overlong_entry) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(pushed_overlong, 0u64);
+
+    push_entries_loop(@mutable dir, 0u64, 10u64);
+    let ninth_name: [u8; 16] = make_indexed_name(74u8);
+    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 7u64), 9u64);
+    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 17u64), |goat|::GIT_DIR_NOT_FOUND);
+    // Shrinking entry_count without clearing buckets must not return stale index 9.
+    dir.entry_count = 9u64;
+    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 7u64), |goat|::GIT_DIR_NOT_FOUND);
 }
