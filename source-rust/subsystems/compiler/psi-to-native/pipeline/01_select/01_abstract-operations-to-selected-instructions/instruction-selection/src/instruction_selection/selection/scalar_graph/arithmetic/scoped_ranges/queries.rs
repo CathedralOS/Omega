@@ -42,14 +42,16 @@ impl ScopedValueRanges {
         }
     }
 
-    /// Establish the identity at the exact use, before demanding operands. A
-    /// nonnegative input below the first clear bit has no bits the mask clears.
-    pub(crate) fn unchanged_mask_operand(
+    /// Establish the identity at the exact use, before demanding operands.
+    pub(crate) fn unchanged_bitwise_operand(
         &self,
         instruction: &LegalizedScalarInstruction,
     ) -> Option<ValueId> {
-        let LegalizedScalarInstructionKind::BitwiseAnd { left, right } = instruction.kind else {
-            return None;
+        let (left, right, intersection) = match instruction.kind {
+            LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, true),
+            LegalizedScalarInstructionKind::BitwiseOr { left, right }
+            | LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, false),
+            _ => return None,
         };
         fixed_integer_word(instruction.result?.scalar_type)?;
         for (mask, source) in [(right, left), (left, right)] {
@@ -60,6 +62,14 @@ impl ScopedValueRanges {
             else {
                 continue;
             };
+            // OR and XOR preserve every bit with a zero operand. For AND,
+            // all possible set bits must lie below the mask's first zero.
+            if !intersection {
+                if bits == 0 {
+                    return Some(source);
+                }
+                continue;
+            }
             if self
                 .range_at_operation(instruction.operation, source)
                 .is_some_and(|range| range.min >= 0 && range.max < (1i128 << bits.trailing_ones()))
