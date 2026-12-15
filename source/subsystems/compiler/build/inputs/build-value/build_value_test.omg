@@ -207,4 +207,25 @@ machine test_configuration_decodes_claims_subsystems_and_facets()
     require_true(|ns|::elf_selections_count(elf_ok.selections) == 1u64);
     require_true(|ns|::elf_selections_explicit(elf_ok.selections, |tp|::PROFILE_LINUX_X64).some);
     require_true(!|ns|::elf_selections_explicit(elf_ok.selections, |tp|::PROFILE_LINUX_ARM64).some);
+
+    // Reject unexpected payload on Console / Gui / EfiApplication.
+    require_true(|cfg|::decode_subsystem("Console", true, 3i64).status == |cfg|::CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD);
+    require_true(|cfg|::decode_subsystem("Gui", true, 2i64).status == |cfg|::CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD);
+    require_true(|cfg|::decode_subsystem("EfiApplication", true, 10i64).status == |cfg|::CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD);
+
+    // Second ELF interpreter error must clear any selection added by the first slot.
+    let elf_partial_err: |cfg|::ElfInterpreterDecodeResult = |cfg|::decode_elf_interpreters("/runtime/ld-arm64.so", "relative/ld.so");
+    require_true(elf_partial_err.status == |cfg|::CONFIG_ERR_INVALID_ELF_INTERPRETER);
+    require_true(|ns|::elf_selections_count(elf_partial_err.selections) == 0u64);
+
+    // Unknown x86 deployment preset fails closed, and conflicts clear override counts while preserving conflict_feature.
+    let avx_dis: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2u64, "Avx", false, "Disabled", false);
+    let one_arr: [|cf|::DecodedCpuFeatureSetting; 1] = [avx_dis];
+    let bad_preset: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_x86_64", 99u8, @one_arr[..]);
+    require_true(bad_preset.status == |cf|::CPU_EXTRACT_ERR_UNKNOWN_PRESET);
+    require_true(!bad_preset.has_overrides && bad_preset.override_count == 0u64);
+    let contra: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_x86_64", |ns|::X86_CLAIM_AVX_FMA3, @one_arr[..]);
+    require_true(contra.status == |cf|::CPU_EXTRACT_ERR_CONFLICT);
+    require_true(!contra.has_overrides && contra.override_count == 0u64);
+    require_true(contra.conflict_feature.tag == |xf|::X86_FEAT_AVX);
 }

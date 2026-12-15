@@ -16,6 +16,7 @@ public const CONFIG_ERR_SUBSYSTEM_MISSING_VALUE: u8 = 5u8;
 public const CONFIG_ERR_INVALID_IDENTIFIER: u8 = 6u8;
 public const CONFIG_ERR_INVALID_PROOF_TERMS: u8 = 7u8;
 public const CONFIG_ERR_INVALID_ELF_INTERPRETER: u8 = 8u8;
+public const CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD: u8 = 9u8;
 
 public const BUILD_BASE_FIELD_COUNT: u64 = 6u64; // product, package_root, seal, x86_deployment_features, subsystem, optimizations
 
@@ -183,24 +184,50 @@ public machine decode_subsystem(
     let start: u64 = |cf|::strip_case_qualifier(variant);
     let tail: @[u8] = @variant[start..variant.length];
     transition |tp|::bytes_eq(tail, "Console") {
-        true -> SubsystemDecodeResult {
-                status: CONFIG_OK,
-                application_intent: |tp|::INTENT_CONSOLE,
-                subsystem: 3u16
+        true ->
+            match has_unspec_value {
+                true -> SubsystemDecodeResult {
+                        status: CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD,
+                        application_intent: |tp|::INTENT_NONE,
+                        subsystem: 0u16
+                    },
+                _ -> SubsystemDecodeResult {
+                        status: CONFIG_OK,
+                        application_intent: |tp|::INTENT_CONSOLE,
+                        subsystem: 3u16
+                    }
             },
         _ -> {
             transition |tp|::bytes_eq(tail, "Gui") {
-                true -> SubsystemDecodeResult {
-                        status: CONFIG_OK,
-                        application_intent: |tp|::INTENT_GUI,
-                        subsystem: 2u16
+                true ->
+                    match has_unspec_value {
+                        true ->
+                            SubsystemDecodeResult {
+                                status: CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD,
+                                application_intent: |tp|::INTENT_NONE,
+                                subsystem: 0u16
+                            },
+                        _ -> SubsystemDecodeResult {
+                                status: CONFIG_OK,
+                                application_intent: |tp|::INTENT_GUI,
+                                subsystem: 2u16
+                            }
                     },
                 _ -> {
                     transition |tp|::bytes_eq(tail, "EfiApplication") {
-                        true -> SubsystemDecodeResult {
-                                status: CONFIG_OK,
-                                application_intent: |tp|::INTENT_NONE,
-                                subsystem: 10u16
+                        true ->
+                            match has_unspec_value {
+                                true ->
+                                    SubsystemDecodeResult {
+                                        status: CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD,
+                                        application_intent: |tp|::INTENT_NONE,
+                                        subsystem: 0u16
+                                    },
+                                _ -> SubsystemDecodeResult {
+                                        status: CONFIG_OK,
+                                        application_intent: |tp|::INTENT_NONE,
+                                        subsystem: 10u16
+                                    }
                             },
                         _ -> {
                             transition |tp|::bytes_eq(tail, "Unspecified") {
@@ -316,7 +343,7 @@ public machine decode_elf_interpreters(
                         },
                     _ -> ElfInterpreterDecodeResult {
                             status: CONFIG_ERR_INVALID_ELF_INTERPRETER,
-                            selections: selections
+                            selections: |ns|::elf_selections_empty()
                         }
                 }
             }

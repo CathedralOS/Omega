@@ -19,6 +19,7 @@ public const CPU_EXTRACT_ERR_UNKNOWN_POLICY: u8 = 6u8;
 public const CPU_EXTRACT_ERR_DUPLICATE_OVERRIDE: u8 = 7u8;
 public const CPU_EXTRACT_ERR_CONFLICT: u8 = 8u8;
 public const CPU_EXTRACT_ERR_CAPACITY: u8 = 9u8;
+public const CPU_EXTRACT_ERR_UNKNOWN_PRESET: u8 = 10u8;
 
 // Maximum CPU feature overrides in a single target profile row (19 x86 / 5 aarch64).
 public const MAX_CPU_FEATURE_OVERRIDES: u64 = 19u64;
@@ -241,8 +242,16 @@ public machine extract_cpu_feature_row(
                     row
                 },
                 _ -> {
-                    collect(profile, preset, decoded_settings, @mutable row, 0u64, 0u64);
-                    row
+                    transition preset > |ns|::X86_CLAIM_AVX512F {
+                        true -> {
+                            row.status = CPU_EXTRACT_ERR_UNKNOWN_PRESET;
+                            row
+                        },
+                        _ -> {
+                            collect(profile, preset, decoded_settings, @mutable row, 0u64, 0u64);
+                            row
+                        }
+                    }
                 }
             }
         }
@@ -265,6 +274,9 @@ public machine extract_cpu_feature_row(
                 transition item.status != CPU_EXTRACT_OK {
                     true -> {
                         row.status = item.status;
+                        row.has_overrides = false;
+                        row.override_count = 0u64;
+                        row.policies = |cfp|::empty_target_cpu_feature_policies();
                     },
                     _ -> {
                         transition item.is_set {
@@ -272,7 +284,9 @@ public machine extract_cpu_feature_row(
                                 transition count >= MAX_CPU_FEATURE_OVERRIDES {
                                     true -> {
                                         row.status = CPU_EXTRACT_ERR_CAPACITY;
-                                        row.override_count = count;
+                                        row.has_overrides = false;
+                                        row.override_count = 0u64;
+                                        row.policies = |cfp|::empty_target_cpu_feature_policies();
                                     },
                                     _ -> {
                                         row.overrides[count] = item.override_entry;
@@ -288,16 +302,27 @@ public machine extract_cpu_feature_row(
             _ -> {
                 let preset_set: |xf|::X86FeatureSet = |ns|::x86_deployment_claim_features(preset, profile);
                 let resolved: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(profile, preset_set, @row.overrides[0u64..count]);
-                row.status = match resolved.error {
+                let status: u8 = match resolved.error {
                     0u8 -> CPU_EXTRACT_OK,
                     1u8 -> CPU_EXTRACT_ERR_DUPLICATE_OVERRIDE,
                     2u8 -> CPU_EXTRACT_ERR_INVALID_FEATURE,
                     _ -> CPU_EXTRACT_ERR_CONFLICT
                 };
-                row.has_overrides = count > 0u64;
-                row.override_count = count;
-                row.policies = resolved.policies;
-                row.conflict_feature = resolved.conflict_feature;
+                row.status = status;
+                transition status == CPU_EXTRACT_OK {
+                    true -> {
+                        row.has_overrides = count > 0u64;
+                        row.override_count = count;
+                        row.policies = resolved.policies;
+                        row.conflict_feature = |cfp|::cpu_feature_none();
+                    },
+                    _ -> {
+                        row.has_overrides = false;
+                        row.override_count = 0u64;
+                        row.policies = |cfp|::empty_target_cpu_feature_policies();
+                        row.conflict_feature = resolved.conflict_feature;
+                    }
+                }
             }
         }
     }

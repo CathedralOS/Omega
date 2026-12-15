@@ -355,6 +355,40 @@ public machine peer_eq(
     }
 }
 
+machine peer_validate_status(
+    peer: @BuildNetworkPeer
+) -> PeerCodecStatus {
+    match peer.family {
+        0u8 -> {
+            let checked: NetworkPeerResult = peer_new_v4(peer.v4_octets, peer.port, peer.max_datagram_bytes);
+            match checked.err == PEER_OK {
+                true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: 0u64 },
+                _ -> PeerCodecStatus {
+                        code: PEER_CODEC_ERR_INVALID_PEER,
+                        detail: checked.err,
+                        bytes_written: 0u64
+                    }
+            }
+        },
+        1u8 -> {
+            let checked: NetworkPeerResult = peer_new_v6(peer.v6_octets, peer.port, peer.flowinfo, peer.scope_id, peer.max_datagram_bytes);
+            match checked.err == PEER_OK {
+                true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: 0u64 },
+                _ -> PeerCodecStatus {
+                        code: PEER_CODEC_ERR_INVALID_PEER,
+                        detail: checked.err,
+                        bytes_written: 0u64
+                    }
+            }
+        },
+        _ -> PeerCodecStatus {
+                code: PEER_CODEC_ERR_UNKNOWN_VARIANT,
+                detail: peer.family,
+                bytes_written: 0u64
+            }
+    }
+}
+
 // Encodes `BuildNetworkPeer` in exact `record_storage::Record` wire format:
 // V4: tag(0) || seq_u64(4) || octets[4] || port(u16) || max_datagram_bytes(u16)
 // V6: tag(1) || seq_u64(16) || octets[16] || port(u16) || flowinfo(u32) || scope_id(u32) || max_datagram_bytes(u16)
@@ -363,18 +397,31 @@ public machine write_network_peer(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> PeerCodecStatus {
-    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
-    match enter.code == |lim|::REC_OK {
-        true -> {
-            let res: PeerCodecStatus = write_body(peer, w, out);
-            |rw|::rw_leave_record(w);
-            res
-        },
-        _ -> PeerCodecStatus {
-                code: PEER_CODEC_ERR_RECORD,
-                detail: enter.code,
-                bytes_written: 0u64
+    let valid: PeerCodecStatus = peer_validate_status(peer);
+    match valid.code != PEER_CODEC_OK {
+        true -> valid,
+        _ -> {
+            let saved_pos: u64 = w.pos;
+            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+            match enter.code == |lim|::REC_OK {
+                true -> {
+                    let res: PeerCodecStatus = write_body(peer, w, out);
+                    |rw|::rw_leave_record(w);
+                    match res.code == PEER_CODEC_OK {
+                        true -> res,
+                        _ -> {
+                            w.pos = saved_pos;
+                            res
+                        }
+                    }
+                },
+                _ -> PeerCodecStatus {
+                        code: PEER_CODEC_ERR_RECORD,
+                        detail: enter.code,
+                        bytes_written: 0u64
+                    }
             }
+        }
     }
 
     machine write_body(
@@ -557,12 +604,19 @@ public machine read_network_peer(
     bytes: @[u8],
     out_peer: @mutable BuildNetworkPeer
 ) -> PeerCodecStatus {
+    let saved_pos: u64 = r.position;
     let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
     match enter.code == |lim|::REC_OK {
         true -> {
             let res: PeerCodecStatus = read_body(r, bytes, out_peer);
             |rr|::rr_leave_record(r);
-            res
+            match res.code == PEER_CODEC_OK {
+                true -> res,
+                _ -> {
+                    r.position = saved_pos;
+                    res
+                }
+            }
         },
         _ -> PeerCodecStatus {
                 code: PEER_CODEC_ERR_RECORD,
@@ -790,7 +844,11 @@ public machine operation_datagram_peer(
     op: @RestrictedBuildOperation
 ) -> OptNetworkPeer {
     match op.kind == OP_SEND_DATAGRAM || op.kind == OP_RECEIVE_DATAGRAM {
-        true -> OptNetworkPeer { some: true, peer: op.peer },
+        true ->
+            match peer_validate_status(@op.peer).code == PEER_CODEC_OK {
+                true -> OptNetworkPeer { some: true, peer: op.peer },
+                _ -> OptNetworkPeer { some: false, peer: zero_peer() }
+            },
         _ -> OptNetworkPeer { some: false, peer: zero_peer() }
     }
 }
@@ -803,9 +861,10 @@ public machine request_for_udp(
     has_exec_profile: bool,
     exec_profile: u8
 ) -> RestrictedBuildRequest {
-    let op_kind: u8 = match access == DATAGRAM_SEND {
-        true -> OP_SEND_DATAGRAM,
-        _ -> OP_RECEIVE_DATAGRAM
+    let op_kind: u8 = match access {
+        0u8 -> OP_SEND_DATAGRAM,
+        1u8 -> OP_RECEIVE_DATAGRAM,
+        _ -> 255u8
     };
     mutable zero_prog: RestrictedProgramLaunch;
     RestrictedBuildRequest {
