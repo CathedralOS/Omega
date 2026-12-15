@@ -20,7 +20,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
-use {stage06_effects}/crashes.omg;
+use {stage06_effects}/crashes.omg as s6_crash;
 use {stage06_storage_reaching}/lattice_and_solver.omg as s6_reach;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
 use {stage06_storage_loans}/conflicts.omg as s6_loans;
