@@ -6,6 +6,7 @@ use {backend_target}/target_profile.omg as tp;
 use {backend_target}/aarch64_features.omg as af;
 use {backend_target}/x86_features.omg as xf;
 use {backend_calling_conventions}/frame_unwind.omg as fu;
+use {backend_target_x86_64}/form_effects.omg as x86_effects;
 use {backend_target_x86_64}/frame_protocol.omg as tfp;
 use {backend_target_x86_64}/physical_model.omg as pm;
 use {backend_target_x86_64}/inspection.omg as insp;
@@ -528,22 +529,112 @@ machine test_trapping_shift_forms(
 {
     // Scalar forms use R10, RCX, RAX, R11. Keep both conditional
     // skips and both UD2 sites in the 64-bit left-shift encoding.
-    let round: |sfe|::AppendResult = |sff|::encode_trapping_shift(true, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    let round: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
     assert_true(round.ok && round.next_len == 27);
     assert_true(bufs.sel_buf[0] == 72 && bufs.sel_buf[1] == 131 && bufs.sel_buf[2] == 249 && bufs.sel_buf[3] == 64);
     assert_true(bufs.sel_buf[4] == 114 && bufs.sel_buf[5] == 2 && bufs.sel_buf[6] == 15 && bufs.sel_buf[7] == 11);
     assert_true(bufs.sel_buf[13] == 224 && bufs.sel_buf[19] == 235 && bufs.sel_buf[22] == 211);
     assert_true(bufs.sel_buf[23] == 116 && bufs.sel_buf[24] == 2 && bufs.sel_buf[25] == 15 && bufs.sel_buf[26] == 11);
-    let right: |sfe|::AppendResult = |sff|::encode_trapping_shift(false, true, 8, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    let right: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_RIGHT, true, 8, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
     assert_true(right.ok && right.next_len == 14 && bufs.sel_buf[3] == 8 && bufs.sel_buf[13] == 248);
-    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_shift(true, false, 16, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 16, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
     assert_true(narrow.ok && narrow.next_len == 25 && bufs.sel_buf[20] == 16);
-    let signed: |sfe|::AppendResult = |sff|::encode_trapping_shift(true, true, 32, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    let signed: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, true, 32, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
     assert_true(signed.ok && signed.next_len == 24 && bufs.sel_buf[15] == 99);
-    assert_true(!|sff|::encode_trapping_shift(true, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..26]).ok);
-    assert_true(!|sff|::encode_trapping_shift(true, false, 64, 10, 2, 0, 11, @mutable bufs.sel_buf[..]).ok);
-    assert_true(!|sff|::encode_trapping_shift(true, false, 64, 10, 1, 0, 10, @mutable bufs.sel_buf[..]).ok);
-    assert_true(!|sff|::encode_trapping_shift(true, false, 7, 10, 1, 0, 11, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..26]).ok);
+    assert_true(!|sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 64, 10, 2, 0, 11, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 64, 10, 1, 0, 10, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 7, 10, 1, 0, 11, @mutable bufs.sel_buf[..]).ok);
+}
+
+machine test_trapping_binary_forms(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // RAX / R9 -> RAX with RDX clobbered. Check the two independent UD2
+    // edges, the exact JNE displacement and the final remainder move.
+    let div: u8 = |x86_effects|::TRAP_OP_DIVIDE;
+    let rem: u8 = |x86_effects|::TRAP_OP_REMAINDER;
+    let result16: |sfe|::AppendResult = |sff|::encode_trapping_binary(rem, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    let expected: [u8; 31] = [
+        77,
+        133,
+        201,
+        117,
+        2,
+        15,
+        11,
+        73,
+        131,
+        249,
+        255,
+        117,
+        10,
+        72,
+        61,
+        0,
+        128,
+        255,
+        255,
+        117,
+        2,
+        15,
+        11,
+        72,
+        153,
+        73,
+        247,
+        249,
+        72,
+        137,
+        208
+    ];
+    assert_true(result16.ok && result16.next_len == 31 && same(@bufs.sel_buf[..31], @expected[..], 0));
+    let result32: |sfe|::AppendResult = |sff|::encode_trapping_binary(div, true, 32, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    assert_true(result32.ok && result32.next_len == 28 && bufs.sel_buf[16] == 0 && bufs.sel_buf[17] == 0 && bufs.sel_buf[18] == 128);
+    let result8: |sfe|::AppendResult = |sff|::encode_trapping_binary(div, true, 8, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    assert_true(result8.ok && result8.next_len == 26 && bufs.sel_buf[12] == 8 && bufs.sel_buf[16] == 128 && bufs.sel_buf[17] == 117);
+    let result64: |sfe|::AppendResult = |sff|::encode_trapping_binary(div, true, 64, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    assert_true(result64.ok && result64.next_len == 26 && bufs.sel_buf[12] == 8 && bufs.sel_buf[16] == 1 && bufs.sel_buf[17] == 113);
+    let unsigned: |sfe|::AppendResult = |sff|::encode_trapping_binary(div, false, 64, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    let unsigned_bytes: [u8; 13] = [77, 133, 201, 117, 2, 15, 11, 72, 49, 210, 73, 247, 241];
+    assert_true(unsigned.ok && unsigned.next_len == 13 && same(@bufs.sel_buf[..13], @unsigned_bytes[..], 0));
+    bufs.sel_buf[0] = 255;
+    assert_true(!|sff|::encode_trapping_binary(rem, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..30]).ok);
+    assert_true(!|sff|::encode_trapping_binary(div, false, 64, 0, 2, 0, 2, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_binary(div, false, 64, 1, 9, 0, 2, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_binary(255, false, 64, 1, 9, 0, 2, @mutable bufs.sel_buf[..]).ok);
+    assert_true(bufs.sel_buf[0] == 255);
+
+    let add: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_ADD, true, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(add.ok && add.next_len == 10 && bufs.sel_buf[4] == 1 && bufs.sel_buf[6] == 113);
+    let sub: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SUBTRACT, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(sub.ok && sub.next_len == 10 && bufs.sel_buf[4] == 41 && bufs.sel_buf[6] == 115);
+    let mul: u8 = |x86_effects|::TRAP_OP_MULTIPLY;
+    let wide: |sfe|::AppendResult = |sff|::encode_trapping_binary(mul, false, 64, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    assert_true(wide.ok && wide.next_len == 7 && bufs.sel_buf[2] == 225 && bufs.sel_buf[3] == 113);
+    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_binary(mul, true, 8, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(narrow.ok && narrow.next_len == 18 && bufs.sel_buf[5] == 175 && bufs.sel_buf[9] == 190 && bufs.sel_buf[14] == 116);
+
+    machine same(
+        actual: @[u8],
+        expected: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= expected.length
+        terminates by expected.length - offset
+    {
+        transition offset < expected.length && offset < actual.length {
+            true ->
+                match actual[offset] == expected[offset] {
+                    true -> same(actual, expected, offset + 1),
+                    false -> false
+                },
+            false -> actual.length == expected.length
+        }
+    }
 }
 
 machine test_scalar_integer_forms(
