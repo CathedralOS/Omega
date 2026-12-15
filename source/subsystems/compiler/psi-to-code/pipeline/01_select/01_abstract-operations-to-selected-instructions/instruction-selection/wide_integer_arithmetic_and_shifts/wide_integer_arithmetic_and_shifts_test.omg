@@ -129,3 +129,105 @@ public machine test_3fold_barrett_mod_compare_and_convert_plans()
     assert_true(!|wa|::wide_compare_limbs(@neg_one[..], true, @pos_five[..], false, 9u64));
     assert_true(!|wa|::wide_compare_limbs(@neg_one[..0u64], false, @pos_five[..0u64], false, |wa|::CMP_EQUAL));
 }
+
+public machine test_wide_128_pairs_multiply_plan_and_straight_line_shifts()
+    satisfies WideIntegerArithmeticAndShiftsTests::run
+    crashes? Trap
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    let hi_bit: u64 = 9223372036854775808u64;
+
+    // 1. 128-bit constant & widen extension classification.
+    assert_true(|wa|::classify_wide_const_128_extension(42u64, 0u64) == |wa|::WIDE_EXT_UNSIGNED);
+    assert_true(|wa|::classify_wide_const_128_extension(max_u64, max_u64) == |wa|::WIDE_EXT_SIGNED);
+    assert_true(|wa|::classify_wide_const_128_extension(hi_bit, max_u64) == |wa|::WIDE_EXT_SIGNED);
+    // Negative twin: hi == u64::MAX with bit 63 == 0 is NOT a signed 64-bit extension.
+    assert_true(|wa|::classify_wide_const_128_extension(7u64, max_u64) == |wa|::WIDE_EXT_NONE);
+    assert_true(|wa|::classify_wide_const_128_extension(7u64, 1u64) == |wa|::WIDE_EXT_NONE);
+
+    assert_true(|wa|::classify_widen_to_128_extension(true, true, |wa|::WIDE_POLICY_EXACT) == |wa|::WIDE_EXT_SIGNED);
+    assert_true(|wa|::classify_widen_to_128_extension(false, false, |wa|::WIDE_POLICY_WRAPPING) == |wa|::WIDE_EXT_UNSIGNED);
+    assert_true(|wa|::classify_widen_to_128_extension(true, false, |wa|::WIDE_POLICY_WRAPPING) == |wa|::WIDE_EXT_SIGNED);
+    // Signed->unsigned trapping/saturating must NOT record extension provenance.
+    assert_true(|wa|::classify_widen_to_128_extension(true, false, |wa|::WIDE_POLICY_TRAPPING) == |wa|::WIDE_EXT_NONE);
+    assert_true(|wa|::classify_widen_to_128_extension(true, false, |wa|::WIDE_POLICY_SATURATING) == |wa|::WIDE_EXT_NONE);
+    assert_true(|wa|::classify_widen_to_128_extension(false, false, 99u64) == |wa|::WIDE_EXT_NONE);
+
+    // 2. Block-local register pair lookup rejects cross-block reuse.
+    let pairs: [|wa|::WideRegisterPair; 2] = [
+        |wa|::WideRegisterPair {
+            value_id: 10u64,
+            block_id: 1u64,
+            lo_reg: 3u64,
+            hi_reg: 4u64,
+            extension: |wa|::WIDE_EXT_SIGNED
+        },
+        |wa|::WideRegisterPair {
+            value_id: 20u64,
+            block_id: 2u64,
+            lo_reg: 5u64,
+            hi_reg: 6u64,
+            extension: |wa|::WIDE_EXT_UNSIGNED
+        }
+    ];
+    let hit: |wa|::WidePairLookup = |wa|::lookup_wide_register_pair(@pairs[..], 2u64, 10u64, 1u64);
+    assert_true(hit.found && hit.lo_reg == 3u64 && hit.hi_reg == 4u64 && hit.extension == |wa|::WIDE_EXT_SIGNED);
+    // Same value_id in a different block must not reuse scratch registers.
+    assert_true(!|wa|::lookup_wide_register_pair(@pairs[..], 2u64, 10u64, 2u64).found);
+    assert_true(!|wa|::lookup_wide_register_pair(@pairs[..], 3u64, 10u64, 1u64).found);
+
+    // 3. 128-bit multiply plan: signed fast path, unsigned cross-product elision, shared-pair pinning.
+    let p_signed_x64: |wa|::WideMul128Plan = |wa|::plan_wide_mul_128(true, true, |wa|::WIDE_EXT_SIGNED, |wa|::WIDE_EXT_SIGNED);
+    assert_true(p_signed_x64.signed_single_mul && p_signed_x64.pin_left_copy && !p_signed_x64.emit_xy_cross && !p_signed_x64.emit_yx_cross);
+    let p_signed_arm: |wa|::WideMul128Plan = |wa|::plan_wide_mul_128(false, true, |wa|::WIDE_EXT_SIGNED, |wa|::WIDE_EXT_SIGNED);
+    assert_true(!p_signed_arm.signed_single_mul && !p_signed_arm.pin_left_copy && p_signed_arm.emit_xy_cross && p_signed_arm.emit_yx_cross);
+    let p_u_u: |wa|::WideMul128Plan = |wa|::plan_wide_mul_128(true, false, |wa|::WIDE_EXT_UNSIGNED, |wa|::WIDE_EXT_UNSIGNED);
+    assert_true(!p_u_u.signed_single_mul && !p_u_u.pin_left_copy && !p_u_u.emit_xy_cross && !p_u_u.emit_yx_cross);
+    let p_u_full: |wa|::WideMul128Plan = |wa|::plan_wide_mul_128(true, false, |wa|::WIDE_EXT_UNSIGNED, |wa|::WIDE_EXT_NONE);
+    assert_true(!p_u_full.signed_single_mul && p_u_full.emit_xy_cross && !p_u_full.emit_yx_cross);
+    let p_full_u: |wa|::WideMul128Plan = |wa|::plan_wide_mul_128(true, false, |wa|::WIDE_EXT_NONE, |wa|::WIDE_EXT_UNSIGNED);
+    assert_true(!p_full_u.signed_single_mul && !p_full_u.emit_xy_cross && p_full_u.emit_yx_cross);
+
+    // 4. Straight-line branchless 128-bit shifts across bit & word boundaries.
+    let lo_v: u64 = 0x8123456789abcdefu64;
+    let hi_v: u64 = 0xfedcba9876543210u64;
+    // Left shift by 0 (tests bits == 0 complementary shift `1 + 63`).
+    let l0: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 0u64, true, false);
+    assert_true(l0.valid && l0.lo == lo_v && l0.hi == hi_v);
+    // Left shift by 1: top bit of lo_v (1) crosses into bit 0 of hi.
+    let l1: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 1u64, true, false);
+    assert_true(l1.valid && l1.lo == |wa|::wrapping_shl_u64(lo_v, 1u64) && l1.hi == (|wa|::wrapping_shl_u64(hi_v, 1u64) | 1u64));
+    // Left shift by 64: lo becomes 0, hi becomes lo_v.
+    let l64: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 64u64, true, false);
+    assert_true(l64.valid && l64.lo == 0u64 && l64.hi == lo_v);
+    // Left shift by 65: lo becomes 0, hi becomes lo_v << 1.
+    let l65: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 65u64, true, false);
+    assert_true(l65.valid && l65.lo == 0u64 && l65.hi == |wa|::wrapping_shl_u64(lo_v, 1u64));
+    // Left shift by 127: only bit 0 of lo_v (1) lands in bit 63 of hi.
+    let l127: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 127u64, true, false);
+    assert_true(l127.valid && l127.lo == 0u64 && l127.hi == hi_bit);
+
+    // Logical right shift by 0, 4, 64, 68.
+    let r0: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 0u64, false, false);
+    assert_true(r0.valid && r0.lo == lo_v && r0.hi == hi_v);
+    let r4: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 4u64, false, false);
+    assert_true(r4.valid && r4.lo == ((lo_v >> 4u64) | |wa|::wrapping_shl_u64(hi_v, 60u64)) && r4.hi == (hi_v >> 4u64));
+    let r64: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 64u64, false, false);
+    assert_true(r64.valid && r64.lo == hi_v && r64.hi == 0u64);
+    let r68: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 68u64, false, false);
+    assert_true(r68.valid && r68.lo == (hi_v >> 4u64) && r68.hi == 0u64);
+
+    // Arithmetic right shift on negative 128-bit value fills with all-ones.
+    let s4: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 4u64, false, true);
+    assert_true(s4.valid && s4.lo == ((lo_v >> 4u64) | |wa|::wrapping_shl_u64(hi_v, 60u64)) && s4.hi == ((hi_v >> 4u64) | 0xf000000000000000u64));
+    let s64: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 64u64, false, true);
+    assert_true(s64.valid && s64.lo == hi_v && s64.hi == max_u64);
+    let s127: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 127u64, false, true);
+    assert_true(s127.valid && s127.lo == max_u64 && s127.hi == max_u64);
+    // Arithmetic right shift on positive 128-bit value fills with zeros.
+    let sp64: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, 0x0123456789abcdefu64, 64u64, false, true);
+    assert_true(sp64.valid && sp64.lo == 0x0123456789abcdefu64 && sp64.hi == 0u64);
+
+    // Out-of-range shift count fails closed.
+    assert_true(!|wa|::wide_shift_128_straight_line(lo_v, hi_v, 128u64, true, false).valid);
+}

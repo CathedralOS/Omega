@@ -554,3 +554,248 @@ public machine wide_compare_limbs(
         }
     }
 }
+
+// =========================================================================
+// 128-bit block-local register-pair tracking, extension classification,
+// multiply cross-product elision planning, and straight-line 128-bit shift
+// (`#16751`: `wide_integer/{wide_integer.rs,arithmetic.rs,shifts_compare_convert.rs}`).
+// =========================================================================
+
+public const WIDE_EXT_NONE: u8 = 0u8;
+public const WIDE_EXT_UNSIGNED: u8 = 1u8;
+public const WIDE_EXT_SIGNED: u8 = 2u8;
+
+public data WideRegisterPair [copy] {
+    value_id: u64;
+    block_id: u64;
+    lo_reg: u64;
+    hi_reg: u64;
+    extension: u8;
+}
+
+public data WidePairLookup [copy] {
+    found: bool;
+    lo_reg: u64;
+    hi_reg: u64;
+    extension: u8;
+}
+
+public data WideMul128Plan [copy] {
+    signed_single_mul: bool;
+    pin_left_copy: bool;
+    emit_xy_cross: bool;
+    emit_yx_cross: bool;
+}
+
+public data WideShift128Result [copy] {
+    valid: bool;
+    lo: u64;
+    hi: u64;
+}
+
+// Mirrors `arithmetic.rs::emit_constant` (`#16751`): classifies whether a
+// 128-bit constant fits as an unsigned or signed 64-bit extension.
+public machine classify_wide_const_128_extension(
+    lo: u64,
+    hi: u64
+) -> u8 {
+    match hi == 0u64 {
+        true -> WIDE_EXT_UNSIGNED,
+        false ->
+            match hi == 18446744073709551615u64 && (lo >> 63u64) == 1u64 {
+                true -> WIDE_EXT_SIGNED,
+                false -> WIDE_EXT_NONE
+            }
+    }
+}
+
+// Mirrors `shifts_compare_convert.rs::emit_convert_with_policy` (`#16751`):
+// retains signed/unsigned extension provenance when widening to 128 bits,
+// excluding signed-to-unsigned trapping/saturating paths that clamp or trap.
+public machine classify_widen_to_128_extension(
+    src_signed: bool,
+    dst_signed: bool,
+    policy: u64
+) -> u8 {
+    match policy > WIDE_POLICY_TRAPPING {
+        true -> WIDE_EXT_NONE,
+        false ->
+            match src_signed && !dst_signed && (policy == WIDE_POLICY_TRAPPING || policy == WIDE_POLICY_SATURATING) {
+                true -> WIDE_EXT_NONE,
+                false ->
+                    match src_signed {
+                        true -> WIDE_EXT_SIGNED,
+                        false -> WIDE_EXT_UNSIGNED
+                    }
+            }
+    }
+}
+
+machine lookup_wide_pair_loop(
+    pairs: @[WideRegisterPair],
+    count: u64,
+    value_id: u64,
+    open_block_id: u64,
+    rem: u64
+) -> WidePairLookup
+    requires count <= pairs.length && rem <= count
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> WidePairLookup {
+                found: false,
+                lo_reg: 0u64,
+                hi_reg: 0u64,
+                extension: WIDE_EXT_NONE
+            },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let p: WideRegisterPair = pairs[idx];
+            match p.value_id == value_id {
+                true ->
+                    match p.block_id == open_block_id {
+                        true -> WidePairLookup {
+                                found: true,
+                                lo_reg: p.lo_reg,
+                                hi_reg: p.hi_reg,
+                                extension: p.extension
+                            },
+                        false -> WidePairLookup {
+                                found: false,
+                                lo_reg: 0u64,
+                                hi_reg: 0u64,
+                                extension: WIDE_EXT_NONE
+                            }
+                    },
+                false -> lookup_wide_pair_loop(pairs, count, value_id, open_block_id, idx)
+            }
+        }
+    }
+}
+
+// Mirrors `WideEmitter::pair` (`#16751`): restricts register-pair reuse to the
+// defining selected block so a scratch register never crosses an edge.
+public machine lookup_wide_register_pair(
+    pairs: @[WideRegisterPair],
+    count: u64,
+    value_id: u64,
+    open_block_id: u64
+) -> WidePairLookup {
+    match count > pairs.length {
+        true -> WidePairLookup {
+                found: false,
+                lo_reg: 0u64,
+                hi_reg: 0u64,
+                extension: WIDE_EXT_NONE
+            },
+        false -> lookup_wide_pair_loop(pairs, count, value_id, open_block_id, count)
+    }
+}
+
+// Mirrors `arithmetic.rs::emit_multiply` 128-bit fast path (`#16751`):
+// - Both signed-extended on x86-64 -> single `MultiplyHighI64`, zero cross products.
+// - Shared pair left operand on x86-64 -> copy `x` to a transient RAX-pinned reg
+//   so `x * x` never clobbers the shared pair.
+// - Omit cross product `x * yh` when `y` is unsigned-extended (`yh == 0`) and
+//   `y * xh` when `x` is unsigned-extended (`xh == 0`).
+public machine plan_wide_mul_128(
+    is_x86_64: bool,
+    left_has_pair: bool,
+    left_ext: u8,
+    right_ext: u8
+) -> WideMul128Plan {
+    let signed_single: bool = left_ext == WIDE_EXT_SIGNED && right_ext == WIDE_EXT_SIGNED && is_x86_64;
+    let pin_left: bool = is_x86_64 && left_has_pair;
+    let emit_xy: bool = !signed_single && right_ext != WIDE_EXT_UNSIGNED;
+    let emit_yx: bool = !signed_single && left_ext != WIDE_EXT_UNSIGNED;
+    WideMul128Plan {
+        signed_single_mul: signed_single,
+        pin_left_copy: pin_left,
+        emit_xy_cross: emit_xy,
+        emit_yx_cross: emit_yx
+    }
+}
+
+public machine wrapping_shl_u64(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+    terminates by shift
+{
+    match shift == 0u64 {
+        true -> value,
+        false -> {
+            let low63: u64 = value & 9223372036854775807u64;
+            wrapping_shl_u64(low63 * 2u64, shift - 1u64)
+        }
+    }
+}
+
+machine sar_u64_bits(
+    x: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+{
+    let logical: u64 = x >> shift;
+    match (x & 9223372036854775808u64) == 0u64 || shift == 0u64 {
+        true -> logical,
+        false -> logical | wrapping_shl_u64(18446744073709551615u64, 64u64 - shift)
+    }
+}
+
+// Mirrors `shifts_compare_convert.rs::emit_shift` 128-bit straight-line
+// branchless shift (`#16751`): shifts by `k % 64`, splits the complementary
+// shift into `1 + (63 - bits)` so `bits == 0` never shifts by 64, and selects
+// word shift with masks `moved = 0 - words` and `same = words - 1`.
+public machine wide_shift_128_straight_line(
+    lo: u64,
+    hi: u64,
+    count: u64,
+    is_left: bool,
+    is_signed: bool
+) -> WideShift128Result {
+    match count >= 128u64 {
+        true -> WideShift128Result { valid: false, lo: 0u64, hi: 0u64 },
+        false -> {
+            let words: u64 = count >> 6u64;
+            let bits: u64 = count & 63u64;
+            let inv: u64 = 63u64 - bits;
+            let moved: u64 = wrapping_sub_u64(0u64, words);
+            let same: u64 = wrapping_sub_u64(words, 1u64);
+            let outer0: u64 = match is_left {
+                true -> wrapping_shl_u64(lo, bits),
+                false ->
+                    match is_signed {
+                        true -> sar_u64_bits(hi, bits),
+                        false -> hi >> bits
+                    }
+            };
+            let inner0: u64 = match is_left {
+                true -> {
+                    let high: u64 = wrapping_shl_u64(hi, bits);
+                    let half: u64 = lo >> 1u64;
+                    let cross: u64 = half >> inv;
+                    high | cross
+                },
+                false -> {
+                    let low: u64 = lo >> bits;
+                    let half: u64 = wrapping_shl_u64(hi, 1u64);
+                    let cross: u64 = wrapping_shl_u64(half, inv);
+                    low | cross
+                }
+            };
+            let fill: u64 = match !is_left && is_signed {
+                true -> sar_u64_bits(hi, 63u64),
+                false -> 0u64
+            };
+            let inner_res: u64 = (inner0 & same) | (outer0 & moved);
+            let outer_res: u64 = (outer0 & same) | (fill & moved);
+            match is_left {
+                true -> WideShift128Result { valid: true, lo: outer_res, hi: inner_res },
+                false -> WideShift128Result { valid: true, lo: inner_res, hi: outer_res }
+            }
+        }
+    }
+}
