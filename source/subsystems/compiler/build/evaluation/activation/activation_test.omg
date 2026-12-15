@@ -628,8 +628,8 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     identities[8] = |prefix|::IdentitySlot { start: 35, end: 40 };
 
     match |proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) {
-        |proof_policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, value } ->
-            require_true(argument_index == 0 && parent_identity == 8 && field_id == 4 && value == 64),
+        |proof_policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } ->
+            require_true(argument_index == 0 && parent_identity == 8 && field_id == 4 && leaf_identity == 5 && value == 64),
         _ -> {
             crash Trap;
         }

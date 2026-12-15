@@ -1,6 +1,7 @@
 use receiver_inputs.omg as receiver;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -221,11 +222,17 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     let published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let tokens: [@[u8]; 3] = ["--verbose", "", "--verbose"];
     match invoke(buffers, published, 1, @tokens[..]) {
-        |receiver|::Invocation::Dispatch { receiver_type, result } -> {
-            check(receiver_type == 4 && result.event in |engine|::RunEvent::CompleteUnit && result.root_id != 0);
-            check(buffers.vm.cell_count == 1 && buffers.vm.cells[0].root_id == result.root_id);
+        |receiver|::Invocation::Completed { receiver_type, root_id, proof } -> {
+            check(receiver_type == 4 && root_id != 0);
+            match proof {
+                |receiver|::ProofLimit::Terms { value } -> check(value == 64),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(buffers.vm.cell_count == 1 && buffers.vm.cells[0].root_id == root_id);
             check(buffers.vm.cells[0].path.len == 2 && buffers.vm.cells[0].val.lo == 64);
-            check(buffers.vm.byte_field_count == 4 && buffers.vm.byte_fields[0].root_id == result.root_id);
+            check(buffers.vm.byte_field_count == 4 && buffers.vm.byte_fields[0].root_id == root_id);
             check(buffers.vm.byte_fields[0].binding.len == 3 && buffers.vm.byte_fields[2].binding.len == 0);
             check(buffers.vm.byte_fields[3].binding.offset == 9 && buffers.vm.byte_arena_used == 18);
             check(buffers.vm.byte_arena[0] == 45u8 && buffers.vm.byte_arena[17] == 101u8);
@@ -235,14 +242,46 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         }
     };
     match invoke(buffers, published, 1, @tokens[..0]) {
-        |receiver|::Invocation::Dispatch { result,.. } -> {
-            check(result.event in |engine|::RunEvent::CompleteUnit && result.root_id != 0);
+        |receiver|::Invocation::Completed { root_id,.. } -> {
+            check(root_id != 0);
             check(buffers.vm.byte_field_count == 1 && buffers.vm.byte_fields[0].binding.len == 0 && buffers.vm.byte_arena_used == 0);
         },
         _ -> {
             crash Trap;
         }
     }
+}
+
+public machine test_proof_limit_reads_the_returned_value_only_on_success(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    terminates?
+    crashes? Trap
+{
+    let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
+    let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
+    let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
+    buffers.vm.cell_count = 0;
+    check(|receiver|::finish(@buffers.vm, 7, returned, path) in |receiver|::Invocation::InvalidReceiver);
+    check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(27)));
+    match |receiver|::finish(@buffers.vm, 7, returned, path) {
+        |receiver|::Invocation::Completed { proof,.. } -> {
+            match proof {
+                |receiver|::ProofLimit::Terms { value } -> check(value == 27),
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(0)));
+    check(|receiver|::finish(@buffers.vm, 7, returned, path) in |receiver|::Invocation::ZeroProofLimit);
+    let failed: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::Unavailable, root_id: 0 };
+    check(|receiver|::finish(@buffers.vm, 7, failed, path) in |receiver|::Invocation::Stopped);
 }
 
 public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
@@ -263,14 +302,14 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     };
     published.fingerprint[0] = published.fingerprint[0] ^ 1u8;
     match invoke(buffers, published, 1, @tokens[..1]) {
-        |receiver|::Invocation::Dispatch { result,.. } -> check(result.event in |engine|::RunEvent::ManifestMismatch && result.root_id == 0),
+        |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::ManifestMismatch),
         _ -> {
             crash Trap;
         }
     };
     published = program(buffers, |tags|::ACCESS_SHARED_BORROW);
     match invoke(buffers, published, 1, @tokens[..1]) {
-        |receiver|::Invocation::Dispatch { result,.. } -> check(result.event in |engine|::RunEvent::Malformed && result.root_id == 0),
+        |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::Malformed),
         _ -> {
             crash Trap;
         }
