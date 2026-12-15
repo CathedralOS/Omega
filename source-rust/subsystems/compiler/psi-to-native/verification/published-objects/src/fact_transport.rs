@@ -456,8 +456,7 @@ pub(super) fn audit_snapshot(
     let (upstream_tokens, retained_proofs, definitions) =
         collect_legalized_exact_tokens(terminal_module, legalized_plan, &lowered_machines, origins);
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
-    let negative_signed_constants =
-        collect_negative_signed_constants(legalized_plan, &lowered_machines);
+    let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
     let all_downstream_tokens = collect_selected_exact_tokens(selected_plan);
 
     let token_report = reconcile_selected_tokens_with_provenance(
@@ -465,7 +464,7 @@ pub(super) fn audit_snapshot(
         &retained_proofs,
         &definitions,
         &backed_non_exact_facts,
-        &negative_signed_constants,
+        &integer_constants,
         all_downstream_tokens,
         strict,
     );
@@ -701,9 +700,78 @@ struct ExactDefinition {
 #[derive(Default)]
 struct OperandDefinitions {
     arithmetic: Vec<ExactDefinition>,
-    /// A read of a freshly initialized field has the value of that initializer.
-    /// The identity belongs to the captured SSA value, never to a later load.
-    snapshots: Vec<(MachineId, ValueId, ValueId)>,
+    /// Direct typed SSA identities established by an edge or by an initial field
+    /// snapshot, keyed by machine, value at the use, and forwarded value.
+    forwarded: Vec<(MachineId, ValueId, ValueId)>,
+}
+
+/// A block parameter can share its incoming value only on a unique edge.
+/// Entry arguments, case payloads and joins need separate correspondence.
+/// Read all bindings in parallel. Never substitute transitively around a loop.
+fn collect_single_edge_inputs<'body>(
+    function: &'body legalized_operations::LegalizedScalarFunction,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    use legalized_operations::{LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator};
+    if !function
+        .blocks
+        .iter()
+        .any(|block| !block.parameters.is_empty())
+    {
+        return;
+    }
+    let mut incoming = vec![(0usize, None); function.blocks.len()];
+    let mut visit = |target, edge: Option<&'body LegalizedScalarSuccessor>| {
+        if let Some(index) = function.block_index(target) {
+            let slot = &mut incoming[index];
+            slot.0 += 1;
+            slot.1 = edge;
+        }
+    };
+    for block in &function.blocks {
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => visit(successor.target, Some(successor)),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit(when_true.target, Some(when_true));
+                visit(when_false.target, Some(when_false));
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    visit(case.target, None);
+                }
+            }
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
+            | Terminator::Return(_)
+            | Terminator::ReturnCleanup { .. } => {}
+        }
+    }
+    for (block, info) in function.blocks.iter().zip(incoming) {
+        let (1, Some(edge)) = info else {
+            continue;
+        };
+        if block.id == function.entry_block || edge.bindings.len() != block.parameters.len() {
+            continue;
+        }
+        for (parameter, binding) in block.parameters.iter().zip(&edge.bindings) {
+            if parameter.value == binding.parameter
+                && parameter.scalar_type.as_checking() == binding.scalar_type
+                && !block
+                    .parameters
+                    .iter()
+                    .any(|row| row.value == binding.argument)
+            {
+                forwarded.push((function.machine, parameter.value, binding.argument));
+            }
+        }
+    }
 }
 
 fn initial_field_snapshot(
@@ -781,7 +849,7 @@ fn equivalent_definitions(
     let same = |left, right| {
         if left == right
             || definitions
-                .snapshots
+                .forwarded
                 .binary_search(&(expected.machine, left, right))
                 .is_ok()
         {
@@ -1909,6 +1977,7 @@ fn collect_legalized_exact_tokens(
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
+        collect_single_edge_inputs(function, &mut definitions.forwarded);
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
@@ -1917,7 +1986,7 @@ fn collect_legalized_exact_tokens(
                     initial_field_snapshot(module, &pair[0], &pair[1])
                 {
                     definitions
-                        .snapshots
+                        .forwarded
                         .push((function.machine, captured, original));
                 }
             }
@@ -2000,7 +2069,7 @@ fn collect_legalized_exact_tokens(
     definitions
         .arithmetic
         .sort_unstable_by_key(|row| (row.token.machine, row.value));
-    definitions.snapshots.sort_unstable();
+    definitions.forwarded.sort_unstable();
     (tokens, retained_proofs, definitions)
 }
 
@@ -2160,7 +2229,7 @@ fn verify_backed_non_exact_token(
 fn reconcile_selected_exact_tokens(
     upstream_tokens: &[ExactOperationTokenRecord],
     backed_non_exact_facts: &[BackedNonExactFact],
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+    integer_constants: &[(MachineId, ValueId, i128)],
     selected_tokens: Vec<SelectedExactTokenRecord>,
     strict: bool,
 ) -> FactTransportAuditReport {
@@ -2169,7 +2238,7 @@ fn reconcile_selected_exact_tokens(
         &[],
         &OperandDefinitions::default(),
         backed_non_exact_facts,
-        negative_signed_constants,
+        integer_constants,
         selected_tokens,
         strict,
     )
@@ -2180,24 +2249,14 @@ fn reconcile_selected_tokens_with_provenance(
     retained_proofs: &[ProofKey],
     definitions: &OperandDefinitions,
     backed_non_exact_facts: &[BackedNonExactFact],
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+    integer_constants: &[(MachineId, ValueId, i128)],
     selected_tokens: Vec<SelectedExactTokenRecord>,
     strict: bool,
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
 
-    let mut upstream_keys: Vec<(MachineId, ObligationId, [u8; 32])> = upstream_tokens
-        .iter()
-        .map(|record| {
-            (
-                record.machine,
-                record.obligation,
-                record.accepted_fact.bytes(),
-            )
-        })
-        .collect();
-    upstream_keys.sort_unstable();
-    upstream_keys.dedup();
+    let mut indexed: Vec<_> = upstream_tokens.iter().collect();
+    indexed.sort_unstable_by_key(|record| proof_key(record));
 
     let zero_identity = AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
     let mut remaining_downstream = Vec::with_capacity(selected_tokens.len());
@@ -2207,9 +2266,11 @@ fn reconcile_selected_tokens_with_provenance(
             selected_token.record.obligation,
             selected_token.record.accepted_fact.bytes(),
         );
-        if selected_token.record.accepted_fact != zero_identity
-            && upstream_keys.binary_search(&key).is_err()
-        {
+        let original = indexed
+            .binary_search_by_key(&key, |record| proof_key(record))
+            .ok()
+            .map(|index| indexed[index]);
+        if selected_token.record.accepted_fact != zero_identity && original.is_none() {
             let backed_start = backed_non_exact_facts.partition_point(|entry| {
                 (entry.machine, entry.obligation, entry.accepted_fact) < key
             });
@@ -2248,18 +2309,42 @@ fn reconcile_selected_tokens_with_provenance(
         }
         // Reconcile signed negative-constant immediate folding emitted by instruction-selection
         // (`x + (-c) -> ExactSubtractI64Immediate(x, c)`, `x - (-c) -> ExactAddI64Immediate(x, c)`).
-        if selected_token.immediate.is_some()
+        if let Some(source) = original
+            && source.operator != selected_token.record.operator
+            && selected_token.immediate.is_some()
             && matches!(
                 selected_token.record.operator,
                 ExactArithmeticKind::Add | ExactArithmeticKind::Subtract
             )
             && let Some(flipped_operator) = match_negative_constant_immediate_flip(
-                upstream_tokens,
-                negative_signed_constants,
+                std::slice::from_ref(source),
+                integer_constants,
                 &selected_token,
             )
         {
             selected_token.record.operator = flipped_operator;
+        } else if let (Some(source), Some(immediate)) = (original, selected_token.immediate)
+            && selected_token.record.operator == source.operator
+            && !restore_literal_operand(
+                source,
+                &mut selected_token.record,
+                immediate,
+                integer_constants,
+            )
+        {
+            report.exact_tokens_in += 1;
+            report.exact_tokens_substituted += 1;
+            report
+                .violations
+                .push(FactTransportViolation::SilentSubstitution {
+                    stage_boundary: "stage04_to_stage06",
+                    machine: source.machine,
+                    detail: format!(
+                        "unverified immediate {immediate} on {:?} for {:?}",
+                        source.operator, source.obligation
+                    ),
+                });
+            continue;
         }
         remaining_downstream.push(selected_token.record);
     }
@@ -2414,46 +2499,68 @@ fn collect_backed_non_exact_facts(
     backed
 }
 
-fn collect_negative_signed_constants(
+fn collect_integer_constants(
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
 ) -> Vec<(MachineId, ValueId, i128)> {
-    let mut negatives = Vec::new();
+    let mut constants = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
         for instruction in function.instructions() {
-            if let LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(constant_value)) =
-                instruction.kind
-                && constant_value < 0
+            if let LegalizedScalarInstructionKind::Constant(literal) = instruction.kind
+                && let Some(constant_value) = integer_value_to_i128(literal)
                 && let Some(definition) = instruction.result
             {
-                negatives.push((function.machine, definition.value, constant_value));
+                constants.push((function.machine, definition.value, constant_value));
             }
         }
     }
-    negatives.sort_unstable();
-    negatives.dedup();
-    negatives
+    constants.sort_unstable();
+    constants.dedup();
+    constants
 }
 
-fn lookup_negative_signed_constant(
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+fn lookup_integer_constant(
+    integer_constants: &[(MachineId, ValueId, i128)],
     machine: MachineId,
     value_id: ValueId,
 ) -> Option<i128> {
-    let position = negative_signed_constants
+    let position = integer_constants
         .binary_search_by_key(&(machine, value_id), |&(entry_machine, entry_value, _)| {
             (entry_machine, entry_value)
         })
         .ok()?;
-    Some(negative_signed_constants[position].2)
+    Some(integer_constants[position].2)
+}
+
+/// A folded immediate has no virtual register. Recover the omitted operand
+/// only from the literal attached to this proof's original instruction.
+fn restore_literal_operand(
+    original: &ExactOperationTokenRecord,
+    selected: &mut ExactOperationTokenRecord,
+    immediate: i128,
+    integer_constants: &[(MachineId, ValueId, i128)],
+) -> bool {
+    let constant = |value: Option<ValueId>| {
+        value.and_then(|id| lookup_integer_constant(integer_constants, original.machine, id))
+    };
+    if constant(original.right_value) == Some(immediate) {
+        selected.right_value = original.right_value;
+        true
+    } else if original.operator.is_commutative() && constant(original.left_value) == Some(immediate)
+    {
+        selected.right_value = original.left_value;
+        true
+    } else {
+        false
+    }
 }
 
 fn match_negative_constant_immediate_flip(
     upstream_tokens: &[ExactOperationTokenRecord],
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+    integer_constants: &[(MachineId, ValueId, i128)],
     downstream: &SelectedExactTokenRecord,
 ) -> Option<ExactArithmeticKind> {
     let downstream_immediate = downstream.immediate?;
@@ -2471,21 +2578,20 @@ fn match_negative_constant_immediate_flip(
             continue;
         }
         let right_matches_negation = upstream.right_value.is_some_and(|right_id| {
-            lookup_negative_signed_constant(negative_signed_constants, upstream.machine, right_id)
-                .is_some_and(|constant_value| {
-                    constant_value.checked_neg() == Some(downstream_immediate)
-                })
+            lookup_integer_constant(integer_constants, upstream.machine, right_id).is_some_and(
+                |constant_value| {
+                    constant_value < 0 && constant_value.checked_neg() == Some(downstream_immediate)
+                },
+            )
         });
         let left_matches_negation = upstream.operator == ExactArithmeticKind::Add
             && upstream.left_value.is_some_and(|left_id| {
-                lookup_negative_signed_constant(
-                    negative_signed_constants,
-                    upstream.machine,
-                    left_id,
+                lookup_integer_constant(integer_constants, upstream.machine, left_id).is_some_and(
+                    |constant_value| {
+                        constant_value < 0
+                            && constant_value.checked_neg() == Some(downstream_immediate)
+                    },
                 )
-                .is_some_and(|constant_value| {
-                    constant_value.checked_neg() == Some(downstream_immediate)
-                })
             });
         if right_matches_negation
             && (downstream.record.left_value.is_none()
@@ -3545,6 +3651,60 @@ mod tests {
     }
 
     #[test]
+    fn a_forwarded_cursor_must_use_the_same_argument_and_increment() {
+        let machine = MachineId::new(1).unwrap();
+        let value = |index| ValueId::new(index).unwrap();
+        let incoming = value(1);
+        let cursor = value(2);
+        let increment = value(3);
+        let original = ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Add,
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([11; 32]),
+            left_value: Some(cursor),
+            right_value: Some(increment),
+        };
+        let check = |argument, literal, forwarded| {
+            let selected = SelectedExactTokenRecord {
+                record: ExactOperationTokenRecord {
+                    left_value: Some(argument),
+                    right_value: None,
+                    ..original
+                },
+                immediate: Some(literal),
+            };
+            reconcile_selected_tokens_with_provenance(
+                &[original],
+                &[proof_key(&original)],
+                &OperandDefinitions {
+                    forwarded,
+                    ..Default::default()
+                },
+                &[],
+                &[(machine, increment, 1)],
+                vec![selected],
+                true,
+            )
+        };
+        let edge = (machine, cursor, incoming);
+        let accepted = check(incoming, 1, vec![edge]);
+        assert!(accepted.is_clean(true));
+        assert_eq!(accepted.translated_count(), 1);
+        for invalid in [
+            check(incoming, 2, vec![edge]),
+            check(cursor, 2, Vec::new()),
+            check(value(4), 1, vec![edge]),
+            check(incoming, 1, Vec::new()),
+            check(incoming, 1, vec![(machine, incoming, cursor)]),
+        ] {
+            assert!(!invalid.is_clean(true));
+            assert_eq!(invalid.silent_substitution_count(), 1);
+            assert!(invalid.denominators_conserved());
+        }
+    }
+
+    #[test]
     fn initial_field_snapshot_cannot_justify_a_later_load_or_a_different_field() {
         let machine = MachineId::new(1).unwrap();
         let value = |index| ValueId::new(index).unwrap();
@@ -3553,7 +3713,7 @@ mod tests {
         let after_write = value(3);
         let sibling = value(4);
         let inputs = OperandDefinitions {
-            snapshots: vec![(machine, snapshot, initializer)],
+            forwarded: vec![(machine, snapshot, initializer)],
             ..Default::default()
         };
         let token = |left| ExactOperationTokenRecord {

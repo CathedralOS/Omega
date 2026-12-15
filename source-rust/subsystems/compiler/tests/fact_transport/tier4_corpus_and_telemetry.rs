@@ -256,6 +256,24 @@ fn tier4_native_fact_transport_closure_gate_generics() {
     );
 }
 
+#[test]
+fn tier4_native_fact_transport_packet_checksum_loop() {
+    // Compiling the nested checksum loops in debug mode exceeds the test
+    // harness's small stack. Match the compiler's 8 MiB worker stack.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            verify_live_workload(
+                "segmented_packet_checksum",
+                &repo_root()
+                    .join("samples/programs/collections/segmented_packet_checksum/build.omg"),
+            );
+        })
+        .expect("spawn checksum compiler worker")
+        .join()
+        .expect("checksum compiler worker failed");
+}
+
 fn fact_probe_manifest(workload: &str) -> std::path::PathBuf {
     repo_root().join(concat!(
         "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/",
