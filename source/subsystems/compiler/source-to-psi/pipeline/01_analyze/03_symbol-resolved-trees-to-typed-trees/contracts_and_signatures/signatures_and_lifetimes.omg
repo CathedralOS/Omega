@@ -198,76 +198,63 @@ public machine validate_pinned_call_lifetimes(
     }
 }
 
-machine walk_lexical_parents(
+// Mirror lexical_context::enclosing_declarations. The caller owns the
+// destination, so check the complete chain before writing. A short slice,
+// missing node or cycle returns zero and leaves the previous chain intact.
+public machine collect_enclosing_lexical_chain(
     machines: @[LexicalMachineNode],
-    current_index: u32,
-    out_parents: @mutable [u32],
-    count: u64
+    start_machine_index: u32,
+    parents: @mutable [u32]
 ) -> u64
-    requires count <= out_parents.length
-    ensures result <= out_parents.length
-    terminates by out_parents.length - count
+    ensures result <= parents.length
 {
-    transition count == out_parents.length {
-        true -> count,
-        false -> {
-            let idx: u64 = current_index as u64;
-            transition idx >= machines.length {
-                true -> count,
-                false -> {
-                    let node: LexicalMachineNode = machines[idx];
-                    transition node.has_lexical_parent {
-                        false -> count,
-                        true -> {
-                            let p_idx: u64 = node.lexical_parent_index as u64;
-                            transition p_idx >= machines.length {
-                                true -> count,
-                                false -> {
-                                    out_parents[count] = machines[p_idx].machine_symbol;
-                                    walk_lexical_parents(machines, node.lexical_parent_index, out_parents, count + 1u64)
-                                }
-                            }
-                        }
-                    }
+    let start: u64 = start_machine_index as u64;
+    let count: u64 = count_parents(machines, start, parents.length, 0);
+    write_parents(machines, start, parents, count);
+    count
+
+    machine count_parents(
+        machines: @[LexicalMachineNode],
+        current: u64,
+        capacity: u64,
+        depth: u64
+    ) -> u64
+        requires depth <= capacity
+        requires depth <= machines.length
+        ensures result <= capacity
+        terminates by machines.length - depth
+    {
+        transition {
+            current >= machines.length || depth == machines.length -> 0,
+            !machines[current].has_lexical_parent -> depth,
+            depth == capacity -> 0,
+            _ -> count_parents(machines, machines[current].lexical_parent_index as u64, capacity, depth + 1)
+        }
+    }
+
+    machine write_parents(
+        machines: @[LexicalMachineNode],
+        current: u64,
+        parents: @mutable [u32],
+        remaining: u64
+    )
+        requires remaining <= parents.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || current >= machines.length -> {},
+            _ -> {
+                let parent: u64 = machines[current].lexical_parent_index as u64;
+                transition parent < machines.length {
+                    true -> {
+                        parents[remaining - 1] = machines[parent].machine_symbol;
+                        write_parents(machines, parent, parents, remaining - 1)
+                    },
+                    false -> {}
                 }
             }
         }
     }
-}
-
-machine reverse_u32_prefix(
-    buf: @mutable [u32],
-    left: u64,
-    right: u64
-)
-    requires buf.length <= 1048576u64
-    requires left <= right
-    requires right <= buf.length
-    terminates by right - left
-{
-    transition (left + 1u64) >= right {
-        true -> {},
-        false -> {
-            let hi: u64 = right - 1u64;
-            let tmp: u32 = buf[left];
-            buf[left] = buf[hi];
-            buf[hi] = tmp;
-            reverse_u32_prefix(buf, left + 1u64, hi)
-        }
-    }
-}
-
-// Mirrors single-pass `enclosing_declarations` in outer-to-inner order.
-public machine collect_enclosing_lexical_chain(
-    machines: @[LexicalMachineNode],
-    start_machine_index: u32,
-    out_outer_to_inner: @mutable [u32]
-) -> u64
-    requires out_outer_to_inner.length <= 1048576u64
-{
-    let count: u64 = walk_lexical_parents(machines, start_machine_index, out_outer_to_inner, 0u64);
-    reverse_u32_prefix(out_outer_to_inner, 0u64, count);
-    count
 }
 
 // Mirrors `type_parameters::lower_type_parameter_kind` contract validation.

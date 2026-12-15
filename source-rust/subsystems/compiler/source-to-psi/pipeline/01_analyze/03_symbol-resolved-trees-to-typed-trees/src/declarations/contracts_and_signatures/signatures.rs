@@ -175,34 +175,65 @@ pub(crate) mod lexical_context {
     use diagnostics::Diagnostic;
     use symbols::{SymbolHandle, SymbolKind};
 
-    fn enclosing_declarations<'program>(
-        program: &'program resolved::SymbolResolvedTrees,
+    /// Follow parent links once. Ordinary nesting stays inline. Only deeper
+    /// chains spill handles, and both binder groups read the same order.
+    #[derive(Default)]
+    pub(crate) struct EnclosingDeclarations {
+        nearest: [arena::Handle<resolved::machine::Machine>; 4],
+        nearest_count: usize,
+        outer: Vec<arena::Handle<resolved::machine::Machine>>,
+        pub(crate) parameter_count: usize,
+        pub(crate) bound_count: usize,
+    }
+
+    pub(crate) fn enclosing_declarations(
+        program: &resolved::SymbolResolvedTrees,
         machine: &resolved::machine::Machine,
-    ) -> impl Iterator<Item = &'program resolved::machine::Machine> {
-        let mut owners = Vec::new();
+    ) -> EnclosingDeclarations {
+        let mut declarations = EnclosingDeclarations::default();
         let mut parent = machine.lexical_parent;
         while parent.is_valid() {
+            if declarations.nearest_count < declarations.nearest.len() {
+                declarations.nearest[declarations.nearest_count] = parent;
+                declarations.nearest_count += 1;
+            } else {
+                declarations.outer.push(parent);
+            }
             let owner = program.machines.get(parent);
-            owners.push(owner);
+            declarations.parameter_count += owner.type_parameters.len();
+            declarations.bound_count += owner.conformance_bounds.len();
             parent = owner.lexical_parent;
         }
-        owners.into_iter().rev()
+        declarations
     }
 
-    pub(crate) fn enclosing_parameters<'program>(
-        program: &'program resolved::SymbolResolvedTrees,
-        machine: &resolved::machine::Machine,
-    ) -> Vec<&'program resolved::data::TypeParameter> {
-        enclosing_declarations(program, machine)
-            .flat_map(|owner| program.machine_type_parameters(owner))
-            .collect()
-    }
+    impl EnclosingDeclarations {
+        fn owners<'program>(
+            &self,
+            program: &'program resolved::SymbolResolvedTrees,
+        ) -> impl Iterator<Item = &'program resolved::machine::Machine> {
+            self.nearest[..self.nearest_count]
+                .iter()
+                .chain(&self.outer)
+                .rev()
+                .map(move |&handle| program.machines.get(handle))
+        }
 
-    pub(crate) fn enclosing_bounds<'program>(
-        program: &'program resolved::SymbolResolvedTrees,
-        machine: &resolved::machine::Machine,
-    ) -> impl Iterator<Item = &'program resolved::machine::GenericConformanceBound> {
-        enclosing_declarations(program, machine).flat_map(|owner| &owner.conformance_bounds)
+        pub(crate) fn parameters<'program>(
+            &self,
+            program: &'program resolved::SymbolResolvedTrees,
+        ) -> impl Iterator<Item = &'program resolved::data::TypeParameter> {
+            self.owners(program)
+                .flat_map(move |owner| program.machine_type_parameters(owner))
+        }
+
+        pub(crate) fn bounds<'program>(
+            &self,
+            program: &'program resolved::SymbolResolvedTrees,
+        ) -> impl Iterator<Item = &'program resolved::machine::GenericConformanceBound> {
+            self.owners(program)
+                .flat_map(|owner| &owner.conformance_bounds)
+        }
     }
 
     fn pin_call_lifetimes_inner(
@@ -404,8 +435,10 @@ pub(crate) mod lexical_context {
         if !owner.is_valid() {
             return Vec::new();
         }
-        let enclosing = program.symbols.get(owner).parent;
-        if !enclosing.is_valid() || program.symbols.get(enclosing).kind != SymbolKind::Machine {
+        let parent_symbol = program.symbols.get(owner).parent;
+        if !parent_symbol.is_valid()
+            || program.symbols.get(parent_symbol).kind != SymbolKind::Machine
+        {
             return Vec::new();
         }
         let Some(machine) = program.machine(owner) else {
@@ -414,66 +447,27 @@ pub(crate) mod lexical_context {
         if !machine.lexical_parent.is_valid() {
             return Vec::new();
         }
-        let first_ancestor = program.machines.get(machine.lexical_parent);
-        if !first_ancestor.lexical_parent.is_valid() {
-            let type_params = program.machine_type_parameters(first_ancestor);
-            let total = type_params.len() + first_ancestor.conformance_bounds.len();
-            if total == 0 {
-                return Vec::new();
-            }
-            let mut captured = Vec::with_capacity(total);
-            for parameter in type_params {
-                captured.push(typed::expression::StaticMachineArgument {
-                    symbol: parameter.symbol,
-                    path: vec![crate::lowerer::name::lower_name(&parameter.name)]
-                        .into_boxed_slice(),
-                    ..Default::default()
-                });
-            }
-            for bound in &first_ancestor.conformance_bounds {
-                captured.push(typed::expression::StaticMachineArgument {
-                    symbol: bound.binder,
-                    path: vec![crate::lowerer::name::lower_name(&bound.binder_name)]
-                        .into_boxed_slice(),
-                    ..Default::default()
-                });
-            }
-            return captured;
-        }
-        let mut owners = Vec::new();
-        let mut parent = machine.lexical_parent;
-        let mut total = 0usize;
-        while parent.is_valid() {
-            let ancestor = program.machines.get(parent);
-            total +=
-                program.machine_type_parameters(ancestor).len() + ancestor.conformance_bounds.len();
-            owners.push(ancestor);
-            parent = ancestor.lexical_parent;
-        }
+        let enclosing = enclosing_declarations(program, machine);
+        let total = enclosing.parameter_count + enclosing.bound_count;
         if total == 0 {
             return Vec::new();
         }
-        owners.reverse();
+        // Static applications carry all type parameters before any evidence.
+        // Each group follows the outermost declaration first.
         let mut captured = Vec::with_capacity(total);
-        for ancestor in &owners {
-            for parameter in program.machine_type_parameters(ancestor) {
-                captured.push(typed::expression::StaticMachineArgument {
-                    symbol: parameter.symbol,
-                    path: vec![crate::lowerer::name::lower_name(&parameter.name)]
-                        .into_boxed_slice(),
-                    ..Default::default()
-                });
-            }
+        for parameter in enclosing.parameters(program) {
+            captured.push(typed::expression::StaticMachineArgument {
+                symbol: parameter.symbol,
+                path: Box::new([crate::lowerer::name::lower_name(&parameter.name)]),
+                ..Default::default()
+            });
         }
-        for ancestor in &owners {
-            for bound in &ancestor.conformance_bounds {
-                captured.push(typed::expression::StaticMachineArgument {
-                    symbol: bound.binder,
-                    path: vec![crate::lowerer::name::lower_name(&bound.binder_name)]
-                        .into_boxed_slice(),
-                    ..Default::default()
-                });
-            }
+        for bound in enclosing.bounds(program) {
+            captured.push(typed::expression::StaticMachineArgument {
+                symbol: bound.binder,
+                path: Box::new([crate::lowerer::name::lower_name(&bound.binder_name)]),
+                ..Default::default()
+            });
         }
         captured
     }
@@ -528,6 +522,54 @@ pub(crate) mod type_parameters {
         lower_type_parameter_span(lowerer, source_parameters.iter())
     }
 
+    pub(crate) fn lower_machine_type_parameters(
+        lowerer: &mut Lowerer,
+        machine: &resolved::machine::Machine,
+        enclosing: &super::lexical_context::EnclosingDeclarations,
+    ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
+        use diagnostics::TypingRefusalKind;
+
+        let source = lowerer.source_trees;
+        let parameter_start = lowerer.pending_type_parameters.len();
+        if enclosing.parameter_count != 0 {
+            // Retain each owner's exact typed binder, including its schema,
+            // lifetime payload and original selection exposure.
+            lowerer
+                .pending_type_parameters
+                .reserve(enclosing.parameter_count + machine.type_parameters.len());
+            let trees = &lowerer.typed_trees;
+            for parameter in enclosing.parameters(source) {
+                let declared = trees
+                    .symbols
+                    .symbols()
+                    .nodes()
+                    .is_valid(parameter.symbol)
+                    .then(|| trees.symbols.get(parameter.symbol).parent)
+                    .and_then(|owner| trees.machine_by_symbol(owner))
+                    .and_then(|owner| {
+                        trees
+                            .machine_type_parameters(owner)
+                            .iter()
+                            .find(|declared| declared.symbol == parameter.symbol)
+                    });
+                let Some(declared) = declared else {
+                    lowerer.pending_type_parameters.truncate(parameter_start);
+                    return Err(Diagnostic::error(
+                        "an inherited static parameter lost its declaring machine's typed binder",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
+                    .with_source_span(parameter.name.source_span()));
+                };
+                lowerer.pending_type_parameters.push(declared.clone());
+            }
+        }
+        finish_type_parameter_span(
+            lowerer,
+            parameter_start,
+            source.machine_type_parameters(machine).iter(),
+        )
+    }
+
     /// A callable parameter can lower another signature into the same table.
     /// Keep each unfinished span on the lowerer's stack until all its nested
     /// signatures have published their own contiguous spans.
@@ -536,6 +578,15 @@ pub(crate) mod type_parameters {
         parameters: impl Iterator<Item = &'source resolved::data::TypeParameter>,
     ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
         let start = lowerer.pending_type_parameters.len();
+        finish_type_parameter_span(lowerer, start, parameters)
+    }
+
+    /// Include any inherited rows already staged since `start` in the same span.
+    fn finish_type_parameter_span<'source>(
+        lowerer: &mut Lowerer,
+        start: usize,
+        parameters: impl Iterator<Item = &'source resolved::data::TypeParameter>,
+    ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
         lowerer
             .pending_type_parameters
             .reserve(parameters.size_hint().0);

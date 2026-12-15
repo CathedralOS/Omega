@@ -459,34 +459,80 @@ public machine test_invocation_lifetime_binding_and_pin_validation()
     assert_equal_u32(pin_mismatch.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_COUNT_MISMATCH);
 }
 
-// 9. Enclosing lexical chain collects outer-to-inner parents in one walk, and contract checks enforce nominal/relation rules.
-public machine test_enclosing_lexical_chain_and_parameter_contracts()
+public machine test_enclosing_lexical_chain_preserves_outer_to_inner_order()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap
 {
-    let nodes: [|signatures_and_lifetimes|::LexicalMachineNode; 3] = [
+    let machines: [|signatures_and_lifetimes|::LexicalMachineNode; 6] = [
+        |signatures_and_lifetimes|::LexicalMachineNode { machine_symbol: 10, .. },
         |signatures_and_lifetimes|::LexicalMachineNode {
-            machine_symbol: 10u32,
-            has_lexical_parent: false,
-            lexical_parent_index: 0u32
+            machine_symbol: 20,
+            has_lexical_parent: true,
+            lexical_parent_index: 0
         },
         |signatures_and_lifetimes|::LexicalMachineNode {
-            machine_symbol: 20u32,
+            machine_symbol: 30,
             has_lexical_parent: true,
-            lexical_parent_index: 0u32
+            lexical_parent_index: 1
         },
         |signatures_and_lifetimes|::LexicalMachineNode {
-            machine_symbol: 30u32,
+            machine_symbol: 40,
             has_lexical_parent: true,
-            lexical_parent_index: 1u32
+            lexical_parent_index: 2
+        },
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 50,
+            has_lexical_parent: true,
+            lexical_parent_index: 3
+        },
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 60,
+            has_lexical_parent: true,
+            lexical_parent_index: 4
         }
     ];
-    mutable chain: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let count: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@nodes[..], 2u32, @mutable chain[..]);
-    assert_equal_bool(count == 2u64, true);
-    assert_equal_u32(chain[0u64], 10u32);
-    assert_equal_u32(chain[1u64], 20u32);
+    mutable parents: [u32; 6] = [91, 92, 93, 94, 95, 96];
+    let short: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@machines[..], 5, @mutable parents[..4]);
+    assert_equal_bool(short == 0 && parents[0] == 91 && parents[3] == 94, true);
+    let count: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@machines[..], 5, @mutable parents[..5]);
+    assert_equal_bool(count == 5, true);
+    assert_equal_u32(parents[0], 10);
+    assert_equal_u32(parents[1], 20);
+    assert_equal_u32(parents[2], 30);
+    assert_equal_u32(parents[3], 40);
+    assert_equal_u32(parents[4], 50);
+    let root: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@machines[..], 0, @mutable parents[..]);
+    assert_equal_bool(root == 0 && parents[0] == 10 && parents[5] == 96, true);
+    let direct: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@machines[..], 1, @mutable parents[..]);
+    assert_equal_bool(direct == 1 && parents[0] == 10 && parents[1] == 20, true);
 
+    let broken: [|signatures_and_lifetimes|::LexicalMachineNode; 3] = [
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 70,
+            has_lexical_parent: true,
+            lexical_parent_index: 1
+        },
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 80,
+            has_lexical_parent: true,
+            lexical_parent_index: 3
+        },
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 90,
+            has_lexical_parent: true,
+            lexical_parent_index: 2
+        }
+    ];
+    let missing: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@broken[..], 0, @mutable parents[..]);
+    let cyclic: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@broken[..], 2, @mutable parents[..]);
+    assert_equal_bool(missing == 0 && cyclic == 0 && parents[0] == 10 && parents[5] == 96, true);
+}
+
+// 9. Parameter contracts enforce nominal and relation rules.
+public machine test_machine_parameter_contracts()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
     assert_equal_u32(
         |signatures_and_lifetimes|::validate_machine_parameter_contract(|signatures_and_lifetimes|::MP_CONTRACT_INFERRED, 0u64),
         |signatures_and_lifetimes|::CONTRACT_CHECK_ERR_INFERRED_UNRESOLVED
