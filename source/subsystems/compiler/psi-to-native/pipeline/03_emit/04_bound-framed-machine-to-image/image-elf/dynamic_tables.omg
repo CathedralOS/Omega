@@ -920,20 +920,20 @@ public machine validate_pt_load_headers(
     }
 }
 
-public machine require_disjoint_fragments(
-    frags: @[FileFragment]
+public machine require_disjoint_fragments_with_scratch(
+    frags: @[FileFragment],
+    sorted: @mutable [FileFragment]
 ) -> bool {
-    match frags.length > MAX_FRAGMENTS {
-        true -> false,
+    match already_sorted_disjoint(frags, 0u64, false, 0u64) {
+        true -> true,
         _ ->
-            match already_sorted_disjoint(frags, 0u64, false, 0u64) {
-                true -> true,
+            match frags.length > sorted.length {
+                true -> false,
                 _ -> {
-                    mutable sorted: [FileFragment; 32];
-                    let ok_ins: bool = insert_all(@mutable sorted, frags, 0u64);
+                    let ok_ins: bool = insert_all(sorted, frags, 0u64);
                     match !ok_ins {
                         true -> false,
-                        _ -> check_adjacent(@sorted, 0u64, frags.length)
+                        _ -> check_adjacent(sorted, 0u64, frags.length)
                     }
                 }
             }
@@ -961,12 +961,12 @@ public machine require_disjoint_fragments(
     }
 
     machine find_slot(
-        sorted: @[FileFragment; 32],
+        sorted: @[FileFragment],
         i: u64,
         n: u64,
         start: u64
     ) -> u64
-        requires n <= MAX_FRAGMENTS && i <= n
+        requires n <= sorted.length && i <= n
         ensures result <= n
         terminates by n - i
     {
@@ -981,11 +981,11 @@ public machine require_disjoint_fragments(
     }
 
     machine shift_right(
-        sorted: @mutable [FileFragment; 32],
+        sorted: @mutable [FileFragment],
         slot: u64,
         pos: u64
     )
-        requires slot <= pos && pos < MAX_FRAGMENTS
+        requires slot <= pos && pos < sorted.length
         terminates by pos - slot
     {
         transition pos > slot {
@@ -998,11 +998,11 @@ public machine require_disjoint_fragments(
     }
 
     machine insert_all(
-        sorted: @mutable [FileFragment; 32],
+        sorted: @mutable [FileFragment],
         frags: @[FileFragment],
         i: u64
     ) -> bool
-        requires frags.length <= MAX_FRAGMENTS && i <= frags.length
+        requires frags.length <= sorted.length && i <= frags.length
         terminates by frags.length - i
     {
         transition i < frags.length {
@@ -1023,14 +1023,14 @@ public machine require_disjoint_fragments(
     }
 
     machine check_adjacent(
-        sorted: @[FileFragment; 32],
+        sorted: @[FileFragment],
         i: u64,
         n: u64
     ) -> bool
-        requires n <= MAX_FRAGMENTS && i <= n
+        requires n <= sorted.length && i <= n
         terminates by n - i
     {
-        transition i + 1u64 < n {
+        transition n >= 2u64 && i < n - 1u64 {
             true ->
                 match sorted[i].end <= sorted[i + 1u64].start {
                     true -> check_adjacent(sorted, i + 1u64, n),
@@ -1039,4 +1039,11 @@ public machine require_disjoint_fragments(
             _ -> true
         }
     }
+}
+
+public machine require_disjoint_fragments(
+    frags: @[FileFragment]
+) -> bool {
+    mutable sorted: [FileFragment; 32];
+    require_disjoint_fragments_with_scratch(frags, @mutable sorted[..])
 }

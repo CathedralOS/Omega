@@ -204,12 +204,12 @@ machine align_pow2_fast(
 }
 
 machine place_one_section(
-    sections: @mutable [PlannedSection; 14],
+    sections: @mutable [PlannedSection],
     idx: u64,
     cursor: u64,
     allocated: bool
 ) -> |cb|::OptU64
-    requires idx < 14u64
+    requires idx < sections.length
     reaches none
 {
     let align: u64 = sections[idx].alignment;
@@ -339,31 +339,31 @@ public machine plan_dynamic_layout(
             // Physical packing order:
             // RO: 1, 2, 3, 4, 5, 6, 7, 11, 10 (max align = 8; header_end = 64 + 5*56 = 344, already 8-byte aligned).
             let ro0: |cb|::OptU64 = |cb|::OptU64 { some: true, value: 344u64 };
-            let ro1: |cb|::OptU64 = place_if(ro0, @mutable plan.sections, 1u64, true);
-            let ro2: |cb|::OptU64 = place_if(ro1, @mutable plan.sections, 2u64, true);
-            let ro3: |cb|::OptU64 = place_if(ro2, @mutable plan.sections, 3u64, true);
-            let ro4: |cb|::OptU64 = place_if(ro3, @mutable plan.sections, 4u64, true);
-            let ro5: |cb|::OptU64 = place_if(ro4, @mutable plan.sections, 5u64, true);
-            let ro6: |cb|::OptU64 = place_if(ro5, @mutable plan.sections, 6u64, true);
-            let ro7: |cb|::OptU64 = place_if(ro6, @mutable plan.sections, 7u64, true);
-            let ro8: |cb|::OptU64 = place_if(ro7, @mutable plan.sections, 11u64, true);
-            let ro_end: |cb|::OptU64 = place_if(ro8, @mutable plan.sections, 10u64, true);
+            let ro1: |cb|::OptU64 = place_if(ro0, @mutable plan.sections[..], 1u64, true);
+            let ro2: |cb|::OptU64 = place_if(ro1, @mutable plan.sections[..], 2u64, true);
+            let ro3: |cb|::OptU64 = place_if(ro2, @mutable plan.sections[..], 3u64, true);
+            let ro4: |cb|::OptU64 = place_if(ro3, @mutable plan.sections[..], 4u64, true);
+            let ro5: |cb|::OptU64 = place_if(ro4, @mutable plan.sections[..], 5u64, true);
+            let ro6: |cb|::OptU64 = place_if(ro5, @mutable plan.sections[..], 6u64, true);
+            let ro7: |cb|::OptU64 = place_if(ro6, @mutable plan.sections[..], 7u64, true);
+            let ro8: |cb|::OptU64 = place_if(ro7, @mutable plan.sections[..], 11u64, true);
+            let ro_end: |cb|::OptU64 = place_if(ro8, @mutable plan.sections[..], 10u64, true);
 
             let page_size: u64 = |se|::elf_page_size(inp.arch);
             let rx_base: |cb|::OptU64 = align_if(ro_end, page_size);
             let text_end: |cb|::OptU64 = add_if(rx_base, inp.text_len);
             let rx_plt_base: |cb|::OptU64 = align_if(text_end, 16u64);
-            let rx_end: |cb|::OptU64 = place_if(rx_plt_base, @mutable plan.sections, 8u64, true);
+            let rx_end: |cb|::OptU64 = place_if(rx_plt_base, @mutable plan.sections[..], 8u64, true);
 
             let rw_base: |cb|::OptU64 = align_if(rx_end, page_size);
-            let rw1: |cb|::OptU64 = place_if(rw_base, @mutable plan.sections, 9u64, true);
-            let rw2: |cb|::OptU64 = place_if(rw1, @mutable plan.sections, 12u64, true);
+            let rw1: |cb|::OptU64 = place_if(rw_base, @mutable plan.sections[..], 9u64, true);
+            let rw2: |cb|::OptU64 = place_if(rw1, @mutable plan.sections[..], 12u64, true);
             let data_off: |cb|::OptU64 = align_if(rw2, inp.pointer_alignment);
             let data_end: |cb|::OptU64 = add_if(data_off, inp.data_len);
             let bss_cur: |cb|::OptU64 = align_if(data_end, inp.bss_alignment);
             let rw_mem_end: |cb|::OptU64 = add_if(bss_cur, inp.bss_size);
 
-            let shstr_end: |cb|::OptU64 = place_if(data_end, @mutable plan.sections, 13u64, false);
+            let shstr_end: |cb|::OptU64 = place_if(data_end, @mutable plan.sections[..], 13u64, false);
             let shdr_off: |cb|::OptU64 = align_if(shstr_end, 8u64);
             let total_sz: |cb|::OptU64 = add_if(shdr_off, 14u64 * |se|::ELF64_SECTION_HEADER_SIZE);
 
@@ -458,11 +458,11 @@ public machine plan_dynamic_layout(
 
     machine place_if(
         cur: |cb|::OptU64,
-        sections: @mutable [PlannedSection; 14],
+        sections: @mutable [PlannedSection],
         idx: u64,
         allocated: bool
     ) -> |cb|::OptU64
-        requires idx < 14u64
+        requires idx < sections.length
         reaches none
     {
         match cur.some {

@@ -160,13 +160,13 @@ data FragWriteResult [copy] {
 machine write_fragment(
     out: @mutable [u8],
     file_size: u64,
-    frags: @mutable [|dt|::FileFragment; 32],
+    frags: @mutable [|dt|::FileFragment],
     count: u64,
     file_offset: u64,
     payload: @[u8]
 ) -> FragWriteResult
-    requires file_size <= out.length && count <= 32u64
-    ensures result.count <= 32u64
+    requires file_size <= out.length && count <= frags.length
+    ensures result.count <= frags.length
     reaches none
 {
     match payload.length > file_size || file_offset > file_size - payload.length || payload.length > out.length || file_offset > out.length - payload.length {
@@ -176,7 +176,7 @@ machine write_fragment(
             match payload.length == 0u64 {
                 true -> FragWriteResult { ok: true, count: count },
                 false ->
-                    match count >= 32u64 {
+                    match count >= frags.length {
                         true -> FragWriteResult { ok: false, count: count },
                         false -> {
                             frags[count] = |dt|::FileFragment { start: file_offset, end: file_offset + payload.length };
@@ -191,13 +191,13 @@ machine write_fragment(
 machine write_section_fragment(
     out: @mutable [u8],
     file_size: u64,
-    frags: @mutable [|dt|::FileFragment; 32],
+    frags: @mutable [|dt|::FileFragment],
     prev: FragWriteResult,
     sec: |dl|::PlannedSection,
     payload: @[u8]
 ) -> FragWriteResult
-    requires file_size <= out.length && prev.count <= 32u64
-    ensures result.count <= 32u64
+    requires file_size <= out.length && prev.count <= frags.length
+    ensures result.count <= frags.length
     reaches none
 {
     match !prev.ok || payload.length != sec.byte_size {
@@ -227,7 +227,7 @@ public machine emit_dynamic_elf_executable(
     rela_dyn_bytes: @[u8],
     dynamic_bytes: @[u8],
     out: @mutable [u8],
-    frags: @mutable [|dt|::FileFragment; 32]
+    frags: @mutable [|dt|::FileFragment]
 ) -> DynamicEmitResult
     ensures result.total_bytes <= out.length
     reaches none
@@ -243,7 +243,7 @@ public machine emit_dynamic_elf_executable(
                 fragment_count: 0u64
             },
         false ->
-            match file_size < 344u64 || file_size > out.length || shdr_bytes > file_size || shdr_off > file_size - shdr_bytes {
+            match frags.length == 0u64 || file_size < 344u64 || file_size > out.length || shdr_bytes > file_size || shdr_off > file_size - shdr_bytes {
                 true -> DynamicEmitResult {
                         status: DYN_EMIT_ERR_BUFFER_TOO_SMALL,
                         total_bytes: 0u64,
@@ -274,7 +274,7 @@ public machine emit_dynamic_elf_executable(
                     put_u16(out, 62u64, |dl|::SECTION_NAME_TABLE_INDEX);
 
                     // Write all 5 program headers (64..344) directly into `out`.
-                    write_phdrs(out, @plan.program_headers, 0u64, 64u64);
+                    write_phdrs(out, @plan.program_headers[..], 0u64, 64u64);
                     frags[0] = |dt|::FileFragment { start: 0u64, end: 344u64 };
 
                     let f1: FragWriteResult = write_fragment(out, file_size, frags, 1u64, plan.text_file_offset, text_bytes);
@@ -296,7 +296,7 @@ public machine emit_dynamic_elf_executable(
                     let f14: FragWriteResult = write_section_fragment(out, file_size, frags, f13, plan.sections[12], dynamic_bytes);
                     let shstr: @[u8] = |dl|::complete_section_name_table();
                     let f15: FragWriteResult = write_section_fragment(out, file_size, frags, f14, plan.sections[13], shstr);
-                    match !f15.ok || f15.count >= 32u64 {
+                    match !f15.ok || f15.count >= frags.length {
                         true -> DynamicEmitResult {
                                 status: DYN_EMIT_ERR_SIZE_DRIFT,
                                 total_bytes: 0u64,
@@ -304,7 +304,7 @@ public machine emit_dynamic_elf_executable(
                             },
                         false -> {
                             // Write all 14 section headers directly at `shdr_off`.
-                            write_shdrs(out, @plan.sections, 0u64, shdr_off);
+                            write_shdrs(out, @plan.sections[..], 0u64, shdr_off);
                             let shdr_end: u64 = shdr_off + shdr_bytes;
                             frags[f15.count] = |dt|::FileFragment { start: shdr_off, end: shdr_end };
                             let total_frags: u64 = f15.count + 1u64;
@@ -329,11 +329,11 @@ public machine emit_dynamic_elf_executable(
 
     machine write_phdrs(
         out: @mutable [u8],
-        phdrs: @[|dt|::PlannedProgramHeader; 5],
+        phdrs: @[|dt|::PlannedProgramHeader],
         idx: u64,
         pos: u64
     )
-        requires idx <= 5u64 && out.length >= 344u64 && pos == 64u64 + idx * 56u64
+        requires idx <= 5u64 && phdrs.length >= 5u64 && out.length >= 344u64 && pos == 64u64 + idx * 56u64
         reaches none
         terminates by 5u64 - idx
     {
@@ -357,11 +357,11 @@ public machine emit_dynamic_elf_executable(
 
     machine write_shdrs(
         out: @mutable [u8],
-        secs: @[|dl|::PlannedSection; 14],
+        secs: @[|dl|::PlannedSection],
         idx: u64,
         pos: u64
     )
-        requires idx <= 14u64 && pos <= out.length
+        requires idx <= 14u64 && secs.length >= 14u64 && pos <= out.length
         reaches none
         terminates by 14u64 - idx
     {
