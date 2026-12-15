@@ -164,7 +164,7 @@ machine write_abis(
                     let operands: @[|identity|::CallingStaticOperandView] = @rows.operands[range.first..range.first + range.count];
                     let requirement: @[u8] = @pool[r.start..r.start + r.len];
                     let application: @[u8] = @pool[a.start..a.start + a.len];
-                    |identity|::calling_abi_validate(requirement, application, operands, pool) && |identity|::calling_signature_id_for_application(
+                    let accepted_row: bool = |identity|::calling_abi_validate(requirement, application, operands, pool) && |identity|::calling_signature_id_for_application(
                         requirement,
                         application,
                         operands,
@@ -173,7 +173,11 @@ machine write_abis(
                         && |wire|::write_u32(w, out, keys.applications[i]) == |codec|::CODEC_OK && |wire|::write_len(w, out, operands.length) == |codec|::CODEC_OK
                         && write_operands(w, out, operands, keys, range.first, false, 0) && |wire|::write_len(w, out, operands.length) == |codec|::CODEC_OK
                         && write_operands(w, out, operands, keys, range.first, true, 0) && |wire|::write_bool(w, out, row.default_eligible) == |codec|::CODEC_OK
-                        && write_storage(w, out, pool, rows, row) && write_abis(w, out, pool, rows, keys, i + 1, row.id)
+                        && write_storage(w, out, pool, rows, row);
+                    transition accepted_row {
+                        true -> write_abis(w, out, pool, rows, keys, i + 1, row.id),
+                        false -> false
+                    }
                 }
             }
         }
@@ -198,11 +202,18 @@ machine write_operands(
         _ -> {
             let op: |identity|::CallingStaticOperandView = operands[i];
             let key: u32 = keys.operands[first + i];
-            op.ordinal as u64 == i && key != 0 && |wire|::write_u32(w, out, op.ordinal) == |codec|::CODEC_OK && |wire|::write_u8(w, out, op.kind) == |codec|::CODEC_OK
-                && match formal {
+            let accepted_row: bool = op.ordinal as u64 == i && key != 0 && |wire|::write_u32(w, out, op.ordinal) == |codec|::CODEC_OK && |wire|::write_u8(
+                w,
+                out,
+                op.kind
+            ) == |codec|::CODEC_OK && match formal {
                 true -> |wire|::write_bool(w, out, false) == |codec|::CODEC_OK,
                 false -> |wire|::write_u32(w, out, key) == |codec|::CODEC_OK
-            } && write_operands(w, out, operands, keys, first, formal, i + 1)
+            };
+            transition accepted_row {
+                true -> write_operands(w, out, operands, keys, first, formal, i + 1),
+                false -> false
+            }
         }
     }
 }
@@ -260,7 +271,10 @@ machine write_parameters(
                     |tags|::decode_structural_access_tag(p.access).status == |codec|::CODEC_OK && |wire|::write_id(w, out, p.structural_type) == |codec|::CODEC_OK
                         && |wire|::write_optional_id(w, out, true, p.structural_type) == |codec|::CODEC_OK && |wire|::write_u8(w, out, p.access) == |codec|::CODEC_OK
             };
-            ok && write_parameters(w, out, parameters, formal, i + 1)
+            transition ok {
+                true -> write_parameters(w, out, parameters, formal, i + 1),
+                false -> false
+            }
         }
     }
     machine unique(
@@ -271,7 +285,11 @@ machine write_parameters(
         requires i <= previous.length
         terminates by previous.length - i
     {
-        i == previous.length || (previous[i].identity != id && unique(previous, id, i + 1))
+        transition {
+            i == previous.length -> true,
+            previous[i].identity == id -> false,
+            _ -> unique(previous, id, i + 1)
+        }
     }
 }
 
@@ -326,7 +344,10 @@ machine write_requests(
                                 refused.count
                             )
                     };
-                    ok && write_requests(w, out, pool, rows, keys, machine_count, i + 1)
+                    transition ok {
+                        true -> write_requests(w, out, pool, rows, keys, machine_count, i + 1),
+                        false -> false
+                    }
                 }
             }
         }
@@ -343,7 +364,11 @@ machine write_reasons(
 ) -> bool
     terminates by count
 {
-    count == 0 || (i < reasons.length && write_text(w, out, pool, reasons[i]) && write_reasons(w, out, pool, reasons, i + 1, count - 1))
+    transition {
+        count == 0 -> true,
+        i >= reasons.length || !write_text(w, out, pool, reasons[i]) -> false,
+        _ -> write_reasons(w, out, pool, reasons, i + 1, count - 1)
+    }
 }
 
 machine write_instances(
@@ -379,7 +404,11 @@ machine write_instances(
                     ) == |codec|::CODEC_OK && |wire|::write_id(w, out, row.machine_id) == |codec|::CODEC_OK,
                 false -> row.machine_id == 0 && write_text(w, out, pool, row.machine_refusal)
             };
-            target_ok && write_signatures(w, out, pool, rows, row) && write_instances(w, out, pool, rows, keys, machine_count, i + 1, count - 1)
+            let accepted_row: bool = target_ok && write_signatures(w, out, pool, rows, row);
+            transition accepted_row {
+                true -> write_instances(w, out, pool, rows, keys, machine_count, i + 1, count - 1),
+                false -> false
+            }
         }
     }
 }
@@ -412,9 +441,13 @@ machine write_signatures(
         requires i <= ids.length
         terminates by ids.length - i
     {
-        i == ids.length || (contains (abis, ids[i], 0) && resolved(ids, abis, i + 1))
+        transition {
+            i == ids.length -> true,
+            !has_signature(abis, ids[i], 0) -> false,
+            _ -> resolved(ids, abis, i + 1)
+        }
     }
-    machine contains(
+    machine has_signature(
         abis: @[Abi],
         id: u64,
         i: u64
@@ -422,6 +455,11 @@ machine write_signatures(
         requires i <= abis.length
         terminates by abis.length - i
     {
-        i < abis.length && (abis[i].id == id || (abis[i].id < id && contains (abis, id, i + 1)))
+        transition {
+            i == abis.length -> false,
+            abis[i].id == id -> true,
+            abis[i].id > id -> false,
+            _ -> has_signature(abis, id, i + 1)
+        }
     }
 }

@@ -2581,8 +2581,15 @@ machine intern_calling_policies(
                 let application: u32 = intern(pool, scratch, row.application.start, row.application.len);
                 scratch.calling_keys.applications[i] = application;
                 scratch.calling_keys.requirements[i] = requirement;
-                requirement != 0 && application != 0 && (row.result_type == 0 || find_structural_type_slot_top(input, row.result_type, 0) < input.structural_type_count)
-                    && abis(input, pool, rows, scratch, i + 1)
+                let accepted_row: bool = requirement != 0 && application != 0 && (row.result_type == 0 || find_structural_type_slot_top(
+                    input,
+                    row.result_type,
+                    0
+                ) < input.structural_type_count);
+                transition accepted_row {
+                    true -> abis(input, pool, rows, scratch, i + 1),
+                    false -> false
+                }
             }
         }
     }
@@ -2595,8 +2602,11 @@ machine intern_calling_policies(
         requires i <= rows.parameter_count && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         terminates by rows.parameter_count - i
     {
-        i == rows.parameter_count || (i < rows.parameters.length && find_structural_type_slot_top(input, rows.parameters[i].structural_type, 0) < input.structural_type_count
-            && parameters(input, rows, i + 1))
+        transition {
+            i == rows.parameter_count -> true,
+            i >= rows.parameters.length || find_structural_type_slot_top(input, rows.parameters[i].structural_type, 0) >= input.structural_type_count -> false,
+            _ -> parameters(input, rows, i + 1)
+        }
     }
 
     machine operands(
@@ -2614,7 +2624,10 @@ machine intern_calling_policies(
             _ -> {
                 let key: u32 = intern(pool, scratch, rows.operands[i].id_start, rows.operands[i].id_len);
                 scratch.calling_keys.operands[i] = key;
-                key != 0 && operands(pool, rows, scratch, i + 1)
+                transition key != 0 {
+                    true -> operands(pool, rows, scratch, i + 1),
+                    false -> false
+                }
             }
         }
     }
@@ -2635,7 +2648,10 @@ machine intern_calling_policies(
             _ -> {
                 let key: u32 = intern(pool, scratch, rows.requests[i].declaration.start, rows.requests[i].declaration.len);
                 scratch.calling_keys.declarations[i] = key;
-                key != 0 && requests(pool, rows, scratch, i + 1)
+                transition key != 0 {
+                    true -> requests(pool, rows, scratch, i + 1),
+                    false -> false
+                }
             }
         }
     }
@@ -2655,7 +2671,10 @@ machine intern_calling_policies(
             _ -> {
                 let key: u32 = intern(pool, scratch, rows.instances[i].application.start, rows.instances[i].application.len);
                 scratch.calling_keys.instances[i] = key;
-                key != 0 && instances(pool, rows, scratch, i + 1)
+                transition key != 0 {
+                    true -> instances(pool, rows, scratch, i + 1),
+                    false -> false
+                }
             }
         }
     }
