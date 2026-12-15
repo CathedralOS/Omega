@@ -1283,13 +1283,21 @@ machine crash_arm(
             false,
         _ -> {
             let id: u64 = table.block_statements[start - 1].arena_index as u64;
-            transition id > 0 && id <= table.count as u64 && id <= table.statements.length {
+            transition id > 0 && id <= table.count as u64 {
                 false -> false,
-                true ->
-                    match table.statements[id - 1] {
-                        |flow|::StatementNode::Transition { value as exit_stmt } -> exit_stmt.exit in |flow|::TransitionExit::Crash,
-                        _ -> false
+                true -> {
+                    let slot: u64 = id - 1;
+                    transition slot < table.statements.length {
+                        false -> false,
+                        true -> {
+                            let statement: |flow|::StatementNode = table.statements[slot];
+                            match statement {
+                                |flow|::StatementNode::Transition { value as exit_stmt } -> exit_stmt.exit in |flow|::TransitionExit::Crash,
+                                _ -> false
+                            }
+                        }
                     }
+                }
             }
         }
     }
