@@ -138,6 +138,8 @@ public data ResolvedSyntaxSideTable {
     // prelude modules inherit these symbols, never entry-local definitions.
     entry_end: u32;
     shared_end: u32;
+    selection_protocol: u32;
+    selection_receiver: u32;
     names: NamePool;
     symbol_count: u32;
     symbol_kind: [u8; MAX_SYMBOLS];
@@ -742,6 +744,8 @@ public machine init_side_table(
     resolved.has_file_selection = false;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
+    resolved.selection_protocol = SYMBOL_NONE;
+    resolved.selection_receiver = SYMBOL_NONE;
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.symbol_count = 0u32;
