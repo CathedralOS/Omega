@@ -88,6 +88,29 @@ machine refused(
     check(workspace.typed.refusal.kind == kind);
 }
 
+public machine test_borrowed_direct_call_roundtrips_the_caller_place()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine echo(view: @u64, value: u64) -> u64 { value } machine main(view: @u64) -> u64 { echo(view, 5u64) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 2 && result.entry_machine_id == 2);
+    check(publication.input.struct_arg_count == 1 && publication.input.arg_count == 1);
+    check(publication.input.structural_param_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
+    check(publication.input.struct_args[0].place_id != publication.input.structural_params[0].place_id);
+    check(publication.input.struct_ops[0].id_a == 1 && publication.input.boundary_machine_count == 0);
+}
+
 public machine test_direct_overload_selection()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

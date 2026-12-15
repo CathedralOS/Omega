@@ -1,6 +1,7 @@
 use stored_views.omg as views;
 use constructors.omg;
 use boundary_calls.omg;
+use call_arguments.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -654,55 +655,6 @@ machine resolve_machine_local_block_id(
             transition block_slot >= block_start && block_slot - block_start < block_count {
                 true -> (block_slot - block_start) + 1u64,
                 false -> 0u64
-            }
-        }
-    }
-}
-
-machine emit_call_args_remapped(
-    program: @|lowered_ir|::LoweredProgram,
-    args_start: u32,
-    arg_count: u64,
-    remap: @[u64; |lowered_ir|::MAX_LOWERED_INSTS],
-    types: @[|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
-    input: @mutable |canonical_publish|::CanonicalPublishInput
-) -> u8 {
-    let base_index: u64 = args_start as u64;
-    transition base_index <= |lowered_ir|::MAX_LOWERED_ARGS && arg_count <= |lowered_ir|::MAX_LOWERED_ARGS - base_index {
-        true -> copy_loop(program, base_index, 0u64, arg_count, remap, types, input),
-        false -> CANONICAL_PUB_CAPACITY
-    }
-
-    machine copy_loop(
-        program: @|lowered_ir|::LoweredProgram,
-        base_index: u64,
-        offset: u64,
-        count: u64,
-        remap: @[u64; |lowered_ir|::MAX_LOWERED_INSTS],
-        types: @[|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
-        input: @mutable |canonical_publish|::CanonicalPublishInput
-    ) -> u8
-        requires offset <= count && base_index <= |lowered_ir|::MAX_LOWERED_ARGS && count <= |lowered_ir|::MAX_LOWERED_ARGS - base_index
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> CANONICAL_PUB_OK,
-            true -> {
-                let target_slot: u64 = input.arg_count;
-                transition target_slot < |canonical_publish|::CANONICAL_MAX_ARGS {
-                    false -> CANONICAL_PUB_CAPACITY,
-                    true -> {
-                        let remapped_argument: u64 = lookup_remapped_value(remap, program.args[base_index + offset]);
-                        transition remapped_argument == 0u64 || lookup_remapped_type(types, program.args[base_index + offset]).width > 64u16 {
-                            true -> CANONICAL_PUB_INVALID_OPERAND,
-                            false -> {
-                                input.args[target_slot] = remapped_argument;
-                                input.arg_count = target_slot + 1u64;
-                                copy_loop(program, base_index, offset + 1u64, count, remap, types, input)
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -2099,7 +2051,7 @@ public machine publish_for_entry(
                             }
                         }
                     },
-                    opcode == |lowered_ir|::OP_BOUNDARY_CALL -> {
+                    opcode == |lowered_ir|::OP_BOUNDARY_CALL || opcode == |lowered_ir|::OP_CALL -> {
                         let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                         let unit: bool = is_unit_scalar(carrier);
                         let value: u64 = match unit {
@@ -2109,7 +2061,9 @@ public machine publish_for_entry(
                         let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
                         transition {
                             !unit && !is_value_scalar(carrier) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                            !|boundary_calls|::emit(resolved, typed, program, inst_slot, state.next_op_id, output, @workspace.val_remap[..], @workspace.val_types[..], @workspace.value_places[..], @mutable workspace.boundaries, @mutable workspace.input) ->
+                            opcode == |lowered_ir|::OP_CALL && !|call_arguments|::direct(typed, program, inst_slot, state.next_op_id, output, @workspace.val_remap[..], @workspace.val_types[..], @workspace.value_places[..], @mutable workspace.input) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            opcode == |lowered_ir|::OP_BOUNDARY_CALL && !|boundary_calls|::emit(resolved, typed, program, inst_slot, state.next_op_id, output, @workspace.val_remap[..], @workspace.val_types[..], @workspace.value_places[..], @mutable workspace.boundaries, @mutable workspace.input) ->
                                 block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
                                 workspace.val_remap[inst_slot] = value;
@@ -2120,94 +2074,6 @@ public machine publish_for_entry(
                                 };
                                 let next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
-                            }
-                        }
-                    },
-                    opcode == |lowered_ir|::OP_CALL -> {
-                        let target_slot: u64 = workspace.input.op_count;
-                        transition target_slot < |canonical_publish|::CANONICAL_MAX_OPS {
-                            false -> block_state_error(CANONICAL_PUB_CAPACITY),
-                            true -> {
-                                let callee_id: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
-                                transition callee_id == |lowered_ir|::MACHINE_NONE || ((callee_id - 1u32) as u64) >= (program.machine_count as u64)
-                                        || ((callee_id - 1u32) as u64) >= |lowered_ir|::MAX_LOWERED_MACHINES {
-                                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                                    false -> {
-                                        let callee_machine: |lowered_ir|::LoweredMachine = program.machines[(callee_id - 1u32) as u64];
-                                        let callee_return_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(
-                                            typed,
-                                            callee_machine.return_type
-                                        );
-                                        let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
-                                        let is_unit_call: bool = is_unit_scalar(result_scalar_type);
-                                        transition {
-                                            instruction.imm_u64 != (callee_machine.param_count as u64) -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                                            !is_unit_call && !is_value_scalar(result_scalar_type) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                                            !|scalar_body|::same_type(result_scalar_type, callee_return_type) ->
-                                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                                            _ -> {
-                                                let arg_start: u64 = workspace.input.arg_count;
-                                                let args_error: u8 = emit_call_args_remapped(
-                                                    program,
-                                                    instruction.arg_b,
-                                                    instruction.imm_u64,
-                                                    @workspace.val_remap,
-                                                    @workspace.val_types,
-                                                    @mutable workspace.input
-                                                );
-                                                transition args_error != CANONICAL_PUB_OK {
-                                                    true -> block_state_error(args_error),
-                                                    false -> {
-                                                        let call_kind: u8 = match is_unit_call {
-                                                            true -> |scalar_body|::UNIT_CALL,
-                                                            false -> |scalar_body|::SCALAR_CALL
-                                                        };
-                                                        let result_id: u64 = match is_unit_call {
-                                                            true -> 0u64,
-                                                            false -> state.next_value_id
-                                                        };
-                                                        workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
-                                                            id: state.next_op_id,
-                                                            result: |scalar_body|::ScalarValue { id: result_id, scalar_type: result_scalar_type },
-                                                            kind: call_kind,
-                                                            constant: 0u64,
-                                                            callee: callee_id as u64,
-                                                            argument_count: instruction.imm_u64,
-                                                            argument_start: arg_start,
-                                                            left: 0u64,
-                                                            right: 0u64
-                                                        };
-                                                        workspace.input.op_count = target_slot + 1u64;
-                                                        workspace.val_remap[inst_slot] = result_id;
-                                                        workspace.val_types[inst_slot] = result_scalar_type;
-                                                        let next_value_id: u64 = match is_unit_call {
-                                                            true -> state.next_value_id,
-                                                            false -> increment_u64_clamped(state.next_value_id)
-                                                        };
-                                                        let next_state: MachineBlockState = block_state_with_op_and_value(
-                                                            state,
-                                                            increment_u64_clamped(state.next_op_id),
-                                                            next_value_id
-                                                        );
-                                                        emit_block_ops(
-                                                            resolved,
-                                                            typed,
-                                                            verdict,
-                                                            program,
-                                                            inst_base,
-                                                            offset + 1u64,
-                                                            inst_count,
-                                                            local_start,
-                                                            local_count,
-                                                            next_state,
-                                                            workspace
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     },
