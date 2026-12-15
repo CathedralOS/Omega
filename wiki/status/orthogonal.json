@@ -350,7 +350,7 @@
           "linux_x86_64": { "status": "covered", "label": "Pass" },
           "linux_arm64": { "status": "covered", "label": "Pass" },
           "macos_arm64": { "status": "covered", "label": "Pass" },
-          "macos_x86_64": { "status": "partial", "label": "Partial" },
+          "macos_x86_64": { "status": "covered", "label": "Pass" },
           "windows_x86_64": { "status": "covered", "label": "Pass" },
           "windows_arm64": { "status": "missing", "label": "Needs host" },
           "uefi_x86_64": { "status": "na", "label": "—" }
