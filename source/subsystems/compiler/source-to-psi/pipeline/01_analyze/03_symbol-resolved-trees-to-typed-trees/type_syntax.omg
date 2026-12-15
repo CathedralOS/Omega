@@ -2415,22 +2415,21 @@ machine check_domain_indices(
         true -> {
             let parameter: u64 = domain_argument(@tables.type_references, declared, offset);
             let argument: u64 = domain_argument(@tables.type_references, supplied, offset);
-            let slot: u64 = (supplied.start.arena_index as u64) + (offset as u64);
             transition {
-                slot == 0 || slot > typed.domain_indices.length || parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
+                parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
                 _ -> {
                     let binder: u32 = resolved.type_syms[parameter - 1];
                     // Always overwrite this occurrence, including type and symbolic indices
                     // when a workspace is reused across files.
-                    typed.domain_indices[slot - 1] = |tside|::DomainIndex { .. };
+                    mutable binding: |tside|::DomainIndex = |tside|::DomainIndex { .. };
                     match const_parameter(@tables.generics, resolved, binder) {
                         true -> {
                             let expected: u32 = get_sym_type(typed, binder);
                             let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
                             let actual: u32 = match node {
                                 |types|::TypeReferenceNode::ConstExpression { expression } -> {
-                                    typed.domain_indices[slot - 1] = |tside|::DomainIndex { binder: binder, value: expression };
+                                    binding = |tside|::DomainIndex { binder: binder, value: expression };
                                     get_expr_type(typed, expression)
                                 },
                                 |types|::TypeReferenceNode::Named { .. } -> {
@@ -2449,7 +2448,28 @@ machine check_domain_indices(
                         },
                         false -> {}
                     };
+                    retain_index(typed, supplied.start.arena_index, offset, binding);
                     check_domain_indices(tables, resolved, declared, supplied, offset + 1, span, typed)
+                }
+            }
+        }
+    }
+
+    machine retain_index(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        first: u32,
+        offset: u32,
+        binding: |tside|::DomainIndex
+    ) {
+        transition first > 0 {
+            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            true -> {
+                let slot: u64 = ((first - 1) as u64) + (offset as u64);
+                transition slot < typed.domain_indices.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    true -> {
+                        typed.domain_indices[slot] = binding;
+                    }
                 }
             }
         }

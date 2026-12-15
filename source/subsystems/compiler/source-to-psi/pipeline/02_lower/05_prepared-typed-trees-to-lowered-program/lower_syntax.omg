@@ -49,6 +49,7 @@ const WORK_TRANSITION_BODY: u8 = 12u8;
 const WORK_MEMBERSHIP: u8 = 13u8;
 const WORK_DOMAIN_FOLD: u8 = 14u8;
 const WORK_DOMAIN_RETURN: u8 = 15u8;
+const WORK_INDEX_RETURN: u8 = 16u8;
 
 data LowerWorkItem [copy] {
     kind: u8;
@@ -65,10 +66,9 @@ data LowerWorkStack {
 }
 
 data ExprValueMap {
-    subject_symbol: u32;
-    subject_value: u32;
+    bindings: [u32; |tside|::MAX_TYPED_SYMBOLS];
     fact_result: u32;
-    values: [u32; 2048];
+    values: [u32; |pside|::MAX_PREPARED_EXPRS];
 }
 
 data MachineLowerItem [copy] {
@@ -93,22 +93,6 @@ public machine init_lowered_program(
     |lpir|::init_lowered_program(program);
 }
 
-machine zero_expr_values(
-    map: @mutable ExprValueMap,
-    index: u64
-)
-    requires index <= 2048u64
-    terminates by 2048u64 - index
-{
-    transition index < 2048u64 {
-        true -> {
-            map.values[index] = |lpir|::VALUE_NONE;
-            zero_expr_values(map, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
 machine get_expr_val(
     map: @ExprValueMap,
     handle: |rel|::PageHandle
@@ -117,7 +101,7 @@ machine get_expr_val(
         true -> |lpir|::VALUE_NONE,
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < 2048u64 {
+            transition slot < map.values.length {
                 true -> map.values[slot],
                 false -> |lpir|::VALUE_NONE
             }
@@ -1081,7 +1065,7 @@ machine finish_lower_expr(
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < 2048u64 {
+            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     let expr_ty: u32 = typed.expr_types[slot];
@@ -1110,7 +1094,8 @@ machine finish_lower_expr(
                                     let sym_const: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
                                     let next_arg: u32 = program.arg_count;
                                     match {
-                                        sym != 0 && sym == val_map.subject_symbol -> val_map.subject_value,
+                                        sym > 0 && (sym as u64) <= val_map.bindings.length && val_map.bindings[(sym - 1) as u64] != 0 ->
+                                            val_map.bindings[(sym - 1) as u64],
                                         |tside|::is_variant(typed, sym) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, sym as u64),
                                         sym_const.kind != |pside|::CONST_NONE -> emit_const_value(program, block_id, expr_ty, sym_const),
@@ -1288,7 +1273,7 @@ machine expand_match_expr(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
-    requires match_slot < 2048u64 && match_slot < tables.expressions.spans.length
+    requires match_slot < |pside|::MAX_PREPARED_EXPRS && match_slot < tables.expressions.spans.length
 {
     let expr_ty: u32 = typed.expr_types[match_slot];
     let span_start: u64 = tables.expressions.spans[match_slot].span.start;
@@ -1589,7 +1574,90 @@ machine emit_assign_store(
 }
 
 // Each predicate consumes the SSA value already computed for its operand.
-// A nested membership saves the outer binding on the normal expression stack.
+// A predicate runs with its own subject and closed index bindings. Restore
+// shadowed values on the same worklist that already schedules nested facts.
+machine bind_predicate_value(
+    symbol: u32,
+    value: u32,
+    on_return: u8,
+    destination: |rel|::PageHandle,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    transition symbol > 0 && (symbol as u64) <= values.bindings.length && value != 0 {
+        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            push_work_ext(stack, on_return, destination, |rel|::PageHandle { .. }, symbol, values.bindings[slot], program);
+            values.bindings[slot] = value;
+        }
+    }
+}
+
+// The selected declaration supplies the arity. Each occurrence owns a
+// separate span, including consecutive facts that share a single operand.
+machine bind_domain_indices(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    block: u32,
+    first: u32,
+    count: u32,
+    offset: u32,
+    used: bool,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+)
+    requires offset <= count
+    terminates by count - offset
+{
+    transition {
+        offset == count || !|lpir|::is_ok(program) -> {},
+        first == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let slot: u64 = ((first - 1) as u64) + (offset as u64);
+            transition slot < tables.type_references.argument_count && slot < typed.domain_indices.length {
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    let binding: |tside|::DomainIndex = typed.domain_indices[slot];
+                    let index: u64 = binding.value.arena_index as u64;
+                    let destination: u32 = get_sym_type(typed, binding.binder);
+                    transition {
+                        index == 0 || destination == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binding.binder),
+                        index > tables.expressions.count || index > prepared.expr_const.length ->
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, binding.binder),
+                        _ -> {
+                            let constant: |pside|::ConstValue = prepared.expr_const[index - 1];
+                            let scalar: bool = match destination == |tside|::TYPE_BOOL {
+                                true -> constant.kind == |pside|::CONST_BOOL,
+                                false ->
+                                    |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT && (constant.kind == |pside|::CONST_UINT
+                                        || constant.kind == |pside|::CONST_INT)
+                            };
+                            match scalar {
+                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binding.binder),
+                                true -> {
+                                    check_integer_destination(tables, typed, prepared, binding.value, destination, program);
+                                    match used && |lpir|::is_ok(program) {
+                                        true -> {
+                                            let value: u32 = emit_const_value(program, block, destination, constant);
+                                            bind_predicate_value(binding.binder, value, WORK_INDEX_RETURN, |rel|::PageHandle { .. }, stack, values, program);
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                            bind_domain_indices(tables, typed, prepared, block, first, count, offset + 1, used, stack, values, program)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine begin_membership(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1615,27 +1683,36 @@ machine begin_membership(
             let carrier: u32 = get_sym_type(typed, target);
             transition {
                 predicate.subject == 0 || carrier == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
-                predicate.indices.count != 0 || |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
+                |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, target),
                 _ -> {
                     let actual: u32 = land_integer_destination(tables, typed, prepared, work.handle, operand, carrier, program);
+                    match predicate.facts.count > 0 {
+                        true -> {
+                            let subject: u32 = read_subject(typed, block, actual, operand, |tside|::MAX_TYPES, program);
+                            bind_predicate_value(predicate.subject, subject, WORK_DOMAIN_RETURN, work.aux_handle, stack, values, program);
+                        },
+                        false -> {}
+                    };
+                    bind_domain_indices(
+                        tables,
+                        typed,
+                        prepared,
+                        block,
+                        work.aux_u32,
+                        predicate.indices.count,
+                        0,
+                        predicate.facts.count > 0,
+                        stack,
+                        values,
+                        program
+                    );
                     transition predicate.facts.count == 0 {
                         true -> {
                             let accepted: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
                             publish_membership(work.aux_handle, accepted, values, program);
                         },
                         false -> {
-                            push_work_ext(
-                                stack,
-                                WORK_DOMAIN_RETURN,
-                                work.aux_handle,
-                                |rel|::PageHandle { .. },
-                                values.subject_symbol,
-                                values.subject_value,
-                                program
-                            );
-                            values.subject_symbol = predicate.subject;
-                            values.subject_value = read_subject(typed, block, actual, operand, |tside|::MAX_TYPES, program);
                             schedule_fact(typed, predicate.facts.start, predicate.facts.count, 0, 0, stack, program);
                         }
                     }
@@ -1700,14 +1777,14 @@ machine schedule_fact(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let index: u64 = row.arena_index as u64;
-    transition index > 0 && index <= typed.fact_values.length && index <= typed.fact_targets.length {
+    transition index > 0 && index <= typed.fact_values.length && index <= typed.fact_targets.length && index <= typed.fact_indices.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
             let value: |rel|::PageHandle = typed.fact_values[index - 1];
             let target: u32 = typed.fact_targets[index - 1];
             push_work_ext(stack, WORK_DOMAIN_FOLD, row, value, remaining, combined, program);
             match target != 0 {
-                true -> push_work(stack, WORK_MEMBERSHIP, value, target, program),
+                true -> push_work_ext(stack, WORK_MEMBERSHIP, value, |rel|::PageHandle { .. }, target, typed.fact_indices[index - 1].start.arena_index, program),
                 false -> {}
             };
             match value.arena_index != previous {
@@ -1794,7 +1871,8 @@ machine drain_lower_worklist(
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
                                     let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < 2048u64 && slot < tables.expressions.spans.length {
+                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS
+                                            && slot < tables.expressions.spans.length {
                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                         true -> {
                                             let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -1806,9 +1884,18 @@ machine drain_lower_worklist(
                                                         true -> domain,
                                                         false -> resolved.expr_syms[slot]
                                                     };
-                                                    match expression.domain_arguments.count == 0 && (domain != 0 || |tside|::is_variant(typed, target)) {
+                                                    match |tside|::domain_arity_matches(typed, target, expression.domain_arguments.count) && (domain != 0
+                                                            || |tside|::is_variant(typed, target)) {
                                                         true -> {
-                                                            push_work_ext(stack, WORK_MEMBERSHIP, expression.value, work.handle, target, 0, program);
+                                                            push_work_ext(
+                                                                stack,
+                                                                WORK_MEMBERSHIP,
+                                                                expression.value,
+                                                                work.handle,
+                                                                target,
+                                                                expression.domain_arguments.start.arena_index,
+                                                                program
+                                                            );
                                                             push_work(stack, WORK_EXPR_EXPAND, expression.value, 0, program);
                                                         },
                                                         false ->
@@ -1883,11 +1970,20 @@ machine drain_lower_worklist(
                             fold_fact(typed, block_id, work, stack, val_map, program);
                             block_id
                         },
-                        work.kind == WORK_DOMAIN_RETURN -> {
-                            val_map.subject_symbol = work.local_id;
-                            val_map.subject_value = work.aux_u32;
-                            let result: u32 = val_map.fact_result;
-                            publish_membership(work.handle, result, val_map, program);
+                        work.kind == WORK_DOMAIN_RETURN || work.kind == WORK_INDEX_RETURN -> {
+                            match work.local_id > 0 && (work.local_id as u64) <= val_map.bindings.length {
+                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.local_id),
+                                true -> {
+                                    val_map.bindings[(work.local_id - 1) as u64] = work.aux_u32;
+                                    match work.kind == WORK_DOMAIN_RETURN {
+                                        true -> {
+                                            let result: u32 = val_map.fact_result;
+                                            publish_membership(work.handle, result, val_map, program);
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
                             block_id
                         },
                         work.kind == WORK_EXPR_FINISH -> {
@@ -2072,7 +2168,7 @@ machine drain_lower_worklist(
                                 true -> |lpir|::append_inst(program, join_blk, |lpir|::OP_BLOCK_PARAM, work.aux_u32, 0u32, 0u32, 0u64),
                                 false -> |lpir|::VALUE_NONE
                             };
-                            match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < 2048u64 {
+                            match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < |pside|::MAX_PREPARED_EXPRS {
                                 true -> {
                                     val_map.values[(work.handle.arena_index - 1u32) as u64] = join_val;
                                 },
@@ -2301,11 +2397,7 @@ machine lower_single_machine(
                     };
 
                     // Lower statements into flat SSA instructions.
-                    mutable val_map: ExprValueMap;
-                    val_map.subject_symbol = 0;
-                    val_map.subject_value = 0;
-                    val_map.fact_result = 0;
-                    zero_expr_values(@mutable val_map, 0u64);
+                    mutable val_map: ExprValueMap = zero_value::<ExprValueMap>();
                     mutable stack: LowerWorkStack;
                     stack.len = 0u64;
                     stack.machine_result = ret_ty;

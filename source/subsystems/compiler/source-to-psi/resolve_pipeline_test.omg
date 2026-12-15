@@ -429,6 +429,82 @@ public machine test_domain_membership_evaluates_the_subject_once_even_without_cl
     require_ok(workspace.lowered.blocks[1].term_val_a == 3);
 }
 
+public machine test_indexed_domain_rebinds_each_closed_argument()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine f() -> bool { (8u64 in u64::AtMost::<7>) || (8u64 in AtMost::<8>) }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 7);
+    require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[1].imm_u64 == 7);
+    require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[4].imm_u64 == 8);
+    let first: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    let second: |lpir|::LoweredInst = workspace.lowered.insts[5];
+    require_ok(first.op == |lpir|::OP_LE && first.arg_a == 1 && first.arg_b == 2);
+    require_ok(second.op == |lpir|::OP_LE && second.arg_a == 4 && second.arg_b == 5);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_LOG_OR && workspace.lowered.insts[6].arg_a == 3 && workspace.lowered.insts[6].arg_b == 6);
+}
+
+public machine test_indexed_domain_facts_keep_the_outer_parameter()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let nested: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain<const N: u64> u64::Except<N> requires self in AtMost::<9>, self != N; machine f() -> bool { 4u64 in Except::<6> }";
+    require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
+    require_ok(workspace.lowered.insts[1].imm_u64 == 6 && workspace.lowered.insts[2].imm_u64 == 9);
+    let inner: |lpir|::LoweredInst = workspace.lowered.insts[3];
+    let outer: |lpir|::LoweredInst = workspace.lowered.insts[4];
+    require_ok(inner.op == |lpir|::OP_LE && inner.arg_a == 1 && inner.arg_b == 3);
+    require_ok(outer.op == |lpir|::OP_NE && outer.arg_a == 1 && outer.arg_b == 2);
+    require_ok(workspace.lowered.insts[5].op == |lpir|::OP_LOG_AND);
+}
+
+public machine test_indexed_domain_prepares_each_fact_over_one_subject()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let shared: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain u64::Both requires self in AtMost::<9> & AtMost::<7>; machine f() -> bool { 4u64 in Both }";
+    require_ok(|envelope|::parse_through_check_text(shared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
+    require_ok(workspace.lowered.insts[1].imm_u64 == 9 && workspace.lowered.insts[3].imm_u64 == 7);
+    require_ok(workspace.lowered.insts[2].arg_a == 1 && workspace.lowered.insts[2].arg_b == 2);
+    require_ok(workspace.lowered.insts[4].arg_a == 1 && workspace.lowered.insts[4].arg_b == 4);
+}
+
+public machine test_indexed_domain_folds_and_binds_multiple_constants()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let bounds: @[u8] = "domain<const L: u64, const H: u64> u64::Between<L, H> requires self >= L, self <= H; machine f() -> bool { 5u64 in Between::<1, 3u64 + 4u64> }";
+    require_ok(|envelope|::parse_through_check_text(bounds, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
+    require_ok(workspace.lowered.insts[1].imm_u64 == 1 && workspace.lowered.insts[2].imm_u64 == 7);
+    require_ok(workspace.lowered.insts[2].type_id == |envelope|::STAGE03_TYPE_U64);
+    require_ok(workspace.lowered.insts[3].op == |lpir|::OP_GE && workspace.lowered.insts[3].arg_b == 2);
+    require_ok(workspace.lowered.insts[4].op == |lpir|::OP_LE && workspace.lowered.insts[4].arg_b == 3);
+}
+
+public machine test_indexed_domain_rejects_overflow_and_unbound_arguments()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let outside: @[u8] = "domain<const N: u8> u64::Bound<N> requires N != 0u8; machine f() -> bool { 2u64 in Bound::<256> }";
+    require_ok(|envelope|::parse_through_check_text(outside, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let invalid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f() -> bool { 4u64 in AtMost::<1u64 / 0u64> }";
+    match |envelope|::parse_through_check_text(invalid, @mutable workspace) {
+        |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
+        _ -> require_ok(false)
+    };
+    let symbolic: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> }";
+    require_ok(|envelope|::parse_through_check_text(symbolic, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+}
+
 public machine test_domain_predicate_rebinds_self_for_each_membership()
     satisfies ResolvePipelineTests::run
     crashes? Trap
