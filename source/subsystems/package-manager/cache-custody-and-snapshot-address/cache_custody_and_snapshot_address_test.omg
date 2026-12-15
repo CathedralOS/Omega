@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -165,4 +164,33 @@ public machine test_retain_private_cache_directory_mode_fast_path_and_direct_chi
     child[0u64] = 46u8;
     child[1u64] = 46u8;
     assert_true(!|cc|::is_direct_cache_child_name(@child, 2u64));
+}
+
+public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
+    satisfies CacheCustodyAndSnapshotAddressTests::run
+    crashes? Trap
+{
+    // Empty custody_id and path-separator / NUL bytes must fail closed with len=0, heap_allocs=0.
+    mutable id: [u8; 64] = make_id64(97u8);
+    let empty_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 0u64);
+    assert_true(empty_pub.len == 0u64 && empty_pub.heap_allocs == 0u64);
+    let empty_lock: |cc|::SnapshotNameResult = |cc|::snapshot_lock_name(@id, 0u64);
+    assert_true(empty_lock.len == 0u64 && empty_lock.heap_allocs == 0u64);
+
+    id[2u64] = 47u8; // '/'
+    let slash_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 8u64);
+    assert_true(slash_pub.len == 0u64 && slash_pub.heap_allocs == 0u64);
+    let slash_lock: |cc|::SnapshotNameResult = |cc|::snapshot_lock_name(@id, 8u64);
+    assert_true(slash_lock.len == 0u64 && slash_lock.heap_allocs == 0u64);
+
+    id[2u64] = 0u8; // NUL
+    let nul_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 8u64);
+    assert_true(nul_pub.len == 0u64 && nul_pub.heap_allocs == 0u64);
+
+    // Special mode bits (0o2700 = 1472 setgid, 0o4700 = 2496 setuid) must not pass 0o700 fast path or post-chmod check.
+    let sgid_still_set: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 1472u64, true, 1472u64);
+    assert_true(sgid_still_set.err == |cc|::RETAIN_BAD_MODE && !sgid_still_set.skipped_chmod_and_recheck);
+
+    let sgid_cleared: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 1472u64, true, 448u64);
+    assert_true(sgid_cleared.err == |cc|::RETAIN_OK && !sgid_cleared.skipped_chmod_and_recheck && sgid_cleared.extra_syscalls == 3u64);
 }
