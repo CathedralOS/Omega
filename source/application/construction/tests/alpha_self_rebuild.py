@@ -2272,6 +2272,38 @@ def verify_wrapping_bytes(binary: Path, rebuilt: Path) -> None:
         check_resolution(binary, rebuilt, packet, status, value, expression)
 
 
+def verify_string_operands(native: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/local_views"
+    expected = {"image-alias": 0, "mutable-descriptor": 247, "uninitialized-descriptor": 247}
+    for name, packet, _, _ in fixture_rows(directory):
+        if name in expected:
+            status = expected.pop(name)
+            check_resolution(native, rebuilt, packet, status, None if status else 42, name)
+    assert not expected
+
+    def check(source: str, status: int) -> None:
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, status, None if status else 42, source)
+
+    # A string is a packed byte view. Its payload must never become a
+    # scalar, even when a later declaration supplies the parameter type.
+    for carrier in ("u8", "i32", "u32", "u64", "bool", "@u8", "@[u8]", "[u8; 2]"):
+        callee = f"machine take(x:{carrier})->u8 {{42}}"
+        caller = 'machine main()->u8 {take("*+")}'
+        status = 0 if carrier in ("@[u8]", "[u8; 2]") else 249
+        check(callee + caller, status)
+        check(caller + callee, status)
+
+    check('machine main()->u8 {let x:@[u8]="A*";x[1]}', 0)
+    check('machine main()->u8 {let x:@[u8]="*";take(x)}'
+          'machine take(x:@[u8])->u8 {transition x.length==1 {true->42,_->1}}', 0)
+    for body in (
+        '"*"', '"*" as u8', 'let x:u32="*";42', 'mutable x:u8;x="*";42',
+        'let x:bool="*";42', 'let x:bool=1=="*";42', 'let x:bool="*"!=0;42',
+    ):
+        check(f"machine main()->u8 {{{body}}}", 249)
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2791,6 +2823,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_short_circuit_calls(binary, g2_exe)
         verify_comparison_arms(binary, g2_exe)
         verify_wrapping_bytes(binary, g2_exe)
+        verify_string_operands(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)

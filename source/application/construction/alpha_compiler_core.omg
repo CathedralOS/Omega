@@ -78,6 +78,9 @@ const ABOVE_U32_U64: u64 = 30;
 public const EXPR_READ_CALL: u64 = 31;
 public const EXPR_UNIT: u64 = 32;
 public const EXPR_EXIT_CALL: u64 = 33;
+// A literal packs a byte length and address into one register. It
+// cannot be consumed as a scalar just because it fits in a word.
+public const EXPR_STRING: u64 = 55;
 
 // Parameter shapes below MAX_DATAS identify records. MAX_DATAS denotes
 // an unclassified scalar. Integer constraints precede the concrete types
@@ -97,9 +100,10 @@ public const SCALAR_ADDRESS: u64 = 25;
 public const INDIRECT_PARAMETER: u64 = 26;
 // A name outside the scalar table may be a narrower integer carrier.
 // It permits an untyped magnitude, but cannot equal a known scalar.
-public const UNKNOWN_PARAMETER: u64 = 27;
-const SIGNED_MAGNITUDE: u64 = 28;
-const WIDE_MAGNITUDE: u64 = 29;
+public const BYTE_PARAMETER: u64 = 27;
+public const UNKNOWN_PARAMETER: u64 = 28;
+const SIGNED_MAGNITUDE: u64 = 29;
+const WIDE_MAGNITUDE: u64 = 30;
 // Array tags follow the scalar order. The size component of a parsed
 // type holds the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
@@ -4419,6 +4423,7 @@ public machine parameter_operand(
     transition {
         negative_i32(source) || source == NEGATED_I32 -> SIGNED_MAGNITUDE,
         source == EXPR_U64_ONLY -> WIDE_MAGNITUDE,
+        source == EXPR_STRING -> BYTE_PARAMETER,
         _ -> scalar_shape(source)
     }
 }
@@ -6426,7 +6431,8 @@ machine emit_comparison(
     let equality: bool = k == OPK_EQ || k == OPK_NEQ;
     let reverse: bool = k == OPK_GT || k == OPK_LE;
     let invert: bool = k == OPK_NEQ || k == OPK_LE || k == OPK_GE;
-    match left == EXPR_UNIT || right == EXPR_UNIT || (left == SCALAR_BOOL || right == SCALAR_BOOL) && (!equality || left != right) {
+    match left == EXPR_STRING || right == EXPR_STRING || left == EXPR_UNIT || right == EXPR_UNIT || (left == SCALAR_BOOL || right == SCALAR_BOOL)
+            && (!equality || left != right) {
         true -> set_err(st, ERR_TYPING),
         _ -> {}
     };
@@ -6580,6 +6586,7 @@ public machine check_scalar_value(
     let kind: u64 = st.last_expr_kind;
     let shape: u64 = scalar_shape(kind);
     transition {
+        kind == EXPR_STRING && slot != 3 && slot != ARRAY_U8 -> set_err(st, ERR_TYPING),
         slot == 0 && kind >= SCALAR_U8 && kind <= SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
         shape != 0 && ((slot >= 1 && slot <= 3) || (slot >= ARRAY_U8 && slot <= ARRAY_BOOL)) -> set_err(st, ERR_TYPING),
         slot < SCALAR_U8 || slot > SCALAR_ADDRESS -> {},
@@ -6683,7 +6690,7 @@ public machine check_integer_subject(
     let callee: u64 = st.last_callee;
     transition {
         st.last_expr_kind == EXPR_CALL -> constrain_result(st, callee, INTEGER_RESULT),
-        st.last_expr_kind == SCALAR_BOOL || st.last_expr_kind == SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
+        st.last_expr_kind == EXPR_STRING || st.last_expr_kind == SCALAR_BOOL || st.last_expr_kind == SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
         _ -> {}
     }
 }
@@ -6789,7 +6796,7 @@ machine cast_kind(
         target == SCALAR_ADDRESS && (shape == SCALAR_U8 || shape == SCALAR_U32 || shape == SCALAR_U64) -> SCALAR_ADDRESS,
         target == SCALAR_ADDRESS -> 0,
         source == SCALAR_ADDRESS && target == SCALAR_U64 -> SCALAR_U64,
-        source == SCALAR_ADDRESS -> 0,
+        source == SCALAR_ADDRESS || source == EXPR_STRING -> 0,
         target == 0 -> WIDE_INTEGER,
         target == SCALAR_BOOL -> SCALAR_BOOL,
         signed && target != SCALAR_I32 -> 0,

@@ -238,7 +238,7 @@ machine expr_lit_str(
     |acor|::patch_here(st, p_skip);
     let packed: u64 = ((((sl as + |numeric_policy|::Wrapping) * 4294967296) + str_addr)) as - |numeric_policy|::Wrapping;
     |acor|::emit_imm(st, 0, packed);
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::EXPR_STRING;
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -2009,6 +2009,12 @@ machine compile_let(
     let exclusive: bool = st.last_access == |acor|::EXCLUSIVE;
     let record: u64 = st.last_dtype;
     let off: u64 = |acor|::add_var(st, s, l, kind, size, 0, writable);
+    // The bootstrap checker only tracks a local slice descriptor
+    // when its backing is fixed at the declaration.
+    match kind == 3 && (writable == 1 || st.tok_kind != |acor|::TK_EQ) {
+        true -> |acor|::set_err(st, |acor|::ERR_CHECKING),
+        _ -> {}
+    };
     match st.tok_kind == |acor|::TK_EQ {
         true -> {
             |acor|::next_tok(st);
@@ -3545,7 +3551,8 @@ machine parameter_shape(
 ) -> u64 {
     transition {
         kind == 0 -> |acor|::UNKNOWN_PARAMETER,
-        record == |acor|::MAX_DATAS && (kind == 1 || kind == 3 || (kind >= |acor|::ARRAY_U8 && kind <= |acor|::ARRAY_BOOL)) -> |acor|::INDIRECT_PARAMETER,
+        kind == 3 || kind == |acor|::ARRAY_U8 -> |acor|::BYTE_PARAMETER,
+        record == |acor|::MAX_DATAS && (kind == 1 || (kind > |acor|::ARRAY_U8 && kind <= |acor|::ARRAY_BOOL)) -> |acor|::INDIRECT_PARAMETER,
         _ -> argument_shape(scalar_read_kind(kind), record)
     }
 }
