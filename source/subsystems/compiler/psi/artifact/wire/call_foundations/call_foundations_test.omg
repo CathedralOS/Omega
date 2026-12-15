@@ -12,8 +12,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -305,4 +304,45 @@ public machine test_boundary_external_register_and_outcomes()
     ];
     assert_eq_u32(|cf|::validate_outcome_subjects(true, 3u64, 1u64, 1u64, @subjects_ok[..]), |cf|::OK);
     assert_eq_u32(|cf|::validate_outcome_subjects(true, 3u64, 1u64, 1u64, @subjects_dup[..]), |cf|::ERR_OUTCOME_SUBJECT_POSITIONS);
+
+    // Negative twins: duplicate result-binding target_key, unknown multiplicity, unknown result kind bypassing provider checks.
+    let obligs_empty: [u64; 0] = [];
+    let transfers_empty: [|cf|::ClaimTransferEntry; 0] = [];
+    let dup_bindings: [|cf|::ResultClaimEntry; 2] = [
+        |cf|::ResultClaimEntry { claim_id: 1u64, is_whole_root: false, target_key: 100u64 },
+        |cf|::ResultClaimEntry { claim_id: 2u64, is_whole_root: false, target_key: 100u64 }
+    ];
+    let two_expected_keys: [u64; 2] = [100u64, 200u64];
+    assert_eq_u32(
+        |cf|::validate_call_machine(true, true, true, @obligs_empty[..], @transfers_empty[..], @transfers_empty[..], @dup_bindings[..], @two_expected_keys[..]),
+        |cf|::ERR_MACHINE_CALL_RESULT_CLAIMS
+    );
+    assert_eq_u32(|cf|::validate_result_claim_shape(false, 99u8, @dup_bindings[..0]), |cf|::ERR_RESULT_CLAIM_MULTIPLICITY);
+
+    let bad_kind_res: |cf|::StructuralResultSpec = |cf|::StructuralResultSpec {
+        kind: 99u8,
+        scalar_type: 0u64,
+        structural_type: 40u64,
+        multiplicity: |cf|::MULT_AFFINE,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 1u64
+    };
+    let bc_bad_kind: |cf|::BoundaryCallSpec = |cf|::BoundaryCallSpec {
+        boundary_found: true,
+        completion: |cf|::COMPLETION_NORMAL,
+        role: |cf|::ROLE_CALLABLE,
+        expected_result: bad_kind_res,
+        actual_result: bad_kind_res,
+        actual_scalar_args: 1u64,
+        formal_scalar_args: 1u64,
+        actual_struct_args: 1u64,
+        formal_struct_args: 1u64,
+        actual_obligs: 0u64,
+        formal_obligs: 0u64,
+        matching_provider_count: 1u64,
+        providers_claims_match: false
+    };
+    assert_eq_u32(|cf|::validate_boundary_call(bc_bad_kind, @quals[..], @quals[..], @proj[..], @proj[..], @receipts[..]), |cf|::ERR_BOUNDARY_CALL_RESULT);
 }

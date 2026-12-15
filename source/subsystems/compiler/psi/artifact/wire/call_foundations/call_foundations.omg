@@ -190,29 +190,58 @@ public machine all_distinct_u64(
     all_distinct_loop(items, 0u64)
 }
 
+machine slices_equal_u64_loop(
+    a: @[u64],
+    a_start: u64,
+    b: @[u64],
+    b_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires a_start <= a.length && len <= a.length - a_start
+    requires b_start <= b.length && len <= b.length - b_start
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true ->
+            match a[a_start + off] == b[b_start + off] {
+                false -> false,
+                true -> slices_equal_u64_loop(a, a_start, b, b_start, len, off + 1u64)
+            }
+    }
+}
+
 machine slices_equal_u64(
     a: @[u64],
     a_start: u64,
     b: @[u64],
     b_start: u64,
     rem: u64
+) -> bool {
+    match a_start <= a.length && rem <= a.length - a_start && b_start <= b.length && rem <= b.length - b_start {
+        false -> false,
+        true -> slices_equal_u64_loop(a, a_start, b, b_start, rem, 0u64)
+    }
+}
+
+machine slice_contains_u64_loop(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    off: u64,
+    needle: u64
 ) -> bool
-    terminates by rem
+    requires start <= items.length && len <= items.length - start && off <= len
+    terminates by len - off
 {
-    match rem == 0u64 {
-        true -> true,
-        false ->
-            match a_start >= a.length {
-                true -> false,
-                false ->
-                    match b_start >= b.length {
-                        true -> false,
-                        false ->
-                            match a[a_start] == b[b_start] {
-                                false -> false,
-                                true -> slices_equal_u64(a, a_start +% 1u64, b, b_start +% 1u64, rem - 1u64)
-                            }
-                    }
+    match off < len {
+        false -> false,
+        true ->
+            match items[start + off] == needle {
+                true -> true,
+                false -> slice_contains_u64_loop(items, start, len, off + 1u64, needle)
             }
     }
 }
@@ -222,20 +251,10 @@ machine slice_contains_u64(
     start: u64,
     rem: u64,
     needle: u64
-) -> bool
-    terminates by rem
-{
-    match rem == 0u64 {
-        true -> false,
-        false ->
-            match start >= items.length {
-                true -> false,
-                false ->
-                    match items[start] == needle {
-                        true -> true,
-                        false -> slice_contains_u64(items, start +% 1u64, rem - 1u64, needle)
-                    }
-            }
+) -> bool {
+    match start <= items.length && rem <= items.length - start {
+        false -> false,
+        true -> slice_contains_u64_loop(items, start, rem, 0u64, needle)
     }
 }
 
@@ -455,6 +474,41 @@ machine all_transfers_match_contract(
     }
 }
 
+machine result_binding_keys_distinct_from(
+    bindings: @[ResultClaimEntry],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> true,
+        false ->
+            match bindings[idx].target_key == needle {
+                true -> false,
+                false -> result_binding_keys_distinct_from(bindings, needle, idx + 1u64)
+            }
+    }
+}
+
+machine result_binding_keys_distinct(
+    bindings: @[ResultClaimEntry],
+    idx: u64
+) -> bool
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> true,
+        false ->
+            match result_binding_keys_distinct_from(bindings, bindings[idx].target_key, idx + 1u64) {
+                false -> false,
+                true -> result_binding_keys_distinct(bindings, idx + 1u64)
+            }
+    }
+}
+
 machine all_result_claims_in_sorted_expected(
     bindings: @[ResultClaimEntry],
     expected_keys: @[u64],
@@ -505,7 +559,10 @@ public machine validate_call_machine(
                                             match expected_sorted {
                                                 false -> ERR_MACHINE_CALL_RESULT_CLAIMS,
                                                 true ->
-                                                    match result_bindings.length == expected_result_keys.length {
+                                                    match result_bindings.length == expected_result_keys.length && result_binding_keys_distinct(
+                                                            result_bindings,
+                                                            0u64
+                                                        ) {
                                                         false -> ERR_MACHINE_CALL_RESULT_CLAIMS,
                                                         true ->
                                                             match all_result_claims_in_sorted_expected(result_bindings, expected_result_keys, 0u64) {
@@ -546,6 +603,29 @@ public machine validate_call_structural_scalar(
     }
 }
 
+machine all_expected_in_actual_loop(
+    expected: @[u64],
+    e_start: u64,
+    e_len: u64,
+    off: u64,
+    actual: @[u64],
+    a_start: u64,
+    a_count: u64
+) -> bool
+    requires e_start <= expected.length && e_len <= expected.length - e_start && off <= e_len
+    requires a_start <= actual.length && a_count <= actual.length - a_start
+    terminates by e_len - off
+{
+    match off < e_len {
+        false -> true,
+        true ->
+            match slice_contains_u64(actual, a_start, a_count, expected[e_start + off]) {
+                false -> false,
+                true -> all_expected_in_actual_loop(expected, e_start, e_len, off + 1u64, actual, a_start, a_count)
+            }
+    }
+}
+
 machine all_expected_in_actual(
     expected: @[u64],
     e_start: u64,
@@ -553,20 +633,40 @@ machine all_expected_in_actual(
     actual: @[u64],
     a_start: u64,
     a_count: u64
+) -> bool {
+    match e_start <= expected.length && e_rem <= expected.length - e_start && a_start <= actual.length && a_count <= actual.length - a_start {
+        false -> false,
+        true -> all_expected_in_actual_loop(expected, e_start, e_rem, 0u64, actual, a_start, a_count)
+    }
+}
+
+machine has_extra_unpreserved_loop(
+    actual: @[u64],
+    a_start: u64,
+    a_len: u64,
+    off: u64,
+    expected: @[u64],
+    e_start: u64,
+    e_count: u64,
+    preserved: @[u64]
 ) -> bool
-    terminates by e_rem
+    requires a_start <= actual.length && a_len <= actual.length - a_start && off <= a_len
+    requires e_start <= expected.length && e_count <= expected.length - e_start
+    terminates by a_len - off
 {
-    match e_rem == 0u64 {
-        true -> true,
-        false ->
-            match e_start >= expected.length {
-                true -> false,
+    match off < a_len {
+        false -> false,
+        true -> {
+            let row: u64 = actual[a_start + off];
+            match slice_contains_u64(expected, e_start, e_count, row) {
+                true -> has_extra_unpreserved_loop(actual, a_start, a_len, off + 1u64, expected, e_start, e_count, preserved),
                 false ->
-                    match slice_contains_u64(actual, a_start, a_count, expected[e_start]) {
-                        false -> false,
-                        true -> all_expected_in_actual(expected, e_start +% 1u64, e_rem - 1u64, actual, a_start, a_count)
+                    match slice_contains_u64(preserved, 0u64, preserved.length, row) {
+                        false -> true,
+                        true -> has_extra_unpreserved_loop(actual, a_start, a_len, off + 1u64, expected, e_start, e_count, preserved)
                     }
             }
+        }
     }
 }
 
@@ -578,26 +678,10 @@ machine has_extra_unpreserved(
     e_start: u64,
     e_count: u64,
     preserved: @[u64]
-) -> bool
-    terminates by a_rem
-{
-    match a_rem == 0u64 {
-        true -> false,
-        false ->
-            match a_start >= actual.length {
-                true -> false,
-                false -> {
-                    let row: u64 = actual[a_start];
-                    match slice_contains_u64(expected, e_start, e_count, row) {
-                        true -> has_extra_unpreserved(actual, a_start +% 1u64, a_rem - 1u64, expected, e_start, e_count, preserved),
-                        false ->
-                            match slice_contains_u64(preserved, 0u64, preserved.length, row) {
-                                false -> true,
-                                true -> has_extra_unpreserved(actual, a_start +% 1u64, a_rem - 1u64, expected, e_start, e_count, preserved)
-                            }
-                    }
-                }
-            }
+) -> bool {
+    match a_start <= actual.length && a_rem <= actual.length - a_start && e_start <= expected.length && e_count <= expected.length - e_start {
+        false -> true,
+        true -> has_extra_unpreserved_loop(actual, a_start, a_rem, 0u64, expected, e_start, e_count, preserved)
     }
 }
 
@@ -631,7 +715,8 @@ public machine validate_call_structural(
                 false -> false,
                 true -> slices_equal_u64(actual_quals, actual_result.qual_start, expected_quals, expected_result.qual_start, actual_result.qual_count)
             };
-            let sig_ok: bool = actual_args == callee_args && actual_struct_args == callee_struct_params && evidence_payloadless_ok && actual_result.structural_type == expected_result.structural_type
+            let sig_ok: bool = actual_args == callee_args && actual_struct_args == callee_struct_params && evidence_payloadless_ok && actual_result.kind == RESULT_STRUCTURAL
+                && expected_result.kind == RESULT_STRUCTURAL && actual_result.multiplicity <= MULT_LINEAR && actual_result.structural_type == expected_result.structural_type
                 && actual_result.multiplicity == expected_result.multiplicity && quals_eq && all_expected_in_actual(
                 expected_proj,
                 expected_result.proj_start,
@@ -729,6 +814,7 @@ public machine validate_result_claim_shape(
     multiplicity: u8,
     claims: @[ResultClaimEntry]
 ) -> u32 {
+    let valid_mult: bool = multiplicity <= MULT_LINEAR;
     let whole_root_only: bool = match claims.length == 1u64 {
         true -> claims[0u64].is_whole_root,
         false -> false
@@ -739,9 +825,9 @@ public machine validate_result_claim_shape(
     };
     let unrestricted_ok: bool = match multiplicity == MULT_UNRESTRICTED {
         true -> claims.length == 0u64,
-        false -> true
+        false -> valid_mult
     };
-    match claims_ids_distinct(claims, 0u64) {
+    match valid_mult && claims_ids_distinct(claims, 0u64) {
         false -> ERR_RESULT_CLAIM_MULTIPLICITY,
         true ->
             match linear_ok {
@@ -818,14 +904,18 @@ machine boundary_results_equal(
                     match expected.kind == RESULT_SCALAR {
                         true -> expected.scalar_type == actual.scalar_type,
                         false ->
-                            expected.structural_type == actual.structural_type && expected.multiplicity == actual.multiplicity && expected.qual_count == actual.qual_count
-                                && expected.proj_count == actual.proj_count && slices_equal_u64(
-                                expected_quals,
-                                expected.qual_start,
-                                actual_quals,
-                                actual.qual_start,
-                                expected.qual_count
-                            ) && slices_equal_u64(expected_proj, expected.proj_start, actual_proj, actual.proj_start, expected.proj_count)
+                            match expected.kind == RESULT_STRUCTURAL && expected.multiplicity <= MULT_LINEAR {
+                                false -> false,
+                                true ->
+                                    expected.structural_type == actual.structural_type && expected.multiplicity == actual.multiplicity && expected.qual_count == actual.qual_count
+                                        && expected.proj_count == actual.proj_count && slices_equal_u64(
+                                        expected_quals,
+                                        expected.qual_start,
+                                        actual_quals,
+                                        actual.qual_start,
+                                        expected.qual_count
+                                    ) && slices_equal_u64(expected_proj, expected.proj_start, actual_proj, actual.proj_start, expected.proj_count)
+                            }
                     }
             }
     }
