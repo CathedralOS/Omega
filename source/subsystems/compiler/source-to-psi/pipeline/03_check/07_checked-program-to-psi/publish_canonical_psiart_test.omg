@@ -1887,6 +1887,27 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     require_ok(bufs.workspace.input.structural_types[0].has_erased_lifetimes);
 
+    // The same descriptor type serves the stored field and the
+    // independent shared parameter. A field read captures a new place.
+    program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 2 };
+    typed.sym_types[(label - 1) as u64] = bytes;
+    program.fields[1].type_id = bytes;
+    _ = |lowered_ir|::append_local(@mutable program, 101, bytes, true, false);
+    program.machines[0].local_count = 2;
+    program.machines[0].param_count = 2;
+    let receiver: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, borrow, 1, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_READ, bytes, receiver, 1, 0);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 3 && bufs.workspace.input.structural_params[1].structural_type == 1);
+    require_ok(bufs.workspace.input.structural_params[1].access == |declaration|::ACCESS_SHARED_BORROW);
+    let copied: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
+    require_ok(copied.op_tag == |structural|::OP_STRUCTURAL_LEAF_COPY && copied.id_a == bufs.workspace.input.structural_params[0].place_id);
+    require_ok(copied.count_a == 1 && bufs.workspace.input.path_segs[0].field_index == 1);
+    require_ok(bufs.workspace.input.struct_op_results[0].structural_type == 1 && bufs.workspace.input.struct_op_results[0].place_id == bufs.workspace.value_places[4].id);
+    require_ok(bufs.workspace.value_places[4].access == |declaration|::ACCESS_SHARED_BORROW && bufs.workspace.val_remap[4] == 0);
+    program.insts[4].arg_b = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
     machine shared(
         pool: @mutable |typed_table|::TypePool,
         element: u32
