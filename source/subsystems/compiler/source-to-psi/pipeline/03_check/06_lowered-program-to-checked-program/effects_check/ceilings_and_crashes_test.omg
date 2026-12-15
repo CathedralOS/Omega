@@ -1930,3 +1930,262 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     );
     require_true(budget_exhausted_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && budget_exhausted_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
 }
+
+public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
+    satisfies CeilingsAndCrashesTests::run
+    crashes? Trap
+{
+    let service_pool: [u64; 2] = [10u64, 20u64];
+    let entry_pool: [|cc|::CeilingEntry; 2] = [
+        |cc|::CeilingEntry {
+            kind: |cc|::ENTRY_SERVICE,
+            id_or_param: 10u64,
+            path_hash: 0u64
+        },
+        |cc|::CeilingEntry {
+            kind: |cc|::ENTRY_SERVICE,
+            id_or_param: 20u64,
+            path_hash: 0u64
+        }
+    ];
+    let caller_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
+        kind: |cc|::ENVELOPE_RUNTIME,
+        reach_closed: true,
+        reach_start: 0u32,
+        reach_end: 2u32,
+        entries_closed: true,
+        entries_start: 0u32,
+        entries_end: 2u32,
+        has_suspension: true,
+        may_suspend: false,
+        has_blocking: true,
+        may_block: false,
+        may_diverge: false
+    };
+    let two_service_callee: |cc|::CeilingEnvelope = caller_env;
+    let bad_entries_callee: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
+        kind: |cc|::ENVELOPE_RUNTIME,
+        reach_closed: true,
+        reach_start: 0u32,
+        reach_end: 1u32,
+        entries_closed: true,
+        entries_start: 0u32,
+        entries_end: 5u32,
+        has_suspension: true,
+        may_suspend: false,
+        has_blocking: true,
+        may_block: false,
+        may_diverge: false
+    };
+    let direct_site: |cc|::CallCeilingSite = |cc|::CallCeilingSite {
+        caller_machine_id: 1u64,
+        construct_kind: |cc|::CONSTRUCT_OPERATION,
+        construct_id: 50u64,
+        callee_kind: |cc|::CALLEE_MACHINE,
+        callee_id: 2u64,
+        has_required_contract: false,
+        checked_callee_body: true,
+        has_static_applied_reach: false,
+        static_applied_open: false,
+        static_applied_start: 0u32,
+        static_applied_end: 0u32,
+        callee_is_static_binder: false,
+        callee_is_premised_generic: false,
+        caller_is_premised_generic: false,
+        has_static_reach_parameters: false,
+        is_installation_refinement_caller: false,
+        use_inferred_helper_narrowing: false
+    };
+    let no_possibilities: |cc|::ResolvedCallablePossibilities = |cc|::ResolvedCallablePossibilities {
+        descriptor_start: 0u32,
+        descriptor_end: 0u32,
+        formal_start: 0u32,
+        formal_end: 0u32,
+        unresolved_start: 0u32,
+        unresolved_end: 0u32
+    };
+    let empty_desc: [|cc|::DescriptorRecord; 1] = [|cc|::DescriptorRecord { descriptor_id: 1u64, machine_id: 2u64, is_requirement: false, envelope: caller_env }];
+    let empty_formal: [|cc|::FormalCallableOrigin; 1] = [|cc|::FormalCallableOrigin { owner_machine_id: 1u64, entry: entry_pool[0u64], contract_envelope: caller_env }];
+    let empty_unresolved: [|cc|::CeilingEnvelope; 1] = [caller_env];
+    let empty_narrowed: [u64; 1] = [0u64];
+    let empty_excess: |cc|::CeilingExcess = |cc|::CeilingExcess {
+        axis: 0u8,
+        machine_id: 0u64,
+        construct_kind: 0u8,
+        construct_id: 0u64,
+        contributor_kind: 0u8,
+        contributor_id: 0u64,
+        outside_count: 0u64,
+        first_outside_entry: entry_pool[0u64]
+    };
+    mutable big_reach: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable tiny_reach: [u64; 1] = [0u64];
+    mutable big_entries: [|cc|::CeilingEntry; 4] = [
+        entry_pool[0u64],
+        entry_pool[0u64],
+        entry_pool[0u64],
+        entry_pool[0u64]
+    ];
+    mutable tiny_entries: [|cc|::CeilingEntry; 1] = [entry_pool[0u64]];
+    mutable excess_buffer: [|cc|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
+
+    // 1. Positive twin: sufficient buffers accept 2-service / 2-entry callee.
+    let ok_call: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+        direct_site,
+        caller_env,
+        two_service_callee,
+        no_possibilities,
+        @empty_desc[..],
+        @empty_formal[..],
+        @empty_unresolved[..],
+        @empty_narrowed[..],
+        0u64,
+        @service_pool[..],
+        @entry_pool[..],
+        |cc|::AXES_ALL,
+        @mutable big_reach[..],
+        @mutable big_entries[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(ok_call.refusal.reason == |cc|::REFUSAL_OK && ok_call.reach_count == 2u64 && ok_call.entry_count == 2u64 && ok_call.excess_count == 0u64);
+
+    // 2. Negative twin: reach_buffer overflow fails closed.
+    let reach_overflow: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+        direct_site,
+        caller_env,
+        two_service_callee,
+        no_possibilities,
+        @empty_desc[..],
+        @empty_formal[..],
+        @empty_unresolved[..],
+        @empty_narrowed[..],
+        0u64,
+        @service_pool[..],
+        @entry_pool[..],
+        |cc|::AXES_ALL,
+        @mutable tiny_reach[..],
+        @mutable big_entries[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(reach_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && reach_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+
+    // 3. Negative twin: entry_buffer overflow fails closed and refusal is propagated.
+    let entry_overflow: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+        direct_site,
+        caller_env,
+        two_service_callee,
+        no_possibilities,
+        @empty_desc[..],
+        @empty_formal[..],
+        @empty_unresolved[..],
+        @empty_narrowed[..],
+        0u64,
+        @service_pool[..],
+        @entry_pool[..],
+        |cc|::AXES_ALL,
+        @mutable big_reach[..],
+        @mutable tiny_entries[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(entry_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && entry_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+
+    // 4. Negative twin: out-of-bounds closed entries span fails closed.
+    let bad_entry_span: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+        direct_site,
+        caller_env,
+        bad_entries_callee,
+        no_possibilities,
+        @empty_desc[..],
+        @empty_formal[..],
+        @empty_unresolved[..],
+        @empty_narrowed[..],
+        0u64,
+        @service_pool[..],
+        @entry_pool[..],
+        |cc|::AXES_ALL,
+        @mutable big_reach[..],
+        @mutable big_entries[..],
+        @mutable excess_buffer[..],
+        0u64
+    );
+    require_true(bad_entry_span.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_entry_span.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+
+    // 5. Negative twins for apply_static_call_reach: output service overflow and OOB param span fail closed.
+    let param_pool: [u64; 1] = [2u64];
+    let apps: [|cc|::StaticReachApplicationRow; 1] = [|cc|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
+    let args: [|cc|::StaticReachArgumentRow; 1] = [|cc|::StaticReachArgumentRow { requirement_machine_id: 2u64, selected_machine_id: 3u64, conformance_index: 0u32, child_start: 0u32, child_end: 0u32 }];
+    let summaries_ok: [|cc|::StaticReachSummaryRow; 2] = [
+        |cc|::StaticReachSummaryRow {
+            machine_id: 1u64,
+            concrete_start: 0u32,
+            concrete_end: 1u32,
+            param_start: 0u32,
+            param_end: 1u32,
+            suspension_hash: 1u64,
+            blocking_hash: 2u64,
+            crash_zero_hash: 3u64,
+            crash_one_hash: 4u64,
+            termination_hash: 5u64,
+            termination_concrete: false
+        },
+        |cc|::StaticReachSummaryRow {
+            machine_id: 3u64,
+            concrete_start: 1u32,
+            concrete_end: 2u32,
+            param_start: 0u32,
+            param_end: 0u32,
+            suspension_hash: 1u64,
+            blocking_hash: 2u64,
+            crash_zero_hash: 3u64,
+            crash_one_hash: 4u64,
+            termination_hash: 5u64,
+            termination_concrete: false
+        }
+    ];
+    let summaries_bad_param: [|cc|::StaticReachSummaryRow; 1] = [|cc|::StaticReachSummaryRow { machine_id: 1u64, concrete_start: 0u32, concrete_end: 1u32, param_start: 0u32, param_end: 5u32, suspension_hash: 1u64, blocking_hash: 2u64, crash_zero_hash: 3u64, crash_one_hash: 4u64, termination_hash: 5u64, termination_concrete: false }];
+    let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
+    let req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
+
+    let apply_overflow: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+        10u64,
+        77u64,
+        |cc|::CALLEE_MACHINE,
+        1u64,
+        false,
+        @apps[..],
+        1u64,
+        @args[..],
+        @summaries_ok[..],
+        2u64,
+        @req_ceilings[..],
+        1u64,
+        @service_pool[..],
+        @param_pool[..],
+        @mutable tiny_reach[..]
+    );
+    require_true(apply_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
+        && !apply_overflow.has_contribution);
+
+    let apply_bad_param: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+        10u64,
+        77u64,
+        |cc|::CALLEE_MACHINE,
+        1u64,
+        false,
+        @apps[..],
+        1u64,
+        @args[..],
+        @summaries_bad_param[..],
+        1u64,
+        @req_ceilings[..],
+        1u64,
+        @service_pool[..],
+        @param_pool[..],
+        @mutable big_reach[..]
+    );
+    require_true(apply_bad_param.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_bad_param.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
+        && !apply_bad_param.has_contribution);
+}
