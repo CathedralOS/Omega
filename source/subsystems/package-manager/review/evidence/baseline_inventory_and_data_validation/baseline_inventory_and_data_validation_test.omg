@@ -13,8 +13,7 @@ machine require_ok(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -108,4 +107,7 @@ public machine test_data_coordinates_and_provider_plan_lookup()
         |bidv|::ProviderPlanKey { schema_id: 1u64, provider_id: 1u64, plan_index: 1u64 }
     ];
     require_ok(!|bidv|::plan_keys_are_sorted(@unsorted_plans[..], 2u64));
+    // Unsorted provider plans fail closed even when the queried pair appears in the slice.
+    require_ok(!|bidv|::has_provider_plan_sorted(@unsorted_plans[..], 2u64, 3u64, 1u64));
+    require_ok(!|bidv|::has_provider_plan_sorted(@unsorted_plans[..], 2u64, 1u64, 1u64));
 }
