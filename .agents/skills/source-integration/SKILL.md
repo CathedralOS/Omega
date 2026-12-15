@@ -19,15 +19,21 @@ git grep -nE '::(prepare_build_sources|parse_selected|run_project_build_driver|p
 1. Pick the first layer blocking the project. Follow the data from the actual
    caller to the next consumer, including who keeps the bytes alive. Look
    ahead for the next unconditional refusal on both commands.
+   Check [active claims by path](troubleshooting.md#concurrent-changes)
+   before editing and again before a long build if the first failure changed.
+   Include the producer, its immediate consumer and their shared tables.
 2. Batch the entire layer across callers, shared code, dependencies and
    positive and negative tests. Reuse working packages. A new helper used
    only in tests leaves the project blocked. Keep the batch open until the
    command reaches the next real check or an external dependency blocks it.
 3. Run the smallest check that can reject an uncertain assumption. Combine
-   compatible checks, then build the hosted compiler once for the edited
+   compatible checks. For installed Build failures, use the [two-case probe](troubleshooting.md#build-input-probe)
+   before rebuilding the CLI. Then build the hosted compiler once for the edited
    inputs. Run both commands on the same project, its direct file and a
    broken twin. Run the emitted executable. Keep results for unchanged
-   inputs and rerun affected checks after rebasing.
+   inputs and rerun affected checks after rebasing. Save the tested revision
+   with the results. Before acting on a failure, check what merged in those
+   paths while the build ran. Reuse the first failing input on the new code.
 4. Compare how many projects reached the next layer and how many produced
    the expected result. If the same command stops in the same place, trace
    why the new path was skipped before doing another build. Continue with
