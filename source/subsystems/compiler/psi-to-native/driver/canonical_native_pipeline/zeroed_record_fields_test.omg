@@ -556,13 +556,9 @@ public machine test_owned_sum_move_requires_the_destination_cleanup(
     crashes? Trap
 {
     prepare_case(bufs);
-    bufs.publish_input.structural_places[1] = bufs.publish_input.structural_places[0];
-    bufs.publish_input.structural_places[1].place_id = 2;
-    bufs.publish_input.structural_places[1].kind.id_a = 3;
-    bufs.publish_input.structural_place_count = 2;
-    bufs.publish_input.struct_op_results[1] = bufs.publish_input.struct_op_results[0];
-    bufs.publish_input.struct_op_results[1].place_id = 2;
-    bufs.publish_input.struct_op_result_count = 2;
+    // Use Empty to allocate the second result home and dispatch without
+    // adding fields. Replace its constructor so the move starts with a vacant local.
+    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 3, 1, 3, 1, 0) == 2);
     bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL,
         result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
@@ -581,13 +577,6 @@ public machine test_owned_sum_move_requires_the_destination_cleanup(
     };
     bufs.publish_input.struct_op_count = 3;
     let unit: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
-    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
-        id: 3,
-        result: unit,
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 1,
-        ..
-    };
     bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
         id: 4,
         result: unit,
