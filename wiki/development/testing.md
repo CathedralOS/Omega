@@ -407,6 +407,19 @@ against the same subsystem and stage rules. The report separates Build and
 Product edges. Add `--profile <name>` and put Build arguments after `--`.
 The default target is the host.
 
+To audit overlapping roots together, list their entries after `--evaluate`.
+Use `--all-hosted` to request all six hosted targets in one opening per root.
+
+```sh
+mbx xtask check-boundary --evaluate source/subsystems/compiler/psi/artifact/wire/build.omg source/subsystems/compiler/psi/artifact/codec/build.omg --all-hosted
+```
+
+Each root runs its own Build and checks each requested target. The offline
+planner can reuse a completed dependency handoff when the source, Build
+observations, package inputs and target match. The audit reports the number
+of handoffs reused. It discards this bounded in-memory data when it exits.
+Profiles and trailing Build arguments apply to every entry.
+
 A clean result covers the selected invocation. Run each configuration you
 ship, keep the repository scan for inactive files and import checks, and use
 `omega build --compare-tests` to verify test execution.
