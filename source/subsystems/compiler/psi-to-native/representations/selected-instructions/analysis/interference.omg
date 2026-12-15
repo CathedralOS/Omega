@@ -64,29 +64,33 @@ public machine intf_push(
     let ec: u64 = t.edge_count;
     let rc: u64 = t.run_count;
     match ec < INTF_MAX_EDGES && rc <= INTF_MAX_RUNS {
-        true -> {
-            let new_end: u64 = ec + 1u64;
-            match rc > 0u64 && t.lower_ids[rc - 1u64] == pair.lower {
+        true ->
+            match (rc == 0u64 && ec == 0u64) || (rc > 0u64 && t.run_ends[rc - 1u64] == ec) {
+                false -> false,
                 true -> {
-                    t.higher_ids[ec] = pair.higher;
-                    t.edge_count = new_end;
-                    t.run_ends[rc - 1u64] = new_end;
-                    true
-                },
-                _ ->
-                    match rc < INTF_MAX_RUNS {
+                    let new_end: u64 = ec + 1u64;
+                    match rc > 0u64 && t.lower_ids[rc - 1u64] == pair.lower {
                         true -> {
                             t.higher_ids[ec] = pair.higher;
                             t.edge_count = new_end;
-                            t.lower_ids[rc] = pair.lower;
-                            t.run_ends[rc] = new_end;
-                            t.run_count = rc + 1u64;
+                            t.run_ends[rc - 1u64] = new_end;
                             true
                         },
-                        _ -> false
+                        _ ->
+                            match rc < INTF_MAX_RUNS {
+                                true -> {
+                                    t.higher_ids[ec] = pair.higher;
+                                    t.edge_count = new_end;
+                                    t.lower_ids[rc] = pair.lower;
+                                    t.run_ends[rc] = new_end;
+                                    t.run_count = rc + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
                     }
-            }
-        },
+                }
+            },
         _ -> false
     }
 }
@@ -103,26 +107,30 @@ public machine intf_extend_lower_run(
             let rc: u64 = t.run_count;
             match ec <= INTF_MAX_EDGES && highers.length <= INTF_MAX_EDGES - ec && rc <= INTF_MAX_RUNS {
                 true ->
-                    match rc > 0u64 && t.lower_ids[rc - 1u64] == lower {
-                        true -> {
-                            copy_h(t, ec, highers, 0u64);
-                            let new_end: u64 = ec + highers.length;
-                            t.edge_count = new_end;
-                            t.run_ends[rc - 1u64] = new_end;
-                            true
-                        },
-                        _ ->
-                            match rc < INTF_MAX_RUNS {
+                    match (rc == 0u64 && ec == 0u64) || (rc > 0u64 && t.run_ends[rc - 1u64] == ec) {
+                        false -> false,
+                        true ->
+                            match rc > 0u64 && t.lower_ids[rc - 1u64] == lower {
                                 true -> {
                                     copy_h(t, ec, highers, 0u64);
                                     let new_end: u64 = ec + highers.length;
                                     t.edge_count = new_end;
-                                    t.lower_ids[rc] = lower;
-                                    t.run_ends[rc] = new_end;
-                                    t.run_count = rc + 1u64;
+                                    t.run_ends[rc - 1u64] = new_end;
                                     true
                                 },
-                                _ -> false
+                                _ ->
+                                    match rc < INTF_MAX_RUNS {
+                                        true -> {
+                                            copy_h(t, ec, highers, 0u64);
+                                            let new_end: u64 = ec + highers.length;
+                                            t.edge_count = new_end;
+                                            t.lower_ids[rc] = lower;
+                                            t.run_ends[rc] = new_end;
+                                            t.run_count = rc + 1u64;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
                             }
                     },
                 _ -> false

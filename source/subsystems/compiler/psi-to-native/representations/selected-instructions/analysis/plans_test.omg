@@ -100,7 +100,21 @@ public machine test_constraints_liveness_plan_sharing_and_live_range_overlap(
     require_true(!|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
     // Reversed fragment [9, 5) is rejected.
     require_true(!|pl|::live_range_push_fragment(@mutable bufs.lr_b, |pl|::LiveRangeFragment { block_id: 0u32, start_point: 9u32, end_point: 5u32 }));
+    // Empty fragment [4, 4) inside [2, 6) must NOT report overlap.
+    require_true(!|pl|::fragments_overlap(
+        |pl|::LiveRangeFragment { block_id: 0u32, start_point: 4u32, end_point: 4u32 },
+        |pl|::LiveRangeFragment { block_id: 0u32, start_point: 2u32, end_point: 6u32 }
+    ));
     // Adding overlapping [5, 7) on same block produces overlap.
     require_true(|pl|::live_range_push_fragment(@mutable bufs.lr_b, |pl|::LiveRangeFragment { block_id: 0u32, start_point: 5u32, end_point: 7u32 }));
+    require_true(|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
+
+    // Corrupted out-of-range lengths must fail closed.
+    bufs.plan_b = bufs.plan_a;
+    bufs.plan_a.func_len = 99u64;
+    bufs.plan_b.func_len = 99u64;
+    require_true(!|pl|::liveness_plan_eq(@bufs.plan_a, @bufs.plan_b));
+    bufs.lr_a.fragment_len = 99u64;
+    bufs.lr_b.fragment_len = 0u64;
     require_true(|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
 }

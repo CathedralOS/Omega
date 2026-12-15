@@ -552,7 +552,7 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let r: VirtualRegister = f.vregs[i];
-                match r.origin_kind == ORIGIN_SPILL_ADDRESS && (idset_contains(@sc.live_vregs, r.id) || idset_contains(@sc.live_insts, r.origin_inst_or_block)) {
+                match r.origin_kind == ORIGIN_SPILL_ADDRESS && idset_contains(@sc.live_vregs, r.id) && idset_contains(@sc.live_insts, r.origin_inst_or_block) {
                     true -> {
                         let ec: u64 = sc.extra_vreg_count;
                         match ec < COMP_MAX_VREGS {

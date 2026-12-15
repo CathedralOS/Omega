@@ -88,4 +88,9 @@ public machine test_compressed_interference_runs_sort_and_search(
     // Calling sort_and_dedup on an already strictly sorted table hits the fast path cleanly.
     |intf|::intf_sort_and_dedup(@mutable bufs.table, @mutable bufs.scratch);
     require_true(bufs.table.edge_count == 6u64 && |intf|::intf_is_strictly_sorted(@bufs.table));
+
+    // Corrupted run_ends header must fail closed on push and extend.
+    bufs.table.run_ends[1u64] = 5u64;
+    require_true(!|intf|::intf_push(@mutable bufs.table, |intf|::VirtualInterference { lower: 5u32, higher: 6u32 }));
+    require_true(!|intf|::intf_extend_lower_run(@mutable bufs.table, 5u32, @h2[..]));
 }
