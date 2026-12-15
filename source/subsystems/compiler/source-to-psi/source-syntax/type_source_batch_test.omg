@@ -679,6 +679,42 @@ public machine test_primitive_binders_and_callable_arguments_are_independent()
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == 0);
 }
 
+public machine test_float_carriers_follow_the_literal_spelling()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    expect("machine sample() -> f32 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f64 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { 1.25e2 }", |types|::TYPE_UNTYPED_FLOAT, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { - 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { -1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f64 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    expect("machine sample() -> f32 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    expect("const A = - 3.5f32;", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("const A = 1.25;", @mutable file) in |syntax|::ParseResult::Parse);
+
+    machine expect(
+        source: @[u8],
+        expected: u32,
+        refusal: u8
+    )
+        crashes? Trap
+    {
+        mutable parsed: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable symbols);
+        check(|side|::is_ok(@symbols));
+        |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
+        check(typed.refusal.kind == refusal);
+        let count: u64 = parsed.roots.tables.expressions.count;
+        check(count > 0 && count <= typed.expr_types.length);
+        check(typed.expr_types[count - 1] == expected);
+    }
+}
+
 public machine test_fixed_integer_spellings_share_literal_types()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
