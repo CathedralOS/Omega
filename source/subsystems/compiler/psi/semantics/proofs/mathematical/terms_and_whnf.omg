@@ -5,6 +5,8 @@
 // {term/term.rs, term/substitution.rs, conversion.rs, signature.rs, typing/typing.rs}` 1:1.
 
 use levels.omg as lv;
+use inferred_types.omg as handles;
+use remap_memo.omg as remap;
 
 // Term tags matching `Term` variants 1:1.
 public const TERM_DUMMY: u8 = 0u8;
@@ -633,7 +635,12 @@ machine term_remap(
     w_kind[0] = 0u8;
     w_handle[0] = root;
     w_scope[0] = init_scope;
-    step(nodes, len, mode, param, @mutable w_kind, @mutable w_handle, @mutable w_scope, 1u64, @mutable vals, 0u64, 65536u64)
+    // Each query reads an immutable input prefix and appends its results.
+    // Row indices stay valid for the query, including index zero.
+    mutable memo: |remap|::RemapMemo;
+    |remap|::rm_init(@mutable memo);
+    |remap|::rm_begin(@mutable memo);
+    step(@mutable memo, len, nodes, len, mode, param, @mutable w_kind, @mutable w_handle, @mutable w_scope, 1u64, @mutable vals, 0u64, 65536u64)
 
     machine zero_u8(
         buf: @mutable [u8],
@@ -946,7 +953,26 @@ machine term_remap(
         }
     }
 
+    machine remember(
+        memo: @mutable |remap|::RemapMemo,
+        key: |handles|::GenHandle,
+        scope: u32,
+        values: @[u32; 64],
+        depth: u64
+    ) {
+        match depth > 0u64 && depth <= MAX_TERM_STACK {
+            true -> {
+                let result: |handles|::GenHandle = |handles|::GenHandle { index: values[depth - 1u64], generation: 0u32 };
+                // If all overflow slots are taken the next visit simply recomputes.
+                _ = |remap|::rm_put(memo, key, scope, result, |remap|::RM_DENSE_CAP);
+            },
+            _ -> {}
+        }
+    }
+
     machine step(
+        memo: @mutable |remap|::RemapMemo,
+        input_len: u32,
         nodes: @mutable [TermNode],
         len: u32,
         mode: u8,
@@ -977,14 +1003,34 @@ machine term_remap(
                         let h: u32 = w_handle[nwsp];
                         let sc: u32 = w_scope[nwsp];
                         let hi: u64 = h as u64;
-                        match h < len && hi < nodes.length {
+                        match h < input_len && hi < nodes.length {
                             true -> {
                                 let node: TermNode = nodes[hi];
+                                let key: |handles|::GenHandle = |handles|::GenHandle { index: h, generation: 0u32 };
                                 match kind {
                                     0u8 -> {
                                         let arity: u64 = term_child_count(node.tag);
-                                        match arity == 0u64 {
-                                            true -> {
+                                        let cached: |remap|::RemapLookup = |remap|::rm_get(memo, key, sc);
+                                        transition {
+                                            cached.found && vsp < MAX_TERM_STACK -> {
+                                                vals[vsp] = cached.result.index;
+                                                step(
+                                                    memo,
+                                                    input_len,
+                                                    nodes,
+                                                    len,
+                                                    mode,
+                                                    param,
+                                                    w_kind,
+                                                    w_handle,
+                                                    w_scope,
+                                                    nwsp,
+                                                    vals,
+                                                    vsp + 1u64,
+                                                    remaining_steps - 1u64
+                                                )
+                                            },
+                                            arity == 0u64 -> {
                                                 let lr: StepUpdateResult = handle_leaf(nodes, len, mode, param, h, node, sc, vals, vsp);
                                                 match lr.status != KERNEL_OK {
                                                     true -> TermOpResult {
@@ -993,8 +1039,11 @@ machine term_remap(
                                                             next_len: lr.next_len,
                                                             budget: budget_default()
                                                         },
-                                                    _ ->
+                                                    _ -> {
+                                                        remember(memo, key, sc, vals, lr.next_vsp);
                                                         step(
+                                                            memo,
+                                                            input_len,
                                                             nodes,
                                                             lr.next_len,
                                                             mode,
@@ -1007,6 +1056,7 @@ machine term_remap(
                                                             lr.next_vsp,
                                                             remaining_steps - 1u64
                                                         )
+                                                    }
                                                 }
                                             },
                                             _ ->
@@ -1032,6 +1082,8 @@ machine term_remap(
                                                                 },
                                                             _ ->
                                                                 step(
+                                                                    memo,
+                                                                    input_len,
                                                                     nodes,
                                                                     len,
                                                                     mode,
@@ -1058,8 +1110,11 @@ machine term_remap(
                                                     next_len: rb.next_len,
                                                     budget: budget_default()
                                                 },
-                                            _ ->
+                                            _ -> {
+                                                remember(memo, key, sc, vals, rb.next_vsp);
                                                 step(
+                                                    memo,
+                                                    input_len,
                                                     nodes,
                                                     rb.next_len,
                                                     mode,
@@ -1072,6 +1127,7 @@ machine term_remap(
                                                     rb.next_vsp,
                                                     remaining_steps - 1u64
                                                 )
+                                            }
                                         }
                                     }
                                 }
