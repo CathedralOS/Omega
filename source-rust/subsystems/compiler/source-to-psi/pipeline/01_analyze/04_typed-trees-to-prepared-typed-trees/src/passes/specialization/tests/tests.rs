@@ -3299,6 +3299,158 @@ fn static_parameter_lookup_preserves_binding_order_and_generation() {
 }
 
 #[test]
+fn closed_overload_requires_a_formal_symbol_except_for_the_reserved_result() {
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let caller = builder
+        .insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain([(SymbolKind::Machine, SymbolNameRef::Static("caller"))]),
+        )
+        .handle_at(BUILTIN_TYPE_COUNT as u32);
+    let children = builder.insert_children(
+        caller,
+        [
+            (SymbolKind::State, SymbolNameRef::Static("entry")),
+            (SymbolKind::Machine, SymbolNameRef::Static("transform")),
+            (SymbolKind::Machine, SymbolNameRef::Static("transform")),
+        ],
+    );
+    let caller_state = children.handle_at(0);
+    let transform = children.handle_at(1);
+    let alternate = children.handle_at(2);
+    let inputs = builder.insert_children(
+        caller_state,
+        [
+            (SymbolKind::Parameter, SymbolNameRef::Static("input")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("untyped")),
+        ],
+    );
+    let input = inputs.handle_at(0);
+    let untyped = inputs.handle_at(1);
+    let [transform_state, alternate_state] = [transform, alternate].map(|machine| {
+        builder
+            .insert_children(
+                machine,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .handle_at(0)
+    });
+    let mut program = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    let byte = program
+        .symbols
+        .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(8)))
+        .unwrap();
+    let byte_type = named(&mut program, byte, "u8");
+    let formal = |symbol| StateParameter {
+        symbol,
+        type_reference: byte_type,
+        ..Default::default()
+    };
+    let parameters = program.state_parameters.insert_many([
+        formal(SymbolHandle::invalid()),
+        formal(input),
+        StateParameter {
+            symbol: untyped,
+            ..Default::default()
+        },
+    ]);
+    push_machine(
+        &mut program,
+        caller,
+        "caller",
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        State {
+            symbol: caller_state,
+            parameters,
+            return_type: byte_type,
+            ..Default::default()
+        },
+    );
+    let parameters = program
+        .state_parameters
+        .insert_many([formal(SymbolHandle::invalid())]);
+    let alternate_parameters = program
+        .state_parameters
+        .insert_many([StateParameter::default()]);
+    for (machine, state, parameters) in [
+        (transform, transform_state, parameters),
+        (alternate, alternate_state, alternate_parameters),
+    ] {
+        push_machine(
+            &mut program,
+            machine,
+            "transform",
+            HandleSpan::empty(),
+            HandleSpan::empty(),
+            State {
+                symbol: state,
+                parameters,
+                ..Default::default()
+            },
+        );
+    }
+
+    let unresolved = name(&mut program, SymbolHandle::invalid(), "missing");
+    let missing_type = name(&mut program, untyped, "untyped");
+    let argument = name(&mut program, input, "input");
+    let result = name(&mut program, SymbolHandle::invalid(), "result");
+    let table = &mut program.expression_table;
+    let ExpressionNode::Name(path) = table.expression_mut(result) else {
+        unreachable!()
+    };
+    path.reserved_result_of = caller;
+    let transform_call = |program: &mut TypedTrees, operand| {
+        let table = &mut program.expression_table;
+        let arguments = table.insert_expression_handles([operand]);
+        table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            target: Identifier::generated("transform"),
+            arguments,
+            ..Default::default()
+        })))
+    };
+    let start = table.expression_count() + 1;
+    let [missing_call, untyped_call, input_call, result_call] =
+        [unresolved, missing_type, argument, result]
+            .map(|operand| transform_call(&mut program, operand));
+    super::substitution::select_closed_overloads(&mut program, start, caller, caller).unwrap();
+    let target = |handle| {
+        program
+            .expression_table
+            .call_node(handle)
+            .unwrap()
+            .target_symbol
+    };
+    assert_eq!(target(input_call), transform);
+    assert_eq!(target(result_call), transform);
+    assert!(!target(missing_call).is_valid());
+    assert!(!target(untyped_call).is_valid());
+
+    // Once both signatures match, a fresh call has no unique target.
+    program
+        .state_parameters
+        .get_mut(alternate_parameters.handle_at(0))
+        .type_reference = byte_type;
+    let start = program.expression_table.expression_count() + 1;
+    let ambiguous = transform_call(&mut program, argument);
+    super::substitution::select_closed_overloads(&mut program, start, caller, caller).unwrap();
+    assert!(
+        !program
+            .expression_table
+            .call_node(ambiguous)
+            .unwrap()
+            .target_symbol
+            .is_valid()
+    );
+}
+
+#[test]
 fn forwarded_machine_binders_keep_original_positions_and_ignore_invalid_symbols() {
     use crate::source_state::CopiedCallableBody;
     use typed_trees::static_operand_binding::Operand;
