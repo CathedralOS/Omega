@@ -119,6 +119,37 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
 }
 
 #[test]
+fn nested_match_spans_stop_before_trailing_comments() {
+    use source_text::Span;
+
+    let trees = crate::tests::parse_source(
+        "machine choose() { match choice { 0 -> other, _ -> match { ready -> first /* gap */, _ -> last } /* outside */ } }",
+    );
+    let table = &trees.expressions;
+    let mut matches = table
+        .iter_expressions()
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Match(dispatch) => Some((
+                table.source_span(handle).span,
+                table.match_arms(dispatch.arms),
+            )),
+            _ => None,
+        });
+    let (inner_span, [condition, fallback]) = matches.next().expect("inner match") else {
+        panic!("expected both inner arms");
+    };
+    let (outer_span, [zero, nested]) = matches.next().expect("outer match") else {
+        panic!("expected both outer arms");
+    };
+    assert_eq!(inner_span, Span::new(51, 96));
+    assert_eq!(outer_span, Span::new(19, 112));
+    assert_eq!(condition.source_span.span, Span::new(59, 73));
+    assert_eq!(fallback.source_span.span, Span::new(85, 94));
+    assert_eq!(zero.source_span.span, Span::new(34, 44));
+    assert_eq!(nested.source_span.span, Span::new(46, 96));
+}
+
+#[test]
 fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
     let source = "match (a, match b { _ -> b }) {
         (0, _) -> match c { 1 -> 1, _ -> 0 }, _ -> match { true -> 2, _ -> 3 }

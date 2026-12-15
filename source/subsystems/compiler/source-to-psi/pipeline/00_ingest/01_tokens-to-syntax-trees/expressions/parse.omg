@@ -1527,7 +1527,7 @@ machine primary_name_value(
         |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && depth > stack.base && depth <= stack.frames.length -> {
             transition stack.frames[depth - 1] {
                 Frame::Match { state } -> {
-                    transition (state.phase in |arms|::Phase::Condition) && state.subjects.count == 1 && cursor.pos == state.head_pos {
+                    transition (state.phase in |arms|::Phase::Condition) && state.subjects.count == 1 && cursor.pos == state.arm_start_token {
                         true -> {
                             mutable next: |arms|::Frame = state;
                             next.decomposition.head = handle;
@@ -1691,7 +1691,7 @@ machine begin_match(
     start: |input|::ParserCursor
 ) -> Step {
     let frame: |arms|::Frame = |arms|::Frame {
-        start: |tokens|::stream_span(stream, start.pos).start as u64,
+        match_start_token: start.pos,
         arm_base: stack.matches.used,
         phase: |arms|::Phase::Subject,
         ..
@@ -1726,8 +1726,9 @@ machine match_arms(
                 false -> {
                     let value: |values|::TableMatchExpression = |values|::TableMatchExpression { subjects: frame.subjects, arms: rows };
                     let node: |values|::ExpressionNode = |values|::ExpressionNode::Match { value: value };
+                    let opening: |tokens|::TokenSpan = |tokens|::stream_span(stream, frame.match_start_token);
                     Step::Value {
-                        result: insert(table, generation, list_span(stream, frame.start, cursor), node, after),
+                        result: insert(table, generation, list_span(stream, opening.start as u64, cursor), node, after),
                         depth: depth
                     }
                 }
@@ -1737,11 +1738,10 @@ machine match_arms(
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
             mutable next: |arms|::Frame = |arms|::Frame {
                 phase: |arms|::Phase::Condition,
-                start: frame.start,
+                match_start_token: frame.match_start_token,
                 subjects: frame.subjects,
                 arm_base: frame.arm_base,
-                arm_start: span.start as u64,
-                head_pos: cursor.pos,
+                arm_start_token: cursor.pos,
                 binding_base: stack.matches.bound,
                 input_end: cursor.end,
                 ..
@@ -1876,7 +1876,7 @@ machine match_after_pattern(
     transition {
         code == ARROW && frame.duplicate.end > frame.duplicate.start -> {
             mutable site: |input|::ParserCursor = boundary;
-            site.pos = frame.head_pos;
+            site.pos = frame.arm_start_token;
             refuse(ExpressionError::DuplicateArmBinding { name: frame.duplicate }, site)
         },
         code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE && depth < stack.frames.length -> {
