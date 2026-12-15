@@ -260,16 +260,16 @@ public machine form_reaches_delta(
     }
 }
 
-public machine thread_function_jumps(
+public machine thread_function_jumps_with_scratch(
     blocks: @[ThreadBlock],
     block_count: u64,
     insts: @mutable [ThreadInst],
     inst_count: u64,
     indices: @mutable [BlockIndexEntry],
+    exits: @mutable [DestinationEntry],
     budget: |br|::RelaxWorkBudget
 ) -> ThreadOutcome
-    requires block_count <=
-    blocks.length && block_count <= indices.length && inst_count <= insts.length
+    requires block_count <= blocks.length && block_count <= indices.length && inst_count <= insts.length
 {
     let empty_usage: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
         iterations: 1u64,
@@ -278,9 +278,9 @@ public machine thread_function_jumps(
         validation_steps: 0u64,
         commits: 0u64
     };
-    match block_count > MAX_THREAD_BLOCKS {
+    match block_count > exits.length {
         true -> ThreadOutcome { status: THREAD_TOO_MANY_BLOCKS, usage: empty_usage },
-        _ -> run_bounded(blocks, block_count, insts, inst_count, indices, budget, empty_usage)
+        _ -> run_bounded(blocks, block_count, insts, inst_count, indices, exits, budget, empty_usage)
     }
 
     machine run_bounded(
@@ -289,23 +289,22 @@ public machine thread_function_jumps(
         insts: @mutable [ThreadInst],
         inst_count: u64,
         indices: @mutable [BlockIndexEntry],
+        exits: @mutable [DestinationEntry],
         budget: |br|::RelaxWorkBudget,
         init_usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
-        requires block_count <= MAX_THREAD_BLOCKS && block_count <=
-        blocks.length && block_count <= indices.length && inst_count <= insts.length
+        requires block_count <= exits.length && block_count <= blocks.length && block_count <= indices.length && inst_count <= insts.length
     {
         let built: bool = build_block_index_table(blocks, block_count, indices);
         match !built {
             true -> ThreadOutcome { status: THREAD_DUPLICATE_BLOCK, usage: init_usage },
             _ -> {
-                mutable exits: [DestinationEntry; 32];
-                let init_status: u8 = init_destinations(blocks, insts, inst_count, indices, @mutable exits, 0u64, block_count);
+                let init_status: u8 = init_destinations(blocks, insts, inst_count, indices, exits, 0u64, block_count);
                 match init_status != THREAD_OK {
                     true -> ThreadOutcome { status: init_status, usage: init_usage },
                     _ -> {
-                        resolve_all_chains(@mutable exits, 0u64, block_count);
-                        redirect_insts(insts, 0u64, inst_count, indices, block_count, @exits, budget, init_usage)
+                        resolve_all_chains(exits, 0u64, block_count);
+                        redirect_insts(insts, 0u64, inst_count, indices, block_count, exits, budget, init_usage)
                     }
                 }
             }
@@ -317,12 +316,11 @@ public machine thread_function_jumps(
         insts: @[ThreadInst],
         inst_count: u64,
         indices: @[BlockIndexEntry],
-        exits: @mutable [DestinationEntry; 32],
+        exits: @mutable [DestinationEntry],
         i: u64,
         n: u64
     ) -> u8
-        requires n <= MAX_THREAD_BLOCKS && n <=
-        blocks.length && n <= indices.length && inst_count <= insts.length && i <= n
+        requires n <= exits.length && n <= blocks.length && n <= indices.length && inst_count <= insts.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -368,12 +366,12 @@ public machine thread_function_jumps(
     }
 
     machine walk_chain(
-        exits: @mutable [DestinationEntry; 32],
+        exits: @mutable [DestinationEntry],
         cur: u64,
         n: u64,
         rem: u64
     ) -> DestinationEntry
-        requires n <= MAX_THREAD_BLOCKS && cur < n
+        requires n <= exits.length && cur < n
         terminates by rem
     {
         transition rem > 0u64 {
@@ -421,12 +419,12 @@ public machine thread_function_jumps(
     }
 
     machine replace_visiting(
-        exits: @mutable [DestinationEntry; 32],
+        exits: @mutable [DestinationEntry],
         i: u64,
         n: u64,
         exit_val: DestinationEntry
     )
-        requires n <= MAX_THREAD_BLOCKS && i <= n
+        requires n <= exits.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -444,18 +442,18 @@ public machine thread_function_jumps(
     }
 
     machine resolve_all_chains(
-        exits: @mutable [DestinationEntry; 32],
+        exits: @mutable [DestinationEntry],
         start: u64,
         n: u64
     )
-        requires n <= MAX_THREAD_BLOCKS && start <= n
+        requires n <= exits.length && start <= n
         terminates by n - start
     {
         transition start < n {
             true -> {
                 match exits[start].state == DEST_FORWARD {
                     true -> {
-                        let resolved: DestinationEntry = walk_chain(exits, start, n, MAX_THREAD_BLOCKS);
+                        let resolved: DestinationEntry = walk_chain(exits, start, n, n);
                         replace_visiting(exits, 0u64, n, resolved);
                     },
                     _ -> {}
@@ -472,11 +470,11 @@ public machine thread_function_jumps(
         inst_count: u64,
         indices: @[BlockIndexEntry],
         block_count: u64,
-        exits: @[DestinationEntry; 32],
+        exits: @[DestinationEntry],
         budget: |br|::RelaxWorkBudget,
         usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
-        requires block_count <= MAX_THREAD_BLOCKS && block_count <= indices.length && inst_count <= insts.length && i <= inst_count
+        requires block_count <= exits.length && block_count <= indices.length && inst_count <= insts.length && i <= inst_count
         terminates by inst_count - i
     {
         transition i < inst_count {
@@ -499,7 +497,7 @@ public machine thread_function_jumps(
                                             commits: usage.commits
                                         };
                                         let found: |cb|::OptU64 = lookup_block_index(indices, block_count, row.target_block);
-                                        match !found.some || found.value >= block_count {
+                                        match !found.some || found.value >= block_count || found.value >= exits.length {
                                             true -> ThreadOutcome { status: THREAD_MISSING_TARGET, usage: u1 },
                                             _ ->
                                                 match row.byte_len == 0u64 {
@@ -586,4 +584,18 @@ public machine thread_function_jumps(
             _ -> ThreadOutcome { status: THREAD_OK, usage: usage }
         }
     }
+}
+
+public machine thread_function_jumps(
+    blocks: @[ThreadBlock],
+    block_count: u64,
+    insts: @mutable [ThreadInst],
+    inst_count: u64,
+    indices: @mutable [BlockIndexEntry],
+    budget: |br|::RelaxWorkBudget
+) -> ThreadOutcome
+    requires block_count <= blocks.length && block_count <= indices.length && inst_count <= insts.length
+{
+    mutable exits: [DestinationEntry; 32];
+    thread_function_jumps_with_scratch(blocks, block_count, insts, inst_count, indices, @mutable exits[..], budget)
 }

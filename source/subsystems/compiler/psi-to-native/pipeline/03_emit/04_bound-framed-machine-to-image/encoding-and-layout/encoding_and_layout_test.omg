@@ -2811,3 +2811,196 @@ public machine test_branch_patching_threading_and_relaxation_fail_closed()
     mutable ord1: [u64; 1] = [0u64];
     require_true(!|oo|::derive_block_order(@bad_term_blocks[..], 1u64, 1u64, false, @mutable ord1[..]));
 }
+
+public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. 36-block jump-threading trampoline chain (> MAX_THREAD_BLOCKS = 32):
+    // B0 (cond -> B1) -> B1 (jmp B2) -> ... -> B34 (jmp B35) -> B35 (non-trampoline at offset 350).
+    mutable tblocks: [|jt|::ThreadBlock; 36];
+    mutable tinsts: [|jt|::ThreadInst; 36];
+    mutable tindices: [|jt|::BlockIndexEntry; 36];
+    mutable texits: [|jt|::DestinationEntry; 36];
+    init_thread_chain(@mutable tblocks[..], @mutable tinsts[..], @mutable texits[..], 0u64);
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 16u64,
+        rule_evaluations: 128u64,
+        candidates: 128u64,
+        validation_steps: 128u64,
+        commits: 128u64
+    };
+    let t_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+        @tblocks[..],
+        36u64,
+        @mutable tinsts[..],
+        36u64,
+        @mutable tindices[..],
+        @mutable texits[..],
+        budget
+    );
+    require_true(t_res.status == |jt|::THREAD_OK && tinsts[0u64].target_block == 35u64 && tinsts[0u64].target_offset == 350u64);
+    // Undersized exits scratch (32 < 36) fails closed with THREAD_TOO_MANY_BLOCKS.
+    mutable short_exits: [|jt|::DestinationEntry; 32];
+    let t_short: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+        @tblocks[..],
+        36u64,
+        @mutable tinsts[..],
+        36u64,
+        @mutable tindices[..],
+        @mutable short_exits[..],
+        budget
+    );
+    require_true(t_short.status == |jt|::THREAD_TOO_MANY_BLOCKS);
+
+    // 2. 34 short x86-64 conditional branches (> MAX_PATCH_INSERTIONS = 32), one per block B0..B33,
+    // all targeting far block B35 across a 500-byte padding block B34:
+    // Each 2-byte jcc widens to 6 bytes (+4 bytes), total growth = 34 * 4 = 136 bytes.
+    mutable pblocks: [|br|::BlockLayout; 36];
+    mutable pinsts: [|br|::InstRow; 34];
+    mutable poffsets: [|br|::BlockOffsetEntry; 36];
+    mutable pepilogues: [u64; 1] = [568u64];
+    mutable pinsertions: [|bp|::InsertionPoint; 34];
+    init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
+    let p_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches_with_scratch(
+        |tp|::ARCH_X86_64,
+        @mutable pblocks[..],
+        36u64,
+        @mutable pinsts[..],
+        34u64,
+        @mutable pepilogues[..],
+        1u64,
+        @mutable poffsets[..],
+        @mutable pinsertions[..]
+    );
+    require_true(p_res.status == |bp|::PATCH_OK && p_res.widened_count == 34u64 && p_res.total_growth == 136u64 && pblocks[35u64].offset == 704u64
+        && pepilogues[0u64] == 704u64 && pinsts[33u64].byte_len == 6u64);
+    // Undersized insertions scratch (32 < 34) fails closed with PATCH_DISPLACEMENT_OVERFLOW.
+    pepilogues[0u64] = 568u64;
+    init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
+    mutable short_ins: [|bp|::InsertionPoint; 32];
+    let p_short: |bp|::PatchOutcome = |bp|::widen_and_patch_branches_with_scratch(
+        |tp|::ARCH_X86_64,
+        @mutable pblocks[..],
+        36u64,
+        @mutable pinsts[..],
+        34u64,
+        @mutable pepilogues[..],
+        1u64,
+        @mutable poffsets[..],
+        @mutable short_ins[..]
+    );
+    require_true(p_short.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
+
+    machine init_thread_chain(
+        blocks: @mutable [|jt|::ThreadBlock],
+        insts: @mutable [|jt|::ThreadInst],
+        exits: @mutable [|jt|::DestinationEntry],
+        i: u64
+    )
+        requires blocks.length == 36u64 && insts.length == 36u64 && exits.length == 36u64 && i <= 36u64
+        terminates by 36u64 - i
+    {
+        transition i < 36u64 {
+            true -> {
+                blocks[i] = |jt|::ThreadBlock {
+                    block_id: i,
+                    offset: i * 10u64,
+                    inst_start: i,
+                    inst_len: 1u64
+                };
+                exits[i] = |jt|::DestinationEntry {
+                    state: |jt|::DEST_CYCLE,
+                    forward_idx: 99u64,
+                    end_block_id: 99u64,
+                    end_offset: 99u64
+                };
+                let bkind: u8 = match i == 0u64 {
+                    true -> |br|::BRANCH_CONDITIONAL,
+                    _ ->
+                        match i < 35u64 {
+                            true -> |br|::BRANCH_JUMP,
+                            _ -> |br|::BRANCH_NONE
+                        }
+                };
+                let tgt: u64 = match i < 35u64 {
+                    true -> i + 1u64,
+                    _ -> 0u64
+                };
+                insts[i] = |jt|::ThreadInst {
+                    inst_id: i,
+                    offset: i * 10u64,
+                    byte_len: 6u64,
+                    is_direct_x86_jump: i > 0u64 && i < 35u64,
+                    branch_kind: bkind,
+                    target_block: tgt,
+                    target_offset: tgt * 10u64,
+                    displacement: 4i64,
+                    reference_offset: 6u64,
+                    is_short_form: false
+                };
+                init_thread_chain(blocks, insts, exits, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_patch_case(
+        blocks: @mutable [|br|::BlockLayout],
+        insts: @mutable [|br|::InstRow],
+        insertions: @mutable [|bp|::InsertionPoint],
+        i: u64
+    )
+        requires blocks.length == 36u64 && insts.length == 34u64 && insertions.length == 34u64 && i <= 34u64
+        terminates by 34u64 - i
+    {
+        match i == 0u64 {
+            true -> {
+                blocks[34u64] = |br|::BlockLayout {
+                    block_id: 34u64,
+                    offset: 68u64,
+                    byte_count: 500u64,
+                    inst_start: 34u64,
+                    inst_len: 0u64
+                };
+                blocks[35u64] = |br|::BlockLayout {
+                    block_id: 35u64,
+                    offset: 568u64,
+                    byte_count: 4u64,
+                    inst_start: 34u64,
+                    inst_len: 0u64
+                };
+            },
+            _ -> {}
+        };
+        transition i < 34u64 {
+            true -> {
+                blocks[i] = |br|::BlockLayout {
+                    block_id: i,
+                    offset: i * 2u64,
+                    byte_count: 2u64,
+                    inst_start: i,
+                    inst_len: 1u64
+                };
+                insts[i] = |br|::InstRow {
+                    inst_id: i,
+                    offset: i * 2u64,
+                    byte_len: 2u64,
+                    branch_kind: |br|::BRANCH_CONDITIONAL,
+                    target_block: 35u64,
+                    fallthrough_block: i + 1u64,
+                    target_offset: 568u64,
+                    fallthrough_offset: i * 2u64 + 2u64,
+                    displacement: 0i64
+                };
+                insertions[i] = |bp|::InsertionPoint {
+                    position: 999u64,
+                    growth: 999u64,
+                    cumulative_growth: 999u64
+                };
+                init_patch_case(blocks, insts, insertions, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
