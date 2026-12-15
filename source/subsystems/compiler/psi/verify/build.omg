@@ -1,0 +1,32 @@
+use {omega}/build/dependency.omg;
+use verify_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_verify" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../identities/program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../identities/table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../execution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../scalars" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../layouts/overlays" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../layouts/native-layouts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machines/core" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machines/effect-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machines/primitives" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../access/capabilities" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../access/validated-placements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../proofs/proof_evidence" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../proofs/evidence" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../interfaces/service-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types/qualifications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types/values" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/control-graph" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access-lifecycles" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access-referent" }));
+    _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();
+}

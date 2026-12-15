@@ -271,6 +271,10 @@ impl Packages<'_> {
                 "source/subsystems/compiler/psi/artifact/wire"
                 | "source/subsystems/compiler/psi/artifact/codec",
             ) => dependency.starts_with("source/subsystems/compiler/psi/artifact/wire/"),
+            // The trust-boundary verifier composes canonical Psi packages under compiler/psi.
+            Some("source/subsystems/compiler/psi/verify") => {
+                dependency.starts_with("source/subsystems/compiler/psi/")
+            }
             // The execution entry consumes saved Psi, never the writer's private publication records.
             Some(root @ "source/subsystems/interpreter") => {
                 under(dependency, &[root])

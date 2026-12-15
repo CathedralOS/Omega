@@ -1,0 +1,429 @@
+// Fine-grained canonical Psi aspect verifiers composing canonical subpackages
+// across identities, execution, interfaces, layouts, types, scalars, machines,
+// access capabilities/placements, semantics, and proof evidence.
+
+use {psi_identities_table}/table.omg as identity_table;
+use {psi_execution}/roots.omg as execution_roots;
+use {psi_execution}/callable_reach.omg;
+use {psi_interfaces_service_contracts}/services.omg as service_contracts;
+use {psi_layouts_native_layouts}/native_layouts.omg;
+use {psi_layouts_overlays}/overlay.omg as layout_overlays;
+use {psi_types_qualifications}/qualifications.omg as type_qualifications;
+use {psi_types_values}/signatures.omg as value_signatures;
+use {psi_scalars}/folded_constants.omg;
+use {psi_machines_core}/ranking.omg as cycle_ranking;
+use {psi_effect_contracts}/effect_contracts.omg;
+use {psi_machine_primitives}/atomic.omg as atomic_primitives;
+use {psi_access_capabilities}/capabilities.omg as access_capabilities;
+use {psi_validated_placements}/validated_placements.omg;
+use {psi_semantics_access_lifecycles}/access_lifecycles.omg;
+use {access_referent}/access_referent.omg as referent_semantics;
+use {psi_proof_evidence}/proof_evidence.omg;
+use {psi_proof_evidence}/node_ops.omg as proof_node_ops;
+use {psi_proofs_evidence}/declarations.omg as proof_declarations;
+use refusals.omg;
+
+// Verify identity table scoping, nominal and retained terminal execution roots,
+// resolved callable invocation targets, and unique service declarations.
+public machine verify_identity_and_execution_surface(
+    portable_identity: @[u8],
+    invocation_scope_id: u64,
+    invocation_local_identity: @[u8],
+    use_invocation_table: bool,
+    machines: @[|execution_roots|::ModuleMachineEntry],
+    nominal_target_hash: u64,
+    root_request: |execution_roots|::TerminalRootRequest,
+    invocation: |callable_reach|::ReachableCallableInvocation,
+    services: @[|service_contracts|::ServiceDeclaration],
+    required_service_id: u64
+) -> |refusals|::AspectVerifyOutcome {
+    mutable table: |identity_table|::IdentityTable = match use_invocation_table {
+        true -> |identity_table|::table_new_for_invocation(invocation_scope_id),
+        false -> |identity_table|::table_new_portable()
+    };
+    let portable_intern: |identity_table|::InternResult = |identity_table|::table_intern(@mutable table, portable_identity, portable_identity.length);
+    transition portable_intern.status != |identity_table|::INTERN_OK {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::IdentityTableViolation { status: portable_intern.status }
+            },
+        false -> {
+            let local_intern_status: u8 = match invocation_local_identity.length > 0u64 {
+                true -> |identity_table|::table_intern_invocation_local(@mutable table, invocation_local_identity, invocation_local_identity.length).status,
+                false -> |identity_table|::INTERN_OK
+            };
+            transition local_intern_status != |identity_table|::INTERN_OK {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::IdentityTableViolation { status: local_intern_status }
+                    },
+                false -> {
+                    let nominal: |execution_roots|::NominalResolveResult = |execution_roots|::nominal_root_resolve(
+                        machines,
+                        machines.length,
+                        nominal_target_hash
+                    );
+                    transition nominal.status != |execution_roots|::NOMINAL_OK {
+                        true -> |refusals|::AspectVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::RootResolutionFailed { status: nominal.status }
+                            },
+                        false -> {
+                            let prepared: |execution_roots|::TerminalRootRequest = |execution_roots|::prepare_terminal_root_request(root_request);
+                            let retained: |execution_roots|::RetainedRootResult = |execution_roots|::retained_root_resolve(prepared, machines, machines.length);
+                            transition retained.status != |execution_roots|::RETAINED_OK {
+                                true ->
+                                    |refusals|::AspectVerifyOutcome::Refused {
+                                        reason: |refusals|::VerifyRefusal::RootResolutionFailed { status: retained.status }
+                                    },
+                                false -> {
+                                    transition !|callable_reach|::invocation_targets_are_resolved(invocation) {
+                                        true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::CallableReachUnresolved },
+                                        false -> {
+                                            transition !|service_contracts|::service_has_unique_declaration(services, services.length, required_service_id) {
+                                                true ->
+                                                    |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ServiceDeclarationInvalid },
+                                                false -> |refusals|::AspectVerifyOutcome::Admitted
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify native target layout realization, overlay bit agreement, boundary
+// domain qualification authorization, structural parameter binding, and folded
+// constant provider closure.
+public machine verify_layout_type_and_scalar_invariants(
+    record_layout: |native_layouts|::NativeRecordLayout,
+    realizations: @[|native_layouts|::NativeLayoutRealization],
+    target_tag: u64,
+    overlay_fields: @[|layout_overlays|::OverlayFieldSpec],
+    overlay_values: @[|layout_overlays|::FieldValueEntry],
+    domain_declaration: |type_qualifications|::StructuralDomainDecl,
+    establishment_routes: @[|type_qualifications|::StructuralEstablishmentRoute],
+    boundary_requirement: u32,
+    declaration_owner: u32,
+    declaration_item: u32,
+    structural_parameters: @[|value_signatures|::StructuralParamDecl],
+    required_parameter_place: u64,
+    folded_has_target: bool,
+    folded_target_id: u64,
+    folded_dependencies: @[|folded_constants|::FoldedDep],
+    requirement_non_empty: @[u8],
+    provider_candidates: @[|folded_constants|::ProviderCandidate],
+    supplied_plan_lo: @[u64],
+    supplied_plan_hi: @[u64]
+) -> |refusals|::AspectVerifyOutcome {
+    let target_layout: |native_layouts|::ForTargetResult = |native_layouts|::native_layout_for_target(record_layout, realizations, target_tag);
+    let layout_target_ok: bool = target_layout.status == |native_layouts|::FOR_TARGET_OK_NONE || target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME;
+    transition !layout_target_ok {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: target_layout.status }
+            },
+        false -> {
+            let alignment_ok: bool = match target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME && target_layout.realization_index < realizations.length {
+                true -> {
+                    let chosen: |native_layouts|::NativeLayoutRealization = realizations[target_layout.realization_index];
+                    chosen.align > 0u64 && (chosen.align & (chosen.align - 1u64)) == 0u64 && (!chosen.has_size || (chosen.size % chosen.align) == 0u64)
+                },
+                false -> true
+            };
+            transition !alignment_ok {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: 255u8 }
+                    },
+                false -> {
+                    let overlay_status: u8 = |layout_overlays|::overlay_check_group_values(
+                        overlay_fields,
+                        overlay_fields.length,
+                        overlay_values,
+                        overlay_values.length
+                    );
+                    transition overlay_status != |layout_overlays|::OVERLAY_OK {
+                        true -> |refusals|::AspectVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::LayoutOverlayConflict { status: overlay_status }
+                            },
+                        false -> {
+                            let sample_bit_address: u64 = |layout_overlays|::direct_bit_address(0u64, 8u64, true, 0u64);
+                            let boundary_authorized: bool = |type_qualifications|::authorizes_boundary_requirement(
+                                domain_declaration,
+                                establishment_routes,
+                                boundary_requirement,
+                                true,
+                                declaration_owner,
+                                declaration_item
+                            );
+                            transition sample_bit_address == |layout_overlays|::ADDR_INVALID || !boundary_authorized {
+                                true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::QualificationUnauthorized },
+                                false -> {
+                                    let param_index: u64 = |value_signatures|::find_param_by_place(
+                                        structural_parameters,
+                                        structural_parameters.length,
+                                        required_parameter_place
+                                    );
+                                    let param_ok: bool = param_index < structural_parameters.length && |value_signatures|::param_is_unqualified_root(structural_parameters[param_index]);
+                                    transition !param_ok {
+                                        true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::SignatureParameterInvalid },
+                                        false ->
+                                            verify_folded_scalar_closure(
+                                                folded_has_target,
+                                                folded_target_id,
+                                                folded_dependencies,
+                                                requirement_non_empty,
+                                                provider_candidates,
+                                                supplied_plan_lo,
+                                                supplied_plan_hi
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_folded_scalar_closure(
+        has_target: bool,
+        target_id: u64,
+        dependencies: @[|folded_constants|::FoldedDep],
+        req_non_empty: @[u8],
+        candidates: @[|folded_constants|::ProviderCandidate],
+        plan_lo: @[u64],
+        plan_hi: @[u64]
+    ) -> |refusals|::AspectVerifyOutcome {
+        let closure_status: u8 = |folded_constants|::validate_folded_constant_closure(
+            has_target,
+            target_id,
+            dependencies,
+            dependencies.length,
+            req_non_empty,
+            candidates,
+            candidates.length
+        );
+        transition closure_status != |folded_constants|::FC_OK {
+            true -> |refusals|::AspectVerifyOutcome::Refused {
+                    reason: |refusals|::VerifyRefusal::ScalarClosureInvalid { status: closure_status }
+                },
+            false -> {
+                transition !has_target {
+                    true -> |refusals|::AspectVerifyOutcome::Admitted,
+                    false -> {
+                        transition plan_lo.length != plan_hi.length {
+                            true ->
+                                |refusals|::AspectVerifyOutcome::Refused {
+                                    reason: |refusals|::VerifyRefusal::ScalarClosureInvalid { status: |folded_constants|::FC_ERR_INCOMPLETE_OR_DUP_INPUT }
+                                },
+                            false -> {
+                                mutable expected_lo: [u64; 32];
+                                mutable expected_hi: [u64; 32];
+                                let plan_status: u8 = |folded_constants|::validate_folded_plan_inputs(
+                                    has_target,
+                                    target_id,
+                                    target_id,
+                                    dependencies,
+                                    dependencies.length,
+                                    plan_lo,
+                                    plan_hi,
+                                    plan_lo.length,
+                                    @mutable expected_lo[..],
+                                    @mutable expected_hi[..]
+                                );
+                                transition plan_status == |folded_constants|::FC_OK {
+                                    true -> |refusals|::AspectVerifyOutcome::Admitted,
+                                    false ->
+                                        |refusals|::AspectVerifyOutcome::Refused {
+                                            reason: |refusals|::VerifyRefusal::ScalarClosureInvalid { status: plan_status }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify natural SCC ranking signatures, published effect contracts, atomic
+// memory ordering legality, access capability attenuation, validated placement
+// commitments, storage lifecycle roles, and access-view referent resolution.
+public machine verify_machine_access_and_semantics(
+    rank_values: @[|cycle_ranking|::TerminalIntegerRankValue],
+    block_ranks: @[|cycle_ranking|::TerminalBlockNaturalRank],
+    edge_rank_span: |cycle_ranking|::RankSpan,
+    effect_concrete: bool,
+    effect_parameters: @[u32],
+    effect_telescope_len: u64,
+    atomic_event: |atomic_primitives|::AtomicAccessEvent,
+    requested_access_tag: u8,
+    granted_access_tag: u8,
+    requested_referent_tag: u8,
+    granted_referent_tag: u8,
+    placement_access_valid: bool,
+    placement_layout_fingerprint: u64,
+    placement_access_identity: u64,
+    placement_slot_count: u64,
+    placement_reach_mask: u64,
+    lifecycle_op: u8,
+    lifecycle_run_owner: bool,
+    lifecycle_has_singleton: bool,
+    lifecycle_singleton: u32,
+    lifecycle_granted: u32,
+    lifecycle_has_vacant: bool,
+    lifecycle_vacant: u32,
+    lifecycle_has_resident: bool,
+    lifecycle_resident: u32,
+    lifecycle_storage_carrier: u32,
+    lifecycle_owner_carrier: u32,
+    lifecycle_domains: @[|access_lifecycles|::DomainDeclRow],
+    referent_types: @[|referent_semantics|::StructuralTypeRow],
+    referent_fields: @[|referent_semantics|::StructuralFieldRow],
+    referent_domains: @[|referent_semantics|::DomainRow],
+    referent_root_type: u64,
+    referent_path: @[|referent_semantics|::PathSegment],
+    referent_qualifications: @[u64]
+) -> |refusals|::AspectVerifyOutcome {
+    transition !|cycle_ranking|::cycle_rank_values_valid(rank_values, block_ranks, block_ranks.length, edge_rank_span) {
+        true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::RankingCycleInvalid },
+        false -> {
+            let effect_status: u8 = |effect_contracts|::validate_published_bool_dep(
+                effect_concrete,
+                effect_parameters,
+                effect_parameters.length,
+                effect_telescope_len
+            );
+            transition effect_status != |effect_contracts|::EC_OK {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::EffectContractInvalid { status: effect_status }
+                    },
+                false -> {
+                    transition !|atomic_primitives|::atomic_ordering_is_legal(atomic_event) {
+                        true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AtomicOrderingIllegal },
+                        false -> {
+                            let access_ok: bool = |access_capabilities|::access_tag_admits(requested_access_tag, granted_access_tag) && |access_capabilities|::access_tag_admits_referent(
+                                requested_referent_tag,
+                                granted_referent_tag
+                            );
+                            transition !access_ok {
+                                true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AccessCapabilityDenied },
+                                false -> {
+                                    let placement: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(
+                                        placement_access_valid,
+                                        placement_layout_fingerprint,
+                                        placement_access_identity,
+                                        placement_slot_count,
+                                        placement_reach_mask
+                                    );
+                                    transition placement.status != |validated_placements|::VALIDATE_PLACEMENT_OK {
+                                        true ->
+                                            |refusals|::AspectVerifyOutcome::Refused {
+                                                reason: |refusals|::VerifyRefusal::PlacementValidationFailed { status: placement.status }
+                                            },
+                                        false -> {
+                                            let lifecycle_ok: bool = |access_lifecycles|::validate_storage_roles(
+                                                lifecycle_op,
+                                                lifecycle_run_owner,
+                                                lifecycle_has_singleton,
+                                                lifecycle_singleton,
+                                                lifecycle_granted,
+                                                lifecycle_has_vacant,
+                                                lifecycle_vacant,
+                                                lifecycle_has_resident,
+                                                lifecycle_resident,
+                                                lifecycle_storage_carrier,
+                                                lifecycle_owner_carrier,
+                                                lifecycle_domains
+                                            );
+                                            transition !lifecycle_ok {
+                                                true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AccessLifecycleInvalid },
+                                                false -> {
+                                                    let referent_status: u8 = |referent_semantics|::validate_access_view_referent(
+                                                        referent_types,
+                                                        referent_fields,
+                                                        referent_domains,
+                                                        referent_root_type,
+                                                        referent_path,
+                                                        referent_qualifications
+                                                    );
+                                                    transition referent_status == |referent_semantics|::ERR_OK {
+                                                        true -> |refusals|::AspectVerifyOutcome::Admitted,
+                                                        false ->
+                                                            |refusals|::AspectVerifyOutcome::Refused {
+                                                                reason: |refusals|::VerifyRefusal::AccessReferentInvalid { status: referent_status }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify proof evidence system marker, scalar predicate clause well-formedness,
+// declaration slot bounds, and structural equality between witness and expected
+// proof DAG roots.
+public machine verify_proof_evidence_bundle(
+    proof_envelope: |proof_evidence|::ProofEvidenceEnvelope,
+    declaration_count: u64,
+    declaration_id: u32,
+    scalar_param_count: u64,
+    type_params: @[u32],
+    body_kind: u8,
+    body_type_slot: u32,
+    proof_nodes: @[|proof_evidence|::ProofNode],
+    proof_children: @[u64],
+    expected_root_node: u64
+) -> |refusals|::AspectVerifyOutcome
+    requires scalar_param_count <= 1000000u64
+    requires type_params.length <= 1000000u64
+{
+    transition !|proof_evidence|::proof_system_marker_valid(proof_envelope.proof_system_marker) {
+        true ->
+            |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ProofSystemMarkerUnsupported { marker: proof_envelope.proof_system_marker }
+            },
+        false -> {
+            let slot: u64 = |proof_declarations|::proof_declaration_slot(declaration_id, declaration_count);
+            let clause_kind: u8 = |proof_declarations|::validate_scalar_predicate_clause_body(
+                scalar_param_count,
+                type_params,
+                type_params.length,
+                body_kind,
+                body_type_slot
+            );
+            transition slot == |proof_declarations|::NO_SLOT || clause_kind == |proof_declarations|::CLAUSE_ERR {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ProofPredicateClauseInvalid
+                    },
+                false -> {
+                    let nodes_match: bool = proof_envelope.root_node < proof_nodes.length && expected_root_node < proof_nodes.length && |proof_node_ops|::proof_nodes_equal(
+                        proof_nodes,
+                        proof_nodes.length,
+                        proof_children,
+                        proof_envelope.root_node,
+                        expected_root_node
+                    );
+                    transition nodes_match {
+                        true -> |refusals|::AspectVerifyOutcome::Admitted,
+                        false -> |refusals|::AspectVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::ProofNodeVerificationFailed
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
