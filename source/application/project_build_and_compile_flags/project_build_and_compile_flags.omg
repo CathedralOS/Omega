@@ -221,6 +221,9 @@ public data PsiOutput [copy] {
 }
 
 public data BuildOptions {
+    // The explicit build subcommand rejects --check. Bare compilation
+    // requires a check, a portable output or a trusted saved artifact.
+    bare: bool;
     psi: PsiOutput;
     help: bool;
     verbose: bool;
@@ -258,11 +261,13 @@ public data BuildRefusal [copy] {
     case SavedFlags;
     case SavedSource;
     case CheckOnly;
+    case RequiresBuild;
 }
 
 public data BuildDecision [copy] {
     case Help;
     case DiscoverRoot;
+    case Unavailable;
     case Build(request: ProjectBuildRequest);
     case Refused(reason: BuildRefusal);
 }
@@ -304,11 +309,18 @@ public machine finish_build_arguments(
         mode in CompileFlagValidation::EmitPsiWithBuildDir -> BuildDecision::Refused { reason: BuildRefusal::PsiWithDirectory },
         mode in CompileFlagValidation::EmitPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::PsiWithCheck },
         mode in CompileFlagValidation::SavedPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::SavedFlags },
-        options.check_only -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
+        options.check_only && !options.bare -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
+        options.bare && !options.check_only && !options.saved && options.psi.path_index == 0 -> BuildDecision::Refused { reason: BuildRefusal::RequiresBuild },
+        options.check_only && (options.floor_only || options.verify) -> BuildDecision::Unavailable,
         options.saved -> BuildDecision::Refused { reason: BuildRefusal::SavedSource },
         _ ->
             BuildDecision::Build {
                 request: ProjectBuildRequest {
+                    mode: match {
+                        options.check_only -> ProjectBuildModeKind::Check,
+                        options.psi.path_index != 0 -> ProjectBuildModeKind::EmitPsi,
+                        _ -> ProjectBuildModeKind::Build
+                    },
                     psi: options.psi,
                     root_arg_index: options.root_arg_index,
                     directory_arg_index: options.directory_arg_index,
@@ -324,6 +336,7 @@ public machine finish_build_arguments(
 // Process argument zero is the program, so a zero directory index means
 // no --build-dir. Retain indices across reuse of the argument read buffer.
 public data ProjectBuildRequest [copy] {
+    mode: ProjectBuildModeKind;
     psi: PsiOutput;
     root_arg_index: u64;
     directory_arg_index: u64;

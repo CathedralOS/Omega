@@ -226,3 +226,32 @@ public machine test_portable_output_preserves_zero_quota()
         _ -> assert_true(false)
     };
 }
+
+public machine test_bare_source_checks_select_no_product()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 4, check_only: true, .. };
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckOnly),
+        _ -> assert_true(false)
+    };
+    options.bare = true;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::Check && request.root_arg_index == 4),
+        _ -> assert_true(false)
+    };
+    options.verify = true;
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Unavailable);
+    options.verify = false;
+    options.check_only = false;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::RequiresBuild),
+        _ -> assert_true(false)
+    };
+    options.psi.path_index = 2;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::EmitPsi),
+        _ -> assert_true(false)
+    }
+}

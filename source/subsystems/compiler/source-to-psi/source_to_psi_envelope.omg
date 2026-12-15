@@ -1510,6 +1510,15 @@ public machine has_free_machine(
     }
 }
 
+// Use the same checked root selection for source checks and publication.
+// Keep the resolved and lowered tables inside their owning package.
+public machine has_checked_application_entry(
+    workspace: @Stage06Workspace,
+    entry_name: @[u8]
+) -> bool {
+    entry_name.length > 0 && |stage07_canonical|::select_entry(@workspace.resolved, @workspace.lowered, entry_name) != 0
+}
+
 public machine publish_checked_application(
     entry_name: @[u8],
     target: u8,

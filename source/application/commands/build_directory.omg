@@ -1,5 +1,6 @@
 // One destination per resolved target. Native outputs hold an exclusive
-// directory lease. Portable outputs name an explicit file and need no directory.
+// directory lease. Portable outputs name an explicit file. Check uses
+// no directory unless the caller requested one explicitly.
 use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
@@ -20,6 +21,7 @@ public data Destination [copy] {
     case Refused(length: u64);
     case Native(file: |fs|::File, directory_end: u64, marker_end: u64);
     case Psi(length: u64);
+    case Check;
 }
 
 public data Directory {
@@ -42,7 +44,7 @@ public machine prepare(
     parent: @[u8],
     entry: @[u8],
     requested: @[u8],
-    portable: bool,
+    mode: |compile|::ProjectBuildModeKind,
     windows: bool,
     dirs: @mutable Directories
 )
@@ -56,15 +58,15 @@ public machine prepare(
     match targets {
         |compile|::RequestedTargets::Host -> {
             let single: [u8; 1] = [host_id];
-            blocks? prepare_all(@single[..], parent, entry, requested, portable, windows, dirs, 0);
+            blocks? prepare_all(@single[..], parent, entry, requested, mode, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Single { profile as id } -> {
             let single: [u8; 1] = [id];
-            blocks? prepare_all(@single[..], parent, entry, requested, portable, windows, dirs, 0);
+            blocks? prepare_all(@single[..], parent, entry, requested, mode, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Batch { profiles, count } -> {
             transition count <= profiles.length && count <= dirs.rows.length {
-                true -> blocks? prepare_all(@profiles[..count], parent, entry, requested, portable, windows, dirs, 0),
+                true -> blocks? prepare_all(@profiles[..count], parent, entry, requested, mode, windows, dirs, 0),
                 false -> {}
             }
         },
@@ -77,7 +79,7 @@ machine prepare_all(
     parent: @[u8],
     entry: @[u8],
     requested: @[u8],
-    portable: bool,
+    mode: |compile|::ProjectBuildModeKind,
     windows: bool,
     dirs: @mutable Directories,
     index: u64
@@ -96,19 +98,22 @@ machine prepare_all(
                 false -> ""
             };
             dirs.rows[index].target = id;
-            match portable {
-                true -> {
+            match {
+                mode in |compile|::ProjectBuildModeKind::Check && requested.length == 0 -> {
+                    dirs.rows[index].destination = Destination::Check;
+                },
+                mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
                     let copied: |wire|::WriteResult = |wire|::write_bytes(@mutable dirs.rows[index].storage[..], 0, requested);
                     dirs.rows[index].destination = match copied.ok && copied.next_pos > 0 {
                         true -> Destination::Psi { length: copied.next_pos },
                         false -> Destination::Refused { length: 0 }
                     };
                 },
-                false -> blocks? prepare_one(parent, entry, requested, component, windows, @mutable dirs.rows[index])
+                _ -> blocks? prepare_one(parent, entry, requested, component, windows, @mutable dirs.rows[index])
             };
             dirs.count = index + 1;
             dirs.any_active = dirs.any_active || !(dirs.rows[index].destination in Destination::Refused);
-            blocks? prepare_all(profiles, parent, entry, requested, portable, windows, dirs, index + 1)
+            blocks? prepare_all(profiles, parent, entry, requested, mode, windows, dirs, index + 1)
         }
     }
 }

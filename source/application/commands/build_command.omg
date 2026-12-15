@@ -207,7 +207,7 @@ public machine load(
                 true -> {
                     let source: @[u8] = @storage[..length];
                     let parsed: bool = parse_source(display_path, source, @mutable project.workspace.parsed, @mutable project.manifest);
-                    match parsed && project.manifest.free_build_machine_count == 0 && project.manifest.free_main_machine_count == 1 {
+                    match parsed && project.manifest.free_build_machine_count == 0 && project.manifest.free_main_machine_count <= 1 {
                         true -> {
                             project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete;
                         },
@@ -260,6 +260,7 @@ public machine plan_target(
     crashes? Trap
 {
     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    plan_request.check_only = request.mode in |compile|::ProjectBuildModeKind::Check;
     plan_request.offline = request.offline;
     plan_request.run_tests = request.tests;
     plan_request.compare_tests = request.compare_tests;
@@ -272,7 +273,7 @@ public machine plan_target(
             |err|::ErrorConsole::write(": build planning failed: ");
             failure(|planner|::plan_status_message(plan.status))
         },
-        !slot.exists -> {
+        plan.stage_selection.has_build_root -> {
             |err|::ErrorConsole::write("omega: build plan accepted for `");
             let name_span: |planner|::ManifestTextSpan = match plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
                 true -> plan.entry_path,
@@ -285,13 +286,21 @@ public machine plan_target(
             failure("`; downstream product compilation is not yet available in the hosted compiler")
         },
         request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
-        slot.owner != directory.target -> failure("omega: target entry mismatch"),
+        plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
+        !slot.exists && (!plan_request.check_only || project.manifest.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         !project.checked -> failure("omega: could not check the selected source"),
+        plan_request.check_only -> {
+            transition {
+                project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
+                slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
+                _ -> true
+            }
+        },
         _ -> {
             transition |executable|::emit_default_application(
                     @project.workspace,
                     slot,
-                    request.psi.path_index != 0,
+                    request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
                     @mutable project.emission,
                     @mutable project.image[..]
                 ) {

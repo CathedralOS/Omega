@@ -508,6 +508,7 @@ machine build_usage_error(
             |err|::ErrorConsole::write_line("saved Psi compilation accepts --trusted-artifact, --max-psi-input-bytes, --target and --build-dir"),
         |compile|::BuildRefusal::SavedSource ->
             |err|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
+        |compile|::BuildRefusal::RequiresBuild -> |err|::ErrorConsole::write_line("native source compilation requires `omega build <root.omg>`"),
         |compile|::BuildRefusal::CheckOnly -> |err|::ErrorConsole::write_line("use omega --check to check source without building an artifact")
     };
 }

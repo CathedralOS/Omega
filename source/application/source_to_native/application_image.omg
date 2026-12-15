@@ -34,6 +34,22 @@ public data Outcome [copy] {
     case Portable(length: u64, manifest: [u8; 32]);
 }
 
+machine admits_slot(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo
+) -> bool {
+    slot.exists && slot.slot_kind == |targets|::ENTRY_SLOT_KIND_PRIMARY && slot.schema == |targets|::ENTRY_SCHEMA_HOSTED_APP && slot.visible_param_count == 0
+        && !|frontend|::has_free_machine(checked, "build") && |frontend|::has_free_machine(checked, "main")
+}
+
+// No publication workspace, target storage or writer is needed for --check.
+public machine check_default_application(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo
+) -> bool {
+    admits_slot(checked, slot) && |frontend|::has_checked_application_entry(checked, "main")
+}
+
 public machine emit_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
@@ -44,9 +60,7 @@ public machine emit_default_application(
     crashes? Trap
 {
     transition {
-        !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
-            Outcome::UnsupportedEntry,
-        |frontend|::has_free_machine(checked, "build") || !|frontend|::has_free_machine(checked, "main") -> Outcome::UnsupportedEntry,
+        !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
             let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
                 "main",

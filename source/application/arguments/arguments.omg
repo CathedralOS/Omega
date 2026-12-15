@@ -1964,6 +1964,7 @@ machine parse_version(
 // A staged Build consumes the whole command before deciding whether
 // --help wins. Option values are literal, including a following --verbose.
 machine parse_build(
+    bare: bool,
     args: @mutable Arguments,
     output: @mutable [u8],
     names: @mutable |compile|::TargetNames
@@ -1971,7 +1972,7 @@ machine parse_build(
     reaches |process|::ProcessArguments
     terminates?
 {
-    mutable options: |compile|::BuildOptions = |compile|::BuildOptions { .. };
+    mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
     build_arguments(args, output, names, @mutable options)
 }
 
@@ -1990,6 +1991,7 @@ machine build_arguments(
             transition |compile|::finish_build_arguments(options) {
                 |compile|::BuildDecision::Help -> Invocation::Help,
                 |compile|::BuildDecision::Refused { reason } -> Invocation::BuildUsage { reason: reason },
+                |compile|::BuildDecision::Unavailable -> Invocation::Unavailable,
                 |compile|::BuildDecision::DiscoverRoot -> Invocation::Unavailable,
                 |compile|::BuildDecision::Build { request } -> Invocation::Build { request: request }
             }
@@ -2958,10 +2960,10 @@ public machine parse(
                 true -> {
                     let token: @[u8] = @output[0..length];
                     transition {
-                        |tokens|::bytes_equal(token, "build") -> parse_build(@mutable args, output, names),
-                        (|tokens|::bytes_equal(token, "--emit-psi") || |tokens|::bytes_equal(token, "--max-psi-output-bytes")) && args.index > 0 -> {
+                        |tokens|::bytes_equal(token, "build") -> parse_build(false, @mutable args, output, names),
+                        (|tokens|::bytes_equal(token, "--check") || |tokens|::bytes_equal(token, "--target") || |tokens|::bytes_equal(token, "--build-dir") || |tokens|::bytes_equal(token, "--offline") || |tokens|::bytes_equal(token, "--floor-only") || |tokens|::bytes_equal(token, "--verify") || |tokens|::bytes_equal(token, "--emit-psi") || |tokens|::bytes_equal(token, "--max-psi-output-bytes")) && args.index > 0 -> {
                             args.index = args.index - 1;
-                            parse_build(@mutable args, output, names)
+                            parse_build(true, @mutable args, output, names)
                         },
                         |tokens|::bytes_equal(token, "packages") -> packages_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "source") -> source_command(@mutable args, output),
