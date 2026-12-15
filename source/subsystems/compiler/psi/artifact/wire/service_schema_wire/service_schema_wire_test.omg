@@ -376,7 +376,37 @@ public machine complete_service_schema()
     let written: |body|::Written = |service|::reencode(@mutable bytes[..], 3, @fixture[..], 0, @mutable names[..], @mutable ids[..]);
     assert_true(written.status == |codec|::CODEC_OK && written.offset == 568 && written.source_end == 565 && same_bytes(@bytes[3..568], @fixture[..], 0));
     mutable target: [u8; 565];
+    let surface: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 8, len: 557 };
+    let root: |ssw|::ByteSpan = read.root_application;
+    let issued: |body|::Written = |service|::encode_surface(@mutable target [..], 0, @fixture[..], surface, root, 19, 21, @mutable names[..], @mutable ids[..]);
+    assert_true(issued.status == |codec|::CODEC_OK && issued.offset == 565 && same_bytes(@target [8..], @fixture[8..], 0));
+    let rebound: |service|::Decoded = |service|::decode(@target [..], 0, @mutable names[..]);
+    assert_true(rebound.status == |codec|::CODEC_OK && rebound.header.value.declaration == 19 && rebound.header.value.application == 21);
     target [0] = 42;
+    let mismatch: |body|::Written = |service|::encode_surface(
+        @mutable target [..],
+        0,
+        @fixture[..],
+        surface,
+        names[0],
+        19,
+        21,
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    assert_true(mismatch.status != |codec|::CODEC_OK && target [0] == 42);
+    let partial: |body|::Written = |service|::encode_surface(
+        @mutable target [..564],
+        0,
+        @fixture[..],
+        surface,
+        root,
+        19,
+        21,
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    assert_true(partial.status == |codec|::CODEC_ERR_UNEXPECTED_END && target [0] == 42);
     let short: |body|::Written = |service|::reencode(@mutable target [..564], 0, @bytes[..], 3, @mutable names[..], @mutable ids[..]);
     assert_true(short.status == |codec|::CODEC_ERR_UNEXPECTED_END && short.offset == 0);
     let small: |body|::Written = |service|::reencode(@mutable target [..], 0, @bytes[..], 3, @mutable names[..], @mutable ids[..0]);

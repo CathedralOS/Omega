@@ -23,6 +23,15 @@ public machine decode(
     identities: @mutable [|wire|::ByteSpan]
 ) -> Decoded {
     let head: |header|::Decoded = |header|::decode(input, offset, identities);
+    read_body(input, offset, head, @identities[..])
+}
+
+machine read_body(
+    input: @[u8],
+    offset: u64,
+    head: |header|::Decoded,
+    identities: @[|wire|::ByteSpan]
+) -> Decoded {
     let count: u64 = head.value.receiver_count as u64;
     transition {
         head.code != |wire|::OK -> Decoded {
@@ -139,6 +148,60 @@ public machine reencode(
     indices: @mutable [u32]
 ) -> |method|::Written {
     let row: Decoded = decode(input, source, identities);
+    write_row(output, destination, input, source, row, false, @identities[..], indices)
+}
+
+// Publish the complete checked SharedSurface with fresh terminal identity
+// indices. Receiver and method indices stay local to the retained surface.
+public machine encode_surface(
+    output: @mutable [u8],
+    destination: u64,
+    text: @[u8],
+    surface: |wire|::ByteSpan,
+    application_name: |wire|::ByteSpan,
+    declaration: u32,
+    application: u32,
+    identities: @mutable [|wire|::ByteSpan],
+    indices: @mutable [u32]
+) -> |method|::Written {
+    let bad: |method|::Written = |method|::Written {
+        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        offset: destination,
+        ..
+    };
+    let start: u64 = surface.start;
+    transition {
+        start > text.length || surface.len > text.length - start -> bad,
+        application_name.len == 0 || application_name.start > text.length || application_name.len > text.length - application_name.start -> bad,
+        _ -> {
+            let end: u64 = start + surface.len;
+            let input: @[u8] = @text[..end];
+            let head: |header|::Decoded = |header|::decode_surface(input, start, declaration, application, identities);
+            let row: Decoded = read_body(input, start, head, @identities[..]);
+            transition {
+                row.status != |codec|::CODEC_OK -> |method|::Written { status: row.status, offset: destination, .. },
+                row.offset != end || row.root_application.len != application_name.len -> bad,
+                !|wire|::spans_equal_loop(text, row.root_application.start, application_name.start, application_name.len) -> bad,
+                _ -> write_row(output, destination, input, start, row, true, @identities[..], indices)
+            }
+        }
+    }
+}
+
+machine write_row(
+    output: @mutable [u8],
+    destination: u64,
+    input: @[u8],
+    source: u64,
+    row: Decoded,
+    surface_only: bool,
+    identities: @[|wire|::ByteSpan],
+    indices: @mutable [u32]
+) -> |method|::Written {
+    let prefix: u64 = match surface_only {
+        true -> 8,
+        false -> 0
+    };
     let names: u64 = row.header.identity_count as u64;
     transition {
         row.status != |codec|::CODEC_OK -> |method|::Written { status: row.status, offset: destination, .. },
@@ -148,7 +211,7 @@ public machine reencode(
                 offset: destination,
                 ..
             },
-        row.offset < source || row.offset > input.length || destination > output.length || row.offset - source > output.length - destination ->
+        row.offset < source || row.offset > input.length || destination > output.length || prefix > output.length - destination || row.offset - source > output.length - destination - prefix ->
             |method|::Written {
                 status: |codec|::CODEC_ERR_UNEXPECTED_END,
                 offset: destination,
