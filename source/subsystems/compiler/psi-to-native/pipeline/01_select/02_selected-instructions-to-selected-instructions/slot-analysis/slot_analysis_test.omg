@@ -214,3 +214,87 @@ public machine test_slot_analysis_fail_closed_soundness()
     assert_eq_u64(bad_set[0u64], 30u64);
     assert_eq_u64(bad_set[1u64], 10u64);
 }
+
+public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch()
+    satisfies SlotAnalysisTests::run
+    crashes? Trap
+{
+    // 72 vregs (> 64) and 70 reverse-ordered edges (> 64):
+    // Slot 0 (size 256): v0 -> v1 -> ... -> v69 (+2 each => v69 offset 138 <= 256).
+    // Slot 1 (size 64): v70 -> v71 (v71 is multi-def => slot 1 escapes).
+    let slot_sizes: [u64; 2] = [256u64, 64u64];
+    mutable origins: [|sa|::PtrOriginEntry; 72];
+    init_origins(@mutable origins[..], 0u64);
+    origins[0u64] = |sa|::PtrOriginEntry { slot: 0u64, offset: 0u64 };
+    origins[70u64] = |sa|::PtrOriginEntry { slot: 1u64, offset: 0u64 };
+
+    mutable derives: [|sa|::PtrDeriveInst; 70];
+    fill_reverse_derives(@mutable derives[..], 0u64);
+    derives[69u64] = |sa|::PtrDeriveInst { src_vreg: 70u64, dst_vreg: 71u64, add_offset: 0u64 };
+
+    mutable is_multi_def: [bool; 72];
+    is_multi_def[71u64] = true;
+
+    mutable worklist: [u64; 72];
+    mutable edge_counts: [u64; 72];
+    edge_counts[0u64] = 99u64;
+    mutable edge_offsets: [u64; 73];
+    mutable write_cursors: [u64; 72];
+    mutable edge_dsts: [u64; 70];
+    mutable edge_adds: [u64; 70];
+
+    let escaped: u64 = |sa|::propagate_local_ptrs_with_scratch(
+        @derives[..],
+        70u64,
+        @slot_sizes[..],
+        2u64,
+        @is_multi_def[..],
+        @mutable origins[..],
+        72u64,
+        0u64,
+        @mutable worklist[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_adds[..]
+    );
+    assert_eq_u64(escaped, 2u64);
+    assert_eq_u64(origins[69u64].slot, 0u64);
+    assert_eq_u64(origins[69u64].offset, 138u64);
+    assert_eq_u64(origins[71u64].slot, |sa|::NO_SLOT);
+
+    machine init_origins(
+        buf: @mutable [|sa|::PtrOriginEntry],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            false -> {},
+            true -> {
+                buf[i] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
+                init_origins(buf, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_reverse_derives(
+        buf: @mutable [|sa|::PtrDeriveInst],
+        i: u64
+    )
+        requires buf.length == 70u64 && i <= 69u64
+        terminates by 69u64 - i
+    {
+        transition i < 69u64 {
+            false -> {},
+            true -> {
+                let src: u64 = 68u64 - i;
+                buf[i] = |sa|::PtrDeriveInst { src_vreg: src, dst_vreg: src + 1u64, add_offset: 2u64 };
+                fill_reverse_derives(buf, i + 1u64)
+            }
+        }
+    }
+}
+
