@@ -59,8 +59,10 @@ const WORK_EXPR_FINISH: u8 = 3u8;
 
 data PrepWorkItem [copy] {
     kind: u8;
-    handle: |rel|::PageHandle;
     require_const: bool;
+    handle: |rel|::PageHandle;
+    // Only the root of an initializer or closed argument has a destination.
+    destination_symbol: u32;
 }
 
 data PrepWorkStack {
@@ -827,13 +829,33 @@ machine push_work(
     require_const: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    transition handle.arena_index == 0u32 || !|pside|::is_ok(prepared) {
+    push_item(stack, PrepWorkItem { kind: kind, handle: handle, require_const: require_const,.. }, prepared);
+}
+
+machine push_constant(
+    stack: @mutable PrepWorkStack,
+    expression: |rel|::PageHandle,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition symbol > 0 && symbol as u64 <= |tside|::MAX_TYPED_SYMBOLS {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        true -> push_item(stack, PrepWorkItem { kind: WORK_EXPR_EXPAND, handle: expression, require_const: true, destination_symbol: symbol }, prepared)
+    }
+}
+
+machine push_item(
+    stack: @mutable PrepWorkStack,
+    item: PrepWorkItem,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition item.handle.arena_index == 0u32 || !|pside|::is_ok(prepared) {
         true -> {},
         false -> {
             let slot_index: u64 = stack.length;
             transition slot_index < WORKLIST_CAP {
                 true -> {
-                    stack.items[slot_index] = PrepWorkItem { kind: kind, handle: handle, require_const: require_const };
+                    stack.items[slot_index] = item;
                     stack.length = slot_index + 1u64;
                 },
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
@@ -908,8 +930,11 @@ machine push_domain_indices(
             transition slot < tables.type_references.argument_count && slot < typed.domain_indices.length {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
-                    // A type or symbolic index has no expression for push_work.
-                    push_work(stack, WORK_EXPR_EXPAND, typed.domain_indices[slot].value, true, prepared);
+                    let binding: |tside|::DomainIndex = typed.domain_indices[slot];
+                    match binding.value.arena_index != 0 {
+                        true -> push_constant(stack, binding.value, binding.binder, prepared),
+                        false -> {}
+                    };
                     push_domain_indices(tables, typed, first, remaining - 1, stack, prepared)
                 }
             }
@@ -1594,11 +1619,12 @@ machine finish_prep_expr(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    handle: |rel|::PageHandle,
-    require_const: bool,
+    work: PrepWorkItem,
     indexed_predicate: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
+    let handle: |rel|::PageHandle = work.handle;
+    let require_const: bool = work.require_const;
     transition handle.arena_index == 0u32 {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
@@ -1755,6 +1781,21 @@ machine finish_prep_expr(
                         }
                     };
                     prepared.expr_const[expr_slot] = evaluated;
+                    // Check the folded result even when the domain is never instantiated.
+                    let symbol: u32 = work.destination_symbol;
+                    match symbol > 0 && symbol as u64 <= typed.sym_types.length && is_integer(evaluated) {
+                        true -> {
+                            let declared: u32 = typed.sym_types[(symbol - 1) as u64];
+                            match |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_INT && !admits(
+                                    integer_range(typed, declared),
+                                    as_literal(evaluated)
+                                ) {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, symbol),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                 }
             }
         }
@@ -1894,7 +1935,9 @@ machine drain_prep_worklist(
                                     match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
                                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                         true -> {
-                                            push_work(stack, WORK_EXPR_FINISH, work.handle, work.require_const, prepared);
+                                            mutable finish: PrepWorkItem = work;
+                                            finish.kind = WORK_EXPR_FINISH;
+                                            push_item(stack, finish, prepared);
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
                                             match node {
                                                 |exprs|::ExpressionNode::Unary { expression } ->
@@ -1937,7 +1980,7 @@ machine drain_prep_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work.handle, work.require_const, indexed_predicate, prepared),
+                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work, indexed_predicate, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
@@ -2024,34 +2067,14 @@ public machine prepare_const_declaration(
                     |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_IN_PROGRESS);
                     mutable stack: PrepWorkStack;
                     stack.length = 0u64;
-                    push_work(@mutable stack, WORK_EXPR_EXPAND, declaration.initializer, true, prepared);
+                    push_constant(@mutable stack, declaration.initializer, const_sym, prepared);
                     drain_prep_worklist(tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
                     match |pside|::is_ok(prepared) {
                         true -> {
                             let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
-                            let sym_slot: u64 = (const_sym - 1) as u64;
-                            let declared: u32 = match sym_slot < typed.sym_types.length {
-                                true -> typed.sym_types[sym_slot],
-                                false -> |tside|::TYPE_NONE
-                            };
-                            match is_integer(result) && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_INT && !admits(
-                                    integer_range(typed, declared),
-                                    as_literal(result)
-                                ) {
-                                true -> {
-                                    let index: u64 = declaration.initializer.arena_index as u64;
-                                    let span: |rel|::SyntaxSpan = match index > 0 && index <= tables.expressions.spans.length {
-                                        true -> tables.expressions.spans[index - 1].span,
-                                        false -> |rel|::SyntaxSpan { .. }
-                                    };
-                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span.start, span.end, const_sym);
-                                },
-                                false -> {
-                                    |pside|::set_sym_const(prepared, const_sym, result);
-                                    |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_EVALUATED);
-                                    prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
-                                }
-                            };
+                            |pside|::set_sym_const(prepared, const_sym, result);
+                            |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_EVALUATED);
+                            prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
                         },
                         false -> {}
                     };
@@ -2095,7 +2118,8 @@ public machine prepare_const_dependency_group(
                 scan_stack.items[0u64] = PrepWorkItem {
                     kind: WORK_EXPR_EXPAND,
                     handle: root_handle,
-                    require_const: true
+                    require_const: true,
+                    ..
                 };
                 scan_stack.length = 1u64;
                 scan_deps(tables, resolved, @mutable scan_stack, prepared, WORKLIST_FUEL)
@@ -2141,7 +2165,8 @@ public machine prepare_const_dependency_group(
                                                     scan_stack.items[top_idx] = PrepWorkItem {
                                                         kind: WORK_EXPR_EXPAND,
                                                         handle: expression.operand,
-                                                        require_const: true
+                                                        require_const: true,
+                                                        ..
                                                     };
                                                     scan_stack.length = top_idx + 1u64;
                                                     scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
@@ -2152,12 +2177,14 @@ public machine prepare_const_dependency_group(
                                                             scan_stack.items[scan_stack.length] = PrepWorkItem {
                                                                 kind: WORK_EXPR_EXPAND,
                                                                 handle: expression.right,
-                                                                require_const: true
+                                                                require_const: true,
+                                                                ..
                                                             };
                                                             scan_stack.items[scan_stack.length + 1u64] = PrepWorkItem {
                                                                 kind: WORK_EXPR_EXPAND,
                                                                 handle: expression.left,
-                                                                require_const: true
+                                                                require_const: true,
+                                                                ..
                                                             };
                                                             scan_stack.length = scan_stack.length + 2u64;
                                                             scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
@@ -2169,7 +2196,8 @@ public machine prepare_const_dependency_group(
                                                     scan_stack.items[top_idx] = PrepWorkItem {
                                                         kind: WORK_EXPR_EXPAND,
                                                         handle: expression.value,
-                                                        require_const: true
+                                                        require_const: true,
+                                                        ..
                                                     };
                                                     scan_stack.length = top_idx + 1u64;
                                                     scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
