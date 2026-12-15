@@ -346,15 +346,27 @@ machine initialize() -> u8 {
         let invalid = source.replace(write, &format!("{conflict} {write}"));
         assert_eq!(verdict(&invalid), "rejected", "{conflict}");
     }
-    refused(
-        &source
-            .replace(
-                "@mutable u8 = view as @mutable u8",
-                "@mutable u16 = view as @mutable u16",
-            )
-            .replace("6u8", "6u16"),
-        "source and target types are not representation-compatible",
+    let wider = source.replace(
+        "@mutable u8 = view as @mutable u8",
+        "@mutable u16 = view as @mutable u16",
     );
+    for usage in ["$second = 6u16;", "let read: u16 = $second;", ""] {
+        let invalid = wider.replace(write, usage);
+        let judged = crate::tests::entryless::judged(&invalid, false);
+        let RouteVerdict::Rejected { violations, .. } = judged else {
+            panic!("expected a width error with '{usage}', got {judged:?}");
+        };
+        assert_eq!(violations.len(), 1, "{usage}: {violations:?}");
+        let problem = &violations[0];
+        assert!(
+            problem
+                .statement
+                .starts_with("source and target types are not representation-compatible"),
+            "{usage}: {problem:?}"
+        );
+        let span = problem.site.expect("the recast site").span;
+        assert_eq!(span.start, invalid.rfind("as @mutable u16").unwrap());
+    }
 }
 
 #[test]
