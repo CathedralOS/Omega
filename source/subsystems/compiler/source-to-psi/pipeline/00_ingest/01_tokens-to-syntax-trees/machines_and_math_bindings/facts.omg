@@ -259,6 +259,48 @@ machine is_separator(
     code == |input|::PUNCT_COMMA || code == |input|::PUNCT_SEMICOLON
 }
 
+// At a semicolon, a contextual keyword may still name a predicate.
+// Probe with the same logical subject as the surrounding domain so
+// calls taking self are recognized before deciding on a declaration.
+// Both expression and type allocations belong to the probe.
+machine starts_following_item(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> bool {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let item: u32 = |items|::classify_top_level_item_word(code, word);
+    let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let tail: u8 = |input|::cursor_code(stream, next);
+    transition {
+        item_keyword(code) || item == |items|::ITEM_WORD_CAPABILITY || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
+        stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, cursor.pos, cursor.end) ->
+            true,
+        item == |items|::ITEM_WORD_BOUNDARY ->
+            item_keyword(tail) || tail == |tokens|::KEYWORD_BASE + |keywords|::KW_LET || |keywords|::lexeme_equals(
+                |text|::spelling(source, |tokens|::stream_span(stream, next.pos)),
+                "trait"
+            ),
+        item == |items|::ITEM_WORD_DOMAIN -> {
+            let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
+            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
+            let fact: bool = match subject(true, source, stream, cursor, generation, table) {
+                |expressions|::ExpressionResult::Parsed { rest,.. } -> |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON,
+                _ -> false
+            };
+            |values|::rewind(@mutable table.expressions, before);
+            |types|::rewind(@mutable table.type_references, types_before);
+            !fact
+        },
+        item == |items|::ITEM_WORD_PACKAGE || item == |items|::ITEM_WORD_RETIRED_MODULE || item == |items|::ITEM_WORD_CONST || item == |items|::ITEM_WORD_TRAIT || item == |items|::ITEM_WORD_PROPOSITION || item == |items|::ITEM_WORD_MEASURE ->
+            |tokens|::compact_is_identifier_for_parser(tail),
+        _ -> false
+    }
+}
+
 machine parse_fact_list(
     owner: FactOwner,
     source: @[u8],
@@ -290,12 +332,18 @@ machine parse_fact_list(
                     let semicolon: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON;
                     // A comma continues the facts even if the next operand
                     // happens to be a contextual declaration keyword.
+                    let successor: bool = semicolon && (
+                        next.pos >= next.end || match owner {
+                            FactOwner::Domain -> starts_following_item(source, stream, next, generation, table),
+                            _ -> item_keyword(|input|::cursor_code(stream, next))
+                        }
+                    );
                     let ends: bool = match owner {
-                        FactOwner::Domain -> domain_boundary(source, stream, next, !semicolon),
+                        FactOwner::Domain -> domain_boundary(source, stream, next, true),
                         _ -> boundary_at(owner, source, stream, next)
                     };
                     transition {
-                        semicolon && (next.pos >= next.end || item_keyword(|input|::cursor_code(stream, next))) -> parsed,
+                        successor -> parsed,
                         ends -> Result::Parsed { rest: next },
                         _ -> parse_fact_list(owner, source, stream, next, generation, page, table, remaining - 1)
                     }

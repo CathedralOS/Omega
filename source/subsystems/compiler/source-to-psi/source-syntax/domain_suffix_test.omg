@@ -123,3 +123,19 @@ public machine test_domain_predicates_share_the_file_fact_page()
     check(|syntax|::parse_text("domain u8::A;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.fact_count == 0u32);
 }
+
+public machine test_contextual_domain_after_a_fact_separator()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "domain u8::A requires self > 0; domain(self); domain == 1; domain u8::B requires self >= 1";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.fact_count == 4u32);
+    match file.roots.items[0] {
+        |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.count == 3u32),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("domain u8::D requires self > 0; capability A {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.fact_count == 1u32);
+}
