@@ -101,12 +101,15 @@ public machine is_strictly_ordered_u64(
     }
 }
 
-// Binary search for `target` in a strictly sorted `u64` slice.
+// Binary search for `target` in a strictly sorted `u64` slice; unsorted slices return false.
 public machine contains_sorted_u64(
     rows: @[u64],
     target: u64
 ) -> bool {
-    search(rows, 0u64, rows.length, target, rows.length)
+    transition !is_strictly_ordered_u64(rows) {
+        true -> false,
+        _ -> search(rows, 0u64, rows.length, target, rows.length)
+    }
 
     machine search(
         rows: @[u64],
@@ -137,12 +140,15 @@ public machine contains_sorted_u64(
     }
 }
 
-// Linear two-pointer subset check `sub ⊆ sup` where both slices are strictly sorted.
+// Linear two-pointer subset check `sub ⊆ sup` where both slices must be strictly sorted.
 public machine is_sorted_subset_u64(
     sub: @[u64],
     sup: @[u64]
 ) -> bool {
-    scan(sub, sup, 0u64, 0u64)
+    transition !is_strictly_ordered_u64(sub) || !is_strictly_ordered_u64(sup) {
+        true -> false,
+        _ -> scan(sub, sup, 0u64, 0u64)
+    }
 
     machine scan(
         sub: @[u64],
@@ -183,7 +189,10 @@ public machine entry_roster_matches(
     main_entry: u64,
     entries: @[EntrySummarySpan]
 ) -> bool {
-    scan(main_roots, main_entry, entries, 0u64, 0u64)
+    transition !is_strictly_ordered_u64(main_roots) {
+        true -> false,
+        _ -> scan(main_roots, main_entry, entries, 0u64, 0u64)
+    }
 
     machine scan(
         main_roots: @[u64],
@@ -220,12 +229,37 @@ public machine entry_roster_matches(
     }
 }
 
-// Binary search for `entry` in `entries`, returning index or `entries.length` if absent.
+// Binary search for `entry` in strictly sorted `entries`, returning index or `entries.length` if absent or unsorted.
 public machine find_entry_summary(
     entries: @[EntrySummarySpan],
     entry: u64
 ) -> u64 {
-    search(entries, 0u64, entries.length, entry, entries.length)
+    let ordered: bool = match entries.length <= 1u64 {
+        true -> true,
+        _ -> entries_strictly_ordered(entries, 1u64)
+    };
+    transition !ordered {
+        true -> entries.length,
+        _ -> search(entries, 0u64, entries.length, entry, entries.length)
+    }
+
+    machine entries_strictly_ordered(
+        entries: @[EntrySummarySpan],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= entries.length
+        terminates by entries.length - i
+    {
+        transition i < entries.length {
+            true -> {
+                transition entries[i - 1u64].entry < entries[i].entry {
+                    false -> false,
+                    _ -> entries_strictly_ordered(entries, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
 
     machine search(
         entries: @[EntrySummarySpan],

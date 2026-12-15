@@ -161,7 +161,7 @@ public machine atomic_storage_integer_type_closed(
                     },
                 _ -> {
                     transition scalar_kind == SCALAR_INTEGER && integer.carrier != |arith|::CARRIER_ADDRESS && integer.carrier == |arith|::CARRIER_FIXED
-                            && is_atomic_supported_integer_bits(integer.bits) {
+                            && integer.sign <= |arith|::SIGN_UNSIGNED && is_atomic_supported_integer_bits(integer.bits) {
                         true -> AtomicStorageResult { valid: true, integer: integer },
                         _ -> AtomicStorageResult { valid: false, integer: zero_int }
                     }

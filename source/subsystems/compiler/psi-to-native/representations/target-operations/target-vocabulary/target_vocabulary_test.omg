@@ -1216,3 +1216,221 @@ public machine test_values_and_identity_codec()
     require_true(|callv|::find_dense_one_based_u64_id(@sparse_ids[..], 11u64) == 2u64);
     require_true(|callv|::find_dense_one_based_u64_id(@sparse_ids[..], 7u64) == 3u64);
 }
+
+public machine test_fail_closed_invariants()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+{
+    // Invalid integer sign rejected by fixed predicates, saturating_carrier_from_integer, and atomic_storage_integer_type_closed.
+    let bad_sign: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: |arith|::CARRIER_FIXED, sign: 99u8, bits: 32u16 };
+    let bad_wide_sign: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: |arith|::CARRIER_FIXED, sign: 99u8, bits: 128u16 };
+    require_true(!|arith|::is_fixed_integer_word(bad_sign));
+    require_true(!|arith|::is_fixed_integer_carrier(bad_sign));
+    require_true(!|arith|::is_wide_fixed_integer(bad_wide_sign));
+    require_true(!|arith|::saturating_carrier_from_integer(bad_sign).some);
+    require_true(!|ops|::atomic_storage_integer_type_closed(|ops|::ATOMIC_LOAD, |ops|::ORDER_ACQUIRE, |ops|::SCALAR_INTEGER, bad_sign).valid);
+
+    // Unknown extent, projection tag, and reference root kind rejected in values.omg.
+    let storage_base: |vals|::TargetReferenceOriginBase = |vals|::TargetReferenceOriginBase {
+        kind: |vals|::REF_BASE_STORAGE,
+        root_place: 10u64,
+        machine_or_boundary: 0u64,
+        operation_or_output: 0u64,
+        slot_start: 0u64,
+        slot_len: 0u64
+    };
+    let bad_projs: [|vals|::ReferenceOriginProjection; 2] = [
+        |vals|::ReferenceOriginProjection { kind: |vals|::PROJ_EXACT_FIELD, segment_id: 1u64 },
+        |vals|::ReferenceOriginProjection { kind: 99u8, segment_id: 2u64 }
+    ];
+    let bad_proj_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: storage_base,
+        path_start: 0u64,
+        path_len: 2u64,
+        extent: |vals|::EXTENT_PROJECTED
+    };
+    let bad_ext_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: storage_base,
+        path_start: 0u64,
+        path_len: 1u64,
+        extent: 99u8
+    };
+    require_true(!|vals|::origin_storage_envelope(bad_proj_origin, @bad_projs[..]).some);
+    require_true(!|vals|::origin_storage_envelope(bad_ext_origin, @bad_projs[..]).some);
+    require_true(!|vals|::origin_has_exact_path(bad_proj_origin, @bad_projs[..]));
+    let alts: [|vals|::TargetReferenceOrigin; 1] = [bad_ext_origin];
+    let bad_root: |vals|::ReferenceRoot = |vals|::ReferenceRoot {
+        kind: 99u8,
+        root_place: 10u64,
+        slice_start: 0u64,
+        slice_len: 1u64
+    };
+    require_true(!|vals|::reference_root_contains_place(bad_root, 10u64, @alts[..]));
+
+    // Unsorted slices rejected in execution_facts.omg and publication.omg.
+    let unsorted_u64: [u64; 2] = [5u64, 2u64];
+    let sorted_u64: [u64; 2] = [2u64, 5u64];
+    require_true(!|ef|::contains_sorted_u64(@unsorted_u64[..], 2u64));
+    require_true(!|ef|::is_sorted_subset_u64(@unsorted_u64[..], @sorted_u64[..]));
+    require_true(!|ef|::is_sorted_subset_u64(@sorted_u64[..], @unsorted_u64[..]));
+    let e5: |ef|::EntrySummarySpan = |ef|::EntrySummarySpan {
+        entry: 5u64,
+        roots_start: 0u64,
+        roots_len: 0u64,
+        reached_start: 0u64,
+        reached_len: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 0u64
+    };
+    let e2: |ef|::EntrySummarySpan = |ef|::EntrySummarySpan {
+        entry: 2u64,
+        roots_start: 0u64,
+        roots_len: 0u64,
+        reached_start: 0u64,
+        reached_len: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 0u64
+    };
+    let unsorted_entries: [|ef|::EntrySummarySpan; 2] = [e5, e2];
+    require_true(|ef|::find_entry_summary(@unsorted_entries[..], 2u64) == 2u64);
+    let one_entry: [|ef|::EntrySummarySpan; 1] = [e5];
+    require_true(!|ef|::entry_roster_matches(@unsorted_u64[..], 2u64, @one_entry[..]));
+    let unsorted_sites: [|pubf|::PublicationSiteRow; 2] = [
+        |pubf|::PublicationSiteRow { kind: |pubf|::PROV_OPERATION, id: 9u64, ordinal: 0u32 },
+        |pubf|::PublicationSiteRow { kind: |pubf|::PROV_OPERATION, id: 3u64, ordinal: 1u32 }
+    ];
+    require_true(!|pubf|::publication_site_ordinal(@unsorted_sites[..], |pubf|::PROV_OPERATION, 3u64).some);
+
+    // Invalid operations, profiles, action kinds, storage tags, field counts, and arch/policy in fixed_activation.omg.
+    mutable buf: [u8; 128];
+    let bad_bind: |fact|::FixedActivationBinding = |fact|::FixedActivationBinding { boundary: 1u64, operation: 99u8 };
+    require_true(!|fact|::encode_binding(bad_bind, @mutable buf[..], 0u64).ok);
+    let zf: |fact|::FixedField = |fact|::FixedField { offset: 0u32, bytes: 0u32 };
+    let zc: |fact|::FixedCase3 = |fact|::FixedCase3 { tag: 0u64, field_count: 0u8, f0: zf, f1: zf, f2: zf };
+    let bad_case: |fact|::FixedCase3 = |fact|::FixedCase3 { tag: 0u64, field_count: 4u8, f0: zf, f1: zf, f2: zf };
+    let prep_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
+        kind: |fact|::ACTION_PREPARE,
+        storage: |fact|::STORAGE_FIXED,
+        worker: 1u64,
+        progress_or_mut: false,
+        mode: 0u8,
+        anchor: zf,
+        payload_type: 0u32,
+        reply_type: 0u32,
+        reply_bytes: 0u32,
+        tag_field: zf,
+        case0: zc,
+        case1: zc,
+        case2: zc
+    };
+    let bad_prof_call: |fact|::FixedActivationCall = |fact|::FixedActivationCall {
+        boundary: 1u64,
+        profile: |tp|::PROFILE_NONE,
+        action: prep_action
+    };
+    require_true(!|fact|::encode_activation_call(bad_prof_call, @mutable buf[..], 0u64).ok);
+    let bad_kind_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
+        kind: 99u8,
+        storage: |fact|::STORAGE_FIXED,
+        worker: 1u64,
+        progress_or_mut: false,
+        mode: 0u8,
+        anchor: zf,
+        payload_type: 0u32,
+        reply_type: 0u32,
+        reply_bytes: 0u32,
+        tag_field: zf,
+        case0: zc,
+        case1: zc,
+        case2: zc
+    };
+    let bad_kind_call: |fact|::FixedActivationCall = |fact|::FixedActivationCall {
+        boundary: 1u64,
+        profile: |tp|::PROFILE_LINUX_X64,
+        action: bad_kind_action
+    };
+    require_true(!|fact|::encode_activation_call(bad_kind_call, @mutable buf[..], 0u64).ok);
+    let bad_stor_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
+        kind: |fact|::ACTION_PREPARE,
+        storage: 99u8,
+        worker: 1u64,
+        progress_or_mut: false,
+        mode: 0u8,
+        anchor: zf,
+        payload_type: 0u32,
+        reply_type: 0u32,
+        reply_bytes: 0u32,
+        tag_field: zf,
+        case0: zc,
+        case1: zc,
+        case2: zc
+    };
+    let bad_stor_call: |fact|::FixedActivationCall = |fact|::FixedActivationCall {
+        boundary: 1u64,
+        profile: |tp|::PROFILE_LINUX_X64,
+        action: bad_stor_action
+    };
+    require_true(!|fact|::encode_activation_call(bad_stor_call, @mutable buf[..], 0u64).ok);
+    let bad_fc_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
+        kind: |fact|::ACTION_PREPARE,
+        storage: |fact|::STORAGE_FIXED,
+        worker: 1u64,
+        progress_or_mut: false,
+        mode: 0u8,
+        anchor: zf,
+        payload_type: 0u32,
+        reply_type: 0u32,
+        reply_bytes: 0u32,
+        tag_field: zf,
+        case0: bad_case,
+        case1: zc,
+        case2: zc
+    };
+    let bad_fc_call: |fact|::FixedActivationCall = |fact|::FixedActivationCall {
+        boundary: 1u64,
+        profile: |tp|::PROFILE_LINUX_X64,
+        action: bad_fc_action
+    };
+    require_true(!|fact|::encode_activation_call(bad_fc_call, @mutable buf[..], 0u64).ok);
+    let good_param: [|fact|::FrameShapeArg; 1] = [|fact|::FrameShapeArg { class: |fact|::FRAME_VCLASS_ORDINARY, byte_size: 8u32 }];
+    let bad_param: [|fact|::FrameShapeArg; 1] = [|fact|::FrameShapeArg { class: 99u8, byte_size: 8u32 }];
+    require_true(!|fact|::plan_fixed_call_frame(99u8, |fact|::CALL_POLICY_SYSV, 16u32, 0u32, true, false, @good_param[..], false, good_param[0u64]).valid);
+    require_true(!|fact|::plan_fixed_call_frame(
+        |tp|::ARCH_X86_64,
+        |fact|::CALL_POLICY_AAPCS64,
+        16u32,
+        0u32,
+        true,
+        false,
+        @good_param[..],
+        false,
+        good_param[0u64]
+    ).valid);
+    require_true(!|fact|::plan_fixed_call_frame(|tp|::ARCH_X86_64, |fact|::CALL_POLICY_SYSV, 16u32, 0u32, true, false, @bad_param[..], false, good_param[0u64]).valid);
+
+    // Invalid float ops, formats, non-standard atomic widths, and unknown stack/execution kinds in boundary.omg.
+    let bad_fop: |bnd|::IeeeFloatArithmeticOp = |bnd|::ieee_float_op_simple(99u8);
+    let f64_t: |bnd|::ScalarTypeDesc = |bnd|::ScalarTypeDesc { kind: |ops|::SCALAR_FLOAT, signed: false, bits: 64u16 };
+    let one_f64: [|bnd|::ScalarTypeDesc; 1] = [f64_t];
+    require_true(!|bnd|::ieee_float_op_signature_matches(bad_fop, |bnd|::FLOAT_FMT_BINARY64, @one_f64[..], f64_t));
+    require_true(!|bnd|::ieee_float_op_signature_matches(|bnd|::ieee_float_op_simple(|bnd|::FOP_NEGATE), 99u8, @one_f64[..], f64_t));
+    let bad_real: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
+        op: bad_fop,
+        format: |bnd|::FLOAT_FMT_BINARY64,
+        has_x86_scalar_fma: false,
+        x86_fma_profile: 0u8
+    };
+    require_true(!|bnd|::nearest_ieee_float_supports_target(bad_real, |tp|::target_macos_arm64()));
+    let odd_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 7u16
+    };
+    require_true(!|bnd|::conventional_atomic_once_layout(odd_int, true).valid);
+    let d1: [u8; 32] = sample_digest(0x55u8);
+    let nbe: |bnd|::NativeBindingExecution = |bnd|::native_binding_execution_new(d1, d1, d1);
+    let bad_stack: |bnd|::NativeBindingStack = |bnd|::NativeBindingStack { valid: true, kind: 99u8, execution: nbe, bytes: 4096u64 };
+    require_true(!|bnd|::native_binding_stack_permits(bad_stack, |tp|::PROFILE_LINUX_X64, @d1));
+    let bad_fexec: |bnd|::NormalizedForeignExecution = |bnd|::NormalizedForeignExecution { kind: 99u8, provider_report: 1u64, commitment_or_receipt: d1 };
+    require_true(!|bnd|::foreign_execution_is_complete(bad_fexec));
+}

@@ -66,21 +66,21 @@ public data OptTrappingForm [copy] {
 public machine is_fixed_integer_word(
     desc: ClosedIntegerDesc
 ) -> bool {
-    desc.carrier == CARRIER_FIXED && desc.bits >= 1u16 && desc.bits <= 64u16
+    desc.carrier == CARRIER_FIXED && desc.sign <= SIGN_UNSIGNED && desc.bits >= 1u16 && desc.bits <= 64u16
 }
 
 // Any closed fixed-width integer carrier (`1..=4096` bits).
 public machine is_fixed_integer_carrier(
     desc: ClosedIntegerDesc
 ) -> bool {
-    desc.carrier == CARRIER_FIXED && desc.bits >= 1u16 && desc.bits <= 4096u16
+    desc.carrier == CARRIER_FIXED && desc.sign <= SIGN_UNSIGNED && desc.bits >= 1u16 && desc.bits <= 4096u16
 }
 
 // Multiword fixed-width integer carrier (`65..=4096` bits).
 public machine is_wide_fixed_integer(
     desc: ClosedIntegerDesc
 ) -> bool {
-    desc.carrier == CARRIER_FIXED && desc.bits > 64u16 && desc.bits <= 4096u16
+    desc.carrier == CARRIER_FIXED && desc.sign <= SIGN_UNSIGNED && desc.bits > 64u16 && desc.bits <= 4096u16
 }
 
 public machine saturating_carrier_from_integer(
@@ -98,14 +98,19 @@ public machine saturating_carrier_from_integer(
                         64u16 -> OptSaturatingCarrier { some: true, carrier: SAT_I64 },
                         _ -> OptSaturatingCarrier { some: false, carrier: 0u8 }
                     },
-                _ ->
-                    match desc.bits {
-                        8u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U8 },
-                        16u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U16 },
-                        32u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U32 },
-                        64u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U64 },
+                _ -> {
+                    transition desc.sign == SIGN_UNSIGNED {
+                        true ->
+                            match desc.bits {
+                                8u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U8 },
+                                16u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U16 },
+                                32u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U32 },
+                                64u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U64 },
+                                _ -> OptSaturatingCarrier { some: false, carrier: 0u8 }
+                            },
                         _ -> OptSaturatingCarrier { some: false, carrier: 0u8 }
                     }
+                }
             }
         }
     }
