@@ -32,7 +32,7 @@ The restricted prelude accepts the atomic store and classifies Dijkstra at its f
 
 ## Check two workers with the same name
 
-Use this drill for changes to import resolution or ordered calls. Use a proof revision with `PsiCallAdmission.lean` and its matching compiled imports on `LEAN_PATH`. The control here is synthetic. Both files define a valid `worker`. Switch only the first call's owner. The total number of calls, available machines and neutral synchronization rows stay fixed.
+Use this drill for changes to import resolution or ordered calls. Use the matching compiled imports of `PsiCompatibilityCheck.lean` on `LEAN_PATH`, including `PsiCallAdmission` and `PsiExitOrigin` when present. The control here is synthetic. Both files define a valid `worker`. Switch only the first call's owner. The total number of calls, available machines and neutral synchronization rows stay fixed.
 
 ```bash
 cd "$PROOFS/soundness/synchronization"
@@ -49,6 +49,56 @@ timeout 60 lean -DwarningAsError=true --run PsiCompatibilityCheck.lean --call-tr
 ```
 
 Expect `call-translation machines=3 calls=2` followed by exit 1 with `Source and publication disagree`. A missing import, timeout or syntax error fails this drill. The next check is `--psi-mandatory` with a compiler. It compiles a real package with repeated calls and a nested alias, then checks direct and saved installations.
+
+## Check a grant under an unchanged key
+
+A matching table key locates a grant. Check what authorizes its use. Identify the actual instruction, the public requirement it implements, the program and the live domain. Keep the key, instruction and effect fixed. Change one of those other facts and check for refusal before any work is charged.
+
+To isolate report equality, use matching compiled imports for `PsiExitLinks.lean` on `LEAN_PATH`. To check a saved artifact directly, skip to the standalone reader below. In this synthetic installation, boundary 1 transfers to a provider. Two distinct exit sites use primitive 2 for requirement 1. Change both uses so that the new mapping is still internally consistent.
+
+```bash
+cd "$PROOFS/soundness/synchronization"
+trial=$(mktemp -d)
+cat >"$trial/Grant.lean" <<'LEAN'
+import PsiExitLinks
+open Omega.Synchronization.Compiler.ExitLinks
+def checkGrant (published installed : Links) :=
+  checkIds [1,2,2] [(3,3,2),(5,5,0)] published installed
+def original : Links := [(1,1),(2,1),(2,1)]
+def changed : Links := [(1,1),(2,2),(2,2)]
+#eval (checkGrant original original, checkGrant original changed, checkGrant changed changed)
+LEAN
+timeout 60 lean -DwarningAsError=true "$trial/Grant.lean" </dev/null
+```
+
+Expect `(true, false, true)`. The middle result detects a substituted installation. The last result explains why the publication must come from the actual closed image. Two matching reports can agree on the wrong requirement. Trace both projections to their inputs before relying on equality.
+
+In the Omega worker, run `mbx test -p terminal-interpreter --lib process_exit_rechecks_program_domain_and_requirement_before_work` with the current build configuration. Require one passing test. It changes the grant under the same key, checks refusal without progress and restores a working grant. Then run `--psi-mandatory` with a compiler as shown below. Each fresh launch needs its own domain. Compare the logical requirements across launches and check live ownership within each launch.
+
+For a byte-backed claim, require `exit-bytes=checked` on each control replay. The process-exit reader begins at the artifact header and walks the preceding tables. Match the entry and both exit declarations to the installed code. Never search for an ID in a byte string or take an offset from the producer. Change the requirement in every copy of the executable while keeping the reports fixed. Require rejection even though the images are still identical to one another.
+
+To isolate a wire refusal before rebuilding the full gate, set `IMAGE` to one actual saved artifact. This check compiles only the standalone reader in a fresh directory with the proof repository’s Lean toolchain. The diagnostic reads from byte zero and prints the first failure. It issues no certificate.
+
+```bash
+cd "$PROOFS/soundness/synchronization"
+trial=$(mktemp -d)
+timeout 60 lean -DwarningAsError=true -o "$trial/PsiExitBytes.olean" PsiExitBytes.lean </dev/null || exit 1
+cat >"$trial/ReadExit.lean" <<'LEAN'
+import PsiExitBytes
+open Omega.Synchronization.Compiler.ExitWire
+def main (args : List String) : IO UInt32 := do
+  let [file] := args | throw (IO.userError "Expected one saved image")
+  let b ← IO.FS.readBinFile file
+  match readDeclarations.run ⟨b, 0, b.size, 0⟩ with
+  | .ok (d, _) => IO.println (repr d); return 0
+  | .error reason => IO.eprintln reason; return 1
+LEAN
+LEAN_PATH="$trial" timeout 60 lean -DwarningAsError=true --run "$trial/ReadExit.lean" "$IMAGE" </dev/null
+```
+
+The Dijkstra binary heap sample exercises the primitive before the public use in the projected code. A positive decode must give the same `publicId` and `requirement` with a distinct `primitive`. A changed primitive requirement must fail. Check `--psi-mandatory` with the compiler for the actual mutation test. A successful prefix decode cannot justify a later instruction, an offered provider or a local grant.
+
+If the reader stops at an unsupported table, identify the first unsupported field in the wire schema. Verify a reader for that field and check that the next field begins at the right position in two independently built images. Include a truncated input and an unsupported variant. Compare the resulting coverage with the earlier control result. A program can pass a projection check while its byte-level coverage remains open.
 
 ## Commands for the affected boundary
 
