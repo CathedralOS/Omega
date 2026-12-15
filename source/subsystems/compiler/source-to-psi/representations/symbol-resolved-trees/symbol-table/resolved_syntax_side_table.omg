@@ -88,7 +88,19 @@ public data MembershipDomain [copy] {
     generic: bool;
 }
 
+public data FileAlias [copy] {
+    importer: u64;
+    name: u32;
+    scope: u32;
+}
+
 public data ResolvedSyntaxSideTable {
+    // Selected file imports are private to their importer. Each imported
+    // file has its own scope, even if two files export the same type name.
+    active_module: u32;
+    file_aliases: [FileAlias; 128];
+    file_alias_count: u64;
+    has_file_selection: bool;
     names: NamePool;
     symbol_count: u32;
     symbol_kind: [u8; MAX_SYMBOLS];
@@ -449,7 +461,17 @@ public machine lookup_lexical(
                                 // and sibling machines, but never enclosing runtime bindings.
                                 let kind: u8 = resolved.symbol_kind[scope_index];
                                 let inherit_runtime: bool = allow_runtime && kind != KIND_MACHINE && kind != KIND_STATE;
-                                walk_scopes(resolved, resolved.symbol_parent[scope_index], name_id, namespace_mask, inherit_runtime, fuel - 1u64)
+                                // An imported file inherits builtins, never its importer's declarations.
+                                transition kind == KIND_MODULE && resolved.has_file_selection {
+                                    true -> {
+                                        let seed: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name_id, namespace_mask);
+                                        transition seed > 0 && (seed as u64) <= MAX_SYMBOLS && resolved.symbol_decl_index[(seed - 1) as u64] == NO_ROOT_DECLARATION {
+                                            true -> seed,
+                                            false -> SYMBOL_NONE
+                                        }
+                                    },
+                                    false -> walk_scopes(resolved, resolved.symbol_parent[scope_index], name_id, namespace_mask, inherit_runtime, fuel - 1u64)
+                                }
                             },
                             false -> SYMBOL_NONE
                         }
@@ -610,6 +632,9 @@ machine seed_builtin_symbol(
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    resolved.active_module = ROOT_SYMBOL;
+    resolved.file_alias_count = 0;
+    resolved.has_file_selection = false;
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.symbol_count = 0u32;

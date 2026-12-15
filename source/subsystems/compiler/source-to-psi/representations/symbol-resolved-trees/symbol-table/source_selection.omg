@@ -17,6 +17,14 @@ public data SourceFileRow [copy] {
     content_hash: u64;
 }
 
+// One retained file import. The ordinal addresses the parser's checked
+// imports array, including aliases derived from the final path component.
+public data SourceImportBinding [copy] {
+    importer_source_id: u64;
+    import_ordinal: u64;
+    declaration_source_id: u64;
+}
+
 public data SourceSelection {
     kind: u8;
     flag_len: u64;
