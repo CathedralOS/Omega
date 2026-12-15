@@ -574,7 +574,7 @@ impl Coverage {
                 let input = bindings::Input::new(serial, remaining, sites, operands);
                 input.check_scalar_inputs(&scalars);
                 if let Some(outputs) = &mut self.outputs {
-                    outputs.inputs(&input, &scalars);
+                    outputs.inputs(&input, &scalars, operands);
                 }
                 if let Some((_, arguments)) = arguments {
                     arguments.observe(machine, &input, operands);
@@ -734,7 +734,12 @@ impl Coverage {
         self.reconcile_plans();
         self.compare_operations();
         if let Some(retained) = self.retained.take() {
-            retained.finish(&self.plans, &self.sealed, &self.passes);
+            retained.finish(
+                &self.plans,
+                &self.sealed,
+                &self.passes,
+                self.outputs.as_ref().unwrap(),
+            );
         }
         std::mem::take(&mut self.sealed).finish();
         if let Some(origins) = self.origins.take() {
