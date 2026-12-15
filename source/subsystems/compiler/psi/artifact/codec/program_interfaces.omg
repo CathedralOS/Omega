@@ -252,22 +252,22 @@ public machine write_owners(
     }
 
     machine collect_policies(
-        requests: @|policies|::CallingPolicies,
+        rows: @|policies|::CallingPolicies,
         keys: @|policies|::IdentityKeys,
         metadata: @mutable |publication|::PublishedEntryMetadata,
         remaining: u64
     ) -> bool
-        requires remaining <= requests.requests.length
+        requires remaining <= rows.requests.length
         terminates by remaining
     {
         transition {
             remaining == 0 -> true,
             remaining > keys.declarations.length -> false,
             _ -> {
-                let row: |policies|::Request = requests.requests[remaining - 1];
+                let row: |policies|::Request = rows.requests[remaining - 1];
                 transition row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {
                     false -> false,
-                    true -> collect_policies(requests, keys, metadata, remaining - 1)
+                    true -> collect_policies(rows, keys, metadata, remaining - 1)
                 }
             }
         }
@@ -289,14 +289,16 @@ public machine write_owners(
             package != |publication|::digest_is_nonzero(@owner.package_digest) -> false,
             count > metadata.calling_custody.length || count > metadata.entry_custody.length -> false,
             _ -> {
-                let owners: @[|publication|::DeclarationOwnerRow] = match calling {
-                    true -> @metadata.calling_custody[..count],
-                    false -> @metadata.entry_custody[..count]
+                let i: u64 = match calling {
+                    true -> lookup(@metadata.calling_custody[..count], declaration, 0),
+                    false -> lookup(@metadata.entry_custody[..count], declaration, 0)
                 };
-                let i: u64 = lookup(owners, declaration, 0);
-                transition i < owners.length {
+                transition i < count {
                     true -> {
-                        let prior: |publication|::DeclarationCustody = owners[i].custody;
+                        let prior: |publication|::DeclarationCustody = match calling {
+                            true -> metadata.calling_custody[i].custody,
+                            false -> metadata.entry_custody[i].custody
+                        };
                         prior.kind == owner.kind && same_digest(@prior.package_digest, @owner.package_digest, 0)
                     },
                     false -> {
