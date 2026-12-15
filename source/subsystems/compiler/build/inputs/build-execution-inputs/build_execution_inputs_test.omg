@@ -708,7 +708,12 @@ public machine test_compiler_and_system_share_the_wait_wake_source()
     let wait: u64 = prepared.imports[1].declaration_source_id;
     require_true(prepared.imports[0].import_ordinal == 6 && prepared.imports[1].import_ordinal == 7);
     require_true(wasm != wait && wasm < files.length && wait < files.length);
-    require_true(prepared.imports[2].importer_source_id == wasm && prepared.imports[2].import_ordinal == 0 && prepared.imports[2].declaration_source_id == wait);
+    // Published bindings are grouped by importer. The prelude's own
+    // imports come between the two root requests and the Wasm edge.
+    let last: u64 = prepared.import_count -| 1;
+    require_true(last == only_wasm.count && last >= 2);
+    require_true(last < prepared.imports.length && prepared.imports[last].importer_source_id == wasm && prepared.imports[last].import_ordinal == 0
+        && prepared.imports[last].declaration_source_id == wait);
     require_true(wasm < files.length && files[wasm].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wasm].source.len > 0);
     require_true(wait < files.length && files[wait].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wait].source.len > 0);
 }
