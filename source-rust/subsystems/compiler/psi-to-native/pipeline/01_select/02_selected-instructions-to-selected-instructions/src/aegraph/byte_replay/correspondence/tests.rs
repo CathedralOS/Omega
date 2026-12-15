@@ -1787,7 +1787,8 @@ fn indexed_exact_discharge_checks_operands_before_arithmetic() {
             "Exact{kind}I64{{obligation:ObligationId(3),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
         );
         let fact = || super::facts::decode(&name, vec![left.clone(), right.clone()]).unwrap();
-        let compare = |carriers: &[bool], index| {
+        use super::ExactCarrier::{Fixed, Unknown};
+        let compare = |carriers: &[super::ExactCarrier], index| {
             super::facts::compare_indexed(
                 vec![fact(), fact()],
                 vec![fact()],
@@ -1796,10 +1797,10 @@ fn indexed_exact_discharge_checks_operands_before_arithmetic() {
                 carriers,
             )
         };
-        assert_eq!(compare(&[true, false], 1), Ok([2, 1, 0, expected]));
-        assert_eq!(compare(&[true, false], 0), Ok([2, 1, 0, 0]));
+        assert_eq!(compare(&[Fixed, Unknown], 1), Ok([2, 1, 0, expected]));
+        assert_eq!(compare(&[Fixed, Unknown], 0), Ok([2, 1, 0, 0]));
         assert_eq!(compare(&[], 1), Ok([2, 1, 0, 0]));
-        assert!(compare(&[true], 1).is_err());
+        assert!(compare(&[Fixed], 1).is_err());
     };
     let literal = super::Value::literal;
     check("Add", &mask, &literal(112), 1);

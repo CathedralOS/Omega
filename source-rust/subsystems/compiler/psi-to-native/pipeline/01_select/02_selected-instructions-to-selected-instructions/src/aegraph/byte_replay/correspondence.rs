@@ -470,12 +470,19 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
     verify(witness, width, observation, &Premises::default(), false)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ExactCarrier {
+    Unknown,
+    Fixed,
+    UnsignedWord { floor: u64 },
+}
+
 #[derive(Default)]
 pub(crate) struct Premises {
     pub(crate) exact_origins: Option<Vec<usize>>,
     pub(crate) exact_inputs: usize,
-    // Per original occurrence, all operands and result have fixed 8..64 bit carriers.
-    pub(crate) fixed_integers: Vec<bool>,
+    // One entry per original exact occurrence, before matching survivors.
+    pub(crate) exact_carriers: Vec<ExactCarrier>,
     // Original input, literal bits, unique defining register before copies.
     pub(crate) literals: Vec<(u32, u64, usize)>,
     pub(crate) carriers: Vec<(u32, i128, i128)>,
@@ -848,7 +855,7 @@ fn verify_with_transfers(
                     retained_facts,
                     origins,
                     &algebra,
-                    &premises.fixed_integers,
+                    &premises.exact_carriers,
                 )?,
                 None => facts::compare(incoming_facts, retained_facts)?,
             };

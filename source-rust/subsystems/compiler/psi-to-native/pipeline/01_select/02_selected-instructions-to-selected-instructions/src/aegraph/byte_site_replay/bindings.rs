@@ -6,6 +6,7 @@ mod flow;
 pub(super) mod incoming;
 mod shifts;
 mod stack;
+use super::super::byte_replay::correspondence::ExactCarrier;
 use super::Span;
 pub(super) use stack::Pointer;
 use std::fmt::Write;
@@ -40,6 +41,7 @@ pub(super) enum Definition {
 struct Register {
     integer: bool,
     class: u16,
+    unsigned_word: bool,
     unsigned_vector: bool,
     edge_writes: usize,
     definitions: usize,
@@ -194,6 +196,8 @@ impl Input {
             registers.push(Register {
                 integer: shifts::integer(fields[2]),
                 class: fields[1].parse().unwrap(),
+                unsigned_word: fields[2]
+                    == "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})",
                 unsigned_vector: fields[2]
                     == "Integer(IntegerType{kind:Fixed(Bits(128)),sign:Unsigned})",
                 definitions: usize::from(
@@ -642,6 +646,31 @@ impl Input {
         }
     }
 
+    fn exact_carrier(&self, site: &Site, block: usize, flags: Option<&str>) -> ExactCarrier {
+        if site.writes.len() != 1
+            || !site.reads.iter().chain(&site.writes).all(|&index| {
+                let register = &self.registers[index];
+                register.integer && register.class == 0 && register.definitions == 1
+            })
+        {
+            return ExactCarrier::Unknown;
+        }
+        if let [source] = site.reads.as_slice()
+            && site
+                .kind
+                .starts_with("ExactSubtractI64Immediate{immediate:Unsigned(")
+            && self.registers[*source].unsigned_word
+            && self.registers[site.writes[0]].unsigned_word
+            && let Some(definition) = self.registers[*source].producer
+            && let Some(floor) =
+                self.flow
+                    .unsigned_floor(block, *source, flags, definition, &self.blocks)
+        {
+            return ExactCarrier::UnsignedWord { floor };
+        }
+        ExactCarrier::Fixed
+    }
+
     pub(super) fn consume(
         &mut self,
         span: &Span,
@@ -686,13 +715,9 @@ impl Input {
             assert_eq!(row[1], site.kind, "wrong incoming instruction");
             if site.kind.starts_with("Exact") {
                 premises.exact_inputs += 1;
-                premises.fixed_integers.push(
-                    site.writes.len() == 1
-                        && site.reads.iter().chain(&site.writes).all(|&index| {
-                            let register = &self.registers[index];
-                            register.integer && register.class == 0 && register.definitions == 1
-                        }),
-                );
+                premises
+                    .exact_carriers
+                    .push(self.exact_carrier(site, span.block, premises.flags));
             }
             let mut operands = String::new();
             for &source in &site.reads {
