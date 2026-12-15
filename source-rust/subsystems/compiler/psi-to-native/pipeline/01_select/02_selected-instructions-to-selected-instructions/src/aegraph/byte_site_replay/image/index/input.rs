@@ -140,7 +140,7 @@ impl Flow<'_> {
         &mut self,
         position: usize,
         register: Register,
-        parameter: Option<u32>,
+        parameter: Option<(u32, u8)>,
     ) -> usize {
         let source = self.origin(position, Location::Register(register));
         let subtract = self.rows[source];
@@ -159,8 +159,10 @@ impl Flow<'_> {
             Location::Slot(stack_slot(subtract, Code::Sub_r64_rm64))
         };
         let first = self.byte_input(source, Location::Register(left));
-        let second = if let Some(fallback) = parameter {
-            self.incoming_byte(source, right, fallback)
+        let second = if let Some((fallback, lane)) = parameter {
+            let (byte, guard, alternate) = self.incoming_byte(source, right, fallback);
+            self.addresses(first, byte, guard, alternate, lane);
+            byte
         } else {
             self.byte_input(source, right)
         };
@@ -169,7 +171,12 @@ impl Flow<'_> {
     }
     // A comparison sends the taken edge to the byte arm. An optional
     // second comparison can return to the constant on an out-of-range index.
-    fn incoming_byte(&mut self, source: usize, right: Location, fallback: u32) -> usize {
+    fn incoming_byte(
+        &mut self,
+        source: usize,
+        right: Location,
+        fallback: u32,
+    ) -> (usize, usize, Option<usize>) {
         let mut origins = self.origins(source, right);
         origins.sort_unstable();
         let [constant, byte]: [usize; 2] =
@@ -269,7 +276,7 @@ impl Flow<'_> {
             );
         }
         self.joined.insert(ordinal, (source, constant, byte));
-        byte
+        (byte, guard_position, alternate)
     }
     fn byte_input(&self, source: usize, location: Location) -> usize {
         let position = self.origin(source, location);
@@ -355,30 +362,39 @@ fn byte_index_join_requires_two_producers_and_matching_guard() {
             .into_iter()
             .collect();
         let mut flow = Flow::new(&rows);
-        flow.difference(7, Register::RBX, Some(128))
+        flow.difference(15, Register::RBX, Some((128, 0)))
     };
     let code = [
-        0x48, 0x39, 0xd1, // cmp rcx,rdx
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x83, 0xec,
+        24, // fixed frame
+        0x48, 0x8b, 0x09, // descriptor data
+        0x48, 0x39, 0xfa, // cmp rdx,rdi
         0x73, 23, // jae byte
         0xb8, 128, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 8, // fallback
-        0x0f, 0xb6, 0x1c, 0x0a, // joined path
-        0x48, 0x8b, 0x44, 0x24, 8, 0x48, 0x29, 0xc3, 0xc3, 0x0f, 0xb6, 0x04, 0x32, // byte
-        0x48, 0x89, 0x44, 0x24, 8, 0xeb, 0xe8,
+        0x0f, 0xb6, 0x1c, 0x11, // joined path
+        0x48, 0x8b, 0x44, 0x24, 8, 0x48, 0x29, 0xc3, 0xc3, 0x48, 0x89, 0xd6, 0x48, 0x29,
+        0xfe, // rsi = row - width
+        0x0f, 0xb6, 0x04, 0x31, // byte
+        0x48, 0x89, 0x44, 0x24, 8, 0xeb, 0xe2,
     ];
-    assert_eq!(check(&code), 6);
+    assert_eq!(check(&code), 14);
     for (position, change) in [
         (3, 0x72),
         (4, 10),
         (6, 127),
         (14, 16),
         (23, 16),
-        (29, 0xbe),
-        (31, 0x72),
-        (36, 16),
-        (38, 0xea),
+        (2, 0xf2),
+        (18, 0x19),
+        (30, 0xf6),
+        (33, 0xd6),
+        (35, 0xbe),
+        (37, 0x72),
+        (42, 16),
+        (44, 0xea),
     ] {
         let mut changed = code;
-        changed[position] = change;
+        changed[17 + position] = change;
         assert!(
             std::panic::catch_unwind(|| check(&changed)).is_err(),
             "accepted mutation at {position}"

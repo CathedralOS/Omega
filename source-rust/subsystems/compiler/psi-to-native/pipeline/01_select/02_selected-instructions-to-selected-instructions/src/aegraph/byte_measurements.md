@@ -703,12 +703,26 @@ byte path, any secondary bounds branch to the fallback, the immediate,
 the byte load and the two stores to the same stack slot. Require
 separate constant and byte producers in subtraction order.
 
+For joined byte differences, derive the row from Psi additions of
+the stride to the initial offset. Require three unsigned 64-bit scalar
+inputs and the first structural input as the byte descriptor. Check the
+selected unsigned comparison against the Psi width and initial offset.
+Follow each decoded path back to the System V frame and evaluate the
+registers and spill slots forward. Check both byte addresses, the
+primary comparison and, for later rows, both possible indices (zero or
+row minus width) and the comparison with the descriptor length. Require
+all branch outcomes, even when input constraints may make some paths
+infeasible. The verifier rejects unsupported instructions and prefixes
+outside its fixed frame model (up to 4096 bytes, 256 instructions per
+path and 128 paths per load).
+
 A jump immediately after another jump contributes no path if neither
 a direct branch nor a call enters it. The comparison assumes System V
 register preservation and private spill slots across calls. It checks
 explicit stack-relative writes, including partial overlaps. It does
-not establish stack non-aliasing, external entries, the operands of
-each guard or the address inputs of the byte and masked source loads.
+not establish stack non-aliasing, external entries, all bounds checks,
+the complete Psi control flow or the addresses of unjoined and masked
+source loads.
 
 For consecutive byte-array addresses, follow selected copies to a guard
 and two byte loads, or count stack views with matching constant lengths.
