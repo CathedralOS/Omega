@@ -1189,3 +1189,128 @@ fn entry_remap_rejects_a_different_source_and_drops_block_refinements() {
     };
     assert!(entry.remap_parameters(&original, &function).is_none());
 }
+
+#[test]
+fn graph_uses_the_guard_only_in_its_own_successor() {
+    use crate::selected_rewrites::structural_rewrites::instruction_from_row;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind as Kind,
+        SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let (mut function, environment, keys, class) =
+            tests::build_single_block_fn(target, 1, 4, vec![], VirtualRegisterId(2));
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let instruction = |index, kind, key, operands: &[VirtualRegisterId]| {
+            instruction_from_row(
+                SelectedInstructionId(index),
+                kind,
+                operands,
+                SelectedInstructionProvenance::default(),
+                environment.constraint(key).unwrap(),
+            )
+            .unwrap()
+        };
+        let edge = |number: u32| EdgeId::new(u64::from(number)).unwrap();
+        let source = |index: u32| BlockId::new(u64::from(index) + 1).unwrap();
+        let successor = |index| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(edge(index)),
+            block: SelectedBlockId(index),
+            source_target: source(index),
+            bindings: vec![],
+            structural_bindings: vec![],
+            structural_case: None,
+            work: vec![],
+        };
+        let guard = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(source(0)),
+            instructions: vec![instruction(
+                0,
+                Kind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(256),
+                },
+                keys.compare_i64_immediate,
+                &[VirtualRegisterId(0)],
+            )],
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: instruction(
+                    1,
+                    Kind::ConditionalBranchU64LessThan,
+                    keys.conditional_branch,
+                    &[],
+                ),
+                when_less: successor(1),
+                when_not_less: successor(2),
+            },
+        };
+        let mut arm = |index: u32| {
+            let start = 2 + (index - 1) * 3;
+            let first = 1 + (index - 1) * 2;
+            let mut instructions = Vec::new();
+            for (offset, node) in [
+                (0, ENode::Zext(EClassId(0), 8)),
+                (1, ENode::Not(EClassId(first))),
+            ] {
+                let destination = VirtualRegisterId(first + offset);
+                let id = SelectedInstructionId(start + offset);
+                function.virtual_registers[destination.0 as usize].origin =
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: id,
+                        operand: 0,
+                    };
+                instructions.push(
+                    rows.build_instruction(
+                        node,
+                        destination,
+                        id,
+                        SelectedInstructionProvenance::default(),
+                        |child| Some(VirtualRegisterId(child.0)),
+                    )
+                    .unwrap(),
+                );
+            }
+            SelectedBlock {
+                id: SelectedBlockId(index),
+                origin: SelectedBlockOrigin::Source(source(index)),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(
+                        start + 2,
+                        Kind::ReturnScalar,
+                        keys.return_i64,
+                        &[VirtualRegisterId(first + 1)],
+                    ),
+                    psi_return_edge: edge(index + 2),
+                },
+            }
+        };
+        function.blocks = vec![guard, arm(1), arm(2)].into();
+        function.provenance.edges = (1..=4).map(edge).collect();
+        let mut ranges = selected_input_range(0, 256);
+        ranges.block_offsets = [0, 0, 1, 1].into();
+        ranges.block_entries = selected_input_range(0, 255).register_ranges;
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        selected_instructions::verify_selected_function_value_ranges(&function, &ranges).unwrap();
+        optimize_function_aegraph(
+            &mut function,
+            &environment,
+            &keys,
+            class,
+            Some(EntryRanges::with_selected(&ranges)),
+        );
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        let kinds = |index: usize| {
+            function.blocks[index]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(1), [Kind::BitwiseNotI64]);
+        assert_eq!(kinds(2), [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+    }
+}
