@@ -246,29 +246,33 @@ public machine plan_pe_sections(
                                     true -> fail_plan,
                                     _ -> {
                                         let reloc_raw: u64 = data_raw + data_raw_size.value;
-                                        PeSectionsPlan {
-                                            ok: true,
-                                            text_virtual_size: text_len,
-                                            rdata_virtual_size: rdata_virtual_size,
-                                            has_rdata: has_rdata,
-                                            has_data: has_data,
-                                            has_reloc: has_reloc,
-                                            has_bss: has_bss,
-                                            section_count: section_count,
-                                            headers_size: headers_size.value,
-                                            text_raw_size: text_raw_size.value,
-                                            rdata_raw_size: rdata_raw_size.value,
-                                            data_raw_size: data_raw_size.value,
-                                            reloc_raw_size: reloc_raw_size.value,
-                                            text_raw: text_raw,
-                                            rdata_raw: rdata_raw,
-                                            data_raw: data_raw,
-                                            reloc_raw: reloc_raw,
-                                            rdata_rva: rdata_rva,
-                                            data_rva: data_rva,
-                                            reloc_rva: reloc_rva,
-                                            bss_rva: bss_rva,
-                                            size_of_image: size_of_image
+                                        transition reloc_raw_size.value > 18446744073709551615u64 - reloc_raw {
+                                            true -> fail_plan,
+                                            _ ->
+                                                PeSectionsPlan {
+                                                    ok: true,
+                                                    text_virtual_size: text_len,
+                                                    rdata_virtual_size: rdata_virtual_size,
+                                                    has_rdata: has_rdata,
+                                                    has_data: has_data,
+                                                    has_reloc: has_reloc,
+                                                    has_bss: has_bss,
+                                                    section_count: section_count,
+                                                    headers_size: headers_size.value,
+                                                    text_raw_size: text_raw_size.value,
+                                                    rdata_raw_size: rdata_raw_size.value,
+                                                    data_raw_size: data_raw_size.value,
+                                                    reloc_raw_size: reloc_raw_size.value,
+                                                    text_raw: text_raw,
+                                                    rdata_raw: rdata_raw,
+                                                    data_raw: data_raw,
+                                                    reloc_raw: reloc_raw,
+                                                    rdata_rva: rdata_rva,
+                                                    data_rva: data_rva,
+                                                    reloc_rva: reloc_rva,
+                                                    bss_rva: bss_rva,
+                                                    size_of_image: size_of_image
+                                                }
                                         }
                                     }
                                 }
@@ -293,58 +297,123 @@ public machine build_base_relocations(
     transition count == 0u64 {
         true -> RelocEmitResult { ok: true, written: 0u64 },
         _ -> {
-            sort_rvas(rvas, 1u64, count);
+            sort_rvas_heapsort(rvas, count);
             emit_pages(rvas, count, 0u64, out, 0u64)
         }
     }
 
-    machine sort_rvas(
-        rvas: @mutable [u32],
-        rva_index: u64,
-        len: u64
-    )
-        requires rva_index >= 1u64 && rva_index <= len && len <= rvas.length
+    machine rvas_non_decreasing(
+        rvas: @[u32],
+        len: u64,
+        rva_index: u64
+    ) -> bool
+        requires len <= rvas.length && rva_index >= 1u64 && rva_index <= len
         terminates by len - rva_index
     {
-        transition rva_index < len {
-            true -> {
-                let key: u32 = rvas[rva_index];
-                match rvas[rva_index - 1u64] > key {
-                    true -> {
-                        insert_key(rvas, rva_index, key);
-                    },
-                    false -> {}
-                };
-                sort_rvas(rvas, rva_index + 1u64, len)
-            },
-            _ -> {}
+        match rva_index < len {
+            false -> true,
+            true ->
+                match rvas[rva_index - 1u64] <= rvas[rva_index] {
+                    true -> rvas_non_decreasing(rvas, len, rva_index + 1u64),
+                    false -> false
+                }
         }
     }
 
-    machine insert_key(
+    machine rva_heap_sift_down(
         rvas: @mutable [u32],
-        slot_index: u64,
-        key: u32
+        root_index: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
-        requires slot_index < rvas.length
-        terminates by slot_index
+        requires heap_len <= rvas.length && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition slot_index > 0u64 {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let prev: u32 = rvas[slot_index - 1u64];
-                transition prev > key {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                match left_child < heap_len && left_child < rvas.length {
+                    false -> {},
                     true -> {
-                        rvas[slot_index] = prev;
-                        insert_key(rvas, slot_index - 1u64, key)
-                    },
-                    _ -> {
-                        rvas[slot_index] = key;
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && right_child < rvas.length {
+                            true ->
+                                match rvas[left_child] < rvas[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match rvas[root_index] < rvas[best_child] {
+                            true -> {
+                                let saved: u32 = rvas[root_index];
+                                rvas[root_index] = rvas[best_child];
+                                rvas[best_child] = saved;
+                                rva_heap_sift_down(rvas, best_child, heap_len, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                rvas[0u64] = key;
             }
+        }
+    }
+
+    machine rva_heap_build(
+        rvas: @mutable [u32],
+        len: u64,
+        remaining_parents: u64
+    )
+        requires len <= rvas.length && remaining_parents <= len
+        terminates by remaining_parents
+    {
+        match remaining_parents == 0u64 {
+            true -> {},
+            false -> {
+                let parent_index: u64 = remaining_parents - 1u64;
+                rva_heap_sift_down(rvas, parent_index, len, len);
+                rva_heap_build(rvas, len, parent_index)
+            }
+        }
+    }
+
+    machine rva_heap_extract(
+        rvas: @mutable [u32],
+        heap_len: u64
+    )
+        requires heap_len <= rvas.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_len - 1u64;
+                let max_rva: u32 = rvas[0u64];
+                rvas[0u64] = rvas[last_index];
+                rvas[last_index] = max_rva;
+                rva_heap_sift_down(rvas, 0u64, last_index, last_index);
+                rva_heap_extract(rvas, last_index)
+            }
+        }
+    }
+
+    machine sort_rvas_heapsort(
+        rvas: @mutable [u32],
+        len: u64
+    )
+        requires len <= rvas.length
+    {
+        match len <= 1u64 {
+            true -> {},
+            false ->
+                match rvas_non_decreasing(@rvas[..], len, 1u64) {
+                    true -> {},
+                    false -> {
+                        rva_heap_build(rvas, len, len / 2u64);
+                        rva_heap_extract(rvas, len);
+                    }
+                }
         }
     }
 

@@ -167,6 +167,22 @@ public machine test_pe_section_layout_and_base_relocations()
     require_true(read_u32_le(@reloc_buf[..], 16u64) == 12u32);
     require_true(read_u16_le(@reloc_buf[..], 20u64) == 40968u16); // (10 << 12) | 0x08
     require_true(read_u16_le(@reloc_buf[..], 22u64) == 40992u16); // (10 << 12) | 0x20
+
+    // Reverse-ordered 8-entry multi-page RVAs exercise heapsort + exact page grouping.
+    mutable rev_rvas: [u32; 8] = [
+        20512u32,
+        20488u32,
+        16400u32,
+        16392u32,
+        12304u32,
+        12296u32,
+        4128u32,
+        4112u32
+    ];
+    let rev_res: |sec|::RelocEmitResult = |sec|::build_base_relocations(@mutable rev_rvas[..], 8u64, @mutable reloc_buf[..]);
+    require_true(rev_res.ok && rev_res.written == 48u64);
+    require_true(read_u32_le(@reloc_buf[..], 0u64) == 4096u32 && read_u32_le(@reloc_buf[..], 12u64) == 12288u32);
+    require_true(read_u32_le(@reloc_buf[..], 24u64) == 16384u32 && read_u32_le(@reloc_buf[..], 36u64) == 20480u32);
 }
 
 public machine test_pe_unwind_and_imports()

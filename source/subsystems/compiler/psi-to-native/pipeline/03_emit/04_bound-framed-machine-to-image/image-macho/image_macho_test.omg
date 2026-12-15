@@ -257,6 +257,13 @@ public machine test_macho_isa_and_container_plan(
         strtab_size: 0u64
     };
     assert_true(!|mplan|::plan_macho_container(inp_over).ok);
+
+    // Negative twin: unknown Mach-O ISA tags must fail closed with ok == false.
+    mutable inp_bad_isa: |mplan|::MachOPlanInputs = inp2;
+    inp_bad_isa.isa = |misa|::MACHO_ISA_NONE;
+    assert_true(!|mplan|::plan_macho_container(inp_bad_isa).ok);
+    inp_bad_isa.isa = 99u8;
+    assert_true(!|mplan|::plan_macho_container(inp_bad_isa).ok);
 }
 
 public machine test_code_signature_sha256_and_identifier_roundtrip(
