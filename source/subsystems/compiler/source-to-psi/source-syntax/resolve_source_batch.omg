@@ -311,6 +311,12 @@ machine visit_page(
             binding.source_id = id;
             binding.generation = generation;
             index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, resolved);
+            match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
+                true -> {
+                    resolved.shared_end = resolved.symbol_count;
+                },
+                false -> {}
+            };
             resolved.active_module = |rside|::ROOT_SYMBOL;
             true
         },
@@ -334,16 +340,16 @@ machine visit_page(
     }
 }
 
-// Entry and the first root_count additional pages share the root scope.
-// Retained targets have one scope per declaration source. Other pages
-// belong to separate namespace passes and publish module_scope == NONE.
+// Shared declarations extend the entry scope. A named namespace or an
+// imported file has one scope per selected declaration source. Unselected
+// pages keep their ordinals and publish module_scope == NONE.
 public machine resolve_imported_with_entry(
     entry: @[u8],
     entry_file: |custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     additional: @[|batch|::ParsedSource],
-    root_count: u64,
+    selection: |selected|::SourceRoots,
     imports: @[|selected|::SourceImportBinding],
     entry_binding: @mutable ResolvedPage,
     bindings: @mutable [ResolvedPage],
@@ -353,19 +359,26 @@ public machine resolve_imported_with_entry(
     |stage02_resolve|::init_side_table(resolved);
     transition {
         additional.length > bindings.length || imports.length > resolved.file_aliases.length -> ModuleResult::Capacity,
-        root_count > additional.length -> ModuleResult::InvalidPage { index: root_count },
+        selection.shared_count > additional.length -> ModuleResult::InvalidPage { index: selection.shared_count },
+        selection.namespace_count > selection.namespaces.length -> ModuleResult::Capacity,
         _ -> {
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
-            allocate_scopes(bytes, additional, root_count, imports, bindings, resolved, 0);
-            let configured: ModuleResult = register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, 0);
-            transition configured in ModuleResult::Complete {
-                false -> configured,
+            allocate_scopes(bytes, additional, selection.shared_count, imports, bindings, resolved, 0);
+            let named: ModuleResult = bind_namespaces(bytes, additional, @selection, bindings, resolved, 0);
+            transition named in ModuleResult::Complete {
+                false -> named,
                 true -> {
-                    let indexed: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, true, 0);
-                    transition indexed in ModuleResult::Complete {
-                        false -> indexed,
-                        true -> pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, false, 0)
+                    let configured: ModuleResult = register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, 0);
+                    transition configured in ModuleResult::Complete {
+                        false -> configured,
+                        true -> {
+                            let indexed: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, true, 0);
+                            transition indexed in ModuleResult::Complete {
+                                false -> indexed,
+                                true -> pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, false, 0)
+                            }
+                        }
                     }
                 }
             }
@@ -401,6 +414,41 @@ public machine resolve_imported_with_entry(
                     false -> {}
                 };
                 allocate_scopes(bytes, pages, roots, imports, bindings, resolved, index + 1)
+            }
+        }
+    }
+
+    machine bind_namespaces(
+        bytes: @[u8],
+        pages: @[|batch|::ParsedSource],
+        selection: @|selected|::SourceRoots,
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        index: u64
+    ) -> ModuleResult
+        requires pages.length <= bindings.length && index <= selection.namespace_count && selection.namespace_count <= selection.namespaces.length
+        terminates by selection.namespace_count - index
+    {
+        transition index < selection.namespace_count {
+            false -> ModuleResult::Complete,
+            true -> {
+                let row: |selected|::SourceNamespace = selection.namespaces[index];
+                let at: u64 = locate(pages, row.source_id, 0);
+                transition {
+                    at >= pages.length || bindings[at].module_scope != |rside|::SYMBOL_NONE -> ModuleResult::InvalidPage { index: at },
+                    row.name_start >= row.name_end || row.name_end > bytes.length -> ModuleResult::InvalidPage { index: at },
+                    _ -> {
+                        let name: u32 = |rside|::intern_name(@mutable resolved.names, @bytes[row.name_start..row.name_end]);
+                        transition {
+                            name == 0 -> ModuleResult::Capacity,
+                            |rside|::find_child_by_name_and_kind(resolved, |rside|::ROOT_SYMBOL, name, |rside|::KIND_MODULE) != 0 -> ModuleResult::InvalidPage { index: at },
+                            _ -> {
+                                bindings[at].module_scope = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, name, false, 0, row.name_start, row.name_end);
+                                bind_namespaces(bytes, pages, selection, bindings, resolved, index + 1)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -556,6 +604,12 @@ public machine resolve_imported_with_entry(
             !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
             index == pages.length -> ModuleResult::Complete,
             _ -> {
+                match indexing && index == 0 {
+                    true -> {
+                        resolved.entry_end = resolved.symbol_count;
+                    },
+                    false -> {}
+                };
                 let id: u64 = pages[index].file.source_id.index;
                 let gen: u32 = pages[index].parsed.roots.tables.text.sources[0].generation;
                 let start: u64 = pages[index].file.source.start;

@@ -236,10 +236,52 @@ public machine install_prelude(
 
 public data PreparedSources [copy] {
     units: PreludeSources;
+    roots: |sources|::SourceRoots;
     file_count: u64;
     byte_count: u64;
     imports: [|sources|::SourceImportBinding; |core_files|::IMPORT_COUNT];
     import_count: u64;
+}
+
+// The authenticated installed paths are <build-prelude>/Name/mod.omg.
+// Retain the actual admitted source IDs even when a unit was already present.
+machine retain_namespaces(
+    files: @[|custody|::SourceFile],
+    byte_count: u64,
+    units: @PreludeSources,
+    roots: @mutable |sources|::SourceRoots,
+    slot: u64
+) -> bool
+    requires slot <= |installed|::UNIT_COUNT
+    terminates by |installed|::UNIT_COUNT - slot
+{
+    transition {
+        slot == |installed|::UNIT_COUNT -> true,
+        slot == 0 || slot >= units.source_ids.length || slot > roots.namespaces.length -> false,
+        _ -> {
+            let id: u64 = units.source_ids[slot];
+            transition id < files.length {
+                false -> false,
+                true -> {
+                    let path: |custody|::TextSpan = files[id].path;
+                    let prefix: @[u8] = "<build-prelude>/";
+                    let suffix: @[u8] = "/mod.omg";
+                    transition path.len > prefix.length + suffix.length && path.start <= byte_count && path.len <= byte_count - path.start {
+                        false -> false,
+                        true -> {
+                            roots.namespaces[slot - 1] = |sources|::SourceNamespace {
+                                source_id: id,
+                                name_start: path.start + prefix.length,
+                                name_end: path.start + path.len - suffix.length
+                            };
+                            roots.namespace_count = slot;
+                            retain_namespaces(files, byte_count, units, roots, slot + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // File identity in this closed set is the installed slot. A reused file
@@ -511,7 +553,8 @@ public machine prepare_sources(
                                 false -> refused(units.status),
                                 true -> {
                                     mutable prepared: PreparedSources = PreparedSources { units: units, file_count: count, byte_count: used, .. };
-                                    transition retain_core_imports(@mutable prepared) {
+                                    prepared.roots.shared_count = 1;
+                                    transition retain_namespaces(@files[..count], used, @units, @mutable prepared.roots, 1) && retain_core_imports(@mutable prepared) {
                                         false -> refused(PRELUDE_INCOMPLETE),
                                         true -> {
                                             selection.flags = pending.flags;
