@@ -1,0 +1,773 @@
+// Real canonical Stage 03 (`02_allocate/03_selected-instructions-to-bound-framed-machine`)
+// allocation and frame-binding pipeline.
+//
+// Composes the ported Stage 03 subpackages in linear data-flow order:
+//   1. Target ABI frame contract selection & call-plan custody checks (`call-plans`)
+//   2. Whole-lifetime exact register home solving & chordality (`home-assignment`)
+//   3. Register home footprint & live-range invariant verification (`invariants`)
+//   4. Callee-saved register write derivation on solved homes (`preservation-compute`)
+//   5. Callee-save storage & target ABI stack frame layout (`frame-layout`)
+//   6. Frame protocol planning & state effects (`frame-protocol`)
+//   7. Post-allocation manifest statistics & import recipe selection
+//      (`post-allocation-manifest`, `entry-planning`)
+//   8. Sealing & verifying the canonical `BoundFunctionBody` handoff (`bound-framed-machine`)
+
+use invariants.omg as invariants_check;
+use {backend_target}/target_profile.omg;
+use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
+use {bound_framed_machine}/entries.omg as bound_entries;
+use {bound_framed_machine}/issuer.omg as bound_issuer;
+use {home_assignment}/exact_home_solver.omg as home_solver;
+use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
+use {native03_call_plans}/internal_calls.omg;
+use {native_entry_planning}/activation_and_imports.omg as entry_planning;
+use {native_stage03_frame_layout}/callee_save_storage.omg;
+use {native_stage03_frame_layout}/frame_layout.omg;
+use {native_stage03_frame_protocol}/frame_protocol.omg;
+use {post_allocation_manifest}/post_allocation_manifest.omg as alloc_manifest;
+use {preservation_compute}/preservation_compute.omg as preservation;
+
+public const ALLOC_OK: u32 = 0u32;
+public const ALLOC_ERR_UNSUPPORTED_TARGET_ABI: u32 = 1u32;
+public const ALLOC_ERR_CALL_PLAN_GUARD: u32 = 2u32;
+public const ALLOC_ERR_CALL_PLAN_TARGET: u32 = 3u32;
+public const ALLOC_ERR_INVALID_SOLVER_PROBLEM: u32 = 4u32;
+public const ALLOC_ERR_INFEASIBLE_HOMES: u32 = 5u32;
+public const ALLOC_ERR_SOLVER_BUDGET: u32 = 6u32;
+public const ALLOC_ERR_HOME_SCORE_INVALID: u32 = 7u32;
+public const ALLOC_ERR_HOME_INVARIANT: u32 = 8u32;
+public const ALLOC_ERR_PRESERVATION: u32 = 9u32;
+public const ALLOC_ERR_CALLEE_SAVE_STORAGE: u32 = 10u32;
+public const ALLOC_ERR_FRAME_LAYOUT: u32 = 11u32;
+public const ALLOC_ERR_FRAME_OVERFLOW: u32 = 12u32;
+public const ALLOC_ERR_FRAME_PROTOCOL: u32 = 13u32;
+public const ALLOC_ERR_MANIFEST: u32 = 14u32;
+public const ALLOC_ERR_IMPORT_RECIPE: u32 = 15u32;
+public const ALLOC_ERR_BOUND_SEAL: u32 = 16u32;
+public const ALLOC_ERR_CAPACITY: u32 = 17u32;
+
+public const MAX_ALLOC_DOMAINS: u64 = 32u64;
+public const MAX_ALLOC_LOCALS: u64 = 32u64;
+public const MAX_ALLOC_SAVED_SLOTS: u64 = 32u64;
+public const MAX_ALLOC_WITNESSES: u64 = 64u64;
+public const MAX_ALLOC_HIGH_UNITS: u64 = 32u64;
+
+public data Stage03AllocationRequest [copy] {
+    machine_id: u32;
+    target_architecture: u8;
+    object_format: u8;
+    frame_abi: u8;
+    frame_policy: u8;
+    is_hardware_entry: bool;
+    contains_call: bool;
+    writes_link_register: bool;
+    has_imports: bool;
+    block_count: u64;
+    expected_callee_machine: u64;
+    max_solver_trials: u64;
+    max_preservation_commits: u64;
+    environment_id: u64;
+    register_model_id: u64;
+    canonical_register_model_id: u64;
+    descriptor_guard: |call_plan_guard|::DescriptorGuardSpec;
+    manifest_roots: |alloc_manifest|::ManifestRoots;
+    publication_digest: [u8; 32];
+}
+
+public data Stage03AllocationWorkspace {
+    solver: |home_solver|::ExactSolverWorkspace;
+    invariant_homes: [|invariants_check|::HomeAssignmentRow; 32];
+    invariant_assigned_slots: [|invariants_check|::AssignedSlot; 32];
+    preservation_homes: [|preservation|::HomeRow; 32];
+    preservation_home_scratch: [|preservation|::HomeRow; 32];
+    preservation_high_units: [u16; 32];
+    preservation_witnesses: [|preservation|::WitnessRow; 64];
+    modified_callee_units: [u16; 32];
+    assigned_physical_views: [u16; 32];
+    callee_save_storage_slots: [|callee_save_storage|::CalleeSaveSlotOut; 32];
+    callee_save_frame_slots: [|frame_layout|::CalleeSaveFrameSlot; 32];
+    placed_local_slots: [|frame_layout|::PlacedLocalSlot; 32];
+    unwind_restore_rows: [|frame_protocol|::UnwindRestoreRow; 32];
+    planned_protocol_functions: [|frame_protocol|::PlannedFrameFunction; 1];
+    planned_frame_slots: [|frame_protocol|::PlannedFrameSlot; 32];
+    manifest_overflow_scratch: [u16; 32];
+}
+
+public data Stage03AllocatedBoundFunction [copy] {
+    status: u32;
+    detail_code: u32;
+    machine_id: u32;
+    target_architecture: u8;
+    object_format: u8;
+    frame_abi: u8;
+    protocol_codec: u8;
+    frame_size_bytes: u64;
+    committed_bytes: u64;
+    red_zone_resident_bytes: u64;
+    outgoing_byte_size: u64;
+    outgoing_shadow_bytes: u32;
+    return_custody_kind: u8;
+    probe_interval_bytes: u64;
+    probe_touches: u32;
+    split_lower_bytes: u64;
+    address_scratch_register: u8;
+    saved_slot_count: u64;
+    placed_local_count: u64;
+    saved_gpr_mask: u64;
+    saved_fp_mask: u64;
+    memory_access_count: u32;
+    assigned_home_count: u64;
+    distinct_physical_views: u64;
+    broken_copies: u64;
+    is_chordal: bool;
+    import_recipe: u8;
+    import_entry_stack_bytes: u64;
+    bound_body: |bound_machine|::BoundFunctionBody;
+}
+
+public data TargetContractOutcome [copy] {
+    valid: bool;
+    contract: |frame_layout|::TargetFrameContract;
+    protocol_abi: u8;
+}
+
+// Builds the canonical target ABI frame contract and verifies that the
+// requested `frame_abi` matches `target_architecture`.
+public machine canonical_target_frame_contract(
+    target_architecture: u8,
+    frame_abi: u8
+) -> TargetContractOutcome {
+    let empty_contract: |frame_layout|::TargetFrameContract = |frame_layout|::TargetFrameContract {
+        abi: 0u8,
+        continuation_kind: 0u8,
+        preservation_placement: 0u8,
+        stack_alignment_bytes: 0u32,
+        entry_residue_bytes: 0u64,
+        red_zone_bytes: 0u64,
+        return_or_link_size_bytes: 0u32,
+        commit_granule_bytes: 0u64
+    };
+    match target_architecture == |target_profile|::ARCH_X86_64 {
+        true ->
+            match frame_abi == |frame_layout|::ABI_SYSV_AMD64 {
+                true ->
+                    TargetContractOutcome {
+                        valid: true,
+                        contract: |frame_layout|::TargetFrameContract {
+                            abi: |frame_layout|::ABI_SYSV_AMD64,
+                            continuation_kind: |frame_layout|::CUSTODY_CALLER_STACK,
+                            preservation_placement: |frame_layout|::PRESERVE_ABOVE_LOCALS,
+                            stack_alignment_bytes: 16u32,
+                            entry_residue_bytes: 8u64,
+                            red_zone_bytes: 128u64,
+                            return_or_link_size_bytes: 8u32,
+                            commit_granule_bytes: 4096u64
+                        },
+                        protocol_abi: |frame_protocol|::ABI_SYSV_AMD64
+                    },
+                false ->
+                    match frame_abi == |frame_layout|::ABI_MICROSOFT_X64 {
+                        true ->
+                            TargetContractOutcome {
+                                valid: true,
+                                contract: |frame_layout|::TargetFrameContract {
+                                    abi: |frame_layout|::ABI_MICROSOFT_X64,
+                                    continuation_kind: |frame_layout|::CUSTODY_CALLER_STACK,
+                                    preservation_placement: |frame_layout|::PRESERVE_ABOVE_LOCALS,
+                                    stack_alignment_bytes: 16u32,
+                                    entry_residue_bytes: 8u64,
+                                    red_zone_bytes: 0u64,
+                                    return_or_link_size_bytes: 8u32,
+                                    commit_granule_bytes: 4096u64
+                                },
+                                protocol_abi: |frame_protocol|::ABI_MICROSOFT_X64
+                            },
+                        false -> TargetContractOutcome { valid: false, contract: empty_contract, protocol_abi: 0u8 }
+                    }
+            },
+        false ->
+            match target_architecture == |target_profile|::ARCH_AARCH64 {
+                true ->
+                    match frame_abi == |frame_layout|::ABI_AAPCS64 {
+                        true ->
+                            TargetContractOutcome {
+                                valid: true,
+                                contract: |frame_layout|::TargetFrameContract {
+                                    abi: |frame_layout|::ABI_AAPCS64,
+                                    continuation_kind: |frame_layout|::CUSTODY_LINK_REGISTER,
+                                    preservation_placement: |frame_layout|::PRESERVE_BELOW_LOCALS,
+                                    stack_alignment_bytes: 16u32,
+                                    entry_residue_bytes: 0u64,
+                                    red_zone_bytes: 0u64,
+                                    return_or_link_size_bytes: 8u32,
+                                    commit_granule_bytes: 4096u64
+                                },
+                                protocol_abi: |frame_protocol|::ABI_AAPCS64
+                            },
+                        false ->
+                            match frame_abi == |frame_layout|::ABI_DARWIN_ARM64 {
+                                true ->
+                                    TargetContractOutcome {
+                                        valid: true,
+                                        contract: |frame_layout|::TargetFrameContract {
+                                            abi: |frame_layout|::ABI_DARWIN_ARM64,
+                                            continuation_kind: |frame_layout|::CUSTODY_LINK_REGISTER,
+                                            preservation_placement: |frame_layout|::PRESERVE_BELOW_LOCALS,
+                                            stack_alignment_bytes: 16u32,
+                                            entry_residue_bytes: 0u64,
+                                            red_zone_bytes: 0u64,
+                                            return_or_link_size_bytes: 8u32,
+                                            commit_granule_bytes: 16384u64
+                                        },
+                                        protocol_abi: |frame_protocol|::ABI_DARWIN_AAPCS64
+                                    },
+                                false -> TargetContractOutcome { valid: false, contract: empty_contract, protocol_abi: 0u8 }
+                            }
+                    },
+                false -> TargetContractOutcome { valid: false, contract: empty_contract, protocol_abi: 0u8 }
+            }
+    }
+}
+
+machine empty_bound_body(
+    publication_digest: [u8; 32]
+) -> |bound_machine|::BoundFunctionBody {
+    |bound_machine|::BoundFunctionBody {
+        origin: |bound_issuer|::BindingOrigin { issued: false, stage: 0u8 },
+        program: |bound_machine|::PlannedFunctionBodySummary {
+            function_count: 0u32,
+            max_frame_bytes: 0u32,
+            frame_origin_valid: false,
+            import_origin_valid: false
+        },
+        installation_count: 0u32,
+        fixed_activation_count: 0u64,
+        requirements: |bound_machine|::BoundEncodingRequirementsSummary {
+            publication_digest: publication_digest,
+            obligation_count: 0u32,
+            requires_stack_check: false
+        }
+    }
+}
+
+machine fail_allocation(
+    status: u32,
+    detail_code: u32,
+    request: Stage03AllocationRequest
+) -> Stage03AllocatedBoundFunction {
+    Stage03AllocatedBoundFunction {
+        status: status,
+        detail_code: detail_code,
+        machine_id: request.machine_id,
+        target_architecture: request.target_architecture,
+        object_format: request.object_format,
+        frame_abi: request.frame_abi,
+        protocol_codec: |frame_protocol|::CODEC_NONE,
+        frame_size_bytes: 0u64,
+        committed_bytes: 0u64,
+        red_zone_resident_bytes: 0u64,
+        outgoing_byte_size: 0u64,
+        outgoing_shadow_bytes: 0u32,
+        return_custody_kind: 0u8,
+        probe_interval_bytes: 0u64,
+        probe_touches: 0u32,
+        split_lower_bytes: 0u64,
+        address_scratch_register: |frame_protocol|::SCRATCH_NONE,
+        saved_slot_count: 0u64,
+        placed_local_count: 0u64,
+        saved_gpr_mask: 0u64,
+        saved_fp_mask: 0u64,
+        memory_access_count: 0u32,
+        assigned_home_count: 0u64,
+        distinct_physical_views: 0u64,
+        broken_copies: 0u64,
+        is_chordal: false,
+        import_recipe: |entry_planning|::RECIPE_INVALID,
+        import_entry_stack_bytes: 0u64,
+        bound_body: empty_bound_body(request.publication_digest)
+    }
+}
+
+machine map_layout_custody_to_protocol(
+    layout_custody_kind: u8
+) -> u8 {
+    match layout_custody_kind == |frame_layout|::RET_CALLER_STACK {
+        true -> |frame_protocol|::CUSTODY_CALLER_STACK_SLOT,
+        false ->
+            match layout_custody_kind == |frame_layout|::RET_SAVED_LINK {
+                true -> |frame_protocol|::CUSTODY_SAVED_LINK_SLOT,
+                false -> |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER
+            }
+    }
+}
+
+machine populate_solved_homes_loop(
+    domain_count: u64,
+    domain_index: u64,
+    solver_view_to_physical_view: @[u16],
+    domain_register_classes: @[u16],
+    workspace: @mutable Stage03AllocationWorkspace
+) -> bool
+    requires domain_count <= MAX_ALLOC_DOMAINS && domain_index <= domain_count
+    requires domain_count <= domain_register_classes.length
+    terminates by domain_count - domain_index
+{
+    transition domain_index < domain_count {
+        false -> true,
+        true -> {
+            let solver_view_index: u64 = workspace.solver.assigned_homes[domain_index];
+            match solver_view_index < solver_view_to_physical_view.length && solver_view_index <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let physical_view_id: u16 = solver_view_to_physical_view[solver_view_index];
+                    let register_class_id: u16 = domain_register_classes[domain_index];
+                    workspace.invariant_homes[domain_index] = |invariants_check|::HomeAssignmentRow {
+                        vreg: domain_index as u32,
+                        view_id: solver_view_index as u32
+                    };
+                    workspace.preservation_homes[domain_index] = |preservation|::HomeRow {
+                        virtual_register: domain_index as u32,
+                        class_id: register_class_id,
+                        view_id: physical_view_id
+                    };
+                    workspace.assigned_physical_views[domain_index] = physical_view_id;
+                    populate_solved_homes_loop(domain_count, domain_index + 1u64, solver_view_to_physical_view, domain_register_classes, workspace)
+                }
+            }
+        }
+    }
+}
+
+machine copy_callee_save_slots_loop(
+    slot_count: u64,
+    slot_index: u64,
+    workspace: @mutable Stage03AllocationWorkspace
+)
+    requires slot_count <= MAX_ALLOC_SAVED_SLOTS && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count {
+        false -> {},
+        true -> {
+            let derived_slot: |callee_save_storage|::CalleeSaveSlotOut = workspace.callee_save_storage_slots[slot_index];
+            workspace.callee_save_frame_slots[slot_index] = |frame_layout|::CalleeSaveFrameSlot {
+                abstract_slot: derived_slot.slot_id,
+                storage_view: derived_slot.storage_view,
+                frame_offset_bytes: derived_slot.abstract_offset_bytes,
+                size_bytes: derived_slot.size_bytes,
+                alignment_bytes: derived_slot.alignment_bytes
+            };
+            copy_callee_save_slots_loop(slot_count, slot_index + 1u64, workspace)
+        }
+    }
+}
+
+// `plan_target_frame_protocols` reverses unwind-restore order into ascending save
+// order, so populate `unwind_restore_rows` in reverse of `callee_save_frame_slots`.
+machine populate_unwind_restores_reversed_loop(
+    slot_count: u64,
+    slot_index: u64,
+    workspace: @mutable Stage03AllocationWorkspace
+)
+    requires slot_count <= MAX_ALLOC_SAVED_SLOTS && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count {
+        false -> {},
+        true -> {
+            let source_index: u64 = (slot_count - 1u64) - slot_index;
+            let frame_slot: |frame_layout|::CalleeSaveFrameSlot = workspace.callee_save_frame_slots[source_index];
+            workspace.unwind_restore_rows[slot_index] = |frame_protocol|::UnwindRestoreRow {
+                view_id: frame_slot.storage_view as u32,
+                frame_offset_bytes: frame_slot.frame_offset_bytes,
+                size_bytes: frame_slot.size_bytes
+            };
+            populate_unwind_restores_reversed_loop(slot_count, slot_index + 1u64, workspace)
+        }
+    }
+}
+
+// Executes the full canonical Stage 03 pipeline for one selected function,
+// failing closed on any ABI, call-plan, register-home, preservation, frame,
+// protocol, manifest, import-recipe, or binding-seal violation.
+public machine allocate_and_bind_function(
+    request: Stage03AllocationRequest,
+    solver_problem: @|home_solver|::SolverProblem,
+    solver_view_to_physical_view: @[u16],
+    domain_register_classes: @[u16],
+    view_footprint_masks: @[u64],
+    live_ranges: @[|invariants_check|::LiveRangeRow],
+    interferences: @[|invariants_check|::InterferenceEdge],
+    instructions: @[|preservation|::InstructionRow],
+    operands: @[|preservation|::OperandRow],
+    implicit_units: @[u16],
+    physical_views: @[|preservation|::PhysicalViewRow],
+    view_write_units: @[u16],
+    callee_saved_units: @[u16],
+    storage_groups: @[|callee_save_storage|::StorageGroupSpec],
+    storage_group_units: @[u16],
+    protocol_views: @[|frame_protocol|::RegisterViewInfo],
+    machine_index_rows: @[|internal_calls|::MachineIndexRow],
+    descriptor_scalar_args: @[u64],
+    descriptor_block_instructions: @[|call_plan_guard|::DescriptorBlockInst],
+    descriptor_vregs: @[|call_plan_guard|::DescriptorVreg],
+    outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
+    local_slots: @[|frame_layout|::LocalSlotIn],
+    stable_loans: @[u64],
+    transformations: @[u8],
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    workspace: @mutable Stage03AllocationWorkspace
+) -> Stage03AllocatedBoundFunction {
+    let target_contract: TargetContractOutcome = canonical_target_frame_contract(request.target_architecture, request.frame_abi);
+    match !target_contract.valid {
+        true -> fail_allocation(ALLOC_ERR_UNSUPPORTED_TARGET_ABI, request.frame_abi as u32, request),
+        false -> {
+            let guard_status: u8 = |call_plan_guard|::validate_descriptor_input_guard(
+                request.descriptor_guard,
+                descriptor_scalar_args,
+                descriptor_block_instructions,
+                descriptor_vregs
+            );
+            match guard_status != |call_plan_guard|::DI_OK {
+                true -> fail_allocation(ALLOC_ERR_CALL_PLAN_GUARD, guard_status as u32, request),
+                false -> {
+                    let call_target_valid: bool = match request.contains_call {
+                        false -> true,
+                        true ->
+                            |internal_calls|::find_unique_machine(machine_index_rows, machine_index_rows.length, request.expected_callee_machine).found_unique
+                    };
+                    match !call_target_valid {
+                        true -> fail_allocation(ALLOC_ERR_CALL_PLAN_TARGET, 1u32, request),
+                        false -> {
+                            let domain_count: u64 = solver_problem.domain_count;
+                            match domain_count > MAX_ALLOC_DOMAINS || domain_count > domain_register_classes.length || local_slots.length > MAX_ALLOC_LOCALS {
+                                true -> fail_allocation(ALLOC_ERR_CAPACITY, 1u32, request),
+                                false ->
+                                    match !|home_solver|::problem_is_valid(solver_problem) {
+                                        true -> fail_allocation(ALLOC_ERR_INVALID_SOLVER_PROBLEM, 1u32, request),
+                                        false -> {
+                                            let width_bounds: |home_solver|::WidthResult = |home_solver|::mcs_treewidth_bounds(
+                                                solver_problem,
+                                                @mutable workspace.solver
+                                            );
+                                            let solve_outcome: |home_solver|::SolveResult = |home_solver|::solve_exact_homes(
+                                                solver_problem,
+                                                request.max_solver_trials,
+                                                @mutable workspace.solver
+                                            );
+                                            match solve_outcome.status != |home_solver|::SOLVER_STATUS_OPTIMAL || !solve_outcome.has_optimum {
+                                                true -> {
+                                                    let error_status: u32 = match solve_outcome.status == |home_solver|::SOLVER_STATUS_BUDGET {
+                                                        true -> ALLOC_ERR_SOLVER_BUDGET,
+                                                        false ->
+                                                            match solve_outcome.status == |home_solver|::SOLVER_STATUS_INFEASIBLE {
+                                                                true -> ALLOC_ERR_INFEASIBLE_HOMES,
+                                                                false -> ALLOC_ERR_INVALID_SOLVER_PROBLEM
+                                                            }
+                                                    };
+                                                    fail_allocation(error_status, solve_outcome.status as u32, request)
+                                                },
+                                                false -> {
+                                                    let score_outcome: |home_solver|::ScoreResult = |home_solver|::score_homes(
+                                                        solver_problem,
+                                                        @workspace.solver.assigned_homes[0u64..domain_count]
+                                                    );
+                                                    match !score_outcome.valid {
+                                                        true -> fail_allocation(ALLOC_ERR_HOME_SCORE_INVALID, 1u32, request),
+                                                        false -> {
+                                                            let homes_populated: bool = populate_solved_homes_loop(
+                                                                domain_count,
+                                                                0u64,
+                                                                solver_view_to_physical_view,
+                                                                domain_register_classes,
+                                                                workspace
+                                                            );
+                                                            match !homes_populated {
+                                                                true -> fail_allocation(ALLOC_ERR_HOME_INVARIANT, 1u32, request),
+                                                                false -> {
+                                                                    let invariant_outcome: |invariants_check|::InvariantResult = |invariants_check|::verify_function_register_homes(
+                                                                        domain_count,
+                                                                        view_footprint_masks,
+                                                                        @workspace.invariant_homes[0u64..domain_count],
+                                                                        live_ranges,
+                                                                        interferences,
+                                                                        @mutable workspace.invariant_assigned_slots[..]
+                                                                    );
+                                                                    match invariant_outcome.error != |invariants_check|::INV_OK {
+                                                                        true ->
+                                                                            fail_allocation(ALLOC_ERR_HOME_INVARIANT, invariant_outcome.error as u32, request),
+                                                                        false ->
+                                                                            continue_after_homes(
+                                                                                request,
+                                                                                target_contract,
+                                                                                domain_count,
+                                                                                width_bounds.chordal,
+                                                                                score_outcome.broken_copies,
+                                                                                instructions,
+                                                                                operands,
+                                                                                implicit_units,
+                                                                                physical_views,
+                                                                                view_write_units,
+                                                                                callee_saved_units,
+                                                                                storage_groups,
+                                                                                storage_group_units,
+                                                                                protocol_views,
+                                                                                outgoing_args,
+                                                                                local_slots,
+                                                                                stable_loans,
+                                                                                transformations,
+                                                                                fixed_activations,
+                                                                                workspace
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine continue_after_homes(
+        request: Stage03AllocationRequest,
+        target_contract: TargetContractOutcome,
+        domain_count: u64,
+        is_chordal: bool,
+        broken_copies: u64,
+        instructions: @[|preservation|::InstructionRow],
+        operands: @[|preservation|::OperandRow],
+        implicit_units: @[u16],
+        physical_views: @[|preservation|::PhysicalViewRow],
+        view_write_units: @[u16],
+        callee_saved_units: @[u16],
+        storage_groups: @[|callee_save_storage|::StorageGroupSpec],
+        storage_group_units: @[u16],
+        protocol_views: @[|frame_protocol|::RegisterViewInfo],
+        outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
+        local_slots: @[|frame_layout|::LocalSlotIn],
+        stable_loans: @[u64],
+        transformations: @[u8],
+        fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+        workspace: @mutable Stage03AllocationWorkspace
+    ) -> Stage03AllocatedBoundFunction
+        requires domain_count <= MAX_ALLOC_DOMAINS && local_slots.length <= MAX_ALLOC_LOCALS
+    {
+        let function_rows: [|preservation|::FunctionRow; 1] = [|preservation|::FunctionRow { machine_id: request.machine_id, home_machine_id: request.machine_id, is_hardware_entry: request.is_hardware_entry, block_count: request.block_count, inst_start: 0u64, inst_end: instructions.length, home_start: 0u64, home_end: domain_count }];
+        let preservation_outcome: |preservation|::PreservationResult = |preservation|::derive_callee_saved_requirements(
+            |preservation|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+            true,
+            1u64,
+            1u64,
+            @function_rows[..],
+            instructions,
+            operands,
+            implicit_units,
+            @workspace.preservation_homes[0u64..domain_count],
+            physical_views,
+            view_write_units,
+            callee_saved_units,
+            callee_saved_units.length,
+            request.max_preservation_commits,
+            @mutable workspace.preservation_high_units[..],
+            @mutable workspace.preservation_home_scratch[..],
+            @mutable workspace.preservation_witnesses[..],
+            @mutable workspace.modified_callee_units[..]
+        );
+        match preservation_outcome.status != |preservation|::PRES_OK || preservation_outcome.modified_unit_count > MAX_ALLOC_SAVED_SLOTS {
+            true -> fail_allocation(ALLOC_ERR_PRESERVATION, preservation_outcome.status, request),
+            false -> {
+                let storage_outcome: |callee_save_storage|::CalleeSaveStorageResult = |callee_save_storage|::derive_callee_save_storage(
+                    @workspace.modified_callee_units[..],
+                    preservation_outcome.modified_unit_count,
+                    storage_groups,
+                    storage_groups.length,
+                    storage_group_units,
+                    @mutable workspace.callee_save_storage_slots[..]
+                );
+                match storage_outcome.status != |callee_save_storage|::STORAGE_OK || storage_outcome.slot_count > MAX_ALLOC_SAVED_SLOTS {
+                    true -> fail_allocation(ALLOC_ERR_CALLEE_SAVE_STORAGE, storage_outcome.status as u32, request),
+                    false -> {
+                        copy_callee_save_slots_loop(storage_outcome.slot_count, 0u64, workspace);
+                        let layout_outcome: |frame_layout|::FunctionFrameLayoutResult = |frame_layout|::plan_function_frame_layout(
+                            target_contract.contract,
+                            request.frame_policy,
+                            request.contains_call,
+                            request.writes_link_register,
+                            outgoing_args,
+                            outgoing_args.length,
+                            local_slots,
+                            local_slots.length,
+                            stable_loans,
+                            stable_loans.length,
+                            storage_outcome.abstract_area_bytes,
+                            @mutable workspace.callee_save_frame_slots[..],
+                            storage_outcome.slot_count,
+                            @mutable workspace.placed_local_slots[..]
+                        );
+                        match layout_outcome.status != |frame_layout|::LAYOUT_OK {
+                            true -> {
+                                let layout_error: u32 = match layout_outcome.status == |frame_layout|::LAYOUT_ERR_EXCEEDS_MAX_FRAME {
+                                    true -> ALLOC_ERR_FRAME_OVERFLOW,
+                                    false -> ALLOC_ERR_FRAME_LAYOUT
+                                };
+                                fail_allocation(layout_error, layout_outcome.status as u32, request)
+                            },
+                            false ->
+                                continue_after_layout(
+                                    request,
+                                    target_contract,
+                                    domain_count,
+                                    is_chordal,
+                                    broken_copies,
+                                    storage_outcome.slot_count,
+                                    local_slots.length,
+                                    layout_outcome,
+                                    protocol_views,
+                                    transformations,
+                                    fixed_activations,
+                                    workspace
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine continue_after_layout(
+        request: Stage03AllocationRequest,
+        target_contract: TargetContractOutcome,
+        domain_count: u64,
+        is_chordal: bool,
+        broken_copies: u64,
+        saved_slot_count: u64,
+        placed_local_count: u64,
+        layout_outcome: |frame_layout|::FunctionFrameLayoutResult,
+        protocol_views: @[|frame_protocol|::RegisterViewInfo],
+        transformations: @[u8],
+        fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+        workspace: @mutable Stage03AllocationWorkspace
+    ) -> Stage03AllocatedBoundFunction
+        requires domain_count <= MAX_ALLOC_DOMAINS && saved_slot_count <= MAX_ALLOC_SAVED_SLOTS
+    {
+        populate_unwind_restores_reversed_loop(saved_slot_count, 0u64, workspace);
+        let protocol_custody: u8 = map_layout_custody_to_protocol(layout_outcome.return_custody_kind);
+        let protocol_header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+            policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+            frame_abi: target_contract.protocol_abi,
+            env_abi: target_contract.protocol_abi,
+            frame_env_id: request.environment_id,
+            env_id: request.environment_id,
+            frame_model_id: request.register_model_id,
+            env_model_id: request.register_model_id,
+            canonical_model_id: request.canonical_register_model_id
+        };
+        let protocol_function_inputs: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: request.machine_id, frame_size_bytes: layout_outcome.frame_size_bytes, red_zone_resident_bytes: layout_outcome.red_zone_resident_bytes, return_custody_kind: protocol_custody, probe_interval_bytes: layout_outcome.probe_interval_bytes, probe_touches: layout_outcome.probe_touches, restores_start: 0u64, restores_count: saved_slot_count }];
+        let protocol_plan: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
+            protocol_header,
+            1u64,
+            @protocol_function_inputs[..],
+            @workspace.unwind_restore_rows[0u64..saved_slot_count],
+            protocol_views,
+            protocol_views.length,
+            @mutable workspace.planned_protocol_functions[..],
+            @mutable workspace.planned_frame_slots[..]
+        );
+        match protocol_plan.status != |frame_protocol|::PROTO_OK || protocol_plan.planned_count != 1u64 {
+            true -> fail_allocation(ALLOC_ERR_FRAME_PROTOCOL, protocol_plan.status as u32, request),
+            false -> {
+                let manifest_stats: |alloc_manifest|::ManifestStatistics = |alloc_manifest|::reconstruct_manifest_statistics(
+                    request.manifest_roots,
+                    transformations,
+                    @workspace.assigned_physical_views[0u64..domain_count],
+                    @mutable workspace.manifest_overflow_scratch[..]
+                );
+                match manifest_stats.verdict != |alloc_manifest|::MANIFEST_OK {
+                    true -> fail_allocation(ALLOC_ERR_MANIFEST, manifest_stats.verdict, request),
+                    false -> {
+                        let import_recipe: u8 = |entry_planning|::select_import_recipe(request.object_format, request.target_architecture, request.has_imports);
+                        match import_recipe == |entry_planning|::RECIPE_INVALID {
+                            true -> fail_allocation(ALLOC_ERR_IMPORT_RECIPE, 1u32, request),
+                            false -> {
+                                let import_resources: |entry_planning|::ImportRecipeResources = |entry_planning|::import_recipe_resources(import_recipe);
+                                match layout_outcome.frame_size_bytes > 4294967295u64 {
+                                    true -> fail_allocation(ALLOC_ERR_FRAME_OVERFLOW, 2u32, request),
+                                    false -> {
+                                        let issuer: |bound_issuer|::BindingIssuer = |bound_issuer|::binder();
+                                        let planned_body: |bound_machine|::PlannedFunctionBodySummary = |bound_machine|::PlannedFunctionBodySummary {
+                                            function_count: 1u32,
+                                            max_frame_bytes: layout_outcome.frame_size_bytes as u32,
+                                            frame_origin_valid: true,
+                                            import_origin_valid: true
+                                        };
+                                        let obligation_count: u32 = match layout_outcome.probe_touches <= 4294967263u32 {
+                                            true -> (saved_slot_count as u32) + layout_outcome.probe_touches,
+                                            false -> 4294967295u32
+                                        };
+                                        let encoding_requirements: |bound_machine|::BoundEncodingRequirementsSummary = |bound_machine|::BoundEncodingRequirementsSummary {
+                                            publication_digest: request.publication_digest,
+                                            obligation_count: obligation_count,
+                                            requires_stack_check: layout_outcome.probe_touches > 0u32
+                                        };
+                                        let sealed_body: |bound_machine|::BoundFunctionBody = |bound_machine|::bound_function_body_from_binding(
+                                            issuer,
+                                            planned_body,
+                                            0u32,
+                                            fixed_activations,
+                                            encoding_requirements
+                                        );
+                                        match !|bound_machine|::bound_function_body_is_valid(sealed_body, fixed_activations) {
+                                            true -> fail_allocation(ALLOC_ERR_BOUND_SEAL, 1u32, request),
+                                            false -> {
+                                                let planned_fn: |frame_protocol|::PlannedFrameFunction = workspace.planned_protocol_functions[0u64];
+                                                Stage03AllocatedBoundFunction {
+                                                    status: ALLOC_OK,
+                                                    detail_code: 0u32,
+                                                    machine_id: request.machine_id,
+                                                    target_architecture: request.target_architecture,
+                                                    object_format: request.object_format,
+                                                    frame_abi: request.frame_abi,
+                                                    protocol_codec: protocol_plan.codec,
+                                                    frame_size_bytes: layout_outcome.frame_size_bytes,
+                                                    committed_bytes: planned_fn.committed_bytes,
+                                                    red_zone_resident_bytes: layout_outcome.red_zone_resident_bytes,
+                                                    outgoing_byte_size: layout_outcome.outgoing_byte_size,
+                                                    outgoing_shadow_bytes: layout_outcome.outgoing_shadow_bytes,
+                                                    return_custody_kind: protocol_custody,
+                                                    probe_interval_bytes: planned_fn.probe_interval_bytes,
+                                                    probe_touches: planned_fn.probe_touches,
+                                                    split_lower_bytes: planned_fn.split_lower_bytes,
+                                                    address_scratch_register: planned_fn.address_scratch_reg,
+                                                    saved_slot_count: saved_slot_count,
+                                                    placed_local_count: placed_local_count,
+                                                    saved_gpr_mask: planned_fn.effects.saved_gpr_mask,
+                                                    saved_fp_mask: planned_fn.effects.saved_fp_mask,
+                                                    memory_access_count: planned_fn.effects.memory_access_count,
+                                                    assigned_home_count: domain_count,
+                                                    distinct_physical_views: manifest_stats.distinct_physical_views,
+                                                    broken_copies: broken_copies,
+                                                    is_chordal: is_chordal,
+                                                    import_recipe: import_recipe,
+                                                    import_entry_stack_bytes: import_resources.entry_stack_bytes,
+                                                    bound_body: sealed_body
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
