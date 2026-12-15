@@ -325,3 +325,159 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     );
     require_ok(!bad_target.admitted && bad_target.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
 }
+
+machine seed_rich_scalar_program(
+    arch: u8,
+    include_shifted_alu: bool,
+    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    out_prog.admitted = true;
+    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    out_prog.refusal_site = 0u64;
+    out_prog.target_arch = arch;
+    out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 1u8,
+        false -> 4u8
+    };
+    out_prog.entry_machine_id = 1u64;
+    out_prog.function_count = 1u64;
+    out_prog.block_count = 1u64;
+    let inst_count: u64 = match include_shifted_alu {
+        true -> 10u64,
+        false -> 9u64
+    };
+    out_prog.instruction_count = inst_count;
+    out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: inst_count
+    };
+    // r0 = 100; r1 = 3; r0 = r0 + 25; r0 = r0 - 5; r0 = r0 >>s 1; r0 = r0 << r1;
+    // cmp r0, 10; r2 = mat_bool(EQ); r0 = r0 / r1; r0 = r0 % r1; [optional: r0 = r0 + (r1 << 2)]
+    out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 0u8,
+        immediate_value: 100u64,
+        ..
+    };
+    out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 1u8,
+        immediate_value: 3u64,
+        ..
+    };
+    out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 25u64,
+        ..
+    };
+    out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 5u64,
+        ..
+    };
+    out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 1u8,
+        ..
+    };
+    out_prog.instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RR,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        ..
+    };
+    out_prog.instructions[6] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_preg: 0u8,
+        immediate_value: 10u64,
+        ..
+    };
+    out_prog.instructions[7] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_preg: 2u8,
+        auxiliary_kind: 0u8,
+        ..
+    };
+    out_prog.instructions[8] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        ..
+    };
+    match include_shifted_alu {
+        true -> {
+            out_prog.instructions[9] = |bound_ir|::BoundInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+                destination_preg: 0u8,
+                source_left_preg: 0u8,
+                source_right_preg: 1u8,
+                auxiliary_kind: 1u8,
+                shift_amount: 2u8,
+                ..
+            };
+        },
+        false -> {}
+    };
+    out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+}
+
+public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. x86-64 Linux ELF64 with immediate ALU, arithmetic/variable shifts, CMP_RI, MAT_BOOL, and DIV.
+    seed_rich_scalar_program(|bound_ir|::BOUND_ARCH_X86_64, false, @mutable bufs.bound);
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
+    require_ok(x64_img.encoded_instruction_count == 10u64);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. AArch64 macOS signed Mach-O including fused SEL_OP_SHIFTED_ALU_RR.
+    seed_rich_scalar_program(|bound_ir|::BOUND_ARCH_AARCH64, true, @mutable bufs.bound);
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
+    require_ok(arm_img.encoded_instruction_count == 11u64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+
+    // 3. Negative twin: invalid shifted-ALU auxiliary_kind fails closed.
+    bufs.bound.instructions[9].auxiliary_kind = 99u8;
+    let bad_alu: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_alu.admitted && bad_alu.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+}
