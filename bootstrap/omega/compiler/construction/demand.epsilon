@@ -252,6 +252,92 @@ machine OmegaScalarCompiler::discover_build_demand(@mutable self, source: @[u8],
     return preflight;
 }
 
+// Validation covers the entire set. Hide the temporary Build row while
+// parsing Products and restore it even on failure. Bound insertion sort by
+// the cost of a linear walk when a Build names many Products.
+machine OmegaScalarCompiler::parse_validated_products(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    let count: i32 = self.parser.sources.unit_count;
+    self.parser.sources.unit_count = count - 1;
+    self.parser.begin_unit_set(1);
+    transition true { true -> choose(count, self.construction.demand_tail - 1) }
+    machine choose(count: i32, products: i32) {
+        transition (products >= 0) && (products * products < count - 1) {
+            true -> sparse(count)
+            _ -> dense(count)
+        }
+    }
+    machine dense(count: i32) {
+        self.parser.parse_valid_units(source, preflight);
+        transition true { true -> restore(count) }
+    }
+    machine sparse(count: i32) {
+        self.order_build_products();
+        self.parse_build_queue(source, preflight);
+        transition true { true -> restore(count) }
+    }
+    machine restore(count: i32) {
+        self.parser.defer_free_bodies = 0;
+        self.parser.sources.unit_count = count;
+    }
+}
+
+// Discovery has finished. Leave the Build at zero and visit the distinct
+// Products in source order, including when preflight found an error. The
+// next activation still drains exactly the same set of marks.
+machine OmegaScalarCompiler::order_build_products(@mutable self) {
+    transition true { true -> next(2) }
+    machine next(index: i32) {
+        transition index < self.construction.demand_tail {
+            true -> insert(index, index, self.construction.demand_queue[index])
+            _ -> return
+        }
+    }
+    machine insert(index: i32, slot: i32, unit: i32) {
+        transition (slot > 1) && (self.construction.demand_queue[slot - 1] > unit) {
+            true -> shift(index, slot, unit)
+            _ -> place(index, slot, unit)
+        }
+    }
+    machine shift(index: i32, slot: i32, unit: i32) {
+        self.construction.demand_queue[slot] = self.construction.demand_queue[slot - 1];
+        transition true { true -> insert(index, slot - 1, unit) }
+    }
+    machine place(index: i32, slot: i32, unit: i32) {
+        self.construction.demand_queue[slot] = unit;
+        transition true { true -> next(index + 1) }
+    }
+}
+
+// Only included files need both boundaries. Adjacent files share one
+// boundary. The appended Build always needs its own starting counters.
+machine OmegaScalarCompiler::parse_build_queue(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    transition true { true -> next(1) }
+    machine next(index: i32) {
+        transition index < self.construction.demand_tail {
+            true -> parse(index, self.construction.demand_queue[index])
+            _ -> done()
+        }
+    }
+    machine parse(index: i32, unit: i32) {
+        self.parser.record_build_start(unit);
+        self.parser.parse_included_unit(source, unit, preflight);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> close(index, unit)
+            _ -> return
+        }
+    }
+    machine close(index: i32, unit: i32) {
+        self.parser.root_count = 0;
+        self.parser.record_build_start(unit + 1);
+        transition true { true -> next(index + 1) }
+    }
+    machine done() {
+        self.parser.record_build_start(self.parser.sources.unit_count);
+        self.parser.build_file_count = self.parser.sources.unit_count;
+        self.parser.status = OmegaParserStatus::Complete;
+    }
+}
+
 // Product checking demands every unit of the subject package (including unused
 // declarations), Build-selected provider/entry/ceiling owners, and their
 // transitive `use` closure. Unreferenced files in dependency packages stay out.
