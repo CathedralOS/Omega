@@ -732,43 +732,48 @@ public machine validate_calling_custody(
                                             transition leaf.plan_method_contract_digest != original.contract_digest {
                                                 true -> DB_ERR_CUSTODY_INVALID,
                                                 _ -> {
-                                                    transition leaf.execution_kind != LEAF_EXEC_FOREIGN_OK {
-                                                        true -> DB_OK,
+                                                    transition leaf.execution_kind > LEAF_EXEC_CHECKED_MACHINE {
+                                                        true -> DB_ERR_CUSTODY_INVALID,
                                                         _ -> {
-                                                            transition leaf.foreign_requirement_id != leaf.row_requirement_identity {
-                                                                true -> DB_ERR_CUSTODY_INVALID,
+                                                            transition leaf.execution_kind != LEAF_EXEC_FOREIGN_OK {
+                                                                true -> DB_OK,
                                                                 _ -> {
-                                                                    let sc_s: u64 = leaf.satisfied_calling_start;
-                                                                    let sc_l: u64 = leaf.satisfied_calling_len;
-                                                                    let fc_s: u64 = leaf.foreign_calling_start;
-                                                                    let fc_l: u64 = leaf.foreign_calling_len;
-                                                                    transition sc_s > calling_apps.length || fc_s > calling_apps.length {
-                                                                        true -> DB_ERR_CALLING_ROSTER_INVALID,
+                                                                    transition leaf.foreign_requirement_id != leaf.row_requirement_identity {
+                                                                        true -> DB_ERR_CUSTODY_INVALID,
                                                                         _ -> {
-                                                                            transition sc_l > calling_apps.length - sc_s || fc_l > calling_apps.length - fc_s {
+                                                                            let sc_s: u64 = leaf.satisfied_calling_start;
+                                                                            let sc_l: u64 = leaf.satisfied_calling_len;
+                                                                            let fc_s: u64 = leaf.foreign_calling_start;
+                                                                            let fc_l: u64 = leaf.foreign_calling_len;
+                                                                            transition sc_s > calling_apps.length || fc_s > calling_apps.length {
                                                                                 true -> DB_ERR_CALLING_ROSTER_INVALID,
                                                                                 _ -> {
-                                                                                    let expected_count: u64 = count_calling_for_req_loop(
-                                                                                        calling_apps,
-                                                                                        sc_s,
-                                                                                        sc_l,
-                                                                                        original.requirement_identity,
-                                                                                        0u64,
-                                                                                        0u64
-                                                                                    );
-                                                                                    transition expected_count != 0u64 && expected_count != fc_l {
+                                                                                    transition sc_l > calling_apps.length - sc_s || fc_l > calling_apps.length - fc_s {
                                                                                         true -> DB_ERR_CALLING_ROSTER_INVALID,
-                                                                                        _ ->
-                                                                                            validate_foreign_calling_apps_loop(
-                                                                                                leaf,
+                                                                                        _ -> {
+                                                                                            let expected_count: u64 = count_calling_for_req_loop(
                                                                                                 calling_apps,
-                                                                                                fc_s,
-                                                                                                fc_l,
                                                                                                 sc_s,
                                                                                                 sc_l,
-                                                                                                expected_count,
+                                                                                                original.requirement_identity,
+                                                                                                0u64,
                                                                                                 0u64
-                                                                                            )
+                                                                                            );
+                                                                                            transition expected_count != 0u64 && expected_count != fc_l {
+                                                                                                true -> DB_ERR_CALLING_ROSTER_INVALID,
+                                                                                                _ ->
+                                                                                                    validate_foreign_calling_apps_loop(
+                                                                                                        leaf,
+                                                                                                        calling_apps,
+                                                                                                        fc_s,
+                                                                                                        fc_l,
+                                                                                                        sc_s,
+                                                                                                        sc_l,
+                                                                                                        expected_count,
+                                                                                                        0u64
+                                                                                                    )
+                                                                                            }
+                                                                                        }
                                                                                     }
                                                                                 }
                                                                             }
@@ -1102,7 +1107,8 @@ public machine validate_plain_execution(
                                     transition !rec.producer_valid || leaf.row_binding_digest != rec.provider_binding_digest {
                                         true -> LookupResult { status: DB_ERR_RECEIPT_BINDING_DRIFT, index: 0u64 },
                                         _ -> {
-                                            transition rec.mechanism_kind != leaf.foreign_mechanism_kind || rec.mechanism_value != leaf.foreign_mechanism_value {
+                                            transition rec.mechanism_kind > EXT_MECH_FUNCTION_FIELD || leaf.foreign_mechanism_kind > EXT_MECH_FUNCTION_FIELD
+                                                    || rec.mechanism_kind != leaf.foreign_mechanism_kind || rec.mechanism_value != leaf.foreign_mechanism_value {
                                                 true -> LookupResult { status: DB_ERR_MECHANISM_DRIFT, index: 0u64 },
                                                 _ -> LookupResult { status: DB_OK, index: rres.index }
                                             }
@@ -1176,7 +1182,6 @@ public machine bind_to_terminal(
                                         true -> b.identity_id,
                                         _ -> updated.foreign_requirement_id
                                     };
-                                    $leaf = updated;
                                     let bres: LookupResult = bound_calling_declaration(
                                         updated,
                                         boundaries,
@@ -1195,7 +1200,10 @@ public machine bind_to_terminal(
                                     );
                                     transition bres.status != DB_OK {
                                         true -> BindToTerminalResult { status: bres.status, bound: false },
-                                        _ -> BindToTerminalResult { status: DB_OK, bound: true }
+                                        _ -> {
+                                            $leaf = updated;
+                                            BindToTerminalResult { status: DB_OK, bound: true }
+                                        }
                                     }
                                 }
                             }

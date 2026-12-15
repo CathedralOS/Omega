@@ -31,8 +31,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -667,4 +666,89 @@ machine test_direct_leaf_custody_binding_and_plain_execution(
     );
     require_true(scoped_ok.status == |sc|::SCOPED_OK);
     require_true(scoped_ok.selected_direct_count == 2u64);
+
+    // Negative twin 1: unknown execution_kind (> LEAF_EXEC_CHECKED_MACHINE) fails closed in validate_calling_custody.
+    mutable bad_exec_leaf: |bnd|::DirectBoundaryLeafSpec = num_leaf;
+    bad_exec_leaf.execution_kind = 99u8;
+    require_true(|bnd|::validate_calling_custody(bad_exec_leaf, @schema_methods[..], @calling_apps[..]) == |bnd|::DB_ERR_CUSTODY_INVALID);
+
+    // Negative twin 2: matching unknown mechanism_kind (> EXT_MECH_FUNCTION_FIELD) fails closed in validate_plain_execution.
+    mutable bad_mech_kind_leaf: |bnd|::DirectBoundaryLeafSpec = foreign_leaf;
+    bad_mech_kind_leaf.foreign_mechanism_kind = 99u8;
+    mutable bad_mech_eval: [|bnd|::EvaluatedReceiptSpec; 1] = [evaluated[0u64]];
+    bad_mech_eval[0u64].mechanism_kind = 99u8;
+    let plain_bad_kind: |bnd|::LookupResult = |bnd|::validate_plain_execution(
+        bad_mech_kind_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @empty_fe[..],
+        @bad_mech_eval[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(plain_bad_kind.status == |bnd|::DB_ERR_MECHANISM_DRIFT);
+
+    // Negative twin 3: bind_to_terminal leaves caller's leaf untouched if bound_calling_declaration fails.
+    mutable failing_bind_leaf: |bnd|::DirectBoundaryLeafSpec = foreign_leaf;
+    failing_bind_leaf.plan_trait_name_id = 2999u64;
+    failing_bind_leaf.row_requirement_identity = 2999u64;
+    failing_bind_leaf.foreign_trait_name_id = 2999u64;
+    failing_bind_leaf.foreign_requirement_id = 2999u64;
+    let empty_term_schemas: [|bnd|::TerminalServiceSchemaSpec; 0] = [];
+    let fail_bind_res: |bnd|::BindToTerminalResult = |bnd|::bind_to_terminal(
+        @mutable failing_bind_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_term_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @empty_fe[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(fail_bind_res.status != |bnd|::DB_OK && !fail_bind_res.bound);
+    require_true(failing_bind_leaf.plan_trait_name_id == 2999u64 && failing_bind_leaf.row_requirement_identity == 2999u64);
+
+    // Negative twin 4: unknown boundary.kind (> BKIND_OPERATOR) fails closed in numeric_requirement_schema.
+    mutable bad_kind_boundary: |sch|::BoundaryDeclInput = boundaries[1u64];
+    bad_kind_boundary.kind = 99u8;
+    let bad_num_sch: |sch|::SchemaProjectResult = |sch|::numeric_requirement_schema(
+        bad_kind_boundary,
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(bad_num_sch.status == |sch|::SCH_ERR_INVALID_NUMERIC);
+
+    // Negative twin 5: compiler_primitive_schemas resets out_count to 0 when a later boundary fails.
+    mutable failing_second_b: |sch|::BoundaryDeclInput = bad_kind_boundary;
+    failing_second_b.id = 999u64;
+    let mixed_prim_boundaries: [|sch|::BoundaryDeclInput; 2] = [boundaries[1u64], failing_second_b];
+    mutable prim_out_count: u64 = 77u64;
+    let prim_fail_st: u8 = |sch|::compiler_primitive_schemas(
+        @mixed_prim_boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch.sch_scratch,
+        @mutable bufs.out_schemas[..],
+        @mutable prim_out_count
+    );
+    require_true(prim_fail_st == |sch|::SCH_ERR_INVALID_NUMERIC && prim_out_count == 0u64);
 }
