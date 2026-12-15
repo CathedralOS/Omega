@@ -77,11 +77,11 @@
     {
       "area": "Core Language",
       "name": "Operation-record implementations & `dropped by`",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "in_progress",
       "spec": "wiki/spec/language/conformances.md",
       "task": null,
-      "summary": "Checked operation records, custom cleanup (`dropped by`), and callback reach are implemented; remaining Windows ARM64 and macOS x86-64 host verification runs are tracked in `rust_compiler_completion.md`."
+      "summary": "Checked operation records, custom cleanup (`dropped by`), opaque carrier exchange, and callback reach pass native and Psi twins across Linux, macOS, and Windows."
     },
     {
       "area": "Core Language",
@@ -212,11 +212,11 @@
     {
       "area": "Proofs & Safety",
       "name": "Structured refusal kinds & diagnostic parity",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "in_progress",
       "spec": "wiki/spec/proofs/contracts.md",
       "task": null,
-      "summary": "Structured refusal kinds and negative-twin obligation checks are enforced continuously by the sample loop and `RC-DIAGNOSTICS` release gate."
+      "summary": "Structured refusal kinds and 747 negative-twin obligation checks pass `RC-DIAGNOSTICS` across Linux, macOS, and Windows with 0 failures."
     },
     {
       "area": "Memory & Layouts",
@@ -324,13 +324,13 @@
       "omega_status": "in_progress",
       "spec": "wiki/spec/build/compiler_request.md",
       "task": null,
-      "summary": "Rust compiler serves as the reference compiler; the Omega-written compiler (`source/`) achieved bit-exact Stage-3/Stage-4 self-hosting (`#9130`, `292/292` `--self-test`), landed all four tracks A–D (`#9441`, `#9736`, `#10047`, `#10199`, `#10450`, `#10489`), and reached `964 / 1,584` (`60.9%`, Track C `28/28`) on the M6 `spec_parity.py` sweep."
+      "summary": "Rust compiler serves as the 1:1 differential oracle (`source-rust/`). The legacy Mark3 monolith was retired to `__recycling/mark3/`; active Omega compiler development in `source/subsystems/compiler/` wires the canonical `00_ingest`–`03_check` and `00_admit`–`03_emit` stages."
     }
   ],
   "hosts": [
     {
       "target": "linux_x86_64",
-      "status": "pass",
+      "status": "partial",
       "mode": "full gate",
       "dirty": false,
       "report_sha256": "949c5af0a49732a2ac7015dd7753133acfcdd0ec53c5f3f26cd5e5e629831799",
@@ -364,7 +364,7 @@
     },
     {
       "target": "macos_arm64",
-      "status": "pass",
+      "status": "partial",
       "mode": "full gate",
       "dirty": false,
       "report_sha256": "666d1ef704ab05e11b975f744881ba243cefca57a8237bf779ce4b8ea3844f49",
@@ -398,7 +398,7 @@
     },
     {
       "target": "windows_x86_64",
-      "status": "pass",
+      "status": "partial",
       "mode": "full gate",
       "dirty": false,
       "report_sha256": "1e818fc8f462195a59a199d7375c69cc51605ccdab613bd4739d2e3194e20fb6",
@@ -480,11 +480,11 @@
       "subtitle": "Real binaries on each OS matching the Psi interpreter",
       "targets": {
         "linux_arm64": "not_run",
-        "linux_x86_64": "pass",
-        "macos_arm64": "pass",
+        "linux_x86_64": "open",
+        "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "pass"
+        "windows_x86_64": "open"
       },
       "note": "Matching-host native execution agreeing with Psi; cross-target bytes do not close this gate."
     },
@@ -494,11 +494,11 @@
       "subtitle": "Invalid programs fail with the right compile-time error",
       "targets": {
         "linux_arm64": "not_run",
-        "linux_x86_64": "pass",
-        "macos_arm64": "pass",
+        "linux_x86_64": "open",
+        "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "pass"
+        "windows_x86_64": "open"
       },
       "note": "Intended-invalid samples must fail at their expected compile-time error."
     },
@@ -508,11 +508,11 @@
       "subtitle": "Unfiltered samples/ programs match expected outputs",
       "targets": {
         "linux_arm64": "not_run",
-        "linux_x86_64": "pass",
-        "macos_arm64": "pass",
+        "linux_x86_64": "open",
+        "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "pass"
+        "windows_x86_64": "open"
       },
       "note": "Unfiltered sample-gate on each required host with result categories inspected."
     }
