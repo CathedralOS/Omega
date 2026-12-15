@@ -46,7 +46,8 @@ public machine read(
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection {
-    match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata) {
+    mutable goals: [|evidence|::GoalLink; 8192];
+    match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, @mutable goals[..]) {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
@@ -73,7 +74,20 @@ public machine read(
                                 charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                                 (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > 8192u64 ->
                                     ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ -> close_module(@bytes[start..start + len], layout, charged.account, identities, count, size, scratch_start, metadata, tables)
+                                _ ->
+                                    close_module(
+                                        bytes,
+                                        @bytes[start..start + len],
+                                        @mutable goals[..],
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        metadata,
+                                        tables
+                                    )
                             }
                         }
                     }
@@ -85,7 +99,9 @@ public machine read(
 }
 
 machine close_module(
+    artifact: @[u8],
     semantic: @[u8],
+    goals: @mutable [|evidence|::GoalLink],
     layout: |records|::RecordLayout,
     work: |loading|::LoadAccount,
     identities: @mutable [|prefix|::IdentitySlot],
@@ -110,7 +126,8 @@ machine close_module(
         @mutable identities[scratch_start..],
         tables,
         @identities[count..keys_end],
-        @mutable sites
+        @mutable sites,
+        goals
     );
     let live_identities: @[|prefix|::IdentitySlot] = @identities[..count];
     transition {
@@ -124,7 +141,8 @@ machine close_module(
                     }
             },
         sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        sites.ambiguous || sites.matched != layout.seal_count -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         !|catalog|::valid_portable_entry(layout.entry, @module.counts, tables) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
         layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables) ->

@@ -23,6 +23,8 @@ use {omega_record_storage}/limits.omg as rlim;
 use {omega_record_storage}/writer.omg as rw;
 use {omega_source_text}/source_text.omg as st;
 use closed_module.omg as cm;
+use integer_evidence.omg as integer;
+use {psi_artifact_wire}/structural_operation_encode.omg as op;
 use envelope.omg as env;
 use inspection_records.omg as records;
 use module_inspection.omg as mi;
@@ -31,7 +33,7 @@ use scalar_inspection.omg as si;
 public data ModuleInspectionTestBufs {
     semantic: [u8; 4096];
     pub_meta_buf: [u8; 1024];
-    evidence_buf: [u8; 512];
+    evidence_buf: [u8; 1024];
     pub_sec_buf: [u8; 2048];
     artifact: [u8; 8192];
     declaration_scratch: [u8; 2048];
@@ -71,6 +73,7 @@ data SemanticBuildSpec [copy] {
     service_cycle: bool;
     zero_entry_digest: bool;
     safety_op_count: u8;
+    safety_tag: u8;
 }
 
 data EvidenceSpec [copy] {
@@ -81,6 +84,8 @@ data EvidenceSpec [copy] {
     owner1: u64;
     obligation1: u64;
     corrupt_proof_payload: bool;
+    integer_op: u8;
+    integer_rhs: u64;
 }
 
 machine require_ok(
@@ -284,7 +289,8 @@ machine put_safety_op(
     target: @mutable [u8],
     op_id: u64,
     result_value_id: u64,
-    obligation_id: u64
+    obligation_id: u64,
+    safety_tag: u8
 )
     crashes? Trap
 {
@@ -295,8 +301,8 @@ machine put_safety_op(
     put_u8(writer, target, 1u8);
     put_id(writer, target, result_value_id);
     put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
-    // OperationKind tag 22 (two scalar operands + obligation_id)
-    put_u8(writer, target, 22u8);
+    // OperationKind (two scalar operands + obligation_id)
+    put_u8(writer, target, safety_tag);
     put_id(writer, target, 1u64);
     put_id(writer, target, 3u64);
     put_id(writer, target, obligation_id);
@@ -305,13 +311,14 @@ machine put_safety_op(
 }
 
 // Writes a machine body (fields 1..12) matching Rust `tick` when
-// `safety_op_count == 0`, or with 1 or 2 tag-22 safety operations claiming
+// `safety_op_count == 0`, or with 1 or 2 binary safety operations claiming
 // `obligation_id = 101`.
 machine put_machine_body(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     machine_id: u64,
-    safety_op_count: u8
+    safety_op_count: u8,
+    safety_tag: u8
 )
     crashes? Trap
 {
@@ -335,9 +342,9 @@ machine put_machine_body(
             put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0");
         },
         false -> {
-            put_safety_op(writer, target, 2u64, 4u64, 101u64);
+            put_safety_op(writer, target, 2u64, 4u64, 101u64, safety_tag);
             match safety_op_count == 2u8 {
-                true -> put_safety_op(writer, target, 3u64, 5u64, 101u64),
+                true -> put_safety_op(writer, target, 3u64, 5u64, 101u64, safety_tag),
                 false -> {}
             };
         }
@@ -473,9 +480,9 @@ machine build_non_scalar_semantic(
 
     // Stage 12: machines (machine 1 has checked declaration; machine 2 is minimal)
     put_u32(@mutable writer, target, 2u32);
-    put_machine_body(@mutable writer, target, 1u64, spec.safety_op_count);
+    put_machine_body(@mutable writer, target, 1u64, spec.safety_op_count, spec.safety_tag);
     put_minimal_machine_contract(@mutable writer, target, 100u64, true);
-    put_machine_body(@mutable writer, target, 2u64, 0u8);
+    put_machine_body(@mutable writer, target, 2u64, 0u8, 0);
     put_minimal_machine_contract(@mutable writer, target, 200u64, false);
 
     // Stage 13: layouts (0 target, 0 native)
@@ -560,12 +567,42 @@ machine write_sealed_entry(
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], start + 50u64, @digest[..]).ok);
 }
 
+machine write_integer_seal(
+    bufs: @mutable ModuleInspectionTestBufs,
+    ev: EvidenceSpec
+) -> u64
+    ensures result <= 1024
+    crashes? Trap
+{
+    mutable payload: |integer|::Payload;
+    require_ok(|integer|::encode(
+        @mutable payload,
+        1,
+        ev.integer_op,
+        |scalar|::unsigned_type(32),
+        1,
+        ev.integer_rhs,
+        |integer|::OperandFact { is_const: true, lo_mag: 23, .. },
+        |integer|::OperandFact { is_const: true, lo_mag: 7, .. }
+    ));
+    let n: u64 = payload.cursor.next_pos;
+    require_ok(n <= 928 && n <= payload.bytes.length);
+    require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 48, ev.owner0).ok);
+    require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 56, ev.obligation0).ok);
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64, @payload.bytes[..n]).ok);
+    |de|::dde_init(@mutable bufs.enc, "psi-obligation-evidence-fingerprint\0");
+    |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[48..64 + n]);
+    let digest: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64 + n, @digest[..]).ok);
+    96 + n
+}
+
 machine build_evidence_section(
     bufs: @mutable ModuleInspectionTestBufs,
     fp: [u8; 32],
     ev: EvidenceSpec
 ) -> u64
-    ensures result <= 512u64
+    ensures result <= 1024u64
     crashes? Trap
 {
     match !ev.has_evidence {
@@ -574,9 +611,10 @@ machine build_evidence_section(
             require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x01\0\x8f\0").ok);
             require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 12u64, @fp[..]).ok);
             require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, ev.seal_count).ok);
-            match ev.seal_count == 0u32 {
-                true -> 48u64,
-                false -> {
+            match {
+                ev.seal_count == 0 -> 48u64,
+                ev.integer_rhs != 0 -> write_integer_seal(bufs, ev),
+                _ -> {
                     write_sealed_entry(bufs, 48u64, ev.owner0, ev.obligation0, ev.corrupt_proof_payload);
                     match ev.seal_count == 1u32 {
                         true -> 130u64,
@@ -706,7 +744,9 @@ machine no_seals_evidence(
         obligation0: 0u64,
         owner1: 0u64,
         obligation1: 0u64,
-        corrupt_proof_payload: false
+        corrupt_proof_payload: false,
+        integer_op: 0,
+        integer_rhs: 0
     }
 }
 
@@ -739,7 +779,8 @@ public machine test_module_inspection_non_scalar_populated(
         entry_machine_id: 1u64,
         service_cycle: false,
         zero_entry_digest: false,
-        safety_op_count: 0u8
+        safety_op_count: 0u8,
+        safety_tag: 22
     };
     let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], base_spec);
     require_ok(sem_len > 20u64 && sem_len < 4096u64);
@@ -894,7 +935,8 @@ public machine test_module_inspection_non_scalar_populated(
         entry_machine_id: 1u64,
         service_cycle: true,
         zero_entry_digest: false,
-        safety_op_count: 0u8
+        safety_op_count: 0u8,
+        safety_tag: 22
     };
     let cycle_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], cycle_spec);
     require_ok(cycle_sem <= 4096u64);
@@ -907,7 +949,8 @@ public machine test_module_inspection_non_scalar_populated(
         entry_machine_id: 1u64,
         service_cycle: false,
         zero_entry_digest: true,
-        safety_op_count: 0u8
+        safety_op_count: 0u8,
+        safety_tag: 22
     };
     let zero_dig_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], zero_dig_spec);
     require_ok(zero_dig_sem <= 4096u64);
@@ -920,13 +963,62 @@ public machine test_module_inspection_non_scalar_populated(
         entry_machine_id: 99u64,
         service_cycle: false,
         zero_entry_digest: false,
-        safety_op_count: 0u8
+        safety_op_count: 0u8,
+        safety_tag: 22
     };
     let bad_entry_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], bad_entry_spec);
     require_ok(bad_entry_sem <= 4096u64);
     let bad_entry_art: u64 = wrap_artifact(bufs, bad_entry_sem, false, true, true, no_seals_evidence());
     require_ok(bad_entry_art <= 8192u64);
     require_ok(is_record_refusal(inspect_default(bufs, bad_entry_art), REFUSAL_INVALID_SEMANTIC_PREFIX));
+}
+
+// Both seals have valid fingerprints and claim machine 1, obligation 101.
+// Only the first goal actually names the right operand in that operation.
+public machine test_integer_seal_must_match_the_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check(bufs, |op|::OP_EXACT_INTEGER_DIVIDE);
+    check(bufs, |op|::OP_EXACT_INTEGER_ADD);
+
+    machine check(
+        bufs: @mutable ModuleInspectionTestBufs,
+        operation: u8
+    )
+        crashes? Trap
+    {
+        let spec: SemanticBuildSpec = SemanticBuildSpec {
+            entry_machine_id: 1,
+            safety_op_count: 1,
+            safety_tag: operation,
+            ..
+        };
+        let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
+        require_ok(sem_len <= bufs.semantic.length);
+        mutable ev: EvidenceSpec = EvidenceSpec {
+            has_evidence: true,
+            seal_count: 1,
+            owner0: 1,
+            obligation0: 101,
+            integer_op: operation,
+            integer_rhs: 3,
+            ..
+        };
+        let valid: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
+        require_ok(valid <= bufs.artifact.length);
+        require_ok(inspect_default(bufs, valid) in |mi|::ModuleInspection::Module);
+        ev.integer_rhs = 2;
+        let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
+        require_ok(other == valid && other <= bufs.artifact.length);
+        require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
+        match |si|::read(@bufs.artifact[..other], |cm|::default_load_limits(), @mutable bufs.scalar_params[..], @mutable bufs.scalar_ops[..]) {
+            |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
+            _ -> require_ok(false)
+        };
+    }
 }
 
 public machine test_module_inspection_proof_sealed_and_fail_closed(
@@ -939,7 +1031,8 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         entry_machine_id: 1u64,
         service_cycle: false,
         zero_entry_digest: false,
-        safety_op_count: 1u8
+        safety_op_count: 1u8,
+        safety_tag: 22
     };
     let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], sealed_spec);
     require_ok(sem_len <= 4096u64);
@@ -951,7 +1044,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         obligation0: 101u64,
         owner1: 0u64,
         obligation1: 0u64,
-        corrupt_proof_payload: false
+        corrupt_proof_payload: false,
+        integer_op: 0,
+        integer_rhs: 0
     };
     let art_len: u64 = wrap_artifact(bufs, sem_len, false, true, true, one_seal);
     require_ok(art_len <= 8192u64);
@@ -1088,7 +1183,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         obligation0: 101u64,
         owner1: 0u64,
         obligation1: 0u64,
-        corrupt_proof_payload: true
+        corrupt_proof_payload: true,
+        integer_op: 0,
+        integer_rhs: 0
     };
     let bad_proof_len: u64 = wrap_artifact(bufs, sem_len, false, true, true, bad_proof);
     require_ok(bad_proof_len <= 8192u64);
@@ -1102,7 +1199,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         obligation0: 202u64,
         owner1: 0u64,
         obligation1: 0u64,
-        corrupt_proof_payload: false
+        corrupt_proof_payload: false,
+        integer_op: 0,
+        integer_rhs: 0
     };
     let unmatched_len: u64 = wrap_artifact(bufs, sem_len, false, true, true, unmatched_seal);
     require_ok(unmatched_len <= 8192u64);
@@ -1116,7 +1215,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         obligation0: 101u64,
         owner1: 1u64,
         obligation1: 202u64,
-        corrupt_proof_payload: false
+        corrupt_proof_payload: false,
+        integer_op: 0,
+        integer_rhs: 0
     };
     let two_seals_len: u64 = wrap_artifact(bufs, sem_len, false, true, true, two_seals);
     require_ok(two_seals_len <= 8192u64);
@@ -1130,7 +1231,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         obligation0: 101u64,
         owner1: 1u64,
         obligation1: 101u64,
-        corrupt_proof_payload: false
+        corrupt_proof_payload: false,
+        integer_op: 0,
+        integer_rhs: 0
     };
     let dup_key_len: u64 = wrap_artifact(bufs, sem_len, false, true, true, dup_key_seals);
     require_ok(dup_key_len <= 8192u64);
@@ -1141,7 +1244,8 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         entry_machine_id: 1u64,
         service_cycle: false,
         zero_entry_digest: false,
-        safety_op_count: 2u8
+        safety_op_count: 2u8,
+        safety_tag: 22
     };
     let dup_site_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], dup_site_spec);
     require_ok(dup_site_sem <= 4096u64);

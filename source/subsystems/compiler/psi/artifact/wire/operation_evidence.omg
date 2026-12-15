@@ -36,6 +36,7 @@ public machine read(
     bytes: @[u8],
     module: |loading|::TerminalPsiIdentity,
     scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
     mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
@@ -55,7 +56,7 @@ public machine read(
             let status: u8 = match size <= scratch.length && charge(work, size) {
                 true -> {
                     |prefix|::clear_slots(@mutable scratch[..size], 0);
-                    read_seals(bytes, @mutable reader, @mutable enc, @mutable scratch[..size], @mutable previous, work, count.value)
+                    read_seals(bytes, @mutable reader, @mutable enc, @mutable scratch[..size], goals, @mutable previous, work, count.value)
                 },
                 false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
             };
@@ -81,6 +82,7 @@ machine read_seals(
     reader: @mutable |wire|::WireReader,
     enc: @mutable |digest|::DomainDigestEncoder,
     slots: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
     work: @mutable |loading|::LoadAccount,
     remaining: u64
@@ -92,7 +94,7 @@ machine read_seals(
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
         remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
         _ -> {
-            let status: u8 = read_parts(reader, bytes, slots, previous, work);
+            let status: u8 = read_parts(reader, bytes, slots, goals, previous, work);
             let end: u64 = reader.offset;
             transition {
                 status != |codec|::CODEC_OK -> status,
@@ -107,7 +109,7 @@ machine read_seals(
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
                             reader.offset = end + 32;
-                            read_seals(bytes, reader, enc, slots, previous, work, remaining - 1)
+                            read_seals(bytes, reader, enc, slots, goals, previous, work, remaining - 1)
                         }
                     }
                 }
@@ -120,6 +122,7 @@ machine read_parts(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     slots: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
     work: @mutable |loading|::LoadAccount
 ) -> u8 {
@@ -129,7 +132,7 @@ machine read_parts(
         owner.status != |codec|::CODEC_OK -> owner.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
         _ -> {
-            let key: u8 = remember(slots, previous, owner.value, obligation.value, work);
+            let key: u8 = remember(slots, goals, previous, reader.offset, owner.value, obligation.value, work);
             let goal: u8 = match key == |codec|::CODEC_OK {
                 true -> |contracts|::decode_proposition_stream(reader, bytes),
                 false -> key
@@ -155,7 +158,9 @@ machine read_parts(
 // for an index, a strictly increasing stream still proves uniqueness.
 machine remember(
     slots: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
+    start: u64,
     owner: u64,
     obligation: u64,
     work: @mutable |loading|::LoadAccount
@@ -181,6 +186,12 @@ machine remember(
                 _ -> {
                     slots[index].start = owner;
                     slots[index].end = obligation;
+                    match index < goals.length {
+                        true -> {
+                            goals[index] = GoalLink { start: start, .. };
+                        },
+                        false -> {}
+                    };
                     |codec|::CODEC_OK
                 }
             }
@@ -238,6 +249,22 @@ machine bucket(
     }
 }
 
+// The goal starts immediately after the two IDs, relative to the evidence
+// section. Keep the operation at the same probe index as its owning seal.
+// Only catalog closure has both the artifact bytes and the decoded sites.
+public data IntegerSite [copy] {
+    operation: u8;
+    sign: u8;
+    width: u16;
+    left: u64;
+    right: u64;
+}
+
+public data GoalLink [copy] {
+    start: u64;
+    site: IntegerSite;
+}
+
 // One bit per indexed seal. Two execution operands claiming the same
 // machine and obligation leave no unique owner for that seal. An operand
 // without a seal does not participate in this check.
@@ -290,8 +317,18 @@ public machine observe(
     sites: @mutable SiteMatches,
     obligation: u64
 ) {
+    let _index: u64 = match_index(keys, sites, obligation);
+}
+
+// Return keys.length for a miss or refusal. Only callers that need the
+// matched proposition retain a GoalLink for this bucket.
+public machine match_index(
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable SiteMatches,
+    obligation: u64
+) -> u64 {
     transition {
-        sites.owner == 0 || keys.length == 0 || sites.exhausted -> {},
+        sites.owner == 0 || keys.length == 0 || sites.exhausted -> keys.length,
         _ -> {
             let owner: u64 = sites.owner;
             let position: ProbeResult = bucket(keys, owner, obligation, false, @mutable sites.work);
@@ -300,10 +337,12 @@ public machine observe(
             transition {
                 position.exhausted -> {
                     sites.exhausted = true;
+                    keys.length
                 },
-                index >= keys.length -> {},
+                index >= keys.length -> keys.length,
                 word >= sites.seen.length -> {
                     sites.exhausted = true;
+                    keys.length
                 },
                 keys[index].start == owner && keys[index].end == obligation -> {
                     let bit: u64 = 1u64 << (index % 64);
@@ -311,15 +350,17 @@ public machine observe(
                     transition {
                         (previous & bit) != 0 -> {
                             sites.ambiguous = true;
+                            keys.length
                         },
                         sites.matched < keys.length -> {
                             sites.seen[word] = previous | bit;
                             sites.matched = sites.matched + 1;
+                            index
                         },
-                        _ -> {}
+                        _ -> keys.length
                     }
                 },
-                _ -> {}
+                _ -> keys.length
             }
         }
     }

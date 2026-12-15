@@ -2,6 +2,7 @@
 // whole reconstructed goal, including alternatives the proof did not use.
 use {psi_artifact_wire}/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
+use {psi_artifact_wire}/operation_evidence.omg as evidence;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/places.omg;
@@ -356,6 +357,95 @@ machine prove(
     count(w, base +% 1);
 }
 
+machine fixed_type(
+    ty: |scalar|::ScalarType
+) -> |goal|::IntegerTypeMeta {
+    |goal|::IntegerTypeMeta {
+        carrier: |goal|::CARRIER_FIXED,
+        sign: match ty.signed {
+            true -> |goal|::SIGN_SIGNED,
+            false -> |goal|::SIGN_UNSIGNED
+        },
+        bits: ty.width as u64
+    }
+}
+
+machine math_operation(
+    operation: u8
+) -> u8 {
+    match operation {
+        |wire|::OP_EXACT_INTEGER_ADD -> 3,
+        |wire|::OP_EXACT_INTEGER_SUBTRACT -> 4,
+        |wire|::OP_EXACT_INTEGER_MULTIPLY -> 5,
+        _ -> 0
+    }
+}
+
+machine arithmetic_shape(
+    ty: |goal|::IntegerTypeMeta,
+    op: u8,
+    same: bool
+) -> u8 {
+    match op {
+        3 -> |goal|::exact_add_goal_shape(ty, true, true, false, false),
+        4 -> |goal|::exact_sub_goal_shape(ty, true, false, same),
+        _ -> |goal|::exact_mul_goal_shape(ty, false, false, false)
+    }
+}
+
+machine division(
+    ty: |goal|::IntegerTypeMeta,
+    operation: u8
+) -> |goal|::DivisionGoal {
+    let exact: bool = operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER;
+    match operation >= |wire|::OP_EXACT_INTEGER_DIVIDE && operation <= |wire|::OP_SATURATING_INTEGER_REMAINDER {
+        true -> |goal|::fixed_division_goal(ty, exact),
+        false -> |goal|::DivisionGoal { .. }
+    }
+}
+
+// A reader checks the canonical question independently of the producer's
+// chosen witnesses. In particular a proof may use different hypotheses.
+public machine encode_goal(
+    w: @mutable Payload,
+    site: |evidence|::IntegerSite
+) -> bool {
+    let ty: |scalar|::ScalarType = match site.sign {
+        |places|::INT_WIRE_SIGNED -> |scalar|::signed_type(site.width),
+        _ -> |scalar|::unsigned_type(site.width)
+    };
+    let meta: |goal|::IntegerTypeMeta = fixed_type(ty);
+    let op: u8 = math_operation(site.operation);
+    w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    w.carrier = ty;
+    w.left = site.left;
+    w.right = site.right;
+    transition {
+        site.sign != |places|::INT_WIRE_SIGNED && site.sign != |places|::INT_WIRE_UNSIGNED -> false,
+        op != 0 -> {
+            let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
+            let shape: u8 = arithmetic_shape(meta, op, site.left == site.right);
+            transition bounds.valid && shape != |goal|::PROP_ERR {
+                false -> false,
+                true -> {
+                    arithmetic_goal(w, Arithmetic { shape: shape, op: op, bounds: bounds,.. });
+                    w.cursor.ok
+                }
+            }
+        },
+        _ -> {
+            let q: |goal|::DivisionGoal = division(meta, site.operation);
+            transition q.alternatives > 0 {
+                false -> false,
+                true -> {
+                    question(w, q);
+                    w.cursor.ok
+                }
+            }
+        }
+    }
+}
+
 public machine encode(
     w: @mutable Payload,
     identity: u64,
@@ -366,27 +456,17 @@ public machine encode(
     lhs: OperandFact,
     rhs: OperandFact
 ) -> bool {
-    let meta: |goal|::IntegerTypeMeta = |goal|::IntegerTypeMeta {
-        carrier: |goal|::CARRIER_FIXED,
-        sign: match ty.signed {
-            true -> |goal|::SIGN_SIGNED,
-            false -> |goal|::SIGN_UNSIGNED
-        },
-        bits: ty.width as u64
-    };
+    let meta: |goal|::IntegerTypeMeta = fixed_type(ty);
+    let math: u8 = math_operation(operation);
     w.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
     w.carrier = ty;
     w.left = left;
     w.right = right;
     transition {
         identity == 0 || left == 0 || right == 0 || ty.tag != |places|::SCALAR_INTEGER -> false,
-        operation == |wire|::OP_EXACT_INTEGER_ADD -> arithmetic(w, identity, 3, meta, lhs, rhs),
-        operation == |wire|::OP_EXACT_INTEGER_SUBTRACT -> arithmetic(w, identity, 4, meta, lhs, rhs),
-        operation == |wire|::OP_EXACT_INTEGER_MULTIPLY -> arithmetic(w, identity, 5, meta, lhs, rhs),
-        operation < |wire|::OP_EXACT_INTEGER_DIVIDE || operation > |wire|::OP_SATURATING_INTEGER_REMAINDER -> false,
+        math != 0 -> arithmetic(w, identity, math, meta, lhs, rhs),
         _ -> {
-            let exact: bool = operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER;
-            let q: |goal|::DivisionGoal = |goal|::fixed_division_goal(meta, exact);
+            let q: |goal|::DivisionGoal = division(meta, operation);
             attempt(w, identity, lhs, rhs, q, 0)
         }
     }
@@ -551,6 +631,10 @@ machine arithmetic_goal(
     a: Arithmetic
 ) {
     match a.shape {
+        |goal|::PROP_TRUTH -> {
+            count(w, 1);
+            tag(w, 1);
+        },
         |goal|::PROP_BOTH_BOUNDS -> {
             count(w, 3);
             comparison(w, a, false, false);
@@ -656,11 +740,7 @@ machine arithmetic(
     right: OperandFact
 ) -> bool {
     let same: bool = w.left == w.right;
-    let shape: u8 = match op {
-        3 -> |goal|::exact_add_goal_shape(ty, true, true, false, false),
-        4 -> |goal|::exact_sub_goal_shape(ty, true, false, same),
-        _ -> |goal|::exact_mul_goal_shape(ty, false, false, false)
-    };
+    let shape: u8 = arithmetic_shape(ty, op, same);
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(ty);
     let x: Witness = checked_endpoint(left, false, bounds.minimum, bounds.maximum);
     let y: Witness = checked_endpoint(right, false, bounds.minimum, bounds.maximum);
@@ -675,8 +755,7 @@ machine arithmetic(
         !bounds.valid || shape == |goal|::PROP_ERR -> false,
         shape == |goal|::PROP_TRUTH -> {
             w.cursor.ok = true;
-            count(w, 1);
-            tag(w, 1);
+            arithmetic_goal(w, Arithmetic { shape: shape,.. });
             count(w, 0);
             count(w, 0);
             word(w, identity);

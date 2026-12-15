@@ -395,7 +395,8 @@ machine decode_machines_loop(
     has_previous: bool,
     previous_machine_id: u64,
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8
     requires machine_index <= machine_count && machine_count <= out_machines.length
     terminates by machine_count - machine_index
@@ -405,7 +406,7 @@ machine decode_machines_loop(
         false -> {
             let start_offset: u64 = reader.offset;
             out_machines[machine_index] = zero_machine_entry_row();
-            let body_status: u8 = |machine_body|::decode_body_with_sites(reader, bytes, @mutable out_machines[machine_index].body, keys, sites);
+            let body_status: u8 = |machine_body|::decode_body_with_sites(reader, bytes, @mutable out_machines[machine_index].body, keys, sites, goals);
             match body_status != |codec|::CODEC_OK {
                 true -> {
                     out_machines[machine_index] = zero_machine_entry_row();
@@ -427,7 +428,7 @@ machine decode_machines_loop(
                         _ -> {
                             out_machines[machine_index].start = start_offset;
                             out_machines[machine_index].end = end_offset;
-                            decode_machines_loop(reader, bytes, out_machines, machine_index + 1u64, machine_count, true, current_machine_id, keys, sites)
+                            decode_machines_loop(reader, bytes, out_machines, machine_index + 1u64, machine_count, true, current_machine_id, keys, sites, goals)
                         }
                     }
                 }
@@ -447,7 +448,8 @@ public machine decode_machines_catalog(
 ) -> MachinesCatalogResult {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
-    decode_machines_catalog_with_sites(bytes, offset, out_machines, @empty[..0], @mutable sites)
+    mutable goals: [|evidence|::GoalLink; 1];
+    decode_machines_catalog_with_sites(bytes, offset, out_machines, @empty[..0], @mutable sites, @mutable goals[..0])
 }
 
 public machine decode_machines_catalog_with_sites(
@@ -455,7 +457,8 @@ public machine decode_machines_catalog_with_sites(
     offset: u64,
     out_machines: @mutable [MachineEntryRow],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> MachinesCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -471,7 +474,7 @@ public machine decode_machines_catalog_with_sites(
                 next: offset
             },
         _ -> {
-            let status: u8 = decode_machines_loop(@mutable reader, bytes, out_machines, 0u64, count_result.value, false, 0u64, keys, sites);
+            let status: u8 = decode_machines_loop(@mutable reader, bytes, out_machines, 0u64, count_result.value, false, 0u64, keys, sites, goals);
             match status == |codec|::CODEC_OK {
                 true -> MachinesCatalogResult {
                         status: |codec|::CODEC_OK,
@@ -495,7 +498,8 @@ machine decode_module_tail_stages(
     tables: @mutable ModuleCatalogTables,
     counts: @mutable ModuleSectionCounts,
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleCatalogResult {
     // Stage 11: declaration_contracts (line 233)
     let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
@@ -509,7 +513,14 @@ machine decode_module_tail_stages(
             counts.declaration_contract_count = decl_contracts_result.contract_count;
             let machines_offset: u64 = decl_contracts_result.next;
             // Stage 12: machines (line 234)
-            let machines_result: MachinesCatalogResult = decode_machines_catalog_with_sites(bytes, machines_offset, @mutable tables.machines[..], keys, sites);
+            let machines_result: MachinesCatalogResult = decode_machines_catalog_with_sites(
+                bytes,
+                machines_offset,
+                @mutable tables.machines[..],
+                keys,
+                sites,
+                goals
+            );
             match machines_result.status != |codec|::CODEC_OK {
                 true -> failed_module_catalog(machines_result.status, SECTION_MACHINES, machines_offset, origin_offset),
                 false -> {
@@ -575,7 +586,8 @@ machine decode_module_middle_stages(
     tables: @mutable ModuleCatalogTables,
     counts: @mutable ModuleSectionCounts,
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleCatalogResult {
     // Stage 7: access_and_calling (lines 200-207)
     let access_result: |access_calling|::AccessAndCallingCatalogsResult = |access_calling|::decode_access_and_calling_catalogs(
@@ -673,7 +685,7 @@ machine decode_module_middle_stages(
                                     counts.suspension_call_plan_count = proof_result.suspension_call_plan_count;
                                     counts.scalar_block_invariant_count = proof_result.scalar_block_invariant_count;
                                     counts.operation_crash_contract_count = proof_result.operation_crash_contract_count;
-                                    decode_module_tail_stages(bytes, origin_offset, proof_result.next_offset, tables, counts, keys, sites)
+                                    decode_module_tail_stages(bytes, origin_offset, proof_result.next_offset, tables, counts, keys, sites, goals)
                                 }
                             }
                         }
@@ -910,7 +922,8 @@ public machine decode_module_catalog(
 ) -> ModuleCatalogResult {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
-    decode_module_catalog_with_sites(bytes, first_table_offset, identity_scratch, tables, @empty[..0], @mutable sites)
+    mutable goals: [|evidence|::GoalLink; 1];
+    decode_module_catalog_with_sites(bytes, first_table_offset, identity_scratch, tables, @empty[..0], @mutable sites, @mutable goals[..0])
 }
 
 public machine decode_module_catalog_with_sites(
@@ -919,7 +932,8 @@ public machine decode_module_catalog_with_sites(
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleCatalogResult {
     let identity_count: u64 = identity_scratch.length;
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
@@ -1075,7 +1089,8 @@ public machine decode_module_catalog_with_sites(
                                                         tables,
                                                         @mutable counts,
                                                         keys,
-                                                        sites
+                                                        sites,
+                                                        goals
                                                     )
                                                 }
                                             }
