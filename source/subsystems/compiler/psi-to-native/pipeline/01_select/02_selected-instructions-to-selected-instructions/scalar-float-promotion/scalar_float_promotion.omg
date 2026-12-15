@@ -260,33 +260,43 @@ public machine resolve_bridge_mode(
     }
 }
 
-// Mirrors `scalar_float_promotion.rs::collect_non_escaping_frame_addrs`.
-public machine collect_non_escaping_frame_addrs(
+// Mirrors `scalar_float_promotion.rs::collect_non_escaping_frame_addrs`
+// over caller-supplied CSR scratch slices (falling back to fixpoint sweep only
+// if caller scratch is undersized).
+public machine collect_non_escaping_frame_addrs_with_scratch(
     insts: @[FrameAddrInst],
     inst_count: u64,
     non_escaping_slot: @[bool],
     multi_def: @[bool],
-    out_addrs: @mutable [FrameAddrEntry]
+    out_addrs: @mutable [FrameAddrEntry],
+    worklist: @mutable [u64],
+    edge_counts: @mutable [u64],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    edge_dsts: @mutable [u64],
+    edge_deltas: @mutable [u32]
 )
     requires inst_count <= insts.length && out_addrs.length <= multi_def.length
 {
     let out_len: u64 = out_addrs.length;
     clear_out(out_addrs, 0u64);
-    match out_len <= 64u64 && inst_count <= 64u64 {
+    let csr_ok: bool = out_len <= worklist.length
+        && out_len <= edge_counts.length
+        && out_len < edge_offsets.length
+        && out_len <= write_cursors.length
+        && inst_count <= edge_dsts.length
+        && inst_count <= edge_deltas.length;
+    match csr_ok {
         true -> {
-            mutable worklist: [u64; 64];
-            let root_count: u64 = seed_frame_addrs_worklist(insts, inst_count, non_escaping_slot, multi_def, out_addrs, @mutable worklist, 0u64, 0u64);
+            let root_count: u64 = seed_frame_addrs_worklist(insts, inst_count, non_escaping_slot, multi_def, out_addrs, worklist, 0u64, 0u64);
             match root_count > 0u64 {
                 true -> {
-                    mutable edge_counts: [u64; 64];
-                    count_prop_edges(insts, inst_count, out_len, multi_def, 0u64, @mutable edge_counts);
-                    mutable edge_offsets: [u64; 65];
-                    mutable write_cursors: [u64; 64];
-                    prefix_sum_edges(@edge_counts, out_len, 0u64, 0u64, @mutable edge_offsets, @mutable write_cursors);
-                    mutable edge_dsts: [u64; 64];
-                    mutable edge_deltas: [u32; 64];
-                    fill_prop_edges(insts, inst_count, out_len, multi_def, 0u64, @mutable write_cursors, @mutable edge_dsts, @mutable edge_deltas);
-                    bfs_propagate_edges(@edge_offsets, @edge_dsts, @edge_deltas, out_addrs, @mutable worklist, 0u64, root_count, out_len);
+                    let edge_cap: u64 = inst_count;
+                    zero_u64_prefix(edge_counts, out_len, 0u64);
+                    count_prop_edges(insts, inst_count, out_len, edge_cap, multi_def, 0u64, edge_counts);
+                    prefix_sum_edges(@edge_counts[..], out_len, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
+                    fill_prop_edges(insts, inst_count, out_len, edge_cap, multi_def, 0u64, write_cursors, edge_dsts, edge_deltas);
+                    bfs_propagate_edges(@edge_offsets[..], @edge_dsts[..], @edge_deltas[..], edge_cap, out_addrs, worklist, 0u64, root_count, out_len);
                 },
                 false -> {}
             };
@@ -313,18 +323,35 @@ public machine collect_non_escaping_frame_addrs(
         }
     }
 
+    machine zero_u64_prefix(
+        buf: @mutable [u64],
+        count: u64,
+        i: u64
+    )
+        requires count <= buf.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> {},
+            true -> {
+                buf[i] = 0u64;
+                zero_u64_prefix(buf, count, i + 1u64)
+            }
+        }
+    }
+
     machine seed_frame_addrs_worklist(
         insts: @[FrameAddrInst],
         n: u64,
         non_escaping_slot: @[bool],
         multi_def: @[bool],
         out_addrs: @mutable [FrameAddrEntry],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         i: u64,
         root_count: u64
     ) -> u64
-        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length && root_count <= 64u64
-        ensures result <= 64u64
+        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length && out_addrs.length <= worklist.length && root_count <= out_addrs.length
+        ensures result <= out_addrs.length
         terminates by n - i
     {
         transition i < n {
@@ -333,9 +360,11 @@ public machine collect_non_escaping_frame_addrs(
                 let row: FrameAddrInst = insts[i];
                 let slot_idx: u64 = row.slot as u64;
                 let dst_idx: u64 = row.dst_vreg as u64;
-                let next_roots: u64 = match row.kind == FRAME_INST_FRAME_ADDRESS && slot_idx < non_escaping_slot.length && dst_idx < out_addrs.length {
+                let next_roots: u64 = match row.kind == FRAME_INST_FRAME_ADDRESS && slot_idx < non_escaping_slot.length && dst_idx < out_addrs.length
+                        && dst_idx < multi_def.length {
                     true ->
-                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] && !out_addrs[dst_idx].known && root_count < 64u64 {
+                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] && !out_addrs[dst_idx].known && root_count < out_addrs.length
+                                && root_count < worklist.length {
                             true -> {
                                 out_addrs[dst_idx] = FrameAddrEntry { known: true, slot: row.slot, byte_offset: row.byte_offset };
                                 worklist[root_count] = dst_idx;
@@ -354,11 +383,12 @@ public machine collect_non_escaping_frame_addrs(
         insts: @[FrameAddrInst],
         n: u64,
         vreg_count: u64,
+        edge_cap: u64,
         multi_def: @[bool],
         i: u64,
-        edge_counts: @mutable [u64; 64]
+        edge_counts: @mutable [u64]
     )
-        requires n <= insts.length && i <= n && vreg_count <= 64u64 && vreg_count <= multi_def.length
+        requires n <= insts.length && i <= n && vreg_count <= multi_def.length && vreg_count <= edge_counts.length
         terminates by n - i
     {
         transition i < n {
@@ -367,9 +397,10 @@ public machine collect_non_escaping_frame_addrs(
                 let row: FrameAddrInst = insts[i];
                 let src_idx: u64 = row.src_vreg as u64;
                 let dst_idx: u64 = row.dst_vreg as u64;
-                match (row.kind == FRAME_INST_ADDRESS_OFFSET || row.kind == FRAME_INST_COPY_I64) && src_idx < vreg_count && dst_idx < vreg_count {
+                match (row.kind == FRAME_INST_ADDRESS_OFFSET || row.kind == FRAME_INST_COPY_I64) && src_idx < vreg_count && src_idx < edge_counts.length
+                        && dst_idx < vreg_count && dst_idx < multi_def.length {
                     true -> {
-                        match !multi_def[dst_idx] && edge_counts[src_idx] < 64u64 {
+                        match !multi_def[dst_idx] && edge_counts[src_idx] < edge_cap {
                             true -> {
                                 edge_counts[src_idx] = edge_counts[src_idx] + 1u64;
                             },
@@ -378,20 +409,22 @@ public machine collect_non_escaping_frame_addrs(
                     },
                     false -> {}
                 };
-                count_prop_edges(insts, n, vreg_count, multi_def, i + 1u64, edge_counts)
+                count_prop_edges(insts, n, vreg_count, edge_cap, multi_def, i + 1u64, edge_counts)
             }
         }
     }
 
     machine prefix_sum_edges(
-        edge_counts: @[u64; 64],
+        edge_counts: @[u64],
         vreg_count: u64,
+        edge_cap: u64,
         vreg_index: u64,
         running_offset: u64,
-        edge_offsets: @mutable [u64; 65],
-        write_cursors: @mutable [u64; 64]
+        edge_offsets: @mutable [u64],
+        write_cursors: @mutable [u64]
     )
-        requires vreg_count <= 64u64 && vreg_index <= vreg_count && running_offset <= 64u64
+        requires vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
+        requires vreg_index <= vreg_count && running_offset <= edge_cap
         terminates by vreg_count - vreg_index
     {
         transition vreg_index < vreg_count {
@@ -402,11 +435,11 @@ public machine collect_non_escaping_frame_addrs(
                 edge_offsets[vreg_index] = running_offset;
                 write_cursors[vreg_index] = running_offset;
                 let count: u64 = edge_counts[vreg_index];
-                let next_offset: u64 = match count <= 64u64 - running_offset {
+                let next_offset: u64 = match count <= edge_cap - running_offset {
                     true -> running_offset + count,
-                    false -> 64u64
+                    false -> edge_cap
                 };
-                prefix_sum_edges(edge_counts, vreg_count, vreg_index + 1u64, next_offset, edge_offsets, write_cursors)
+                prefix_sum_edges(edge_counts, vreg_count, edge_cap, vreg_index + 1u64, next_offset, edge_offsets, write_cursors)
             }
         }
     }
@@ -415,13 +448,19 @@ public machine collect_non_escaping_frame_addrs(
         insts: @[FrameAddrInst],
         n: u64,
         vreg_count: u64,
+        edge_cap: u64,
         multi_def: @[bool],
         i: u64,
-        write_cursors: @mutable [u64; 64],
-        edge_dsts: @mutable [u64; 64],
-        edge_deltas: @mutable [u32; 64]
+        write_cursors: @mutable [u64],
+        edge_dsts: @mutable [u64],
+        edge_deltas: @mutable [u32]
     )
-        requires n <= insts.length && i <= n && vreg_count <= 64u64 && vreg_count <= multi_def.length
+        requires n <= insts.length
+            && i <= n
+            && vreg_count <= multi_def.length
+            && vreg_count <= write_cursors.length
+            && edge_cap <= edge_dsts.length
+            && edge_cap <= edge_deltas.length
         terminates by n - i
     {
         transition i < n {
@@ -430,12 +469,13 @@ public machine collect_non_escaping_frame_addrs(
                 let row: FrameAddrInst = insts[i];
                 let src_idx: u64 = row.src_vreg as u64;
                 let dst_idx: u64 = row.dst_vreg as u64;
-                match (row.kind == FRAME_INST_ADDRESS_OFFSET || row.kind == FRAME_INST_COPY_I64) && src_idx < vreg_count && dst_idx < vreg_count {
+                match (row.kind == FRAME_INST_ADDRESS_OFFSET || row.kind == FRAME_INST_COPY_I64) && src_idx < vreg_count && src_idx < write_cursors.length
+                        && dst_idx < vreg_count && dst_idx < multi_def.length {
                     true -> {
                         match !multi_def[dst_idx] {
                             true -> {
                                 let cursor: u64 = write_cursors[src_idx];
-                                match cursor < 64u64 {
+                                match cursor < edge_cap && cursor < edge_dsts.length && cursor < edge_deltas.length {
                                     true -> {
                                         edge_dsts[cursor] = dst_idx;
                                         edge_deltas[cursor] = match row.kind == FRAME_INST_ADDRESS_OFFSET {
@@ -452,23 +492,27 @@ public machine collect_non_escaping_frame_addrs(
                     },
                     false -> {}
                 };
-                fill_prop_edges(insts, n, vreg_count, multi_def, i + 1u64, write_cursors, edge_dsts, edge_deltas)
+                fill_prop_edges(insts, n, vreg_count, edge_cap, multi_def, i + 1u64, write_cursors, edge_dsts, edge_deltas)
             }
         }
     }
 
     machine relax_outgoing_edges(
-        edge_dsts: @[u64; 64],
-        edge_deltas: @[u32; 64],
+        edge_dsts: @[u64],
+        edge_deltas: @[u32],
         edge_index: u64,
         edge_end: u64,
         base_entry: FrameAddrEntry,
         out_addrs: @mutable [FrameAddrEntry],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         tail_index: u64
     ) -> u64
-        requires edge_end <= 64u64 && edge_index <= edge_end && tail_index <= 64u64
-        ensures result <= 64u64
+        requires edge_end <= edge_dsts.length
+            && edge_end <= edge_deltas.length
+            && edge_index <= edge_end
+            && out_addrs.length <= worklist.length
+            && tail_index <= out_addrs.length
+        ensures result <= out_addrs.length
         terminates by edge_end - edge_index
     {
         transition edge_index < edge_end {
@@ -476,7 +520,7 @@ public machine collect_non_escaping_frame_addrs(
             true -> {
                 let dst_idx: u64 = edge_dsts[edge_index];
                 let delta: u32 = edge_deltas[edge_index];
-                let next_tail: u64 = match dst_idx < out_addrs.length && tail_index < 64u64 {
+                let next_tail: u64 = match dst_idx < out_addrs.length && tail_index < out_addrs.length && tail_index < worklist.length {
                     false -> tail_index,
                     true ->
                         match !out_addrs[dst_idx].known {
@@ -504,35 +548,42 @@ public machine collect_non_escaping_frame_addrs(
     }
 
     machine bfs_propagate_edges(
-        edge_offsets: @[u64; 65],
-        edge_dsts: @[u64; 64],
-        edge_deltas: @[u32; 64],
+        edge_offsets: @[u64],
+        edge_dsts: @[u64],
+        edge_deltas: @[u32],
+        edge_cap: u64,
         out_addrs: @mutable [FrameAddrEntry],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
         remaining_steps: u64
     )
-        requires head_index <= 64u64 && tail_index <= 64u64
+        requires out_addrs.length < edge_offsets.length
+            && edge_cap <= edge_dsts.length
+            && edge_cap <= edge_deltas.length
+            && out_addrs.length <= worklist.length
+            && head_index <= out_addrs.length
+            && tail_index <= out_addrs.length
         terminates by remaining_steps
     {
-        transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
+        transition remaining_steps > 0u64 && head_index < tail_index && head_index < out_addrs.length {
             false -> {},
             true -> {
                 let src_idx: u64 = worklist[head_index];
-                let next_tail: u64 = match src_idx < out_addrs.length && src_idx < 64u64 {
+                let next_tail: u64 = match src_idx < out_addrs.length && src_idx + 1u64 < edge_offsets.length {
                     false -> tail_index,
                     true -> {
                         let base_entry: FrameAddrEntry = out_addrs[src_idx];
                         let edge_start: u64 = edge_offsets[src_idx];
                         let edge_end: u64 = edge_offsets[src_idx + 1u64];
-                        match base_entry.known && edge_start <= edge_end && edge_end <= 64u64 {
+                        match base_entry.known && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= edge_dsts.length
+                                && edge_end <= edge_deltas.length {
                             true -> relax_outgoing_edges(edge_dsts, edge_deltas, edge_start, edge_end, base_entry, out_addrs, worklist, tail_index),
                             false -> tail_index
                         }
                     }
                 };
-                bfs_propagate_edges(edge_offsets, edge_dsts, edge_deltas, out_addrs, worklist, head_index + 1u64, next_tail, remaining_steps - 1u64)
+                bfs_propagate_edges(edge_offsets, edge_dsts, edge_deltas, edge_cap, out_addrs, worklist, head_index + 1u64, next_tail, remaining_steps - 1u64)
             }
         }
     }
@@ -644,6 +695,37 @@ public machine collect_non_escaping_frame_addrs(
             _ -> {}
         }
     }
+}
+
+// Mirrors `scalar_float_promotion.rs::collect_non_escaping_frame_addrs`.
+public machine collect_non_escaping_frame_addrs(
+    insts: @[FrameAddrInst],
+    inst_count: u64,
+    non_escaping_slot: @[bool],
+    multi_def: @[bool],
+    out_addrs: @mutable [FrameAddrEntry]
+)
+    requires inst_count <= insts.length && out_addrs.length <= multi_def.length
+{
+    mutable worklist: [u64; 64];
+    mutable edge_counts: [u64; 64];
+    mutable edge_offsets: [u64; 65];
+    mutable write_cursors: [u64; 64];
+    mutable edge_dsts: [u64; 64];
+    mutable edge_deltas: [u32; 64];
+    collect_non_escaping_frame_addrs_with_scratch(
+        insts,
+        inst_count,
+        non_escaping_slot,
+        multi_def,
+        out_addrs,
+        @mutable worklist[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    );
 }
 
 // Mirrors `scalar_float_promotion.rs::invalidate_vreg`.

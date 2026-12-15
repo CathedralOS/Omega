@@ -703,3 +703,73 @@ public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
     require_true(!addrs[7u64].known);
     require_true(!addrs[8u64].known);
 }
+
+public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    // 72 vregs (> 64) and 70 reverse-ordered insts (> 64):
+    // insts[69] seeds v0 = (slot 1, offset 4); insts[0..69] derive v69 <- ... <- v0 (+4 each => v69 offset 280).
+    // v71 is marked multi_def so it stays unknown.
+    mutable insts: [|sfp|::FrameAddrInst; 70];
+    fill_reverse_insts(@mutable insts[..], 0u64);
+    insts[69u64] = |sfp|::FrameAddrInst {
+        kind: |sfp|::FRAME_INST_FRAME_ADDRESS,
+        slot: 1u32,
+        byte_offset: 4u32,
+        src_vreg: 0u32,
+        dst_vreg: 0u32
+    };
+    let non_escaping: [bool; 2] = [false, true];
+    mutable multi_def: [bool; 72];
+    multi_def[71u64] = true;
+    mutable addrs: [|sfp|::FrameAddrEntry; 72];
+    mutable worklist: [u64; 72];
+    mutable edge_counts: [u64; 72];
+    edge_counts[0u64] = 99u64;
+    mutable edge_offsets: [u64; 73];
+    mutable write_cursors: [u64; 72];
+    mutable edge_dsts: [u64; 70];
+    mutable edge_deltas: [u32; 70];
+
+    |sfp|::collect_non_escaping_frame_addrs_with_scratch(
+        @insts[..],
+        70u64,
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable addrs[..],
+        @mutable worklist[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    );
+    require_true(addrs[0u64].known && addrs[0u64].slot == 1u32 && addrs[0u64].byte_offset == 4u32);
+    require_true(addrs[69u64].known && addrs[69u64].slot == 1u32 && addrs[69u64].byte_offset == 280u32);
+    require_true(!addrs[71u64].known);
+
+    machine fill_reverse_insts(
+        buf: @mutable [|sfp|::FrameAddrInst],
+        i: u64
+    )
+        requires buf.length == 70u64 && i <= 69u64
+        terminates by 69u64 - i
+    {
+        transition i < 69u64 {
+            false -> {},
+            true -> {
+                let src: u64 = 68u64 - i;
+                buf[i] = |sfp|::FrameAddrInst {
+                    kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+                    slot: 0u32,
+                    byte_offset: 4u32,
+                    src_vreg: src as u32,
+                    dst_vreg: (src + 1u64) as u32
+                };
+                fill_reverse_insts(buf, i + 1u64)
+            }
+        }
+    }
+}
+
