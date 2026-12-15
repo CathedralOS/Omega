@@ -18,8 +18,18 @@ live `source analyze --artifact <file> [--target <name>] [--padding | --sparse-a
 saved-Psi layout, cycle, and binary wire analysis,
 live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <file> | --verify-observation-profile <file>]`
 artifact validation, observation profile derivation/verification, and reporting,
+live `run [--target <name>] [--psi-work-budget <positive-u64>] <source.omg>` for a single-file application,
 and live `run [--max-psi-input-bytes <bytes>] [--psi-work-budget <positive-u64>] [--trusted-artifact <manifest-id>] <program.psi>`
 saved-Psi execution via `omega_interpreter`. Each argument has 4096 bytes of storage.
+
+Source execution applies [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection)
+to the named file. Neighboring manifests have no effect. A free `build`
+requires explicit Build execution, which this path currently refuses.
+A free `main` must take no parameters and return unit. The hosted frontend checks the program and publishes Psi in memory. The
+interpreter checks the publication fingerprint and selected entry before
+running it. This path supports straight-line machines with simple scalar
+values and calls. Packages, host services and other Build logic are outside
+this profile.
 
 Saved execution currently supports the synchronization-free profile. The
 engine decodes the immutable input, checks the whole synchronization
@@ -60,6 +70,7 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 /tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --emit-observation-profile /tmp/out.obs
 /tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --verify-observation-profile /tmp/out.obs
 /tmp/omega-app/omega-program run --help
+/tmp/omega-app/omega-program run samples/programs/basics/standalone/main.omg
 /tmp/omega-app/omega-program run <saved.psi>
 omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
 ```

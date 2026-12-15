@@ -19,6 +19,8 @@ use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
@@ -1083,6 +1085,160 @@ public machine compile_source_to_canonical_psiart_v4(
                 entry_machine_id: 0u64,
                 machine_count: 0u64
             }
+    }
+}
+
+// The single-file path has no package resolver or service bindings. Keep
+// declarations and bodies outside the straight-line publisher's coverage
+// out of executable applications, even if an earlier stage can parse them.
+machine direct_application(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> supported_statements(roots, 0),
+        index >= roots.items.length -> false,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            let supported: bool = match root {
+                |parser|::Root::Machine { declaration } ->
+                    !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
+                        && declaration.satisfies_clause.arena_index == 0 && declaration.clauses.count == 0 && declaration.generics.type_parameters.count == 0
+                        && declaration.generics.lifetime_parameters.count == 0 && declaration.nested_machines.count == 0,
+                _ -> false
+            };
+            transition supported {
+                true -> direct_application(roots, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine supported_statements(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool
+    requires index <= 512
+    terminates by 512 - index
+{
+    transition {
+        index == roots.tables.statements.count as u64 -> supported_expressions(roots, 0),
+        index >= 512 -> false,
+        _ -> {
+            let statement: |flow|::StatementNode = roots.tables.statements.statements[index];
+            let supported: bool = match statement {
+                |flow|::StatementNode::Call { .. } -> true,
+                |flow|::StatementNode::Expression { .. } -> true,
+                |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0,
+                // A bare tail value is stored as an unconditional transition.
+                |flow|::StatementNode::Transition { value } -> {
+                    let target: u64 = value.target.arena_index as u64;
+                    transition target > 0 && target <= roots.tables.statements.targets.length && target <= roots.tables.statements.target_count as u64 {
+                        true ->
+                            value.exit in |flow|::TransitionExit::Ordinary && value.guard in |flow|::TransitionGuardNode::Always && value.patterns.count == 0
+                                && value.continuation.arena_index == 0 && value.proof_selectors.count == 0 && roots.tables.statements.targets[target -1] in |flow|::TransitionTargetNode::Value,
+                        false -> false
+                    }
+                },
+                _ -> false
+            };
+            transition supported {
+                true -> supported_statements(roots, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine supported_expressions(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool
+    requires index <= roots.tables.expressions.nodes.length
+    terminates by roots.tables.expressions.nodes.length - index
+{
+    transition {
+        index == roots.tables.expressions.count -> true,
+        index >= roots.tables.expressions.nodes.length -> false,
+        _ -> {
+            let expression: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
+            let supported: bool = match expression {
+                |values|::ExpressionNode::Integer { .. } -> true,
+                |values|::ExpressionNode::Boolean { .. } -> true,
+                |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
+                |values|::ExpressionNode::Call { .. } -> true,
+                _ -> false
+            };
+            transition supported {
+                true -> supported_expressions(roots, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// Keep the stage-specific publication tables behind the frontend's API.
+public data ApplicationPublicationWorkspace {
+    publication: CanonicalPsiartWorkspace;
+}
+
+public data ApplicationPublication [copy] {
+    ok: bool;
+    written: u64;
+    entry_machine_id: u64;
+    fingerprint: [u8; 32];
+}
+
+// Resolve the free names of the checked file once for Build-first selection.
+// The direct application profile accepts only top-level machine declarations.
+public machine has_free_machine(
+    workspace: @Stage06Workspace,
+    name: @[u8]
+) -> bool {
+    let name_id: u32 = |stage02_resolve|::lookup_name_id(@workspace.resolved.names, name);
+    let symbol: u32 = |stage02_resolve|::lookup_lexical(@workspace.resolved, STAGE02_ROOT_SYMBOL, name_id, STAGE02_NS_VALUE);
+    transition symbol != STAGE02_SYMBOL_NONE && symbol > 0 && symbol as u64 <= |rside|::MAX_SYMBOLS {
+        true -> workspace.resolved.symbol_kind[(symbol - 1u32) as u64] == |rside|::KIND_MACHINE,
+        false -> false
+    }
+}
+
+public machine publish_checked_application(
+    entry_name: @[u8],
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap
+{
+    mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+    custody.requested_target_id = target as u32;
+    custody.selection_target_id = target as u32;
+    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, 0) {
+        true -> {
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
+                @workspace.resolved,
+                @workspace.typed,
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                entry_name,
+                @mutable publish_workspace.publication,
+                output
+            );
+            ApplicationPublication {
+                ok: published.result.ok,
+                written: published.result.written,
+                entry_machine_id: published.result.entry_machine_id,
+                fingerprint: published.fingerprint
+            }
+        },
+        false -> ApplicationPublication { ok: false, .. }
     }
 }
 

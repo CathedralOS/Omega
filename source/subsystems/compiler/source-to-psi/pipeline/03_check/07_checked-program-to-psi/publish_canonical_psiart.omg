@@ -35,6 +35,8 @@ public const CANONICAL_PUB_INVALID_CFG: u8 = 9u8;
 public const CANONICAL_PUB_INVALID_OPERAND: u8 = 10u8;
 public const CANONICAL_PUB_BUFFER_TOO_SMALL: u8 = 11u8;
 
+public const CANONICAL_PUB_INVALID_ENTRY: u8 = 12u8;
+
 const CRASH_CAUSE_TRAP: u8 = 1u8;
 const CRASH_CAUSE_ABORT: u8 = 2u8;
 const MIN_PSIART_OUTPUT_BYTES: u64 = 64u64;
@@ -483,7 +485,8 @@ machine push_symbol_qualified_name(
     }
 }
 
-machine is_main_symbol(
+machine matches_entry(
+    entry_name: @[u8],
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     symbol_id: u32
 ) -> bool {
@@ -492,7 +495,13 @@ machine is_main_symbol(
         false -> {
             let symbol_slot: u64 = (symbol_id - 1u32) as u64;
             transition symbol_slot < |resolved_table|::MAX_SYMBOLS {
-                true -> |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], "main"),
+                true ->
+                    match entry_name.length == 0 {
+                        true -> |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], "main"),
+                        false ->
+                            resolved.symbol_parent[symbol_slot] == |resolved_table|::ROOT_SYMBOL && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
+                                && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], entry_name)
+                    },
                 false -> false
             }
         }
@@ -635,6 +644,21 @@ public machine publish_canonical_psiart_with_custody(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    publish_for_entry(resolved, typed, program, verdict, custody, "", workspace, output)
+}
+
+// An explicit Build binding must select a unique nullary unit machine.
+// Only unbound codec callers may fall back to the last declaration.
+public machine publish_for_entry(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    entry_name: @[u8],
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
     transition !|checked_verdict|::is_admitted(verdict) {
         true -> failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0u64, 0u64),
         false -> {
@@ -654,7 +678,16 @@ public machine publish_canonical_psiart_with_custody(
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             reset_value_remap(@mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             reset_local_bindings(@mutable workspace.local_val, @mutable workspace.local_types, 0u64);
-                                            let translate_error: u8 = translate_machines(resolved, typed, program, custody, 0u64, machine_count, workspace);
+                                            let translate_error: u8 = translate_machines(
+                                                resolved,
+                                                typed,
+                                                program,
+                                                custody,
+                                                entry_name,
+                                                0u64,
+                                                machine_count,
+                                                workspace
+                                            );
                                             transition translate_error != CANONICAL_PUB_OK {
                                                 true -> failed_custody_result(translate_error, 0u64, 0u64),
                                                 false -> {
@@ -730,6 +763,7 @@ public machine publish_canonical_psiart_with_custody(
         typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|lowered_ir|::LoweredProgram,
         custody: @CanonicalPublicationCustody,
+        entry_name: @[u8],
         machine_slot: u64,
         limit: u64,
         workspace: @mutable CanonicalPsiPublishWorkspace
@@ -738,16 +772,23 @@ public machine publish_canonical_psiart_with_custody(
         terminates by limit - machine_slot
     {
         transition machine_slot < limit {
-            false -> CANONICAL_PUB_OK,
+            false ->
+                match entry_name.length != 0 && !(workspace.input.entry in |semantic_prefix|::CallableEntry::Machine) {
+                    true -> CANONICAL_PUB_INVALID_ENTRY,
+                    false -> CANONICAL_PUB_OK
+                },
             true -> {
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = machine_slot + 1u64;
                 let return_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, lowered_machine.return_type);
                 let return_is_unit: bool = is_unit_scalar(return_scalar_type);
                 let return_is_valid: bool = return_is_unit || is_value_scalar(return_scalar_type);
-                transition !return_is_valid {
-                    true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
-                    false -> {
+                let selected: bool = matches_entry(entry_name, resolved, lowered_machine.sym_id);
+                transition {
+                    !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+                    entry_name.length != 0 && selected && (workspace.input.entry in |semantic_prefix|::CallableEntry::Machine || lowered_machine.param_count != 0 || lowered_machine.return_type != |typed_table|::TYPE_UNIT) ->
+                        CANONICAL_PUB_INVALID_ENTRY,
+                    _ -> {
                         let name_start: u64 = push_symbol_qualified_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         let name_length: u64 = match workspace.input.name_len >= name_start {
                             true -> workspace.input.name_len - name_start,
@@ -756,7 +797,7 @@ public machine publish_canonical_psiart_with_custody(
                         transition name_length == 0u64 {
                             true -> CANONICAL_PUB_CAPACITY,
                             false -> {
-                                match is_main_symbol(resolved, lowered_machine.sym_id) {
+                                match selected {
                                     true -> {
                                         workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: machine_id };
                                     },
@@ -842,7 +883,16 @@ public machine publish_canonical_psiart_with_custody(
                                                                     ..
                                                                 };
                                                                 workspace.input.machine_count = machine_id;
-                                                                translate_machines(resolved, typed, program, custody, machine_slot + 1u64, limit, workspace)
+                                                                translate_machines(
+                                                                    resolved,
+                                                                    typed,
+                                                                    program,
+                                                                    custody,
+                                                                    entry_name,
+                                                                    machine_slot + 1u64,
+                                                                    limit,
+                                                                    workspace
+                                                                )
                                                             }
                                                         }
                                                     }

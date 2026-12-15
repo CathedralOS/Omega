@@ -142,6 +142,7 @@ public data Invocation [copy] {
     case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
+    case RunSource(length: u64, has_work_budget: bool, work_budget: u64, target_arg_index: u64);
     case RunArtifact(
         length: u64,
         has_max_bytes: bool,
@@ -1198,7 +1199,13 @@ machine finalize_run(
         !state.has_root -> Invocation::RunUsage { reason: RunUsageReason::MissingRootPath },
         state.has_max_bytes && !state.root_is_psi_ext -> Invocation::RunUsage { reason: RunUsageReason::MaxBytesRequiresPsi },
         state.has_trusted_artifact && !state.root_is_psi_ext -> Invocation::RunUsage { reason: RunUsageReason::TrustedArtifactRequiresPsi },
-        !state.root_is_psi_ext -> Invocation::Unavailable,
+        !state.root_is_psi_ext ->
+            Invocation::RunSource {
+                length: state.root_len,
+                has_work_budget: state.has_work_budget,
+                work_budget: state.work_budget,
+                target_arg_index: state.target_arg_index
+            },
         _ ->
             Invocation::RunArtifact {
                 length: state.root_len,
