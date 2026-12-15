@@ -23,6 +23,7 @@ machine check(
 }
 
 machine declarations(
+    path: @[u8],
     source: @[u8],
     duplicate: bool,
     at: u64
@@ -35,7 +36,7 @@ machine declarations(
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|symbols|::is_ok(@resolved));
-    let name: u32 = |symbols|::lookup_name_id(@resolved.names, "choose");
+    let name: u32 = |symbols|::lookup_name_id(@resolved.names, path);
     let first: u32 = |symbols|::lexical_candidate(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
     check(|symbols|::overloaded(@resolved, first));
     check(|symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE) == |symbols|::SYMBOL_NONE);
@@ -53,12 +54,40 @@ public machine test_file_local_overload_declarations()
     satisfies OverloadTests::run
     crashes? Trap
 {
-    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() {}\n", false, 0);
-    declarations("machine choose<'text>(x: @'text u8) -> u8 { 1u8 }\nmachine choose<'text>(x: @'text bool) -> u8 { 2u8 }\nmachine main() {}\n", false, 0);
-    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() {}\n", true, 42);
-    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(y: u8) -> bool { true }\nmachine main() {}\n", true, 42);
-    declarations("data Byte = u8;\nmachine choose(x: Byte) -> u8 { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n", true, 60);
-    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n", true, 80);
+    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() {}\n", false, 0);
+    declarations(
+        "choose",
+        "machine choose<'text>(x: @'text u8) -> u8 { 1u8 }\nmachine choose<'text>(x: @'text bool) -> u8 { 2u8 }\nmachine main() {}\n",
+        false,
+        0
+    );
+    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() {}\n", true, 42);
+    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(y: u8) -> bool { true }\nmachine main() {}\n", true, 42);
+    declarations("choose", "data Byte = u8;\nmachine choose(x: Byte) -> u8 { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n", true, 60);
+    declarations(
+        "choose",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n",
+        true,
+        80
+    );
+}
+
+public machine test_operator_declarations_share_the_named_signature_group()
+    satisfies OverloadTests::run
+    crashes? Trap
+{
+    declarations(
+        "Float::add",
+        "public boundary machine + Float::add(a: f32, b: f32) -> f32;\npublic boundary machine + Float::add(x: f64, y: f64) -> f64;",
+        false,
+        0
+    );
+    declarations(
+        "Float::add",
+        "public boundary machine + Float::add(a: f32, b: f32) -> f32;\npublic boundary machine + Float::add(x: f32, y: f32) -> f32;",
+        true,
+        87
+    );
 }
 
 public machine test_ambiguous_machine_name_and_conflicting_constant()
