@@ -14,6 +14,12 @@ Read [the repository rules](../../../AGENTS.md) and the [evidence ledger](../../
 - With `--audit`, run the saved cases, compare their controls and final bodies to the recorded revision, and report regressions or stale measurements. Keep this mode read-only unless the user asks for repairs.
 - Write one falsifiable prediction. Name the exact value, carrier width, relation, point of use and the instruction or memory operation that can disappear. Identify a legal input on which doing so would break the control.
 
+## Get a decisive result early
+
+1. Run the smallest existing test that reaches the suspected consumer. If a helper passes while the executable still contains the work, call the default pipeline with the same input. Save the first differing output and the exact filter in the ledger.
+2. Check the distinguishing input on both twins before changing production code. Reuse the same build of the compiler for fixture-only edits. If the baseline already takes the predicted shortcut, choose a case that still fails.
+3. After a fix, run that filter first. If the intermediate result changes but the executable does not, follow the next boundary before adding another optimization. Once the focused result holds, batch the surrounding tests, application check, target emissions and lint. Repeat affected checks after a rebase.
+
 ## Establish the baseline
 
 1. Use a detached worker and a recorded main revision. Build with `mbx`, keep a copy of the compiler outside the checkout and set `OMEGA_LIBRARY_ROOT` to that worker's library. Save build profile, target, validators and optimization settings. Keep baseline and candidate outputs separate.
