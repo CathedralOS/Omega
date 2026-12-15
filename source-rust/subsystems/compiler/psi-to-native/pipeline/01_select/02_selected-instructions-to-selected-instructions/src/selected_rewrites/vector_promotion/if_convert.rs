@@ -515,7 +515,7 @@ fn is_pure_flag_updater(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
-fn is_unconditionally_total_imm_shift(kind: &SelectedInstructionKind) -> bool {
+pub(super) fn is_unconditionally_total_imm_shift(kind: &SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::ShiftLeftI64Immediate { shift }

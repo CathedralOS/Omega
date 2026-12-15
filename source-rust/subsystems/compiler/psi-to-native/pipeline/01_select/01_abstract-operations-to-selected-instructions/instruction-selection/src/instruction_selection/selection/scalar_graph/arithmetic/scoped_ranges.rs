@@ -120,9 +120,15 @@ impl ScopedValueRanges {
         let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
         for &b_idx in &rpo {
             let mut access = relations::CheckedAccess::default();
-            for inst in &source.blocks[b_idx].instructions {
+            let instructions = &source.blocks[b_idx].instructions;
+            for (position, inst) in instructions.iter().enumerate() {
                 if !sealed_orders.is_empty()
-                    && let Some(decision) = access.observe(source.machine, sealed_orders, inst)
+                    && let Some(decision) = access.observe(
+                        source.machine,
+                        sealed_orders,
+                        &instructions[..position],
+                        inst,
+                    )
                 {
                     analysis.sealed_comparisons.push(decision);
                 }

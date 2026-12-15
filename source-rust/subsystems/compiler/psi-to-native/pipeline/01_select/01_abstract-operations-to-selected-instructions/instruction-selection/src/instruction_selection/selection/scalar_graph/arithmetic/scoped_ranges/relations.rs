@@ -18,11 +18,59 @@ pub(super) struct CheckedAccess {
     maximum: Option<ValueId>,
 }
 
+/// A fresh SSA length can stand for the sealed length only in an
+/// uninterrupted length / shared read / identical length sequence. Equality
+/// of the length instructions covers the full descriptor path and offset.
+fn repeated_length(
+    preceding: &[LegalizedScalarInstruction],
+    current: &LegalizedScalarInstruction,
+    length: ValueId,
+) -> Option<ValueId> {
+    use LegalizedScalarInstructionKind as Kind;
+    use semantic_vocabulary::{ClosedScalarType, IntegerSign};
+    let [.., first, read] = preceding else {
+        return None;
+    };
+    let Kind::ByteSequenceLength {
+        source, indices, ..
+    } = &current.kind
+    else {
+        return None;
+    };
+    let Kind::ByteSequenceRead {
+        source: read_source,
+        indices: read_indices,
+        ..
+    } = &read.kind
+    else {
+        return None;
+    };
+    let result = current.result?;
+    let ClosedScalarType::Integer(word) = result.scalar_type else {
+        return None;
+    };
+    (first.result?.value == length
+        && first.result?.scalar_type == result.scalar_type
+        && word.sign() == IntegerSign::Unsigned
+        && word.bits() == 64
+        && first.kind == current.kind
+        && source.access == terminal_psi::StructuralAccess::SharedBorrow
+        && source == read_source
+        && indices == read_indices
+        && first.effect.output == read.effect.input
+        && read.effect.output == current.effect.input
+        && first.ownership.is_empty()
+        && read.ownership.is_empty()
+        && current.ownership.is_empty())
+    .then_some(result.value)
+}
+
 impl CheckedAccess {
     pub(super) fn observe(
         &mut self,
         machine: MachineId,
         orders: &[SealedIndexOrder],
+        preceding: &[LegalizedScalarInstruction],
         instruction: &LegalizedScalarInstruction,
     ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
         use LegalizedScalarInstructionKind as Kind;
@@ -55,6 +103,12 @@ impl CheckedAccess {
                 accepted_fact,
                 ..
             } => (index, length, obligation, accepted_fact),
+            Kind::ByteSequenceLength { .. } => {
+                let (index, length, _, identity) = self.active.take()?;
+                let fresh = repeated_length(preceding, instruction, length)?;
+                self.active = Some((index, fresh, instruction.effect.output, identity));
+                return None;
+            }
             Kind::Compare { .. }
             | Kind::Constant(_)
             | Kind::BooleanNot { .. }
@@ -94,7 +148,7 @@ impl CheckedAccess {
                     return None;
                 }
                 // A strict bound by a u64 also proves the index is below
-                // that type's maximum. No other length observation is an alias.
+                // that type's maximum. Match only the active SSA length.
                 let above_index = |value| value == length || Some(value) == self.maximum;
                 let possible = if left == index && above_index(right) {
                     ValueOrder::LESS
@@ -216,7 +270,7 @@ impl ComparisonFacts<'_> {
         }
         let entry_order = self
             .contracts
-            .and_then(|contracts| contracts.parameter_order(self.machine, left, right))
+            .and_then(|contracts| contracts.comparison_order(self.machine, left, right))
             .unwrap_or(ValueOrder::ANY);
         if block == self.entry || self.loop_headers[block] {
             return entry_order;
