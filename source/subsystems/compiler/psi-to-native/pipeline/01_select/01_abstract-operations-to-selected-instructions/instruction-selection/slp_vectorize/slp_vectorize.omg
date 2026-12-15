@@ -208,7 +208,11 @@ public machine slp_packed_kind(
                             },
                         _ ->
                             match op == SLP_OP_XOR {
-                                true -> PACKED_BIT_XOR_U64X2,
+                                true ->
+                                    match lane_width == 2u32 || lane_width == 4u32 || lane_width == 8u32 {
+                                        true -> PACKED_BIT_XOR_U64X2,
+                                        _ -> PACKED_NONE
+                                    },
                                 _ ->
                                     match lane_width == 4u32 && op == SLP_OP_FLOAT_ADD {
                                         true -> PACKED_ADD_F32X4,
@@ -1417,7 +1421,49 @@ machine slp_sorted_u32_lower_bound(
     }
 }
 
-// Mirrors `ImplicitUnitSet::contains`.
+machine slp_u32_strictly_ascending(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> slp_u32_strictly_ascending(values, 1u64),
+                false ->
+                    match values[idx - 1u64] < values[idx] {
+                        false -> false,
+                        true -> slp_u32_strictly_ascending(values, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine slp_u32_non_decreasing(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> slp_u32_non_decreasing(values, 1u64),
+                false ->
+                    match values[idx - 1u64] <= values[idx] {
+                        false -> false,
+                        true -> slp_u32_non_decreasing(values, idx + 1u64)
+                    }
+            }
+    }
+}
+
+// Mirrors `ImplicitUnitSet::contains` (fails closed to true on corrupt overflow state).
 public machine slp_implicit_unit_set_contains(
     unit_set: @SlpImplicitUnitSet,
     register_unit: u32
@@ -1428,12 +1474,19 @@ public machine slp_implicit_unit_set_contains(
             transition register_unit < 128u32 {
                 true -> (unit_set.low_units_1 & (1u64 << ((register_unit - 64u32) as u64))) != 0u64,
                 false -> {
-                    let overflow_len: u64 = match unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW {
-                        true -> unit_set.overflow_count,
-                        false -> MAX_IMPLICIT_UNIT_OVERFLOW
-                    };
-                    let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
-                    position < overflow_len && unit_set.overflow_units[position] == register_unit
+                    transition unit_set.overflow_count > MAX_IMPLICIT_UNIT_OVERFLOW {
+                        true -> true,
+                        false -> {
+                            let overflow_len: u64 = unit_set.overflow_count;
+                            transition !slp_u32_strictly_ascending(@unit_set.overflow_units[..overflow_len], 0u64) {
+                                true -> true,
+                                false -> {
+                                    let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
+                                    position < overflow_len && unit_set.overflow_units[position] == register_unit
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1461,17 +1514,22 @@ public machine slp_implicit_unit_set_insert(
                 },
                 false -> {
                     let overflow_len: u64 = unit_set.overflow_count;
-                    let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
-                    transition position < overflow_len && unit_set.overflow_units[position] == register_unit {
-                        true -> true,
+                    transition !slp_u32_strictly_ascending(@unit_set.overflow_units[..overflow_len], 0u64) {
+                        true -> false,
                         false -> {
-                            transition overflow_len < MAX_IMPLICIT_UNIT_OVERFLOW && position <= overflow_len {
-                                false -> false,
-                                true -> {
-                                    shift_overflow_right(@mutable unit_set.overflow_units[..], position, overflow_len);
-                                    unit_set.overflow_units[position] = register_unit;
-                                    unit_set.overflow_count = overflow_len + 1u64;
-                                    true
+                            let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
+                            transition position < overflow_len && unit_set.overflow_units[position] == register_unit {
+                                true -> true,
+                                false -> {
+                                    transition overflow_len < MAX_IMPLICIT_UNIT_OVERFLOW && position <= overflow_len {
+                                        false -> false,
+                                        true -> {
+                                            shift_overflow_right(@mutable unit_set.overflow_units[..], position, overflow_len);
+                                            unit_set.overflow_units[position] = register_unit;
+                                            unit_set.overflow_count = overflow_len + 1u64;
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1501,10 +1559,16 @@ public machine slp_implicit_unit_set_insert(
 }
 
 // Mirrors sorted `settlement_blocks.binary_search(&block.id).is_ok()` in `slp_vectorize::vectorize`.
+// Fails closed to `true` (conservatively treats block as having a boundary settlement) if unsorted.
 public machine slp_block_has_boundary_settlement_sorted(
     settlement_blocks: @[u32],
     block_id: u32
 ) -> bool {
-    let position: u64 = slp_sorted_u32_lower_bound(settlement_blocks, 0u64, settlement_blocks.length, block_id);
-    position < settlement_blocks.length && settlement_blocks[position] == block_id
+    match !slp_u32_non_decreasing(settlement_blocks, 0u64) {
+        true -> true,
+        false -> {
+            let position: u64 = slp_sorted_u32_lower_bound(settlement_blocks, 0u64, settlement_blocks.length, block_id);
+            position < settlement_blocks.length && settlement_blocks[position] == block_id
+        }
+    }
 }

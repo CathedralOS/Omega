@@ -168,33 +168,37 @@ public machine element_domain_info(
                 false -> invalid
             },
         false ->
-            match elem_size == 1u8 {
-                true -> ElementDomainInfo {
-                        valid: true,
-                        domain_kind: DOMAIN_INT,
-                        elem_size: 1u8,
-                        vector_lanes: 16u64,
-                        index_shift: 0u8
-                    },
-                false ->
-                    match elem_size == 2u8 {
+            match domain_kind == DOMAIN_INT {
+                false -> invalid,
+                true ->
+                    match elem_size == 1u8 {
                         true -> ElementDomainInfo {
                                 valid: true,
                                 domain_kind: DOMAIN_INT,
-                                elem_size: 2u8,
-                                vector_lanes: 8u64,
-                                index_shift: 1u8
+                                elem_size: 1u8,
+                                vector_lanes: 16u64,
+                                index_shift: 0u8
                             },
                         false ->
-                            match elem_size == 4u8 {
+                            match elem_size == 2u8 {
                                 true -> ElementDomainInfo {
                                         valid: true,
                                         domain_kind: DOMAIN_INT,
-                                        elem_size: 4u8,
-                                        vector_lanes: 4u64,
-                                        index_shift: 2u8
+                                        elem_size: 2u8,
+                                        vector_lanes: 8u64,
+                                        index_shift: 1u8
                                     },
-                                false -> invalid
+                                false ->
+                                    match elem_size == 4u8 {
+                                        true -> ElementDomainInfo {
+                                                valid: true,
+                                                domain_kind: DOMAIN_INT,
+                                                elem_size: 4u8,
+                                                vector_lanes: 4u64,
+                                                index_shift: 2u8
+                                            },
+                                        false -> invalid
+                                    }
                             }
                     }
             }
@@ -357,7 +361,8 @@ public machine match_header_branch(
 public machine structural_param_is_exclusive(
     param: StructuralParamDesc
 ) -> bool {
-    param.access == ACCESS_MUTABLE_BORROW || param.access == ACCESS_WRITE_ONLY_BORROW || param.access == ACCESS_OWNED || param.view_access_kind == VIEW_MUTABLE_OR_WRITE_ONLY
+    let valid_tags: bool = param.access <= ACCESS_OWNED && param.view_access_kind <= VIEW_MUTABLE_OR_WRITE_ONLY;
+    valid_tags && (param.access == ACCESS_MUTABLE_BORROW || param.access == ACCESS_WRITE_ONLY_BORROW || param.access == ACCESS_OWNED || param.view_access_kind == VIEW_MUTABLE_OR_WRITE_ONLY)
 }
 
 // Mirrors `has_exclusive_structural_parameter`.
@@ -438,7 +443,7 @@ public machine proves_stage03_disjointness(
             match contains_u32(src_places, dst_place, 0u64) {
                 true -> false,
                 false ->
-                    match dst_param_is_exclusive(parameters, dst_place, 0u64) {
+                    match dst_param_is_exclusive(parameters, dst_place, 0u64, false, false) {
                         false -> false,
                         true -> all_sources_declared(parameters, local_places, src_places, 0u64)
                     }
@@ -466,18 +471,24 @@ public machine proves_stage03_disjointness(
     machine dst_param_is_exclusive(
         params: @[StructuralParamDesc],
         target_place: u32,
-        param_index: u64
+        param_index: u64,
+        found_any: bool,
+        matched_exclusive: bool
     ) -> bool
         requires param_index <= params.length
         terminates by params.length - param_index
     {
         transition param_index < params.length {
-            false -> false,
+            false -> found_any && matched_exclusive,
             true -> {
                 let param: StructuralParamDesc = params[param_index];
                 match param.place_id == target_place {
-                    false -> dst_param_is_exclusive(params, target_place, param_index + 1u64),
-                    true -> structural_param_is_exclusive(param)
+                    false -> dst_param_is_exclusive(params, target_place, param_index + 1u64, found_any, matched_exclusive),
+                    true ->
+                        match found_any {
+                            true -> false,
+                            false -> dst_param_is_exclusive(params, target_place, param_index + 1u64, true, structural_param_is_exclusive(param))
+                        }
                 }
             }
         }
@@ -799,6 +810,50 @@ machine shift_small_map_right_loop(
     }
 }
 
+machine small_map_strictly_sorted(
+    entries: @[SmallMapEntry],
+    entry_count: u64,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length && idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> small_map_strictly_sorted(entries, entry_count, 1u64),
+                false ->
+                    match entries[idx - 1u64].key < entries[idx].key {
+                        false -> false,
+                        true -> small_map_strictly_sorted(entries, entry_count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine slots_non_decreasing(
+    slots: @[u64],
+    slot_count: u64,
+    idx: u64
+) -> bool
+    requires slot_count <= slots.length && idx <= slot_count
+    terminates by slot_count - idx
+{
+    transition idx < slot_count {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> slots_non_decreasing(slots, slot_count, 1u64),
+                false ->
+                    match slots[idx - 1u64] <= slots[idx] {
+                        false -> false,
+                        true -> slots_non_decreasing(slots, slot_count, idx + 1u64)
+                    }
+            }
+    }
+}
+
 // Mirrors sorted `SmallMap::insert` in `auto_vectorize.rs`.
 public machine small_map_insert_sorted(
     entries: @mutable [SmallMapEntry],
@@ -809,58 +864,62 @@ public machine small_map_insert_sorted(
     requires entry_count <= entries.length
     ensures result <= entries.length
 {
-    match entry_count > 0u64 {
-        true -> {
-            let last_index: u64 = entry_count - 1u64;
-            let last_entry: SmallMapEntry = entries[last_index];
-            match last_entry.key == key {
+    match !small_map_strictly_sorted(@entries[..], entry_count, 0u64) {
+        true -> entry_count,
+        false ->
+            match entry_count > 0u64 {
                 true -> {
-                    entries[last_index] = SmallMapEntry { key: key, value: value };
-                    entry_count
-                },
-                false -> {
-                    match last_entry.key < key {
+                    let last_index: u64 = entry_count - 1u64;
+                    let last_entry: SmallMapEntry = entries[last_index];
+                    match last_entry.key == key {
                         true -> {
-                            match entry_count < entries.length {
-                                true -> {
-                                    entries[entry_count] = SmallMapEntry { key: key, value: value };
-                                    entry_count + 1u64
-                                },
-                                false -> entry_count
-                            }
+                            entries[last_index] = SmallMapEntry { key: key, value: value };
+                            entry_count
                         },
                         false -> {
-                            let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
-                            match target_index < entry_count && entries[target_index].key == key {
+                            match last_entry.key < key {
                                 true -> {
-                                    entries[target_index] = SmallMapEntry { key: key, value: value };
-                                    entry_count
-                                },
-                                false -> {
-                                    match entry_count < entries.length && target_index <= entry_count {
+                                    match entry_count < entries.length {
                                         true -> {
-                                            shift_small_map_right_loop(entries, target_index, entry_count);
-                                            entries[target_index] = SmallMapEntry { key: key, value: value };
+                                            entries[entry_count] = SmallMapEntry { key: key, value: value };
                                             entry_count + 1u64
                                         },
                                         false -> entry_count
+                                    }
+                                },
+                                false -> {
+                                    let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
+                                    match target_index < entry_count && entries[target_index].key == key {
+                                        true -> {
+                                            entries[target_index] = SmallMapEntry { key: key, value: value };
+                                            entry_count
+                                        },
+                                        false -> {
+                                            match entry_count < entries.length && target_index <= entry_count {
+                                                true -> {
+                                                    shift_small_map_right_loop(entries, target_index, entry_count);
+                                                    entries[target_index] = SmallMapEntry { key: key, value: value };
+                                                    entry_count + 1u64
+                                                },
+                                                false -> entry_count
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                },
+                false -> {
+                    match entry_count < entries.length {
+                        true -> {
+                            entries[0u64] = SmallMapEntry { key: key, value: value };
+                            1u64
+                        },
+                        false -> 0u64
+                    }
                 }
             }
-        },
-        false -> {
-            match entry_count < entries.length {
-                true -> {
-                    entries[0u64] = SmallMapEntry { key: key, value: value };
-                    1u64
-                },
-                false -> 0u64
-            }
-        }
     }
 }
 
@@ -872,10 +931,15 @@ public machine small_map_get_sorted(
 ) -> SmallMapLookup
     requires entry_count <= entries.length
 {
-    let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
-    match target_index < entry_count && entries[target_index].key == key {
-        true -> SmallMapLookup { found: true, value: entries[target_index].value },
-        false -> SmallMapLookup { found: false, value: 0u64 }
+    match !small_map_strictly_sorted(entries, entry_count, 0u64) {
+        true -> SmallMapLookup { found: false, value: 0u64 },
+        false -> {
+            let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
+            match target_index < entry_count && entries[target_index].key == key {
+                true -> SmallMapLookup { found: true, value: entries[target_index].value },
+                false -> SmallMapLookup { found: false, value: 0u64 }
+            }
+        }
     }
 }
 
@@ -928,7 +992,10 @@ public machine slot_in_sorted_outside_slots(
 ) -> bool
     requires slot_count <= outside_slots.length
 {
-    find_sorted_slot_span(outside_slots, slot_count, local_slot_id, 0u64, slot_count)
+    match !slots_non_decreasing(outside_slots, slot_count, 0u64) {
+        true -> true,
+        false -> find_sorted_slot_span(outside_slots, slot_count, local_slot_id, 0u64, slot_count)
+    }
 }
 
 // 1:1 mirror of `auto_vectorize.rs::SmallMap`: inline-16 linear scan that promotes
@@ -995,7 +1062,7 @@ machine small_open_map_probe_find(
     reaches none
     terminates by probes_left
 {
-    match probes_left == 0u64 {
+    match probes_left == 0u64 || table.entry_count > SMALL_OPEN_MAP_MAX_ENTRIES {
         true -> SMALL_OPEN_MAP_ABSENT,
         false -> {
             let encoded: u64 = table.slots[slot_position] as u64;
@@ -1003,7 +1070,7 @@ machine small_open_map_probe_find(
                 false -> SMALL_OPEN_MAP_ABSENT,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
+                    match entry_index >= table.entry_count || entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
                         true -> SMALL_OPEN_MAP_ABSENT,
                         false ->
                             match table.entries[entry_index].key == key {
@@ -1043,7 +1110,7 @@ public machine small_open_map_get(
     reaches none
 {
     let entry_index: u64 = small_open_map_find_entry(table, key);
-    match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
+    match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= table.entry_count || entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
         true -> SmallMapLookup { found: false, value: 0u64 },
         false -> SmallMapLookup { found: true, value: table.entries[entry_index].value }
     }

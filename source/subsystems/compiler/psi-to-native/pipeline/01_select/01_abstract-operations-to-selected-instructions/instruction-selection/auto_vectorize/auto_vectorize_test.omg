@@ -38,6 +38,8 @@ public machine test_domains_ops_and_header_matching()
     require_true(d_f32.valid && d_f32.vector_lanes == 4u64 && d_f32.index_shift == 2u8);
     let d_bad: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 2u8);
     require_true(!d_bad.valid);
+    let d_unknown: |av|::ElementDomainInfo = |av|::element_domain_info(9u8, 4u8);
+    require_true(!d_unknown.valid);
 
     require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
     require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_MUL, 1u8) == |av|::VEC_OP_NONE);
@@ -114,6 +116,24 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
     };
     let ok_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(good_policy, true, @params[..], @locals[..], @load_regs[..], @load_places[..]);
     require_true(ok_res.admitted && ok_res.domain.domain_kind == |av|::DOMAIN_FLOAT32 && ok_res.domain.vector_lanes == 4u64);
+
+    // Duplicate dst_place parameter or unknown access/view tags MUST be rejected.
+    let dup_params: [|av|::StructuralParamDesc; 3] = [
+        params[0u64],
+        params[1u64],
+        |av|::StructuralParamDesc {
+            place_id: 1u32,
+            access: |av|::ACCESS_SHARED_BORROW,
+            view_access_kind: |av|::VIEW_NONE
+        }
+    ];
+    require_true(!|av|::proves_stage03_disjointness(true, @dup_params[..], @locals[..], 1u32, @load_places[..]));
+    let bad_tag_param: |av|::StructuralParamDesc = |av|::StructuralParamDesc {
+        place_id: 1u32,
+        access: 9u8,
+        view_access_kind: |av|::VIEW_MUTABLE_OR_WRITE_ONLY
+    };
+    require_true(!|av|::structural_param_is_exclusive(bad_tag_param));
 
     // Shared-borrow mutable-view parameter (place 3) is also exclusively writable!
     let view_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
@@ -359,9 +379,21 @@ public machine test_backedge_validation_and_transform_plan()
     require_true(g30.found && g30.value == 300u64);
     require_true(!g99.found);
 
+    // Unsorted SmallMap fails closed on get and leaves entries untouched on insert.
+    mutable sm_unsorted: [|av|::SmallMapEntry; 3] = [
+        |av|::SmallMapEntry { key: 30u64, value: 300u64 },
+        |av|::SmallMapEntry { key: 10u64, value: 100u64 },
+        |av|::SmallMapEntry { key: 0u64, value: 0u64 }
+    ];
+    require_true(!|av|::small_map_get_sorted(@sm_unsorted[..], 2u64, 30u64).found);
+    require_true(|av|::small_map_insert_sorted(@mutable sm_unsorted[..], 2u64, 20u64, 200u64) == 2u64);
+
     let outside_slots: [u64; 3] = [3u64, 8u64, 15u64];
+    let unsorted_outside: [u64; 3] = [15u64, 3u64, 8u64];
     require_true(|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 8u64));
     require_true(!|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 9u64));
+    // Unsorted outside_slots conservatively reports slot as used outside loop.
+    require_true(|av|::slot_in_sorted_outside_slots(@unsorted_outside[..], 3u64, 99u64));
 }
 
 machine fill_small_open_map_loop(
@@ -413,4 +445,9 @@ public machine test_small_open_map_rehash_and_overwrite()
     require_true(entries.use_slots && entries.entry_count == 30u64);
     verify_small_open_map_loop(@entries, 0u64, 30u64);
     require_true(!|av|::small_open_map_get(@entries, 9999u64).found);
+
+    // Corrupt slot pointing past entry_count must fail closed.
+    entries.entry_count = 1u64;
+    let stale_key: u64 = (48u64 - 20u64) * 13u64;
+    require_true(!|av|::small_open_map_get(@entries, stale_key).found);
 }
