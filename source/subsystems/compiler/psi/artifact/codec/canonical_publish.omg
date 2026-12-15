@@ -2535,6 +2535,7 @@ public machine push_fixed_scalar_array(
                         array,
                         |decl_tags|::MULTIPLICITY_UNRESTRICTED,
                         |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
+                        0,
                         first as u32,
                         count as u32
                     )
@@ -2558,8 +2559,39 @@ public machine push_zeroed_record(
             let row: PublishedStructuralTypeSpec = input.structural_types[index];
             let nonlinear: bool = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
             transition nonlinear && row.id == storage && row.shape_tag == |stype|::TAG_RECORD_PACKED && row.field_count > 0 {
-                true -> push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0, 0),
+                true -> push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0, 0, 0),
                 false -> 0
+            }
+        }
+    }
+}
+
+// A case without a payload uses the scalar case encoding. A nonempty
+// payload has the same ordered initializer representation as a record.
+public machine push_constructor(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    variant: u64,
+    first: u64,
+    count: u64
+) -> u64 {
+    let index: u64 = storage -| 1;
+    transition {
+        producer == 0 || storage == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> 0,
+        count > 16 || first > input.record_field_inits.length || first +| count != input.record_field_init_count -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[index];
+            let tag: u8 = match {
+                variant == 0 -> |sop_enc|::OP_ESTABLISH_RECORD,
+                count == 0 -> |sop_enc|::OP_ESTABLISH_SCALAR_CASE,
+                _ -> |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE
+            };
+            transition {
+                row.id != storage -> 0,
+                variant == 0 && (row.shape_tag != |stype|::TAG_RECORD_PACKED || count != row.field_count) -> 0,
+                variant != 0 && row.shape_tag != |stype|::TAG_SUM -> 0,
+                _ -> push_structural_home(input, producer, storage, row.multiplicity, tag, variant, first as u32, count as u32)
             }
         }
     }
@@ -2571,6 +2603,7 @@ machine push_structural_home(
     storage: u64,
     multiplicity: u8,
     tag: u8,
+    variant: u64,
     first: u32,
     count: u32
 ) -> u64 {
@@ -2600,6 +2633,7 @@ machine push_structural_home(
             input.struct_op_result_count = result + 1;
             input.struct_ops[item] = PublishedStructOp {
                 op_tag: tag,
+                id_a: variant,
                 result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
                 result_idx: result as u32,
                 first_a: first,

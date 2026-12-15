@@ -1,0 +1,171 @@
+// lower/places/establishment.rs. Stage 05 evaluates in source order and
+// records operands in declaration order. Pair that roster with the exact
+// fields emitted by storage_types, including the selected case's slice.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_artifact_wire}/structural_operation_encode.omg as structural;
+use {psi_declaration_encoding}/tags.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+data Roster [copy] {
+    valid: bool;
+    variant: u64;
+    source: u64;
+    published: u64;
+    count: u64;
+}
+
+machine roster(
+    program: @|ir|::LoweredProgram,
+    input: @|codec|::CanonicalPublishInput,
+    owner: u32,
+    inst: |ir|::LoweredInst,
+    spec: |codec|::PublishedStructuralTypeSpec
+) -> Roster {
+    transition |ir|::record_for(program, owner) {
+        |ir|::SourceRecord::Fields { first, count } ->
+            Roster {
+                valid: inst.op == |ir|::OP_STRUCT_INIT && inst.imm_u64 == 0 && (count as u64) == spec.field_count && spec.case_count == 0,
+                source: first as u64,
+                published: spec.first_field,
+                count: count as u64,
+                ..
+            },
+        |ir|::SourceRecord::Cases { first, count } -> {
+            let start: u64 = first as u64;
+            let length: u64 = count as u64;
+            transition inst.op == |ir|::OP_CASE_INIT && inst.imm_u64 > 0 && spec.case_count == length && start + length <= program.case_count
+                    && start + length <= program.cases.length {
+                true -> select_case(program, input, inst.imm_u64, start, spec.first_case, length),
+                false -> Roster { .. }
+            }
+        },
+        _ -> Roster { .. }
+    }
+
+    machine select_case(
+        program: @|ir|::LoweredProgram,
+        input: @|codec|::CanonicalPublishInput,
+        symbol: u64,
+        index: u64,
+        at: u64,
+        remaining: u64
+    ) -> Roster
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || index >= program.cases.length || at >= input.structural_case_count || at >= input.structural_cases.length -> Roster { .. },
+            (program.cases[index].symbol as u64) != symbol -> select_case(program, input, symbol, index + 1, at + 1, remaining - 1),
+            _ -> {
+                let source: |ir|::SourceCase = program.cases[index];
+                let selected: |codec|::PublishedStructuralCase = input.structural_cases[at];
+                Roster {
+                    valid: selected.id != 0 && selected.field_count == (source.count as u64),
+                    variant: selected.id,
+                    source: source.first as u64,
+                    published: selected.first_field,
+                    count: selected.field_count
+                }
+            }
+        }
+    }
+}
+
+public machine establish(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    storage: u64,
+    producer: u64,
+    slot: u64,
+    values: @[u64],
+    places: @[u64],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let at: u64 = storage -| 1;
+    let base: u64 = input.record_field_init_count;
+    transition {
+        storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length || slot >= program.insts.length -> 0,
+        _ -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[at];
+            let fields: Roster = roster(program, input, owner, inst, spec);
+            let first: u64 = inst.arg_a as u64;
+            let count: u64 = inst.arg_b as u64;
+            transition {
+                spec.id != storage || !fields.valid || count != fields.count || count > 16 -> 0,
+                first + count >(program.arg_count as u64) || first + count > program.args.length -> 0,
+                !append_fields(program, slot, values, places, fields, input, first, 0) -> 0,
+                _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, count)
+            }
+        }
+    }
+}
+
+machine append_fields(
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    values: @[u64],
+    places: @[u64],
+    fields: Roster,
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    i: u64
+) -> bool
+    requires i <= fields.count
+    terminates by fields.count - i
+{
+    let source: u64 = fields.source +| i;
+    let field: u64 = fields.published +| i;
+    let target: u64 = input.record_field_init_count;
+    transition {
+        i == fields.count -> true,
+        first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
+        field >= input.structural_field_count || field >= input.structural_fields.length || target >= input.record_field_inits.length -> false,
+        _ -> {
+            let id: u64 = program.args[first] as u64;
+            let key: u64 = input.structural_fields[field].id;
+            let ty: u32 = program.fields[source].type_id;
+            transition {
+                key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
+                ty == |types|::TYPE_NONE || program.insts[id - 1].type_id != ty -> false,
+                !append_value(input, key, values[id - 1], places[id - 1], target) -> false,
+                _ -> append_fields(program, slot, values, places, fields, input, first + 1, i + 1)
+            }
+        }
+    }
+}
+
+machine append_value(
+    input: @mutable |codec|::CanonicalPublishInput,
+    key: u64,
+    value: u64,
+    place: u64,
+    target: u64
+) -> bool
+    requires target < input.record_field_inits.length
+{
+    let arg: u64 = input.struct_arg_count;
+    transition {
+        (place == 0) == (value == 0) || (place != 0 && arg >= input.struct_args.length) -> false,
+        _ -> {
+            mutable row: |codec|::PublishedRecordFieldInit = |codec|::PublishedRecordFieldInit {
+                field_id: key,
+                value_tag: |structural|::RECORD_FIELD_SCALAR,
+                scalar_value: value,
+                ..
+            };
+            match place != 0 && arg < input.struct_args.length {
+                true -> {
+                    input.struct_args[arg] = |codec|::PublishedStructArg { place_id: place, access: |tags|::ACCESS_OWNED, .. };
+                    input.struct_arg_count = arg + 1;
+                    row.value_tag = |structural|::RECORD_FIELD_STRUCTURAL;
+                    row.struct_arg_idx = arg as u32;
+                },
+                false -> {}
+            };
+            input.record_field_inits[target] = row;
+            input.record_field_init_count = target + 1;
+            true
+        }
+    }
+}
