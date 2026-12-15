@@ -63,6 +63,17 @@ Every nonempty rewrite must preserve the set of operation, value and obligation 
 
 An erased instruction leaves an absent token even when its obligation can be proved independently. After matching each retained occurrence once, both fact comparators check the remaining operands for addition by zero, subtraction of zero or equal operands, and multiplication by zero or one. These operations cannot overflow under either signed or unsigned arithmetic. For example, subtracting zero from an unknown value is safe. Subtracting the unknown value from zero can overflow. Equal low words of the two results alone cannot discharge a proof. The verifier checks the rewritten outputs separately.
 
+For indexed traces, the Rust verifier also checks erased operations whose
+original operands and result each have a unique fixed integer definition
+of 8, 16, 32 or 64 bits. It bounds constants and masked terms independently
+of entry ranges. Both operands and the mathematical sum, difference or
+product must stay in 0 through 127, the range common to all those signed
+and unsigned carriers. For example, a four-bit mask followed by additions
+of one and two yields intervals of 1 through 16 and 3 through 18. Both
+additions are safe. If a register type is missing or an interval falls
+outside this range, this rule gives no credit. The Omega comparator
+continues to use the universal identities above.
+
 The Rust report keeps `absent = input - retained`. The `exact_disposition` line splits that count into `discharged` and `unresolved`. A commutation is a subset of retained occurrences. With `OMEGA_DAG_EVIDENCE=1`, a direct check with absent tokens also emits `DAGDISCHARGE1 <file-index> <line-number> <discharged> <unresolved>` using the same coordinates as `DAGEVIDENCE1`. Conditional and unsupported regions earn no discharge credit.
 
 Set `OMEGA_DAG_REQUIRE_EXACT=1` to require complete instruction correspondence and zero unresolved exact arithmetic occurrences. The gate starts at the captured selected function. Upstream obligation admission, call coverage, catalog completeness and price minima require their own checks. The Omega comparator exposes `discharged_count` on a successful comparison. Check its status before subtracting retained and discharged counts from the input.
