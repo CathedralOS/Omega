@@ -288,10 +288,11 @@ public machine lookup_machine_function(
 // Flat CSR call graph & iterative Tarjan SCC bottom-up ordering
 // =========================================================================
 
-machine clear_bool_prefix(
+machine set_bool_prefix(
     buf: @mutable [bool],
     idx: u64,
-    count: u64
+    count: u64,
+    value: bool
 )
     requires count <= buf.length && idx <= count
     terminates by count - idx
@@ -299,10 +300,20 @@ machine clear_bool_prefix(
     transition idx < count {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_prefix(buf, idx + 1, count)
+            buf[idx] = value;
+            set_bool_prefix(buf, idx + 1, count, value)
         }
     }
+}
+
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length && idx <= count
+{
+    set_bool_prefix(buf, idx, count, false)
 }
 
 machine clear_u64_prefix(
@@ -348,7 +359,8 @@ machine record_call_edge(
     edge_len: u64,
     edge_targets: @mutable [u64],
     has_self_loop: @mutable [bool],
-    call_counts: @mutable [u64]
+    call_counts: @mutable [u64],
+    edge_overflow: @mutable bool
 ) -> u64
     requires caller_index < has_self_loop.length && target_index < call_counts.length
     requires row_start <= edge_len && edge_len <= edge_targets.length
@@ -373,7 +385,10 @@ machine record_call_edge(
                             edge_targets[edge_len] = target_index;
                             edge_len + 1
                         },
-                        _ -> edge_len
+                        _ -> {
+                            $edge_overflow = true;
+                            edge_len
+                        }
                     }
             }
     }
@@ -390,7 +405,8 @@ machine collect_body_calls_loop(
     edge_len: u64,
     edge_targets: @mutable [u64],
     has_self_loop: @mutable [bool],
-    call_counts: @mutable [u64]
+    call_counts: @mutable [u64],
+    edge_overflow: @mutable bool
 ) -> u64
     requires caller_index < function_count && function_count <= machine_entries.length
     requires function_count <= has_self_loop.length && function_count <= call_counts.length
@@ -404,7 +420,7 @@ machine collect_body_calls_loop(
             let target_machine: u64 = body_targets[call_slot_index];
             let target_index: u64 = lookup_machine_function_in_slice(machine_entries, function_count, target_machine);
             let next_edge_len: u64 = match target_index < function_count {
-                true -> record_call_edge(caller_index, target_index, row_start, edge_len, edge_targets, has_self_loop, call_counts),
+                true -> record_call_edge(caller_index, target_index, row_start, edge_len, edge_targets, has_self_loop, call_counts, edge_overflow),
                 _ -> edge_len
             };
             let clamped_edge_len: u64 = match next_edge_len >= row_start {
@@ -422,7 +438,8 @@ machine collect_body_calls_loop(
                 clamped_edge_len,
                 edge_targets,
                 has_self_loop,
-                call_counts
+                call_counts,
+                edge_overflow
             )
         },
         _ -> edge_len
@@ -437,7 +454,8 @@ machine build_csr_graph_loop(
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
     has_self_loop: @mutable [bool],
-    call_counts: @mutable [u64]
+    call_counts: @mutable [u64],
+    edge_overflow: @mutable bool
 ) -> u64
     requires caller_index <= functions.length && functions.length <= machine_entries.length
     requires functions.length < edge_offsets.length
@@ -449,35 +467,51 @@ machine build_csr_graph_loop(
     transition caller_index < functions.length {
         true -> {
             let row: FunctionCallGraphRow = functions[caller_index];
-            let clamped_body_calls: u64 = match row.body_call_count <= MAX_CALLS_PER_FUNCTION {
-                true -> row.body_call_count,
-                _ -> MAX_CALLS_PER_FUNCTION
-            };
-            let after_body: u64 = collect_body_calls_loop(
-                caller_index,
-                @row.body_call_targets[..],
-                clamped_body_calls,
-                0,
-                machine_entries,
-                functions.length,
-                edge_len,
-                edge_len,
-                edge_targets,
-                has_self_loop,
-                call_counts
-            );
-            let after_tail: u64 = match row.has_tail_call_target {
+            match row.body_call_count > MAX_CALLS_PER_FUNCTION {
                 true -> {
-                    let tail_target: u64 = lookup_machine_function_in_slice(machine_entries, functions.length, row.tail_call_target);
-                    match tail_target < functions.length {
-                        true -> record_call_edge(caller_index, tail_target, edge_len, after_body, edge_targets, has_self_loop, call_counts),
-                        _ -> after_body
-                    }
+                    $edge_overflow = true;
+                    edge_len
                 },
-                _ -> after_body
-            };
-            edge_offsets[caller_index + 1] = after_tail;
-            build_csr_graph_loop(functions, machine_entries, caller_index + 1, after_tail, edge_offsets, edge_targets, has_self_loop, call_counts)
+                _ -> {
+                    let after_body: u64 = collect_body_calls_loop(
+                        caller_index,
+                        @row.body_call_targets[..],
+                        row.body_call_count,
+                        0,
+                        machine_entries,
+                        functions.length,
+                        edge_len,
+                        edge_len,
+                        edge_targets,
+                        has_self_loop,
+                        call_counts,
+                        edge_overflow
+                    );
+                    let after_tail: u64 = match row.has_tail_call_target {
+                        true -> {
+                            let tail_target: u64 = lookup_machine_function_in_slice(machine_entries, functions.length, row.tail_call_target);
+                            match tail_target < functions.length {
+                                true ->
+                                    record_call_edge(caller_index, tail_target, edge_len, after_body, edge_targets, has_self_loop, call_counts, edge_overflow),
+                                _ -> after_body
+                            }
+                        },
+                        _ -> after_body
+                    };
+                    edge_offsets[caller_index + 1] = after_tail;
+                    build_csr_graph_loop(
+                        functions,
+                        machine_entries,
+                        caller_index + 1,
+                        after_tail,
+                        edge_offsets,
+                        edge_targets,
+                        has_self_loop,
+                        call_counts,
+                        edge_overflow
+                    )
+                }
+            }
         },
         _ -> edge_len
     }
@@ -593,7 +627,7 @@ machine tarjan_dfs_loop(
     order_len: u64,
     in_cycle: @mutable [bool],
     remaining_steps: u64
-)
+) -> u64
     requires function_count < edge_offsets.length
     requires function_count <= has_self_loop.length && function_count <= discovery_index.length && function_count <= lowlink.length
     requires function_count <= on_stack.length && function_count <= tarjan_stack.length && function_count <= dfs_stack.length
@@ -603,6 +637,7 @@ machine tarjan_dfs_loop(
     requires tarjan_depth <= tarjan_stack.length
     requires dfs_depth <= dfs_stack.length
     requires order_len <= order.length
+    ensures result <= order.length
     terminates by remaining_steps
 {
     transition remaining_steps > 0 {
@@ -613,7 +648,7 @@ machine tarjan_dfs_loop(
                     let frame: TarjanDfsFrame = dfs_stack[top_slot];
                     let current_node: u64 = frame.node_index;
                     match current_node >= function_count {
-                        true -> {},
+                        true -> order_len,
                         _ -> {
                             let row_end_raw: u64 = edge_offsets[current_node + 1];
                             let row_end: u64 = match row_end_raw <= edge_targets.length {
@@ -625,7 +660,7 @@ machine tarjan_dfs_loop(
                                     let callee_node: u64 = edge_targets[frame.edge_cursor];
                                     dfs_stack[top_slot].edge_cursor = frame.edge_cursor + 1;
                                     match callee_node >= function_count || callee_node >= discovery_index.length || callee_node >= lowlink.length
-                                        || callee_node >= on_stack.length || callee_node >= edge_offsets.length {
+                                            || callee_node >= on_stack.length || callee_node >= edge_offsets.length {
                                         true ->
                                             tarjan_dfs_loop(
                                                 function_count,
@@ -681,7 +716,7 @@ machine tarjan_dfs_loop(
                                                                 remaining_steps - 1
                                                             )
                                                         },
-                                                        _ -> {}
+                                                        _ -> order_len
                                                     },
                                                 _ -> {
                                                     match on_stack[callee_node] {
@@ -820,7 +855,7 @@ machine tarjan_dfs_loop(
                                                 remaining_steps - 1
                                             )
                                         },
-                                        _ -> {}
+                                        _ -> order_len
                                     },
                                 _ ->
                                     tarjan_dfs_loop(
@@ -843,10 +878,10 @@ machine tarjan_dfs_loop(
                                         remaining_steps - 1
                                     )
                             },
-                        _ -> {}
+                        _ -> order_len
                     }
             },
-        _ -> {}
+        _ -> order_len
     }
 }
 
@@ -893,10 +928,9 @@ public machine compute_bottom_up_order_into(
     call_counts: @mutable [u64]
 ) -> BottomUpOrderSliceSummary {
     let function_count: u64 = functions.length;
-    let capacity_ok: bool = function_count <= machine_entries.length && function_count < edge_offsets.length
-        && function_count <= has_self_loop.length && function_count <= discovery_index.length && function_count <= lowlink.length
-        && function_count <= on_stack.length && function_count <= tarjan_stack.length && function_count <= dfs_stack.length
-        && function_count <= order.length && function_count <= in_cycle.length && function_count <= call_counts.length;
+    let capacity_ok: bool = function_count <= machine_entries.length && function_count < edge_offsets.length && function_count <= has_self_loop.length
+        && function_count <= discovery_index.length && function_count <= lowlink.length && function_count <= on_stack.length && function_count <= tarjan_stack.length
+        && function_count <= dfs_stack.length && function_count <= order.length && function_count <= in_cycle.length && function_count <= call_counts.length;
     match capacity_ok {
         false -> BottomUpOrderSliceSummary { function_count: 0, overflow: true },
         true -> {
@@ -907,6 +941,7 @@ public machine compute_bottom_up_order_into(
             clear_bool_prefix(on_stack, 0, function_count);
             clear_bool_prefix(in_cycle, 0, function_count);
             fill_unvisited_loop(discovery_index, 0, function_count);
+            mutable edge_overflow: bool = false;
             let total_edges: u64 = build_csr_graph_loop(
                 functions,
                 machine_entries,
@@ -915,30 +950,45 @@ public machine compute_bottom_up_order_into(
                 edge_offsets,
                 edge_targets,
                 has_self_loop,
-                call_counts
+                call_counts,
+                @mutable edge_overflow
             );
-            let node_budget: u64 = sat_add_u64(sat_add_u64(function_count, function_count), function_count);
-            let step_budget: u64 = sat_add_u64(sat_add_u64(node_budget, total_edges), 1);
-            tarjan_dfs_loop(
-                function_count,
-                edge_offsets,
-                edge_targets,
-                has_self_loop,
-                0,
-                0,
-                discovery_index,
-                lowlink,
-                on_stack,
-                tarjan_stack,
-                0,
-                dfs_stack,
-                0,
-                order,
-                0,
-                in_cycle,
-                step_budget
-            );
-            BottomUpOrderSliceSummary { function_count: function_count, overflow: false }
+            match edge_overflow {
+                true -> {
+                    set_bool_prefix(in_cycle, 0, function_count, true);
+                    BottomUpOrderSliceSummary { function_count: 0, overflow: true }
+                },
+                false -> {
+                    let node_budget: u64 = sat_add_u64(sat_add_u64(function_count, function_count), function_count);
+                    let step_budget: u64 = sat_add_u64(sat_add_u64(node_budget, total_edges), 1);
+                    let final_order_len: u64 = tarjan_dfs_loop(
+                        function_count,
+                        edge_offsets,
+                        edge_targets,
+                        has_self_loop,
+                        0,
+                        0,
+                        discovery_index,
+                        lowlink,
+                        on_stack,
+                        tarjan_stack,
+                        0,
+                        dfs_stack,
+                        0,
+                        order,
+                        0,
+                        in_cycle,
+                        step_budget
+                    );
+                    match final_order_len == function_count {
+                        true -> BottomUpOrderSliceSummary { function_count: function_count, overflow: false },
+                        false -> {
+                            set_bool_prefix(in_cycle, 0, function_count, true);
+                            BottomUpOrderSliceSummary { function_count: 0, overflow: true }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1029,7 +1079,8 @@ public machine is_baseline_simd_candidate(
     caller: @BaselineSimdFunctionProfile,
     callee: @BaselineSimdFunctionProfile
 ) -> bool {
-    match callee.call_count > 0 || callee.normalized_foreign_call_count > 0 || callee.boundary_settlement_count > 0 {
+    match callee.local_slot_count > MAX_SLOTS || callee.structural_param_count > MAX_SLOTS || caller.local_slot_count > MAX_SLOTS || caller.structural_param_count > MAX_SLOTS
+            || callee.call_count > 0 || callee.normalized_foreign_call_count > 0 || callee.boundary_settlement_count > 0 {
         true -> false,
         _ ->
             match callee.total_instructions > BASELINE_SIMD_LEAF_INSTRUCTIONS || callee.block_count > BASELINE_SIMD_LEAF_BLOCKS {
@@ -1206,7 +1257,10 @@ machine partition_tail_work_loop(
                 }
             }
         },
-        _ -> PartitionWorkCounts { entry_work_count: entry_work_count, tail_exit_work_count: tail_exit_work_count }
+        _ -> PartitionWorkCounts {
+                entry_work_count: entry_work_count,
+                tail_exit_work_count: tail_exit_work_count
+            }
     }
 }
 
@@ -1251,39 +1305,26 @@ public machine split_call_site_provenance_into(
     };
     let capacity_ok: bool = edges.length <= out_entry_edges.length && work.length <= out_entry_work.length && work.length <= out_tail_exit_work.length;
     match capacity_ok {
-        false -> SplitCallProvenanceSliceSummary {
-            valid: false,
-            overflow: true,
-            has_entry: false,
-            entry_operation_id: 0,
-            entry_edge_count: 0,
-            entry_obligation_count: 0,
-            entry_work_count: 0,
-            tail_exit_work_count: 0
-        },
+        false ->
+            SplitCallProvenanceSliceSummary {
+                valid: false,
+                overflow: true,
+                has_entry: false,
+                entry_operation_id: 0,
+                entry_edge_count: 0,
+                entry_obligation_count: 0,
+                entry_work_count: 0,
+                tail_exit_work_count: 0
+            },
         true -> {
             // Check the unsplit input first so unclaimed return-edge work settlements fail closed.
-            let unsplit_claimed_ok: bool = work_settles_only_claimed_sites_loop(
-                work,
-                work.length,
-                call_operation_id,
-                edges,
-                edges.length,
-                0
-            );
+            let unsplit_claimed_ok: bool = work_settles_only_claimed_sites_loop(work, work.length, call_operation_id, edges, edges.length, 0);
             match unsplit_claimed_ok {
                 false -> invalid,
                 true ->
                     match has_tail_return_edge {
                         true -> {
-                            let entry_edge_count: u64 = filter_non_return_edges_loop(
-                                edges,
-                                edges.length,
-                                tail_return_edge_id,
-                                0,
-                                out_entry_edges,
-                                0
-                            );
+                            let entry_edge_count: u64 = filter_non_return_edges_loop(edges, edges.length, tail_return_edge_id, 0, out_entry_edges, 0);
                             let counts: PartitionWorkCounts = partition_tail_work_loop(
                                 work,
                                 work.length,
@@ -1295,16 +1336,17 @@ public machine split_call_site_provenance_into(
                                 0
                             );
                             match entry_edge_count == 0 && counts.entry_work_count == 0 && obligation_count == 0 {
-                                true -> SplitCallProvenanceSliceSummary {
-                                    valid: true,
-                                    overflow: false,
-                                    has_entry: false,
-                                    entry_operation_id: 0,
-                                    entry_edge_count: 0,
-                                    entry_obligation_count: 0,
-                                    entry_work_count: 0,
-                                    tail_exit_work_count: counts.tail_exit_work_count
-                                },
+                                true ->
+                                    SplitCallProvenanceSliceSummary {
+                                        valid: true,
+                                        overflow: false,
+                                        has_entry: false,
+                                        entry_operation_id: 0,
+                                        entry_edge_count: 0,
+                                        entry_obligation_count: 0,
+                                        entry_work_count: 0,
+                                        tail_exit_work_count: counts.tail_exit_work_count
+                                    },
                                 _ -> {
                                     let claimed_ok: bool = work_settles_only_claimed_sites_loop(
                                         out_entry_work,
@@ -1315,16 +1357,17 @@ public machine split_call_site_provenance_into(
                                         0
                                     );
                                     match claimed_ok {
-                                        true -> SplitCallProvenanceSliceSummary {
-                                            valid: true,
-                                            overflow: false,
-                                            has_entry: true,
-                                            entry_operation_id: call_operation_id,
-                                            entry_edge_count: entry_edge_count,
-                                            entry_obligation_count: obligation_count,
-                                            entry_work_count: counts.entry_work_count,
-                                            tail_exit_work_count: counts.tail_exit_work_count
-                                        },
+                                        true ->
+                                            SplitCallProvenanceSliceSummary {
+                                                valid: true,
+                                                overflow: false,
+                                                has_entry: true,
+                                                entry_operation_id: call_operation_id,
+                                                entry_edge_count: entry_edge_count,
+                                                entry_obligation_count: obligation_count,
+                                                entry_work_count: counts.entry_work_count,
+                                                tail_exit_work_count: counts.tail_exit_work_count
+                                            },
                                         _ -> invalid
                                     }
                                 }
@@ -1335,16 +1378,17 @@ public machine split_call_site_provenance_into(
                                 true -> invalid,
                                 _ ->
                                     match work.length == 0 && obligation_count == 0 {
-                                        true -> SplitCallProvenanceSliceSummary {
-                                            valid: true,
-                                            overflow: false,
-                                            has_entry: false,
-                                            entry_operation_id: 0,
-                                            entry_edge_count: 0,
-                                            entry_obligation_count: 0,
-                                            entry_work_count: 0,
-                                            tail_exit_work_count: 0
-                                        },
+                                        true ->
+                                            SplitCallProvenanceSliceSummary {
+                                                valid: true,
+                                                overflow: false,
+                                                has_entry: false,
+                                                entry_operation_id: 0,
+                                                entry_edge_count: 0,
+                                                entry_obligation_count: 0,
+                                                entry_work_count: 0,
+                                                tail_exit_work_count: 0
+                                            },
                                         _ -> {
                                             let claimed_ok: bool = work_settles_only_claimed_sites_loop(
                                                 work,

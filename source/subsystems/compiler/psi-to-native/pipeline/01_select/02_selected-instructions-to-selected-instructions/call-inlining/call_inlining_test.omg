@@ -209,6 +209,47 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     );
     require_true(ovf_summary.overflow && ovf_summary.function_count == 0u64);
 
+    // Undersized edge_targets fails closed with overflow = true and marks every function cyclic
+    // instead of silently dropping mutual-recursion call-graph edges.
+    mutable tiny_targets: [u64; 1];
+    let edge_ovf: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_into(
+        @funcs[0u64..6u64],
+        @mutable entries[..],
+        @mutable edge_offsets[..],
+        @mutable tiny_targets[..],
+        @mutable has_self_loop[..],
+        @mutable discovery_index[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(edge_ovf.overflow && edge_ovf.function_count == 0u64 && in_cycle[0u64] && in_cycle[3u64] && in_cycle[4u64]);
+
+    // body_call_count > MAX_CALLS_PER_FUNCTION fails closed instead of silently clamping calls.
+    mutable bad_call_funcs: [|bsp|::FunctionCallGraphRow; 2];
+    bad_call_funcs[0u64].machine_id = 10u64;
+    bad_call_funcs[0u64].body_call_count = 9u64;
+    bad_call_funcs[1u64].machine_id = 20u64;
+    let count_ovf: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@bad_call_funcs[..]);
+    require_true(count_ovf.function_count == 0u64 && count_ovf.in_cycle[0u64] && count_ovf.in_cycle[1u64]);
+
+    // Truncated SIMD profile slot/param counts (> MAX_SLOTS) fail closed.
+    mutable simd_caller: |bsp|::BaselineSimdFunctionProfile;
+    simd_caller.has_packed_op = true;
+    mutable simd_callee: |bsp|::BaselineSimdFunctionProfile;
+    simd_callee.total_instructions = 16u64;
+    simd_callee.block_count = 1u64;
+    simd_callee.has_packed_op = true;
+    simd_callee.local_slot_count = 9u64;
+    require_true(!|bsp|::is_baseline_simd_candidate(@simd_caller, @simd_callee));
+    simd_callee.local_slot_count = 0u64;
+    simd_caller.structural_param_count = 9u64;
+    require_true(!|bsp|::is_baseline_simd_candidate(@simd_caller, @simd_callee));
+
     machine fill_wide_chain(
         rows: @mutable [|bsp|::FunctionCallGraphRow],
         i: u64
@@ -354,10 +395,29 @@ public machine test_split_call_site_provenance()
     require_true(!|bsp|::split_call_site_provenance(@unclaimed_tail_exit).valid);
 
     // 10-edge slice test above the old MAX_EDGES = 8 cap via split_call_site_provenance_into.
-    let wide_edges: [u64; 10] = [10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 99u64];
+    let wide_edges: [u64; 10] = [
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64,
+        99u64
+    ];
     let wide_work: [|bsp|::WorkSettlementRow; 2] = [
-        |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99u64, work_units: 3u64 },
-        |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 18u64, work_units: 2u64 }
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_EDGE,
+            site_id: 99u64,
+            work_units: 3u64
+        },
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_EDGE,
+            site_id: 18u64,
+            work_units: 2u64
+        }
     ];
     mutable out_edges: [u64; 10];
     mutable out_entry_work: [|bsp|::WorkSettlementRow; 2];
@@ -373,8 +433,8 @@ public machine test_split_call_site_provenance()
         @mutable out_entry_work[..],
         @mutable out_tail_work[..]
     );
-    require_true(wide_split.valid && !wide_split.overflow && wide_split.has_entry && wide_split.entry_edge_count == 9u64
-        && wide_split.entry_work_count == 1u64 && wide_split.tail_exit_work_count == 1u64 && out_edges[8u64] == 18u64);
+    require_true(wide_split.valid && !wide_split.overflow && wide_split.has_entry && wide_split.entry_edge_count == 9u64 && wide_split.entry_work_count == 1u64
+        && wide_split.tail_exit_work_count == 1u64 && out_edges[8u64] == 18u64);
 
     // Undersized output edge slice fails closed with overflow = true.
     mutable tiny_edges: [u64; 4];
@@ -946,7 +1006,8 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
         blocks: @mutable [|ip|::CfgBlock],
         i: u64
     )
-        requires blocks.length == 20u64 && i <= 20u64
+        requires
+        blocks.length == 20u64 && i <= 20u64
         terminates by 20u64 - i
     {
         transition i < 20u64 {
