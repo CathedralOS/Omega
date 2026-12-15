@@ -1312,3 +1312,91 @@ public machine test_generic_binders_at_page_end()
     |prep|::prepare_data_layout(@tables, @resolved, definition, owner, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let const_name: u32 = |rside|::intern_name(@mutable resolved.names, "BAD_CONST");
+    let const_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, const_name, true, 0u32, 0u64, 9u64);
+    let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "BadRecord");
+    let data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, data_name, true, 1u32, 10u64, 19u64);
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "bad_fn");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 2u32, 20u64, 26u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = make_uint_node(1u64);
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::Dereference,
+            operand: make_handle(0u64)
+        }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Add,
+            left: make_handle(2u64),
+            right: make_handle(3u64),
+            policy: |numeric|::ARITH_EXACT,
+            negation: false
+        }
+    };
+    tables.expressions.count = 5u64;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // 1. Positive / negative twin: valid integer const succeeds; missing initializer handle fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let ok_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, ok_const, const_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, const_sym).kind == |pside|::CONST_UINT);
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let empty_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: |rel|::PageHandle { .. }, .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, empty_const, const_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+
+    // 2. Negative twin: dereference in const initializer fails closed with PREP_REFUSAL_NON_CONST_EXPR.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let deref_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1u64), .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, deref_const, const_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    // 3. Negative twin: unsupported boolean arithmetic in const initializer fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let bool_add_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(4u64), .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, bool_add_const, const_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    // 4. Negative twin: non-empty DataDefinition.members with zero start arena_index fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let bad_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: |rel|::PageHandle { .. }, count: 1u32 };
+    let bad_data: |decl|::DataDefinition = |decl|::DataDefinition { members: bad_span, .. };
+    |prep|::prepare_data_layout(@tables, @resolved, bad_data, data_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+
+    // 5. Negative twin: non-empty Machine.nested_machines with zero start arena_index fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let bad_nested: |machines|::Machine = |machines|::Machine { nested_machines: bad_span, .. };
+    |prep|::prepare_machine_spec(@tables, @resolved, bad_nested, fn_sym, 2u32, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+
+    // 6. Negative twin: non-empty Machine.statements with zero start arena_index fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let bad_body: |machines|::Machine = |machines|::Machine { statements: bad_span, .. };
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, bad_body, fn_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+}
