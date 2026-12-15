@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -24,29 +23,25 @@ public machine test_candidate_error_and_pass_policies()
     crashes? Trap
 {
     match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::Diagnostics, false) {
-        |cet|::CompileReviewCauseKind::Compilation -> {
-        },
+        |cet|::CompileReviewCauseKind::Compilation -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::SourceCompletion, false) {
-        |cet|::CompileReviewCauseKind::Compilation -> {
-        },
+        |cet|::CompileReviewCauseKind::Compilation -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::BuildConsentRequired, true) {
-        |cet|::CompileReviewCauseKind::BuildConsentRequired -> {
-        },
+        |cet|::CompileReviewCauseKind::BuildConsentRequired -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::BuildConsentRequired, false) {
-        |cet|::CompileReviewCauseKind::Encoding -> {
-        },
+        |cet|::CompileReviewCauseKind::Encoding -> {},
         _ -> {
             crash Trap;
         }
@@ -67,15 +62,13 @@ public machine test_candidate_error_and_pass_policies()
     assert_true(long_name.shown_bytes == 256u64 && long_name.omitted_bytes == 44u64);
 
     match |cet|::select_candidate_pass_plan(0u64) {
-        |cet|::CandidatePassPlan::ReturnDiscoveryDirectly -> {
-        },
+        |cet|::CandidatePassPlan::ReturnDiscoveryDirectly -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cet|::select_candidate_pass_plan(2u64) {
-        |cet|::CandidatePassPlan::RunBoundPass -> {
-        },
+        |cet|::CandidatePassPlan::RunBoundPass -> {},
         _ -> {
             crash Trap;
         }
@@ -116,15 +109,13 @@ public machine test_timings_nesting_and_source_error_policies()
     assert_true(outer_exit.remaining_depth == 0u64 && outer_exit.emit_run_micros);
 
     match |cet|::classify_submodule_edge(true) {
-        |cet|::GitSubmoduleEdgeKind::PinnedCommit -> {
-        },
+        |cet|::GitSubmoduleEdgeKind::PinnedCommit -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cet|::classify_submodule_edge(false) {
-        |cet|::GitSubmoduleEdgeKind::ManifestOnly -> {
-        },
+        |cet|::GitSubmoduleEdgeKind::ManifestOnly -> {},
         _ -> {
             crash Trap;
         }

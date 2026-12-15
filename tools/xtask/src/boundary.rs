@@ -2038,15 +2038,15 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
     (
-        "source/subsystems/package-manager/dependency-declarations-edit",
+        "source/subsystems/package-manager/dependencies/declarations-edit",
         "pm_dependency_declarations_edit",
     ),
     (
-        "source/subsystems/package-manager/dependency-graph-reconcile",
+        "source/subsystems/package-manager/dependencies/graph-reconcile",
         "pm_dependency_graph_reconcile",
     ),
     (
-        "source/subsystems/package-manager/local-capture-policy-and-identity",
+        "source/subsystems/package-manager/source-acquisition/local-capture-policy-and-identity",
         "package_manager_local_capture_policy_and_identity",
     ),
     (
@@ -2054,11 +2054,11 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "package_manager_lockfile_primitives",
     ),
     (
-        "source/subsystems/package-manager/project-services-and-command-state",
+        "source/subsystems/package-manager/project/services-and-command-state",
         "pm_project_services_and_command_state",
     ),
     (
-        "source/subsystems/package-manager/publication-transaction",
+        "source/subsystems/package-manager/lockfile/publication-transaction",
         "pm_publication_transaction",
     ),
     (
@@ -2078,7 +2078,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "source_acquisition_selection",
     ),
     (
-        "source/subsystems/package-manager/transaction-review-and-state",
+        "source/subsystems/package-manager/transaction/review-and-state",
         "package_manager_transaction_review_and_state",
     ),
     (
