@@ -1,3 +1,5 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use source-syntax/lower_source_batch.omg as lower;
 use source-syntax/type_source_batch.omg as type_batch;
@@ -107,6 +109,13 @@ public machine test_lower_calls_across_pages()
     check(program.insts[0].op == |ir|::OP_CALL && program.insts[0].arg_a == g);
     check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == h);
     check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE && prepared.expr_const[0].kind == |prep|::CONST_NONE);
+
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 3);
+    program.insts[0].arg_a = |prep|::SPEC_NONE;
+    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    check(!|checking|::is_admitted(@checked) && checked.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 
     facts[1].generation = facts[0].generation;
     check(|lower|::lower_with_entry(

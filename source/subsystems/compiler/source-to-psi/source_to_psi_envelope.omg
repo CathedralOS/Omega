@@ -395,6 +395,17 @@ public data Stage06Workspace {
     verdict: |cverdict|::CheckedProgramVerdict;
 }
 
+// Stage 06 consumes the shared type pool and the complete lowered program.
+// All frontends retain the same checked verdict for publication or execution.
+public machine check_lowered(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool {
+    |stage06_check|::check_lowered_program(program, typed, verdict);
+    |stage06_check|::is_admitted(verdict)
+}
+
 public machine parse_through_check_text(
     source: @[u8],
     workspace: @mutable Stage06Workspace
@@ -439,8 +450,7 @@ public machine check_parsed_text(
                             transition |lpir|::is_ok(@workspace.lowered) {
                                 false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
                                 true -> {
-                                    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
-                                    transition |stage06_check|::is_admitted(@workspace.verdict) {
+                                    transition check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
                                         true -> ParseThroughCheckResult::Complete,
                                         false -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
                                     }
@@ -512,8 +522,7 @@ public machine parse_and_publish_psi_text(
                                     transition |lpir|::is_ok(@workspace.lowered) {
                                         false -> ParseAndPublishResult::LowerRefused { refusal: workspace.lowered.refusal },
                                         true -> {
-                                            |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
-                                            transition |stage06_check|::is_admitted(@workspace.verdict) {
+                                            transition check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
                                                 false -> ParseAndPublishResult::CheckRefused { refusal: workspace.verdict.refusal },
                                                 true -> {
                                                     |stage07_publish|::publish_checked_program(
