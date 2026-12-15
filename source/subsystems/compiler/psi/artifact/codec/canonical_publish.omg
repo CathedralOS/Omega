@@ -3070,6 +3070,31 @@ machine push_structural_home(
     }
 }
 
+// A copy of a shared view keeps its backing but gets a distinct
+// operation result. Its full operand path includes the descriptor field.
+public machine push_shared_view_copy(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    source: u64,
+    first: u64,
+    count: u64
+) -> u64 {
+    let slot: u64 = storage -| 1;
+    transition {
+        storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
+        producer == 0 || source == 0 || first > CANONICAL_MAX_PATH_SEGS || count > 16 -> 0,
+        first > input.path_seg_count || count > input.path_seg_count - first -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[slot];
+            transition row.id == storage && shared_byte_view(row) && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
+                true -> push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_STRUCTURAL_LEAF_COPY, source, first as u32, count as u32),
+                false -> 0
+            }
+        }
+    }
+}
+
 // A byte literal has its own declared place. The establishment writes
 // that destination and returns Unit, so it never allocates a result row.
 public machine push_byte_literal(
@@ -3086,7 +3111,7 @@ public machine push_byte_literal(
     let offset: u64 = input.name_len;
     transition {
         producer == 0 || storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
-        input.structural_types[at].id != storage || !literal_type(input.structural_types[at]) -> 0,
+        input.structural_types[at].id != storage || !shared_byte_view(input.structural_types[at]) -> 0,
         slot >= input.structural_places.length || op >= input.ops.length || item >= input.struct_ops.length -> 0,
         bytes.length > CANONICAL_MAX_NAMES || offset > CANONICAL_MAX_NAMES || bytes.length > CANONICAL_MAX_NAMES - offset -> 0,
         _ -> {
@@ -3123,7 +3148,7 @@ public machine push_byte_literal(
     }
 }
 
-machine literal_type(
+machine shared_byte_view(
     spec: PublishedStructuralTypeSpec
 ) -> bool {
     spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
@@ -6311,7 +6336,7 @@ machine validate_machine_effects_and_ranks(
             _ -> {
                 let kind: |places|::StructuralPlaceWire = input.structural_places[slot].kind;
                 let at: u64 = find_structural_type_slot_top(input, kind.id_a, 0);
-                kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && at < input.structural_type_count && at < input.structural_types.length && literal_type(input.structural_types[at])
+                kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && at < input.structural_type_count && at < input.structural_types.length && shared_byte_view(input.structural_types[at])
             }
         }
     }

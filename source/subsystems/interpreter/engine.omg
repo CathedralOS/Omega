@@ -5367,7 +5367,14 @@ machine exec_struct_leaf_copy(
     transition pr.status == |codec|::CODEC_OK && pl.found && has_pres {
         false -> yield_op(RunEvent::Malformed { code: 147u8 }),
         true -> {
-            let copy_view: bool = pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME;
+            // The descriptor is a value in its own right. Retain its
+            // backing now, before a later argument can replace the field.
+            let src_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+            let field: |st|::PlaceLookupResult = match pl.binding.kind == |st|::PLACE_HOME && src_p.len != 0 {
+                true -> |st|::byte_field_get(vm, pl.binding.root_id, src_p),
+                false -> |st|::PlaceLookupResult { found: false, binding: |st|::empty_place() }
+            };
+            let copy_view: bool = field.found || (pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME);
             transition {
                 !copy_view && pl.binding.layout.projected_size != 0u64 -> {
                     let target: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, pres_ty, pres_ty, 1u64, |st|::MAX_PATH_DEPTH);
@@ -5380,7 +5387,10 @@ machine exec_struct_leaf_copy(
                     }
                 },
                 copy_view -> {
-                    mutable vb: |st|::PlaceBinding = pl.binding;
+                    mutable vb: |st|::PlaceBinding = match field.found {
+                        true -> field.binding,
+                        false -> pl.binding
+                    };
                     // An element view carries its element type across aliases.
                     // Later conversions need it to recover the source stride.
                     match vb.kind != |st|::PLACE_ELEM_VIEW {
@@ -5395,7 +5405,6 @@ machine exec_struct_leaf_copy(
                     }
                 },
                 _ -> {
-                    let src_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
                     let copy_len: u64 = match ext > 0u64 {

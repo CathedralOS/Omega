@@ -110,6 +110,29 @@ public machine test_structural_case_membership_preserves_the_subject_path()
     check(publication.input.struct_ops[0].count_a == 1 && publication.input.path_segs[0].field_index == 1);
 }
 
+public machine test_borrowed_direct_call_captures_shared_byte_fields_and_literals()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Options<'s> { enabled: bool; alias: @'s[u8]; } machine use_bytes(x: @[u8]) {} machine main(options: @Options) { use_bytes(options.alias); use_bytes(\"test\"); }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_arg_count == 2 && publication.input.struct_op_result_count == 1);
+    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.struct_args[0].seg_count == 0 && publication.input.struct_args[1].seg_count == 0);
+    check(publication.input.struct_args[0].access == publication.input.struct_args[1].access);
+    check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
+    check(publication.input.path_seg_count == 1 && publication.input.path_segs[0].field_index == 1);
+}
+
 public machine test_borrowed_direct_call_preserves_nested_fields()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

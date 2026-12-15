@@ -752,6 +752,43 @@ machine projects_place(
     opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_CASE_TEST
 }
 
+// Match lower/places/lending.rs. A shared byte argument observes
+// the descriptor at evaluation time, even if another argument writes
+// to its containing record before the call.
+machine capture_byte_field(
+    ty: u32,
+    slot: u64,
+    source: u64,
+    path: @|projection|::Projection,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let key: u64 = (ty as u64) -| 1;
+    let first: u64 = workspace.input.path_seg_count;
+    transition {
+        key >= workspace.storage_types.ids.length || workspace.storage_types.ids[key] == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) -> block_state_error(CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let id: u64 = workspace.storage_types.ids[key];
+            let place: u64 = |canonical_publish|::push_shared_view_copy(@mutable workspace.input, state.next_op_id, id, source, first, path.count);
+            transition place != 0 {
+                false -> block_state_error(CANONICAL_PUB_CAPACITY),
+                true -> {
+                    workspace.value_places[slot] = |projection|::Place {
+                        id: place,
+                        storage: id,
+                        access: |declaration|::ACCESS_SHARED_BORROW,
+                        ..
+                    };
+                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
+                }
+            }
+        }
+    }
+}
+
 machine emit_projection(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
@@ -803,6 +840,7 @@ machine emit_projection(
             transition {
                 place == 0 || (membership && member == 0) -> invalid,
                 !write && aggregate -> state,
+                !write && |views|::shared_bytes(@typed.pool, inst.type_id) -> capture_byte_field(inst.type_id, slot, place, @path, state, workspace),
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
@@ -949,7 +987,12 @@ machine emit_place(
                         false -> block_state_error(CANONICAL_PUB_CAPACITY),
                         true -> {
                             workspace.byte_literal_count = ordinal + 1u32;
-                            workspace.value_places[slot] = |projection|::Place { id: place, .. };
+                            workspace.value_places[slot] = |projection|::Place {
+                                id: place,
+                                storage: storage,
+                                access: |declaration|::ACCESS_SHARED_BORROW,
+                                ..
+                            };
                             block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                         }
                     }
@@ -1592,15 +1635,16 @@ machine publish_selected(
         transition !local.is_param || access == 0 {
             true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
             false -> {
-                let selected: |storage|::Declaration = |storage|::declare(
-                    resolved,
-                    typed,
-                    program,
-                    ty,
-                    reference,
-                    @mutable workspace.storage_types,
-                    @mutable workspace.input
-                );
+                let selected: |storage|::Declaration = match |views|::shared_bytes(@typed.pool, local.type_id) {
+                    true -> {
+                        let id: u64 = |views|::declare(@typed.pool, local.type_id, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
+                        match id == 0 {
+                            true -> |storage|::Declaration::Full,
+                            false -> |storage|::Declaration::Ready { id: id }
+                        }
+                    },
+                    false -> |storage|::declare(resolved, typed, program, ty, reference, @mutable workspace.storage_types, @mutable workspace.input)
+                };
                 transition selected {
                     |storage|::Declaration::Unsupported -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     |storage|::Declaration::Full -> CANONICAL_PUB_CAPACITY,

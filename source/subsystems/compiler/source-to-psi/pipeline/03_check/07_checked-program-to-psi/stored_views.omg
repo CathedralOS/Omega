@@ -36,6 +36,13 @@ machine shared_element(
     }
 }
 
+public machine shared_bytes(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    shared_element(pool, ty) == |types|::TYPE_U8
+}
+
 // A list names its byte descriptor, never a flattened array.
 public machine declare(
     pool: @|types|::TypePool,

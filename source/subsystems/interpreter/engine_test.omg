@@ -1266,6 +1266,55 @@ machine run_byte_field_length(
     run_module(bufs, writer.offset, 0u64, 0u64)
 }
 
+// Copy the descriptor before replacing its field. The new field is
+// empty and the captured argument must still refer to the first literal.
+public machine test_byte_field_copy_retains_the_original_descriptor(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    let bytes: @[u8] = "abc";
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 8u32);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, 20u64, bytes);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 471u64, 2u64, 21u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 472u64);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, 77u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 473u64, 3u64, 20u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::SEG_FIELD);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 77u32);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 474u64, 4u64, 20u64, "");
+    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 475u64);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, 77u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 476u64, 1u64, scalar_u64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115u8);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3u64, |tags|::ACCESS_SHARED_BORROW);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 477u64, 2u64, scalar_u64_type());
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 59u8, 77u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 926u64);
+    require_ok(writer.offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
+    require_ok(is_complete_unit(run_module(bufs, writer.offset, 0u64, 0u64)));
+    require_ok(bufs.vm.scalar_vals[0].lo == 3 && bufs.vm.scalar_vals[1].lo == 0);
+}
+
 public machine test_byte_field_length_requires_stored_field(
     bufs: @mutable EngineTestBufs
 )
