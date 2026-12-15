@@ -112,6 +112,7 @@ machine derive_segments_loop(
     vreg: u32,
     segments: @[SegmentRow],
     idx: u64,
+    expect_fragment_start: bool,
     has_prev: bool,
     prev_home: ClosingHome,
     closing: @mutable [ClosingHome],
@@ -126,91 +127,56 @@ machine derive_segments_loop(
     transition idx < segments.length {
         true -> {
             let seg: SegmentRow = segments[idx];
-            let effective_has_prev: bool = match seg.is_fragment_start {
-                true -> false,
-                _ -> has_prev
-            };
-            let current_home: ClosingHome = ClosingHome {
-                block_id: seg.block_id,
-                source_segment: seg.source_segment,
-                allocation_domain: seg.allocation_domain,
-                view: seg.view
-            };
-            match seg.opening_kind == OPENING_SOURCE_RANGE_START {
-                true -> {
-                    match effective_has_prev {
-                        true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
-                        _ -> {
-                            let up: UpsertClosingResult = match seg.is_fragment_end {
-                                true -> upsert_closing_home(closing, closing_len, current_home),
-                                _ -> UpsertClosingResult { ok: true, len: closing_len }
-                            };
-                            match up.ok {
-                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
-                                true -> derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, up.len, out, out_len)
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    match seg.opening_kind == OPENING_INCOMING_SOURCE_EDGE {
+            match seg.is_fragment_start != expect_fragment_start || (!seg.is_fragment_start && seg.block_id != prev_home.block_id) {
+                true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                false -> {
+                    let effective_has_prev: bool = match seg.is_fragment_start {
+                        true -> false,
+                        _ -> has_prev
+                    };
+                    let current_home: ClosingHome = ClosingHome {
+                        block_id: seg.block_id,
+                        source_segment: seg.source_segment,
+                        allocation_domain: seg.allocation_domain,
+                        view: seg.view
+                    };
+                    match seg.opening_kind == OPENING_SOURCE_RANGE_START {
                         true -> {
-                            let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
-                            match pos < closing_len {
-                                true -> {
-                                    let src: ClosingHome = closing[pos];
-                                    match seg.connector_target == seg.block_id && src.allocation_domain == seg.allocation_domain && src.view == seg.view {
-                                        true -> {
-                                            let up: UpsertClosingResult = match seg.is_fragment_end {
-                                                true -> upsert_closing_home(closing, closing_len, current_home),
-                                                _ -> UpsertClosingResult { ok: true, len: closing_len }
-                                            };
-                                            match up.ok {
-                                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
-                                                true -> derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, up.len, out, out_len)
-                                            }
-                                        },
-                                        _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                            match effective_has_prev {
+                                true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                _ -> {
+                                    let up: UpsertClosingResult = match seg.is_fragment_end {
+                                        true -> upsert_closing_home(closing, closing_len, current_home),
+                                        _ -> UpsertClosingResult { ok: true, len: closing_len }
+                                    };
+                                    match up.ok {
+                                        false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                        true ->
+                                            derive_segments_loop(
+                                                vreg,
+                                                segments,
+                                                idx + 1u64,
+                                                seg.is_fragment_end,
+                                                true,
+                                                current_home,
+                                                closing,
+                                                up.len,
+                                                out,
+                                                out_len
+                                            )
                                     }
-                                },
-                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                }
                             }
                         },
                         _ -> {
-                            match seg.opening_kind == OPENING_INCOMPATIBLE_FIXED_USE {
-                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                            match seg.opening_kind == OPENING_INCOMING_SOURCE_EDGE {
                                 true -> {
-                                    let incoming_pos: u64 = match seg.has_incoming {
-                                        true -> find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64),
-                                        _ -> closing_len
-                                    };
-                                    let has_src: bool = match seg.has_incoming {
-                                        true -> seg.connector_target == seg.block_id && incoming_pos < closing_len,
-                                        _ -> effective_has_prev
-                                    };
-                                    match has_src {
+                                    let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
+                                    match pos < closing_len {
                                         true -> {
-                                            let src: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
-                                                true -> closing[incoming_pos],
-                                                _ -> prev_home
-                                            };
-                                            match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain && out_len < out.length {
+                                            let src: ClosingHome = closing[pos];
+                                            match seg.connector_target == seg.block_id && src.allocation_domain == seg.allocation_domain && src.view == seg.view {
                                                 true -> {
-                                                    out[out_len] = AuthenticatedBoundary {
-                                                        virtual_register: vreg,
-                                                        source_segment: src.source_segment,
-                                                        source_domain: src.allocation_domain,
-                                                        from_view: src.view,
-                                                        dest_segment: seg.source_segment,
-                                                        dest_domain: seg.allocation_domain,
-                                                        block_id: seg.block_id,
-                                                        to_view: seg.view,
-                                                        has_incoming: seg.has_incoming,
-                                                        connector_source: seg.connector_source,
-                                                        connector_terminator: seg.connector_terminator,
-                                                        site_instruction: seg.site_instruction,
-                                                        site_operand: seg.site_operand
-                                                    };
                                                     let up: UpsertClosingResult = match seg.is_fragment_end {
                                                         true -> upsert_closing_home(closing, closing_len, current_home),
                                                         _ -> UpsertClosingResult { ok: true, len: closing_len }
@@ -222,12 +188,13 @@ machine derive_segments_loop(
                                                                 vreg,
                                                                 segments,
                                                                 idx + 1u64,
+                                                                seg.is_fragment_end,
                                                                 true,
                                                                 current_home,
                                                                 closing,
                                                                 up.len,
                                                                 out,
-                                                                out_len + 1u64
+                                                                out_len
                                                             )
                                                     }
                                                 },
@@ -236,6 +203,71 @@ machine derive_segments_loop(
                                         },
                                         _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                     }
+                                },
+                                _ -> {
+                                    match seg.opening_kind == OPENING_INCOMPATIBLE_FIXED_USE {
+                                        false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                        true -> {
+                                            let incoming_pos: u64 = match seg.has_incoming {
+                                                true -> find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64),
+                                                _ -> closing_len
+                                            };
+                                            let has_src: bool = match seg.has_incoming {
+                                                true -> seg.connector_target == seg.block_id && incoming_pos < closing_len,
+                                                _ -> effective_has_prev
+                                            };
+                                            match has_src {
+                                                true -> {
+                                                    let src: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
+                                                        true -> closing[incoming_pos],
+                                                        _ -> prev_home
+                                                    };
+                                                    match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain
+                                                            && out_len < out.length {
+                                                        true -> {
+                                                            out[out_len] = AuthenticatedBoundary {
+                                                                virtual_register: vreg,
+                                                                source_segment: src.source_segment,
+                                                                source_domain: src.allocation_domain,
+                                                                from_view: src.view,
+                                                                dest_segment: seg.source_segment,
+                                                                dest_domain: seg.allocation_domain,
+                                                                block_id: seg.block_id,
+                                                                to_view: seg.view,
+                                                                has_incoming: seg.has_incoming,
+                                                                connector_source: seg.connector_source,
+                                                                connector_terminator: seg.connector_terminator,
+                                                                site_instruction: seg.site_instruction,
+                                                                site_operand: seg.site_operand
+                                                            };
+                                                            let up: UpsertClosingResult = match seg.is_fragment_end {
+                                                                true -> upsert_closing_home(closing, closing_len, current_home),
+                                                                _ -> UpsertClosingResult { ok: true, len: closing_len }
+                                                            };
+                                                            match up.ok {
+                                                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                                                true ->
+                                                                    derive_segments_loop(
+                                                                        vreg,
+                                                                        segments,
+                                                                        idx + 1u64,
+                                                                        seg.is_fragment_end,
+                                                                        true,
+                                                                        current_home,
+                                                                        closing,
+                                                                        up.len,
+                                                                        out,
+                                                                        out_len + 1u64
+                                                                    )
+                                                            }
+                                                        },
+                                                        _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                                    }
+                                                },
+                                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -243,7 +275,11 @@ machine derive_segments_loop(
                 }
             }
         },
-        _ -> DeriveResult { status: EVIDENCE_OK, boundary_count: out_len }
+        _ ->
+            match expect_fragment_start {
+                true -> DeriveResult { status: EVIDENCE_OK, boundary_count: out_len },
+                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+            }
     }
 }
 
@@ -256,7 +292,7 @@ public machine derive_register_boundaries(
 {
     let zero_home: ClosingHome = zero_value::<ClosingHome>();
     mutable closing: [ClosingHome; 64] = zero_value::<[ClosingHome; 64]>();
-    derive_segments_loop(vreg, segments, 0u64, false, zero_home, @mutable closing[..], 0u64, out, 0u64)
+    derive_segments_loop(vreg, segments, 0u64, true, false, zero_home, @mutable closing[..], 0u64, out, 0u64)
 }
 
 // =========================================================================
@@ -436,21 +472,44 @@ machine fill_individual_copies(
     }
 }
 
+data EmitStepResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+machine clear_copy_summaries_loop(
+    out: @mutable [CopyEmissionSummary],
+    count: u64,
+    idx: u64
+)
+    requires count <= out.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            out[idx] = zero_value::<CopyEmissionSummary>();
+            clear_copy_summaries_loop(out, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
 machine emit_individual_copies(
     count: u64,
     out: @mutable [CopyEmissionSummary],
     written: u64
-) -> u64
+) -> EmitStepResult
     requires written <= out.length
-    ensures result <= out.length
+    ensures result.written <= out.length
 {
     let available: u64 = out.length - written;
-    let emit_count: u64 = match count < available {
-        true -> count,
-        false -> available
-    };
-    fill_individual_copies(out, written, emit_count, 0u64);
-    written + emit_count
+    match count <= available {
+        true -> {
+            fill_individual_copies(out, written, count, 0u64);
+            EmitStepResult { ok: true, written: written + count }
+        },
+        false -> EmitStepResult { ok: false, written: written }
+    }
 }
 
 machine emit_group_summary(
@@ -459,9 +518,9 @@ machine emit_group_summary(
     shares_exit: bool,
     out: @mutable [CopyEmissionSummary],
     written: u64
-) -> u64
+) -> EmitStepResult
     requires written <= out.length
-    ensures result <= out.length
+    ensures result.written <= out.length
 {
     match member_count > 1u64 && shares_exit {
         true ->
@@ -473,9 +532,9 @@ machine emit_group_summary(
                         exit_source_block: first.connector_source,
                         exit_terminator: first.connector_terminator
                     };
-                    written + 1u64
+                    EmitStepResult { ok: true, written: written + 1u64 }
                 },
-                false -> written
+                false -> EmitStepResult { ok: false, written: written }
             },
         false -> emit_individual_copies(member_count, out, written)
     }
@@ -525,10 +584,19 @@ machine plan_contiguous_runs_loop(
                     transition next_start > run_start && next_start <= boundaries.length {
                         true -> {
                             let member_count: u64 = next_start - run_start;
-                            let next_written: u64 = emit_group_summary(first, member_count, scanned.shares_exit, out, written);
-                            plan_contiguous_runs_loop(boundaries, next_start, remaining_steps - 1u64, out, next_written)
+                            let step: EmitStepResult = emit_group_summary(first, member_count, scanned.shares_exit, out, written);
+                            match step.ok {
+                                true -> plan_contiguous_runs_loop(boundaries, next_start, remaining_steps - 1u64, out, step.written),
+                                false -> {
+                                    clear_copy_summaries_loop(out, written, 0u64);
+                                    0u64
+                                }
+                            }
                         },
-                        false -> written
+                        false -> {
+                            clear_copy_summaries_loop(out, written, 0u64);
+                            0u64
+                        }
                     }
                 },
                 false -> written
@@ -956,10 +1024,19 @@ machine emit_ordered_group_runs_loop(
                         run.run_start + 1u64,
                         run.run_end
                     );
-                    let next_written: u64 = emit_group_summary(first_boundary, member_count, shares_exit, out, written);
-                    emit_ordered_group_runs_loop(boundaries, ordered_indices, ordered_len, runs, run_count, run_idx + 1u64, out, next_written)
+                    let step: EmitStepResult = emit_group_summary(first_boundary, member_count, shares_exit, out, written);
+                    match step.ok {
+                        true -> emit_ordered_group_runs_loop(boundaries, ordered_indices, ordered_len, runs, run_count, run_idx + 1u64, out, step.written),
+                        false -> {
+                            clear_copy_summaries_loop(out, written, 0u64);
+                            0u64
+                        }
+                    }
                 },
-                false -> emit_ordered_group_runs_loop(boundaries, ordered_indices, ordered_len, runs, run_count, run_idx + 1u64, out, written)
+                false -> {
+                    clear_copy_summaries_loop(out, written, 0u64);
+                    0u64
+                }
             }
         },
         false -> written
@@ -1007,8 +1084,14 @@ machine copy_emissions_loop(
                 false -> {
                     let scan_init: GroupScanResult = GroupScanResult { member_count: 1u64, shares_exit: first.has_incoming };
                     let scanned: GroupScanResult = scan_group_members_and_exit(boundaries, first, idx + 1u64, scan_init);
-                    let next_written: u64 = emit_group_summary(first, scanned.member_count, scanned.shares_exit, out, written);
-                    copy_emissions_loop(boundaries, idx + 1u64, out, next_written)
+                    let step: EmitStepResult = emit_group_summary(first, scanned.member_count, scanned.shares_exit, out, written);
+                    match step.ok {
+                        true -> copy_emissions_loop(boundaries, idx + 1u64, out, step.written),
+                        false -> {
+                            clear_copy_summaries_loop(out, written, 0u64);
+                            0u64
+                        }
+                    }
                 }
             }
         },
@@ -1209,7 +1292,10 @@ machine plan_sorted_runs_loop(
                 true -> {
                     let first_index: u64 = ordered_indices[run_start];
                     match first_index < boundaries.length {
-                        false -> written_count,
+                        false -> {
+                            clear_copy_summaries_loop(out, written_count, 0u64);
+                            0u64
+                        },
                         true -> {
                             let first_boundary: AuthenticatedBoundary = boundaries[first_index];
                             let scanned: SortedRunScan = scan_sorted_group_run(
@@ -1224,10 +1310,19 @@ machine plan_sorted_runs_loop(
                             transition next_start > run_start && next_start <= ordered_indices.length {
                                 true -> {
                                     let member_count: u64 = next_start - run_start;
-                                    let next_written: u64 = emit_group_summary(first_boundary, member_count, scanned.shares_exit, out, written_count);
-                                    plan_sorted_runs_loop(boundaries, ordered_indices, next_start, remaining_steps - 1u64, out, next_written)
+                                    let step: EmitStepResult = emit_group_summary(first_boundary, member_count, scanned.shares_exit, out, written_count);
+                                    match step.ok {
+                                        true -> plan_sorted_runs_loop(boundaries, ordered_indices, next_start, remaining_steps - 1u64, out, step.written),
+                                        false -> {
+                                            clear_copy_summaries_loop(out, written_count, 0u64);
+                                            0u64
+                                        }
+                                    }
                                 },
-                                false -> written_count
+                                false -> {
+                                    clear_copy_summaries_loop(out, written_count, 0u64);
+                                    0u64
+                                }
                             }
                         }
                     }
@@ -1239,20 +1334,37 @@ machine plan_sorted_runs_loop(
     }
 }
 
-machine ordered_indices_in_bounds(
+machine ordered_indices_strictly_sorted(
+    boundaries: @[AuthenticatedBoundary],
     ordered_indices: @[u64],
-    boundary_count: u64,
     idx: u64
 ) -> bool
     requires idx <= ordered_indices.length
     terminates by ordered_indices.length - idx
 {
     transition idx < ordered_indices.length {
-        true ->
-            match ordered_indices[idx] < boundary_count {
-                true -> ordered_indices_in_bounds(ordered_indices, boundary_count, idx + 1u64),
-                false -> false
-            },
+        true -> {
+            let cur: u64 = ordered_indices[idx];
+            match cur < boundaries.length {
+                false -> false,
+                true -> {
+                    let order_ok: bool = match idx > 0u64 {
+                        true -> {
+                            let prev: u64 = ordered_indices[idx - 1u64];
+                            match prev < boundaries.length {
+                                true -> ordered_index_less(boundaries, prev, cur),
+                                false -> false
+                            }
+                        },
+                        false -> true
+                    };
+                    match order_ok {
+                        true -> ordered_indices_strictly_sorted(boundaries, ordered_indices, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        },
         false -> true
     }
 }
@@ -1264,7 +1376,7 @@ public machine plan_copy_emissions_from_sorted_indices(
 ) -> u64
     ensures result <= out.length
 {
-    match ordered_indices_in_bounds(ordered_indices, boundaries.length, 0u64) {
+    match ordered_indices_strictly_sorted(boundaries, ordered_indices, 0u64) {
         true -> plan_sorted_runs_loop(boundaries, ordered_indices, 0u64, ordered_indices.length, out, 0u64),
         false -> 0u64
     }
