@@ -592,7 +592,11 @@ machine supported_local_store(
             let type_id: u32 = workspace.typed.expr_types[slot];
             transition names_local(@workspace.resolved.symbol_kind, symbol) {
                 false -> false,
-                true -> roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || integer_scalar(type_id))
+                true ->
+                    roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || local_integer(
+                        @workspace.typed,
+                        type_id
+                    ))
             }
         }
     }
@@ -637,6 +641,16 @@ machine supported_statements(
             }
         }
     }
+}
+
+// A 128-bit local uses a pooled carrier, with both words available to
+// Stage 07. Leave declaration and transfer checks on their own widths.
+machine local_integer(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) == 128
+        && |tside|::type_data_a(@typed.pool, type_id) <= 1)
 }
 
 machine signed_scalar(
@@ -814,22 +828,23 @@ machine supported_boolean_operation(
             match {
                 lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality || logical,
                 logical -> false,
-                lhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
-                rhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(lhs),
+                lhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
+                rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
-                _ -> integer_scalar(lhs) && integer_scalar(rhs)
+                _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
             }
         }
     }
 }
 
 machine supported_integer_operation(
+    typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32,
     expression: |values|::TableBinaryExpression
 ) -> bool {
     transition {
         expression.negation -> false,
-        !integer_scalar(type_id) -> false,
+        !local_integer(typed, type_id) -> false,
         expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
             expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
@@ -877,14 +892,14 @@ machine supported_expressions(
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
-                        || supported_integer_operation(typed.expr_types[index], expression)),
+                        || supported_integer_operation(typed, typed.expr_types[index], expression)),
                 // Stage 07 admits identical carriers and integer widening.
                 |values|::ExpressionNode::Cast { expression } ->
                     expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT && index < typed.expr_types.length
                         && integer_scalar(typed.expr_types[index]),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
-                        || (integer_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
+                        || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
                 |values|::ExpressionNode::Block { value } -> value.statements.count == 1 && |flow|::ends_in_crash(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
