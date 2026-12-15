@@ -732,7 +732,8 @@ machine check_candidates(
     keys[0] = |prefix|::IdentitySlot { start: 7, end: 101 };
     mutable reader: |wire|::WireReader;
     mutable row: |catalog|::MachineBodyRow;
-    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites));
+    mutable goals: [|evidence|::GoalLink; 1];
+    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites, @mutable goals[..]));
     require_true(sites.exhausted && sites.matched == 0);
 
     // Equal obligation IDs in different machines belong to distinct seals.
@@ -777,7 +778,8 @@ machine check_candidate_match(
     keys[0] = |prefix|::IdentitySlot { start: owner, end: obligation };
     mutable reader: |wire|::WireReader;
     mutable row: |catalog|::MachineBodyRow;
-    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites));
+    mutable goals: [|evidence|::GoalLink; 1];
+    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites, @mutable goals[..]));
     require_true(reader.offset == body.length && !sites.exhausted && sites.ambiguous == ambiguous && sites.matched == expected);
 }
 

@@ -95,7 +95,8 @@ machine inspect_program(
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable declaration_scratch: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
-    match |records|::read_with_declarations(bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable metadata) {
+    mutable goals: [|evidence|::GoalLink; 8192];
+    match |records|::read_with_declarations(bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable metadata, @mutable goals[..]) {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
@@ -115,7 +116,9 @@ machine inspect_program(
                             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ ->
                             close_scalar(
+                                bytes,
                                 @bytes[start..start + len],
+                                @mutable goals[..],
                                 layout,
                                 @mutable ids[..],
                                 size,
@@ -135,7 +138,9 @@ machine inspect_program(
 }
 
 machine close_scalar(
+    artifact: @[u8],
     bytes: @[u8],
+    goals: @mutable [|evidence|::GoalLink],
     layout: |records|::RecordLayout,
     ids: @mutable [|prefix|::IdentitySlot],
     size: u64,
@@ -158,7 +163,8 @@ machine close_scalar(
         @mutable ids[8192 - count..],
         @mutable tables,
         @ids[count..count + size],
-        @mutable sites
+        @mutable sites,
+        goals
     );
     let identities: @[|prefix|::IdentitySlot] = @ids[..count];
     mutable types: [u32; 1024];
@@ -186,7 +192,7 @@ machine close_scalar(
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
         sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        sites.ambiguous || sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|records|::valid_goals(artifact, layout, @sites, goals, size) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         !|catalog|::valid_portable_entry(layout.entry, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
         layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->

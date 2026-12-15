@@ -6584,7 +6584,14 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         program_fingerprint: pub_res.fingerprint
     };
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1000000u64, used: 0u64 };
-    let receipt: |oevd|::Receipt = |oevd|::read(@bufs.artifact[ev_start..ev_start + ev_len], identity, @mutable bufs.scratch.identity_slots[..], @mutable work);
+    mutable links: [|oevd|::GoalLink; 32];
+    let receipt: |oevd|::Receipt = |oevd|::read(
+        @bufs.artifact[ev_start..ev_start + ev_len],
+        identity,
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable links[..],
+        @mutable work
+    );
     require_ok(
         match receipt {
             |oevd|::Receipt::Intact { seal_count } -> seal_count == 16u64,
@@ -6604,6 +6611,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
                         @bufs.artifact[ev_start..ev_start + ev_len],
                         identity,
                         @mutable bufs.scratch.identity_slots[..],
+                        @mutable links[..],
                         @mutable work2
                     );
                     bufs.artifact[tamper_idx] = bufs.artifact[tamper_idx] ^ 1u8;

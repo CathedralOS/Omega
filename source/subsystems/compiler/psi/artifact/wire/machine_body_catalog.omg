@@ -79,7 +79,8 @@ public machine decode_machine_body_prefix_reader(
 ) -> u8 {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
-    decode_body_with_sites(reader, bytes, out_row, @empty[..0], @mutable sites)
+    mutable goals: [|evidence|::GoalLink; 1];
+    decode_body_with_sites(reader, bytes, out_row, @empty[..0], @mutable sites, @mutable goals[..0])
 }
 
 public machine decode_body_with_sites(
@@ -87,13 +88,14 @@ public machine decode_body_with_sites(
     bytes: @[u8],
     out_row: @mutable MachineBodyRow,
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     sites.owner = 0;
     let start_offset: u64 = reader.offset;
     mutable summary: MachineBodyRow = zero_machine_body_row();
     summary.start = start_offset;
-    let status: u8 = decode_machine_fields(reader, bytes, keys, sites, @mutable summary);
+    let status: u8 = decode_machine_fields(reader, bytes, keys, sites, goals, @mutable summary);
     match status == |codec|::CODEC_OK {
         true -> {
             summary.blocks_end = reader.offset;
@@ -313,6 +315,7 @@ machine decode_machine_fields(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 1: id
@@ -332,7 +335,7 @@ machine decode_machine_fields(
                     let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match attachment_result.status != |codec|::CODEC_OK {
                         true -> attachment_result.status,
-                        false -> decode_machine_header_collections(reader, bytes, keys, sites, summary)
+                        false -> decode_machine_header_collections(reader, bytes, keys, sites, goals, summary)
                     }
                 }
             }
@@ -345,6 +348,7 @@ machine decode_machine_header_collections(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 4: ranked_scc
@@ -375,7 +379,7 @@ machine decode_machine_header_collections(
                                         true -> completions_result.status,
                                         false -> {
                                             summary.loan_completion_count = completions_result.value;
-                                            decode_machine_content_and_blocks(reader, bytes, keys, sites, summary)
+                                            decode_machine_content_and_blocks(reader, bytes, keys, sites, goals, summary)
                                         }
                                     }
                                 }
@@ -393,6 +397,7 @@ machine decode_machine_content_and_blocks(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 9: content_identity_reshuffles
@@ -415,7 +420,7 @@ machine decode_machine_content_and_blocks(
                             sites.owner = summary.machine_id;
                             // Field 12: blocks
                             summary.blocks_start = reader.offset;
-                            decode_blocks_list(reader, bytes, keys, sites, summary)
+                            decode_blocks_list(reader, bytes, keys, sites, goals, summary)
                         }
                     }
                 }
@@ -942,6 +947,7 @@ machine decode_blocks_list(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     let block_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 30u64);
@@ -949,7 +955,7 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
-            decode_block_rows(reader, bytes, keys, sites, summary, block_count.value, 0u64)
+            decode_block_rows(reader, bytes, keys, sites, goals, summary, block_count.value, 0u64)
         }
     }
 }
@@ -959,6 +965,7 @@ machine decode_block_rows(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow,
     remaining_blocks: u64,
     previous_block: u64
@@ -974,11 +981,11 @@ machine decode_block_rows(
             let block_status: u8 = match {
                 block.status != |codec|::CODEC_OK -> block.status,
                 block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> decode_block_contents(reader, bytes, keys, sites, summary, is_entry)
+                _ -> decode_block_contents(reader, bytes, keys, sites, goals, summary, is_entry)
             };
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
-                false -> decode_block_rows(reader, bytes, keys, sites, summary, remaining_blocks - 1u64, block.value)
+                false -> decode_block_rows(reader, bytes, keys, sites, goals, summary, remaining_blocks - 1u64, block.value)
             }
         }
     }
@@ -989,6 +996,7 @@ machine decode_block_contents(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow,
     is_entry: bool
 ) -> u8 {
@@ -1014,7 +1022,7 @@ machine decode_block_contents(
                 operation_count.value > MAX_U64 - summary.operation_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 _ -> {
                     summary.operation_count = summary.operation_count + operation_count.value;
-                    let ops_status: u8 = decode_operation_rows(reader, bytes, keys, sites, operation_count.value);
+                    let ops_status: u8 = decode_operation_rows(reader, bytes, keys, sites, goals, operation_count.value);
                     let term_status: u8 = match ops_status == |codec|::CODEC_OK {
                         true -> decode_terminator(reader, bytes, keys, sites),
                         false -> ops_status
@@ -1050,7 +1058,8 @@ machine skip_value_declaration_rows(
     match remaining_declarations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let status: u8 = skip_single_value_declaration(reader, bytes);
+            mutable ignored: |places|::ScalarTypeWire;
+            let status: u8 = read_single_value_declaration(reader, bytes, @mutable ignored);
             match status != |codec|::CODEC_OK {
                 true -> status,
                 false -> skip_value_declaration_rows(reader, bytes, remaining_declarations - 1u64)
@@ -1059,18 +1068,25 @@ machine skip_value_declaration_rows(
     }
 }
 
-machine skip_single_value_declaration(
+machine read_single_value_declaration(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    result: @mutable |places|::ScalarTypeWire
 ) -> u8 {
     let value_id_status: u8 = |wire|::read_id(reader, bytes).status;
-    let type_status: u8 = match value_id_status == |codec|::CODEC_OK {
-        true -> |places|::decode_scalar_type_wire(reader, bytes).status,
-        false -> value_id_status
-    };
-    match type_status == |codec|::CODEC_OK {
-        true -> |wire|::read_u64(reader, bytes).status,
-        false -> type_status
+    transition value_id_status == |codec|::CODEC_OK {
+        false -> value_id_status,
+        true -> {
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+            result.tag = ty.value.tag;
+            result.sub_tag = ty.value.sub_tag;
+            result.width_bits = ty.value.width_bits;
+            result.contract_id = ty.value.contract_id;
+            match ty.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> ty.status
+            }
+        }
     }
 }
 
@@ -1199,6 +1215,7 @@ machine decode_operation_rows(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     remaining_operations: u64
 ) -> u8
     terminates by remaining_operations
@@ -1206,10 +1223,10 @@ machine decode_operation_rows(
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let operation_status: u8 = decode_single_operation(reader, bytes, keys, sites);
+            let operation_status: u8 = decode_single_operation(reader, bytes, keys, sites, goals);
             match operation_status != |codec|::CODEC_OK {
                 true -> operation_status,
-                false -> decode_operation_rows(reader, bytes, keys, sites, remaining_operations - 1u64)
+                false -> decode_operation_rows(reader, bytes, keys, sites, goals, remaining_operations - 1u64)
             }
         }
     }
@@ -1219,7 +1236,8 @@ machine decode_single_operation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let operation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let matched_before: u64 = sites.matched;
@@ -1231,12 +1249,13 @@ machine decode_single_operation(
         true -> skip_optional_id_flag(reader, bytes),
         false -> reach_status
     };
+    mutable scalar_result: |places|::ScalarTypeWire;
     let result_status: u8 = match contract_status == |codec|::CODEC_OK {
-        true -> decode_operation_result(reader, bytes, keys, sites),
+        true -> decode_operation_result(reader, bytes, keys, sites, @mutable scalar_result),
         false -> contract_status
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
-        true -> decode_operation_kind(reader, bytes, keys, sites),
+        true -> decode_operation_kind(reader, bytes, keys, sites, goals, scalar_result),
         false -> result_status
     };
     match keys.length > 0 && kind_status == |codec|::CODEC_OK {
@@ -1253,13 +1272,14 @@ machine decode_operation_result(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    result: @mutable |places|::ScalarTypeWire
 ) -> u8 {
     let result_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         result_tag.status != |codec|::CODEC_OK -> result_tag.status,
         result_tag.value == 0u8 -> |codec|::CODEC_OK,
-        result_tag.value == 1u8 -> skip_single_value_declaration(reader, bytes),
+        result_tag.value == 1u8 -> read_single_value_declaration(reader, bytes, result),
         result_tag.value == 2u8 -> decode_structural_operation_result(reader, bytes, keys, sites),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
@@ -1343,7 +1363,9 @@ machine decode_operation_kind(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    result: |places|::ScalarTypeWire
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
@@ -1351,10 +1373,63 @@ machine decode_operation_kind(
         false -> {
             let operation_tag: u8 = tag_result.value;
             transition {
+                operation_tag >= 24 && operation_tag <= 32 -> read_integer_goal(reader, bytes, keys, sites, goals, operation_tag, result),
                 operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
                 operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
                 operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+// A matching seal must name the goal for these exact SSA values and
+// this result carrier. Keep the coordinates during the normal catalog walk.
+machine read_integer_goal(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    operation: u8,
+    result: |places|::ScalarTypeWire
+) -> u8 {
+    let left: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition left.status == |codec|::CODEC_OK {
+        false -> left.status,
+        true -> {
+            let right: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition right.status == |codec|::CODEC_OK {
+                false -> right.status,
+                true -> {
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match obligation.status == |codec|::CODEC_OK {
+                        true -> {
+                            let site: |evidence|::IntegerSite = |evidence|::IntegerSite {
+                                operation: operation,
+                                sign: match result.tag == |places|::SCALAR_INTEGER {
+                                    true -> result.sub_tag,
+                                    false -> 0
+                                },
+                                width: result.width_bits,
+                                left: left.value,
+                                right: right.value
+                            };
+                            let i: u64 = |evidence|::match_index(keys, sites, obligation.value);
+                            match {
+                                i >= keys.length -> {},
+                                i >= goals.length -> {
+                                    sites.exhausted = true;
+                                },
+                                _ -> {
+                                    goals[i].site = site;
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    obligation.status
+                }
             }
         }
     }
@@ -1401,7 +1476,7 @@ machine decode_operation_kind_low(
             skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 9u8 || operation_tag == 19u8 || operation_tag == 20u8 || operation_tag == 37u8 -> |wire|::read_id(reader, bytes).status,
         operation_tag == 21u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
-        operation_tag >= 22u8 && operation_tag <= 32u8 -> read_safety_operands(reader, bytes, keys, sites, 2),
+        operation_tag >= 22u8 && operation_tag <= 23u8 -> read_safety_operands(reader, bytes, keys, sites, 2),
         operation_tag == 45u8 -> skip_fixed_ids(reader, bytes, 3u64),
         operation_tag == 33u8 -> decode_scalar_call(reader, bytes),
         operation_tag == 34u8 || operation_tag == 39u8 -> decode_call_unit_or_structural_scalar(reader, bytes, keys, sites),
@@ -6935,13 +7010,15 @@ public machine scan_machine_body_sync(
                     true -> skip_optional_id_flag(r, b),
                     false -> reach_s
                 };
+                mutable scalar_result: |places|::ScalarTypeWire;
                 let res_s: u8 = match cont_s == |codec|::CODEC_OK {
-                    true -> decode_operation_result(r, b, ks, ss),
+                    true -> decode_operation_result(r, b, ks, ss, @mutable scalar_result),
                     false -> cont_s
                 };
+                mutable goals: [|evidence|::GoalLink; 1];
                 let op_tag_offset: u64 = r.offset;
                 let kind_s: u8 = match res_s == |codec|::CODEC_OK {
-                    true -> decode_operation_kind(r, b, ks, ss),
+                    true -> decode_operation_kind(r, b, ks, ss, @mutable goals[..0], scalar_result),
                     false -> res_s
                 };
                 let cross: |wire|::ReadOptIdResult = match kind_s == |codec|::CODEC_OK {
