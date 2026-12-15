@@ -262,7 +262,6 @@ public machine write_owners(
     {
         transition {
             remaining == 0 -> true,
-            remaining > keys.declarations.length -> false,
             _ -> {
                 let row: |policies|::Request = rows.requests[remaining - 1];
                 transition row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {
