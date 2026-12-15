@@ -1326,3 +1326,22 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
         check(result in |envelope|::ParseResolveAndTypeResult::ResolveRefused)
     }
 }
+
+public machine test_ranking_does_not_end_machine_typing()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let ranked: @[u8] = "boundary trait Host { machine read(n: u64) -> u64 reaches none; } machine fetch(n: u64) -> u64 requires n > 0 terminates by n reaches Host { Host::read(n) }";
+    check(|envelope|::parse_resolve_and_type_text(ranked, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(workspace.typed.boundary_count == 1);
+    check(|types|::applied_boundary_signature(@workspace.typed, 1) != |types|::TYPE_NONE);
+
+    let nested: @[u8] = "boundary trait Host { machine read(n: u64) -> u64 reaches none; } machine outer() { machine fetch(n: u64) -> u64 terminates by n reaches Host { Host::read(n, n) } }";
+    check(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    let contract: @[u8] = "machine invalid(n: u64) requires n terminates by n {}";
+    check(|envelope|::parse_resolve_and_type_text(contract, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+}
