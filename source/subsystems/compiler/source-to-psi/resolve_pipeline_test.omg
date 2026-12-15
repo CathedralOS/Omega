@@ -887,6 +887,9 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     check("machine main() { let x: u16 = 0u16 -| 1u16; let ok: bool = x <= 1u16; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u32 = 2u32 * 3u32; let ok: bool = x > 4u32; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let ok: bool = true != false; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 1u8; let ok: bool = x == 1; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let too_large: @[u8] = "machine main() { let x: u8 = 1u8; let ok: bool = 256 == x; }";
+    require_ok(|envelope|::parse_through_check_text(too_large, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     let overflow: @[u8] = "machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }";
     require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 
