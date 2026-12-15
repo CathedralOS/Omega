@@ -108,13 +108,22 @@ machine prepare_one(
         false -> false,
         true -> {
             row.length = written.len;
-            let path: @[u8] = @row.path[..written.len];
-            row.created = match |bytes|::no_nul(path) {
-                true -> blocks? create(path),
-                false -> false
-            };
+            let created: bool = blocks? create_directory(@row.path[..written.len]);
+            row.created = created;
             (true)
         }
+    }
+}
+
+machine create_directory(
+    path: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+{
+    transition |bytes|::no_nul(path) {
+        true -> blocks? create(path),
+        false -> false
     }
 }
 
