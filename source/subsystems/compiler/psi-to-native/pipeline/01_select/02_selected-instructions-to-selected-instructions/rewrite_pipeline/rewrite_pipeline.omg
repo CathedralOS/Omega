@@ -1397,23 +1397,43 @@ machine rewrite_block_instructions_loop(
                                 true -> {
                                     let rhs_vreg: u64 = shift_alu_cand.source_right_vreg;
                                     let lhs_vreg: u64 = shift_alu_cand.source_left_vreg;
-                                    let rhs_is_shl: bool = rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_SHL_RI;
-                                    let lhs_is_shl: bool = alu_aux != 2u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_SHL_RI;
+                                    let rhs_shift_tag: u8 = match rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] {
+                                        true ->
+                                            match constants.imm_def_opcode[rhs_vreg] {
+                                                |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                                                |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                                                |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                _ -> 0u8
+                                            },
+                                        false -> 0u8
+                                    };
+                                    let lhs_shift_tag: u8 = match alu_aux != 2u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] {
+                                        true ->
+                                            match constants.imm_def_opcode[lhs_vreg] {
+                                                |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                                                |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                                                |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                _ -> 0u8
+                                            },
+                                        false -> 0u8
+                                    };
                                     match {
-                                        rhs_is_shl && rhs_vreg < MAX_REWRITE_VREGS -> {
+                                        rhs_shift_tag != 0u8 && rhs_vreg < MAX_REWRITE_VREGS -> {
+                                            let kind_bits: u8 = (rhs_shift_tag - 1u8) << 6u8;
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux;
-                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[rhs_vreg] & 63u8;
+                                            program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[rhs_vreg] & 63u8);
                                             program.instructions[cursor].immediate_value = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        lhs_is_shl && lhs_vreg < MAX_REWRITE_VREGS -> {
+                                        lhs_shift_tag != 0u8 && lhs_vreg < MAX_REWRITE_VREGS -> {
+                                            let kind_bits: u8 = (lhs_shift_tag - 1u8) << 6u8;
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             program.instructions[cursor].source_left_vreg = rhs_vreg;
                                             program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux;
-                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lhs_vreg] & 63u8;
+                                            program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[lhs_vreg] & 63u8);
                                             program.instructions[cursor].immediate_value = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },

@@ -1891,6 +1891,19 @@ machine encode_x86_64_instruction(
                     let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
                     let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
                     let next_len: u64 = match {
+                        imm_val == 0u64 -> {
+                            // `TEST lhs, lhs` (3 bytes: REX.W 0x85 /r) sets CF=0, OF=0, SF, ZF, PF identically to `CMP lhs, 0`.
+                            let rex: u8 = 72u8 | (
+                                match lhs >= 8u8 {
+                                    true -> 5u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let low: u8 = lhs & 7u8;
+                            let modrm: u8 = 192u8 | (low << 3u8) | low;
+                            let seq: [u8; 3] = [rex, 133u8, modrm];
+                            append_text_slice(@seq[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
                         fits_imm8 -> {
                             let rex: u8 = 72u8 | (
                                 match lhs >= 8u8 {
@@ -3277,7 +3290,8 @@ machine encode_aarch64_instruction(
                         5u8 -> ARM64_OPC_EOR_X,
                         _ -> 0u32
                     };
-                    transition alu_base == 0u32 {
+                    let shift_kind: u32 = ((inst.shift_amount >> 6u8) & 3u8) as u32;
+                    transition alu_base == 0u32 || shift_kind > 2u32 {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                                 site: site,
@@ -3285,9 +3299,9 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            // LSL = 0 (default), LSR = 1, ASR = 2.
+                            // Bits [7:6] of shift_amount encode shift kind: LSL = 0, LSR = 1, ASR = 2.
                             let sh_amt: u32 = (inst.shift_amount & 63u8) as u32;
-                            let word: u32 = alu_base | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            let word: u32 = alu_base | (shift_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
                             let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                             match next_len > MAX_TEXT_BYTES {
                                 true -> EncodeCursor {
