@@ -1,5 +1,6 @@
-// The caller owns one output directory per resolved target. A failed
-// directory stays in its original slot for ordered batch reporting.
+// One destination per resolved target. Native outputs hold an exclusive
+// directory lease. Portable outputs name an explicit file and need no directory.
+use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {product_publication}/output_directory.omg as output;
@@ -14,10 +15,16 @@ use {system}/filesystem_host.omg as paths;
 use {system}/stderr.omg as err;
 use {system}/console.omg as out;
 
+public data Destination [copy] {
+    case Refused(length: u64);
+    case Native(file: |fs|::File, directory_end: u64, marker_end: u64);
+    case Psi(length: u64);
+}
+
 public data Directory {
     target: u8;
-    acquisition: |lease|::Acquisition;
-    // Canonical marker path on success, refusal diagnostic on failure.
+    destination: Destination;
+    // Marker path, explicit Psi path, or preparation diagnostic.
     storage: [u8; 16896];
 }
 
@@ -34,6 +41,7 @@ public machine prepare(
     parent: @[u8],
     entry: @[u8],
     requested: @[u8],
+    portable: bool,
     windows: bool,
     dirs: @mutable Directories
 )
@@ -47,15 +55,15 @@ public machine prepare(
     match targets {
         |compile|::RequestedTargets::Host -> {
             let single: [u8; 1] = [host_id];
-            blocks? prepare_all(@single[..], parent, entry, requested, windows, dirs, 0);
+            blocks? prepare_all(@single[..], parent, entry, requested, portable, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Single { profile as id } -> {
             let single: [u8; 1] = [id];
-            blocks? prepare_all(@single[..], parent, entry, requested, windows, dirs, 0);
+            blocks? prepare_all(@single[..], parent, entry, requested, portable, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Batch { profiles, count } -> {
             transition count <= profiles.length && count <= dirs.rows.length {
-                true -> blocks? prepare_all(@profiles[..count], parent, entry, requested, windows, dirs, 0),
+                true -> blocks? prepare_all(@profiles[..count], parent, entry, requested, portable, windows, dirs, 0),
                 false -> {}
             }
         },
@@ -68,6 +76,7 @@ machine prepare_all(
     parent: @[u8],
     entry: @[u8],
     requested: @[u8],
+    portable: bool,
     windows: bool,
     dirs: @mutable Directories,
     index: u64
@@ -86,10 +95,19 @@ machine prepare_all(
                 false -> ""
             };
             dirs.rows[index].target = id;
-            blocks? prepare_one(parent, entry, requested, component, windows, @mutable dirs.rows[index]);
+            match portable {
+                true -> {
+                    let copied: |wire|::WriteResult = |wire|::write_bytes(@mutable dirs.rows[index].storage[..], 0, requested);
+                    dirs.rows[index].destination = match copied.ok && copied.next_pos > 0 {
+                        true -> Destination::Psi { length: copied.next_pos },
+                        false -> Destination::Refused { length: 0 }
+                    };
+                },
+                false -> blocks? prepare_one(parent, entry, requested, component, windows, @mutable dirs.rows[index])
+            };
             dirs.count = index + 1;
-            dirs.any_active = dirs.any_active || dirs.rows[index].acquisition in |lease|::Acquisition::Held;
-            blocks? prepare_all(profiles, parent, entry, requested, windows, dirs, index + 1)
+            dirs.any_active = dirs.any_active || !(dirs.rows[index].destination in Destination::Refused);
+            blocks? prepare_all(profiles, parent, entry, requested, portable, windows, dirs, index + 1)
         }
     }
 }
@@ -112,7 +130,15 @@ machine prepare_one(
         false -> |lease|::Acquisition::Refused { length: 0 },
         true -> blocks? |lease|::acquire(@path[..written.len], entry, windows, @mutable row.storage[..])
     };
-    row.acquisition = acquisition;
+    row.destination = match acquisition {
+        |lease|::Acquisition::Held { file, directory_end, marker_end } ->
+            Destination::Native {
+                file: file,
+                directory_end: directory_end,
+                marker_end: marker_end
+            },
+        |lease|::Acquisition::Refused { length } -> Destination::Refused { length: length }
+    };
 }
 
 public machine release(
@@ -139,8 +165,8 @@ machine release_one(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
     blocks?
 {
-    match row.acquisition {
-        |lease|::Acquisition::Held { file, directory_end as _, marker_end } -> {
+    match row.destination {
+        Destination::Native { file, directory_end as _, marker_end } -> {
             let path: @[u8] = match marker_end <= row.storage.length {
                 true -> @row.storage[..marker_end],
                 false -> ""
@@ -161,8 +187,8 @@ public machine publish(
     blocks?
     terminates?
 {
-    let installed: bool = match row.acquisition {
-        |lease|::Acquisition::Held { file as _, directory_end, marker_end as _ } ->
+    let installed: bool = match row.destination {
+        Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
                 true -> blocks? install(@row.storage[..directory_end], row.target, image),
                 false -> false
@@ -197,33 +223,74 @@ machine install(
     let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, leaf, windows, @mutable destination[..]);
     transition staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
         false -> false,
-        true -> blocks? validate_paths(@temporary[..staging.len], @destination[..final_name.len], windows, image)
+        true -> {
+            let path: @[u8] = @destination[..final_name.len];
+            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows, image);
+            match installed {
+                true -> {
+                    |out|::Console::write("published native output to ");
+                    |out|::Console::write_line(path);
+                },
+                false -> {}
+            };
+            installed
+        }
+    }
+}
+
+// Create the pending file exclusively and rename it only after a full
+// write and close. A quota refusal never reaches this boundary.
+public machine publish_psi(
+    row: @Directory,
+    artifact: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    transition row.destination {
+        Destination::Psi { length } -> {
+            transition length > 0 && length <= row.storage.length && artifact.length > 0 {
+                false -> false,
+                true -> {
+                    let path: @[u8] = @row.storage[..length];
+                    mutable pending: [u8; 4128];
+                    let base: |wire|::WriteResult = |wire|::write_bytes(@mutable pending[..], 0, path);
+                    let end: |wire|::WriteResult = |wire|::write_bytes(@mutable pending[..], base.next_pos, ".pending");
+                    transition base.ok && end.ok && end.next_pos <= pending.length {
+                        true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact),
+                        false -> false
+                    }
+                }
+            }
+        },
+        _ -> false
     }
 }
 
 machine validate_paths(
     pending: @[u8],
     path: @[u8],
-    windows: bool,
+    executable: bool,
     image: @[u8]
 ) -> bool
-    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
 {
     match |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
         false -> false,
-        true -> blocks? write_image(pending, path, windows, image)
+        true -> blocks? write_image(pending, path, executable, image)
     }
 }
 
 machine write_image(
     pending: @[u8],
     path: @[u8],
-    windows: bool,
+    executable: bool,
     image: @[u8]
 ) -> bool
-    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
     requires |bytes|::no_nul(pending)
@@ -233,7 +300,7 @@ machine write_image(
         |fs|::OpenResult::Error { kind as _ } -> false,
         |fs|::OpenResult::Ok { file } -> {
             let written: bool = blocks? |lease|::write_all(file, image, 0);
-            let ready: bool = match written && !windows {
+            let ready: bool = match written && executable {
                 true ->
                     match blocks? |fs|::Filesystem::set_file_permissions(file, |fs|::Permissions::Posix { mode: 493u32 }) {
                         |fs|::UnitResult::Ok -> true,
@@ -254,10 +321,7 @@ machine write_image(
                 false -> false
             };
             match installed {
-                true -> {
-                    |out|::Console::write("published native output to ");
-                    |out|::Console::write_line(path);
-                },
+                true -> {},
                 false -> {
                     _ = blocks? |fs|::Filesystem::remove(pending as + |paths|::Path);
                 }

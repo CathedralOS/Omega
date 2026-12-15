@@ -18,6 +18,7 @@ use {omega_source}/source.omg as src;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {system}/filesystem.omg as fs;
 use {system}/stderr.omg as err;
+use {system}/console.omg as out;
 use {system}/virtual_memory.omg as vm;
 
 public data Project {
@@ -286,17 +287,76 @@ public machine plan_target(
         slot.owner != directory.target -> failure("omega: target entry mismatch"),
         !project.checked -> failure("omega: could not check the selected source"),
         _ -> {
-            transition |executable|::emit_default_application(@project.workspace, slot, @mutable project.emission, @mutable project.image[..]) {
+            transition |executable|::emit_default_application(
+                    @project.workspace,
+                    slot,
+                    request.psi.path_index != 0,
+                    @mutable project.emission,
+                    @mutable project.image[..]
+                ) {
                 |executable|::Outcome::UnsupportedEntry -> failure("omega: unsupported program entry contract"),
                 |executable|::Outcome::PublicationFailed -> failure("omega: could not publish the selected program entry to checked Psi"),
                 |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
                 |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
+                |executable|::Outcome::Portable { length, manifest } -> {
+                    transition {
+                        length == 0 || length > project.emission.artifact.length -> failure("omega: invalid portable artifact length"),
+                        request.psi.limited && length > request.psi.limit -> quota_error(length, request.psi.limit),
+                        _ -> {
+                            transition blocks? |output|::publish_psi(directory, @project.emission.artifact[..length]) {
+                                false -> failure("omega: could not publish portable output"),
+                                true -> {
+                                    |out|::Console::write("Psi manifest ");
+                                    write_manifest(@manifest[..], 0);
+                                    |out|::Console::write_line("");
+                                    true
+                                }
+                            }
+                        }
+                    }
+                },
                 |executable|::Outcome::Ready { length } ->
                     match length > 0 && length <= project.image.length {
                         true -> blocks? |output|::publish(directory, @project.image[..length]),
                         false -> failure("omega: invalid native image length")
                     }
             }
+        }
+    }
+}
+
+machine quota_error(
+    length: u64,
+    limit: u64
+) -> bool
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 160];
+    let a: u64 = |src|::append_bytes(@mutable message[..], 0, "  error: Psi artifact requires ");
+    let b: u64 = |src|::append_u64_decimal(@mutable message[..], a, length);
+    let c: u64 = |src|::append_bytes(@mutable message[..], b, " bytes, exceeding the ");
+    let d: u64 = |src|::append_u64_decimal(@mutable message[..], c, limit);
+    let end: u64 = |src|::append_bytes(@mutable message[..], d, "-byte output quota");
+    |err|::ErrorConsole::write_line("");
+    failure(@message[..end])
+}
+
+machine write_manifest(
+    digest: @[u8],
+    index: u64
+)
+    reaches |process|::StandardOutput
+    requires index <= digest.length
+    terminates by digest.length - index
+{
+    transition index < digest.length {
+        false -> {},
+        true -> {
+            let digits: @[u8] = "0123456789abcdef";
+            let byte: u64 = digest[index] as u64;
+            |out|::Console::write_byte(digits[byte / 16] as i32);
+            |out|::Console::write_byte(digits[byte % 16] as i32);
+            write_manifest(digest, index + 1)
         }
     }
 }
