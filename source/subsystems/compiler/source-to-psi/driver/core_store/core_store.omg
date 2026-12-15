@@ -90,8 +90,7 @@ public machine format_hex_digest(
         terminates by 32u64 - byte_index
     {
         match byte_index < 32u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let value: u8 = src[byte_index];
                 let high_nibble: u8 = value >> 4u8;
@@ -298,8 +297,7 @@ public machine in_process_table_insert(
         terminates by MAX_IN_PROCESS_CORES - entry_index
     {
         match entry_index < MAX_IN_PROCESS_CORES {
-            false -> {
-            },
+            false -> {},
             true -> {
                 entries.entries[entry_index - 1u64] = entries.entries[entry_index];
                 shift_left_from_one(entries, entry_index + 1u64)
@@ -324,8 +322,7 @@ public machine enqueue_pending_write(
             queue.queued[bounded_count] = job;
             queue.queued_count = bounded_count + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     };
     match queue.worker_running {
         true -> false,
@@ -400,6 +397,226 @@ public machine has_pending_write_for_key(
                 match row.sublane == target_sublane && row.key_id == target_key {
                     true -> true,
                     false -> scan_queued(target, count, target_sublane, target_key, entry_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data RetainedBaseEntry [copy] {
+    key_id: u64;
+    generation_id: u64;
+    declarations_only: bool;
+}
+
+public data RetainedBaseTable [copy] {
+    entries: [RetainedBaseEntry; 8];
+    entry_count: u64;
+}
+
+// Mirrors `RETAINED_BASES` insertion in `driver/resolve_and_type/core_store.rs` (75ea3a674),
+// tagging each retained base with whether it came from a declaration-only dependency handoff.
+public machine retained_base_table_insert(
+    table: @mutable RetainedBaseTable,
+    key_id: u64,
+    generation_id: u64,
+    declarations_only: bool
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match table.entry_count <= MAX_IN_PROCESS_CORES {
+        true -> table.entry_count,
+        false -> MAX_IN_PROCESS_CORES
+    };
+    match contains_base_key(table, bounded_count, key_id, 0u64) {
+        true -> false,
+        false -> {
+            let new_entry: RetainedBaseEntry = RetainedBaseEntry {
+                key_id: key_id,
+                generation_id: generation_id,
+                declarations_only: declarations_only
+            };
+            match bounded_count >= MAX_IN_PROCESS_CORES {
+                true -> {
+                    shift_bases_left(table, 1u64);
+                    table.entries[MAX_IN_PROCESS_CORES - 1u64] = new_entry;
+                    table.entry_count = MAX_IN_PROCESS_CORES;
+                    true
+                },
+                false -> {
+                    table.entries[bounded_count] = new_entry;
+                    table.entry_count = bounded_count + 1u64;
+                    true
+                }
+            }
+        }
+    }
+
+    machine contains_base_key(
+        entries: @RetainedBaseTable,
+        count: u64,
+        target_key: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires count <= MAX_IN_PROCESS_CORES
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        match entry_index < count {
+            false -> false,
+            true ->
+                match entries.entries[entry_index].key_id == target_key {
+                    true -> true,
+                    false -> contains_base_key(entries, count, target_key, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_bases_left(
+        entries: @mutable RetainedBaseTable,
+        entry_index: u64
+    )
+        reaches none
+        requires entry_index >= 1u64
+        requires entry_index <= MAX_IN_PROCESS_CORES
+        terminates by MAX_IN_PROCESS_CORES - entry_index
+    {
+        match entry_index < MAX_IN_PROCESS_CORES {
+            false -> {},
+            true -> {
+                entries.entries[entry_index - 1u64] = entries.entries[entry_index];
+                shift_bases_left(entries, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `core_store::release_declaration_bases` (75ea3a674):
+// evicts declaration-only bases in place while preserving ordinary full bases in FIFO order,
+// returning the number of retired declaration-only entries.
+public machine release_declaration_bases(
+    table: @mutable RetainedBaseTable
+) -> u64
+    reaches none
+{
+    let bounded_count: u64 = match table.entry_count <= MAX_IN_PROCESS_CORES {
+        true -> table.entry_count,
+        false -> MAX_IN_PROCESS_CORES
+    };
+    let kept: u64 = compact_full_bases(table, bounded_count, 0u64, 0u64);
+    table.entry_count = kept;
+    bounded_count - kept
+
+    machine compact_full_bases(
+        entries: @mutable RetainedBaseTable,
+        count: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        reaches none
+        requires count <= MAX_IN_PROCESS_CORES
+        requires read_idx <= count
+        requires write_idx <= read_idx
+        ensures result <= count
+        terminates by count - read_idx
+    {
+        match read_idx < count {
+            false -> write_idx,
+            true -> {
+                let row: RetainedBaseEntry = entries.entries[read_idx];
+                match row.declarations_only {
+                    true -> compact_full_bases(entries, count, read_idx + 1u64, write_idx),
+                    false -> {
+                        entries.entries[write_idx] = row;
+                        compact_full_bases(entries, count, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_digest32_at_loop(
+    dst: @mutable [u8],
+    dst_pos: u64,
+    src: @[u8; 32],
+    src_idx: u64
+)
+    reaches none
+    requires src_idx <= 32u64
+    requires dst_pos <= dst.length
+    terminates by 32u64 - src_idx
+{
+    match src_idx < 32u64 && dst_pos < dst.length {
+        false -> {},
+        true -> {
+            dst[dst_pos] = src[src_idx];
+            copy_digest32_at_loop(dst, dst_pos + 1u64, src, src_idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `finalize_base_entry_bytes` (1d8298d37): seals the reserved `BASE_HEADER_BYTES`
+// prefix in place with `OMGBAS06` magic and the 32-byte digest without copying payload bytes.
+public machine seal_base_entry_header_in_place(
+    entry: @mutable [u8],
+    digest: @[u8; 32]
+) -> bool
+    reaches none
+{
+    match entry.length < BASE_HEADER_BYTES {
+        true -> false,
+        false -> {
+            entry[0u64] = 79u8;
+            entry[1u64] = 77u8;
+            entry[2u64] = 71u8;
+            entry[3u64] = 66u8;
+            entry[4u64] = 65u8;
+            entry[5u64] = 83u8;
+            entry[6u64] = 48u8;
+            entry[7u64] = 54u8;
+            copy_digest32_at_loop(entry, 8u64, digest, 0u64);
+            true
+        }
+    }
+}
+
+// Mirrors `finalize_core_entry_bytes` (1d8298d37): seals the reserved `CORE_HEADER_BYTES`
+// prefix in place with `OMGCOR07`, flags, LE fast payload length, and both 32-byte digests
+// while preserving trailing payload bytes.
+public machine seal_core_entry_header_in_place(
+    entry: @mutable [u8],
+    flags: u8,
+    fast_len: u32,
+    fast_digest: @[u8; 32],
+    full_digest: @[u8; 32]
+) -> bool
+    reaches none
+{
+    match entry.length < CORE_HEADER_BYTES {
+        true -> false,
+        false -> {
+            let fast_len_u64: u64 = fast_len as u64;
+            match fast_len_u64 > entry.length - CORE_HEADER_BYTES {
+                true -> false,
+                false -> {
+                    entry[0u64] = 79u8;
+                    entry[1u64] = 77u8;
+                    entry[2u64] = 71u8;
+                    entry[3u64] = 67u8;
+                    entry[4u64] = 79u8;
+                    entry[5u64] = 82u8;
+                    entry[6u64] = 48u8;
+                    entry[7u64] = 55u8;
+                    entry[8u64] = flags;
+                    entry[9u64] = (fast_len & 255u32) as u8;
+                    entry[10u64] = ((fast_len >> 8u32) & 255u32) as u8;
+                    entry[11u64] = ((fast_len >> 16u32) & 255u32) as u8;
+                    entry[12u64] = ((fast_len >> 24u32) & 255u32) as u8;
+                    copy_digest32_at_loop(entry, 13u64, fast_digest, 0u64);
+                    copy_digest32_at_loop(entry, 45u64, full_digest, 0u64);
+                    true
                 }
             }
         }
