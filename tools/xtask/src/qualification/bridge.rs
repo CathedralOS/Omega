@@ -16,6 +16,38 @@ struct Suite {
     filter_group: bool,
 }
 
+const SUITES: &[&Suite] = &[&BRIDGE, &SELECTED_INSTRUCTIONS, &SELECTOR, &SHIFT_IMAGES];
+
+const SELECTED_INSTRUCTIONS: Suite = Suite {
+    label: "optimizer-selected-instructions",
+    build: "source/subsystems/compiler/psi-to-native/representations/selected-instructions/build.omg",
+    group: "SelectedInstructionsTests::run",
+    required: &[
+        "test_effect_catalog_roster_validation",
+        "test_foreign_argument_register_ordering",
+        "test_shifted_alu_results",
+        "test_vreg_and_local_slot_compaction",
+    ],
+    filter_group: false,
+};
+
+const SELECTOR: Suite = Suite {
+    label: "optimizer-selector",
+    build: "source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/build.omg",
+    group: "SelectPipelineTests::run",
+    required: &[
+        "test_branch_keeps_cross_block_boolean",
+        "test_fused_inclusive_comparison_keeps_rewritten_operands",
+        "test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64",
+        "test_refuses_unadmitted_and_invalid_operand_or_reg_class",
+        "test_select_crash_terminator",
+        "test_select_min_max_to_cmp_and_csel",
+        "test_select_saturating_arithmetic_and_signed_div",
+        "test_select_zext_and_sext_widths",
+    ],
+    filter_group: false,
+};
+
 const SHIFT_IMAGES: Suite = Suite {
     label: "optimizer-shift-images",
     build: "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline/build.omg",
@@ -28,10 +60,10 @@ const BRIDGE: Suite = Suite {
     label: "optimizer-bridge",
     group: "AegraphBridgeTests::run",
     filter_group: false,
-    required: REQUIRED,
+    required: BRIDGE_TESTS,
     build: "source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-bridge/build.omg",
 };
-const REQUIRED: &[&str] = &[
+const BRIDGE_TESTS: &[&str] = &[
     "test_algebra_values_polynomials_bounds_and_rewrites",
     "test_bindings_and_arguments_audit",
     "test_byte_capture_and_dag_profile",
@@ -113,7 +145,7 @@ fn comparisons<'report>(
 }
 
 pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> Result<(), String> {
-    for suite in [&BRIDGE, &SHIFT_IMAGES] {
+    for suite in SUITES {
         let label = suite.label;
         let report = directory.join(format!("{label}.txt"));
         let mut command = Command::new(cli);
@@ -122,7 +154,7 @@ pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> R
             .stdin(Stdio::null())
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .args(["build", "--target", host, "--compare-tests"]);
-        // Keep the whole bridge package visible. The emitter also contains
+        // Check entire packages by default. The emitter also contains
         // unrelated tests, so request only its image verification group.
         if suite.filter_group {
             command.args(["--group", suite.group]);
@@ -178,37 +210,67 @@ mod tests {
     }
 
     #[test]
-    fn requires_every_planned_bridge_comparison_on_the_same_host() {
+    fn requires_shift_evidence_at_each_stage() {
+        let mut labels = BTreeSet::new();
+        for suite in SUITES {
+            assert!(
+                labels.insert(suite.label),
+                "duplicate artifact name {}",
+                suite.label
+            );
+        }
+        for name in [
+            "test_foreign_result_chain_and_known_bits_bounds_fail_closed",
+            "test_shifted_alu_results",
+            "test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64",
+            "test_aarch64_shifted_alu_image_words",
+        ] {
+            assert!(
+                SUITES.iter().any(|suite| suite.required.contains(&name)),
+                "missing {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn requires_every_planned_comparison_on_the_same_host() {
+        for suite in SUITES {
+            check_roster(suite);
+        }
+    }
+
+    fn check_roster(suite: &Suite) {
+        let group = suite.group;
         let host = "linux_x86_64";
         let mut report = format!("target: {host}\n");
-        for name in REQUIRED {
-            let test = format!("`{name}` in group `AegraphBridgeTests::run` (target `{host}`): ");
+        for name in suite.required {
+            let test = format!("`{name}` in group `{group}` (target `{host}`): ");
             report.push_str(&format!("test plan for {test}{PLAN}\ntest {test}{PASS}\n"));
         }
         assert_eq!(
-            comparisons(&BRIDGE, &report, host).unwrap().len(),
-            REQUIRED.len()
+            comparisons(suite, &report, host).unwrap().len(),
+            suite.required.len()
         );
-        for name in REQUIRED {
+        for name in suite.required {
             let omitted = report
                 .lines()
                 .filter(|line| !line.contains(name))
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(comparisons(&BRIDGE, &omitted, host).is_err());
-            assert!(comparisons(&BRIDGE, &report.replace(name, "replacement"), host).is_err());
+            assert!(comparisons(suite, &omitted, host).is_err());
+            assert!(comparisons(suite, &report.replace(name, "replacement"), host).is_err());
         }
-        let extra = format!("`test_extra` in group `AegraphBridgeTests::run` (target `{host}`): ");
+        let extra = format!("`test_extra` in group `{group}` (target `{host}`): ");
         for changed in [
             format!("{report}test plan for {extra}{PLAN}\ntest {extra}{PASS}\n"),
             report.replacen(PASS, "passed on Psi interpreter", 1),
             report.replacen(PLAN, "native unavailable", 1),
             report.replacen(host, "linux_arm64", 1),
-            report.replacen(REQUIRED[0], "unpaired", 1),
-            report.replacen("AegraphBridgeTests", "UnrelatedTests", 1),
+            report.replacen(suite.required[0], "unpaired", 1),
+            report.replacen(group, "UnrelatedTests", 1),
             format!("{report}{report}"),
         ] {
-            assert!(comparisons(&BRIDGE, &changed, host).is_err());
+            assert!(comparisons(suite, &changed, host).is_err());
         }
     }
 }
