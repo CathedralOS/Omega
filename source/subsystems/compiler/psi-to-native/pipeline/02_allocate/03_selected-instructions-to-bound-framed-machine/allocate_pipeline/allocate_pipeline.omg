@@ -1150,6 +1150,23 @@ machine prebind_parameters(
     }
 }
 
+// The prologue falls through to the first block. Swap the declared entry
+// and the first block without changing branch IDs or instruction spans.
+machine entry_first_offset(
+    count: u64,
+    offset: u64,
+    entry: u64
+) -> u64
+    requires offset < count
+    ensures result < count
+{
+    transition {
+        offset == 0u64 && entry < count -> entry,
+        offset == entry -> 0u64,
+        _ -> offset
+    }
+}
+
 // End-to-end Stage 03 allocation pass: `SelectedInstructionProgram` -> `BoundFramedMachineProgram`.
 public machine allocate_selected_instructions(
     selected: @|selected_ir|::SelectedInstructionProgram,
@@ -1437,34 +1454,22 @@ public machine allocate_selected_instructions(
                                 transition !cond_bind.ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: bslot },
                                     false -> {
-                                        // The prologue falls through to the first block. Keep branch IDs and
-                                        // instruction spans unchanged when the entry is later in layout.
-                                        let entry: u64 = state.graph.entry;
-                                        let output_slot: u64 = match {
-                                            boffset == 0u64 && entry < blen -> bstart + entry,
-                                            boffset == entry -> bstart,
-                                            _ -> bslot
+                                        let output_slot: u64 = bstart + entry_first_offset(blen, boffset, state.graph.entry);
+                                        out_prog.blocks[output_slot] = |bound_ir|::BoundBlockEntry {
+                                            block_id: blk.block_id,
+                                            instructions_start: blk.instructions_start,
+                                            instructions_len: blk.instructions_len
                                         };
-                                        transition output_slot < |bound_ir|::MAX_BOUND_BLOCKS {
-                                            false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
-                                            true -> {
-                                                out_prog.blocks[output_slot] = |bound_ir|::BoundBlockEntry {
-                                                    block_id: blk.block_id,
-                                                    instructions_start: blk.instructions_start,
-                                                    instructions_len: blk.instructions_len
-                                                };
-                                                out_prog.terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
-                                                    terminator_kind: term.terminator_kind,
-                                                    condition_preg: cond_bind.preg,
-                                                    condition_spill_slot: cond_bind.spill_slot,
-                                                    branch_condition_kind: term.branch_condition_kind,
-                                                    taken_target_block: term.taken_target_block,
-                                                    fallthrough_target_block: term.fallthrough_target_block,
-                                                    inverted_condition_code: term.inverted_condition_code
-                                                };
-                                                allocate_function_blocks(src, bstart, boffset + 1u64, blen, state, out_prog)
-                                            }
-                                        }
+                                        out_prog.terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
+                                            terminator_kind: term.terminator_kind,
+                                            condition_preg: cond_bind.preg,
+                                            condition_spill_slot: cond_bind.spill_slot,
+                                            branch_condition_kind: term.branch_condition_kind,
+                                            taken_target_block: term.taken_target_block,
+                                            fallthrough_target_block: term.fallthrough_target_block,
+                                            inverted_condition_code: term.inverted_condition_code
+                                        };
+                                        allocate_function_blocks(src, bstart, boffset + 1u64, blen, state, out_prog)
                                     }
                                 }
                             }
