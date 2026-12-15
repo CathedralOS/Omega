@@ -81,7 +81,9 @@ public machine project_installed_entry(
         true -> {
             let file: |driver|::EntryContractSourceFile = |seed|::installed_calling_file(sources, bytes, profile.entry_contract);
             let input: @[u8] = @bytes[..sources.byte_count];
-            transition file.is_selected {
+            // Only UEFI has a target-specific helper closure without entry_shapes.omg.
+            let complete: bool = slot.owner == |targets|::PROFILE_UEFI_X64 || |seed|::installed_shapes_file(sources, bytes, profile.entry_contract).is_selected;
+            transition file.is_selected && complete {
                 false -> |vocabulary|::Binding::Refused,
                 true -> {
                     let local: |projection|::Result = |projection|::project_owned_entry(
