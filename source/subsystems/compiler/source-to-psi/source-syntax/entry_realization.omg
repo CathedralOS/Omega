@@ -1,0 +1,150 @@
+// lowering/declarations/item.rs::lower_closed_machine_row. A named
+// conformance's inline machine gets a qualified name. Its entry state
+// keeps the original identifier and the body keeps the file's syntax page.
+use source-syntax/entry_candidates.omg as candidates;
+use source-syntax/entry_calling.omg as calling;
+use source-syntax/entry_vocabulary.omg as vocabulary;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {psi_tokens}/keywords.omg;
+
+public data Realization [copy] {
+    generation: u32;
+    provider: u32;
+    machine: u32;
+    root_index: u64;
+    name: |ids|::Identifier;
+    entry: |ids|::Identifier;
+}
+
+// Only the unique closed CallingPolicy row admitted by the two installed
+// source pages reaches this operation. Symbols are local to this Stage 02
+// workspace. They are not checked or published machine IDs.
+public machine lower(
+    source: @[u8],
+    source_id: u64,
+    expected: u32,
+    binding: |vocabulary|::Binding,
+    workspace: @mutable |candidates|::Workspace
+) -> Realization {
+    let missing: Realization = Realization { .. };
+    transition binding {
+        |vocabulary|::Binding::Bound { generation, provider,.. } ->
+            match expected == generation && |calling|::valid_for(provider, generation) {
+                false -> missing,
+                true ->
+                    match provider {
+                        |calling|::Policy::Named { conformance_index, plan_index,.. } ->
+                            select(source, source_id, generation, conformance_index, plan_index, @mutable workspace.page.roots, @mutable workspace.symbols),
+                        _ -> missing
+                    }
+            },
+        _ -> missing
+    }
+}
+
+machine select(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    owner: u64,
+    member: u64,
+    roots: @mutable |parser|::ParsedRootItems,
+    symbols: @mutable |resolve|::ResolvedSyntaxSideTable
+) -> Realization {
+    let missing: Realization = Realization { .. };
+    transition {
+        owner >= roots.count || owner >= roots.items.length || member >= roots.conformances.used as u64 || member >= roots.conformances.items.length -> missing,
+        _ -> {
+            let root: |parser|::Root = roots.items[owner];
+            let conform: |machines|::ConformanceItem = match root {
+                |parser|::Root::Conformance { declaration } -> declaration,
+                _ -> |machines|::ConformanceItem { .. }
+            };
+            let first: u64 = conform.members.start.arena_index as u64;
+            let item: |machines|::ConformanceMember = roots.conformances.items[member];
+            transition {
+                first == 0 || first - 1 != member || conform.members.count != 1 || conform.members.start.generation != generation -> missing,
+                conform.alias.source_span.source_id != source_id || conform.alias.source_gen != generation -> missing,
+                _ ->
+                    match item {
+                        |machines|::ConformanceMember::Machine { declaration, entry } ->
+                            match entry.source_span.source_id == source_id && entry.source_gen == generation && !declaration.bodyless && |keywords|::lexeme_equals(
+                                    |calling|::text(source, entry),
+                                    "plan"
+                                ) {
+                                true -> materialize(source, generation, owner as u32, conform, declaration, entry, roots, symbols),
+                                false -> missing
+                            },
+                        _ -> missing
+                    }
+            }
+        }
+    }
+}
+
+machine materialize(
+    source: @[u8],
+    generation: u32,
+    owner_index: u32,
+    conform: |machines|::ConformanceItem,
+    declaration: |machines|::Machine,
+    entry: |ids|::Identifier,
+    roots: @mutable |parser|::ParsedRootItems,
+    symbols: @mutable |resolve|::ResolvedSyntaxSideTable
+) -> Realization {
+    let missing: Realization = Realization { .. };
+    let root: u64 = roots.count;
+    let slot: u64 = roots.used as u64;
+    transition {
+        root >= roots.items.length || slot >= roots.members.length -> missing,
+        _ -> {
+            let parts: [|ids|::Identifier; 2] = [conform.alias, entry];
+            mutable name: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable roots.tables.type_references.generated_names, @parts[..], "::");
+            transition name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len > 0 {
+                false -> missing,
+                true -> {
+                    name.source_span = entry.source_span;
+                    mutable machine_row: |machines|::Machine = declaration;
+                    machine_row.is_public = conform.is_public;
+                    machine_row.path = |rel|::PageHandleSpan {
+                        start: |rel|::PageHandle { generation: generation, arena_index: (slot + 1) as u32 },
+                        count: 1
+                    };
+                    roots.members[slot] = name;
+                    let provider: u32 = |resolve|::index_conformance(source, @roots.tables, conform, owner_index, symbols);
+                    let module: u32 = symbols.active_module;
+                    let symbol: u32 = |resolve|::index_machine_declaration(
+                        source,
+                        @roots.tables,
+                        @roots.members[..],
+                        module,
+                        machine_row,
+                        root as u32,
+                        false,
+                        symbols
+                    );
+                    transition provider != 0 && symbol != 0 && |resolve|::is_ok(symbols) {
+                        false -> missing,
+                        true -> {
+                            roots.items[root] = |parser|::Root::Machine { declaration: machine_row };
+                            roots.used = (slot + 1) as u32;
+                            roots.count = root + 1;
+                            Realization {
+                                generation: generation,
+                                provider: provider,
+                                machine: symbol,
+                                root_index: root,
+                                name: name,
+                                entry: entry
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
