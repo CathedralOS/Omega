@@ -246,6 +246,11 @@ pub struct DeferredRefusal {
     pub unresolved_call_path: Option<Box<str>>,
 }
 
+// Recording and lookup must partition by the same complete symbol identity.
+fn declaration_key(declaration: SymbolHandle) -> (u32, u32) {
+    (declaration.arena_index(), declaration.generation())
+}
+
 impl TypedTrees {
     /// Records that `lexical_owner` holds a request no pass served. The row
     /// lands on the declaration a reader demands: a machine for anything
@@ -328,14 +333,10 @@ impl TypedTrees {
         detail: impl Into<String>,
     ) -> usize {
         let declaration = self.refusal_declaration(lexical_owner);
-        let key = (declaration.arena_index(), declaration.generation(), request);
-        let position = self.deferred_refusals.binary_search_by_key(&key, |row| {
-            (
-                row.declaration.arena_index(),
-                row.declaration.generation(),
-                row.request,
-            )
-        });
+        let key = (declaration_key(declaration), request);
+        let position = self
+            .deferred_refusals
+            .binary_search_by_key(&key, |row| (declaration_key(row.declaration), row.request));
         position.unwrap_or_else(|position| {
             self.deferred_refusals.insert(
                 position,
@@ -354,7 +355,7 @@ impl TypedTrees {
 
     /// The row a reader raises for `declaration`, if it holds any: a
     /// violation when it holds one, because the program is then wrong
-    /// whatever else is not served, else the first refusal recorded.
+    /// whatever else is not served, else the first refusal in request order.
     pub fn deferred_refusal(&self, declaration: SymbolHandle) -> Option<&DeferredRefusal> {
         let mut rows = self.deferred_refusals_of(declaration);
         let first = rows.next()?;
@@ -369,10 +370,10 @@ impl TypedTrees {
         &self,
         declaration: SymbolHandle,
     ) -> impl Iterator<Item = &DeferredRefusal> {
-        let start = self.deferred_refusals.partition_point(|row| {
-            (row.declaration.arena_index(), row.declaration.generation())
-                < (declaration.arena_index(), declaration.generation())
-        });
+        let key = declaration_key(declaration);
+        let start = self
+            .deferred_refusals
+            .partition_point(|row| declaration_key(row.declaration) < key);
         self.deferred_refusals
             .iter()
             .skip(start)
@@ -480,6 +481,68 @@ mod tests {
             program.deferred_refusal(holder).map(|row| row.request),
             Some(DeferredRequest::ReceiverCallSelection)
         );
+    }
+
+    #[test]
+    fn refusals_keep_the_first_source_and_request_order_across_many_declarations() {
+        use source_text::{SourceId, Span};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declarations = symbols.insert_children(
+            root,
+            (0..70).map(|position| {
+                let name = SourceSpan::new(SourceId(1), Span::new(position, position + 1));
+                (SymbolKind::Machine, SymbolNameRef::Source(name))
+            }),
+        );
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let original = SourceSpan::new(SourceId(1), Span::new(10, 20));
+        let repeated = SourceSpan::new(SourceId(2), Span::new(10, 20));
+        for position in (0..70).rev() {
+            program.record_deferred_refusal(
+                declarations.handle_at(position),
+                DeferredRequest::StaticApplication,
+                original,
+            );
+        }
+        let selected = declarations.handle_at(65);
+        for request in [
+            DeferredRequest::StaticApplication,
+            DeferredRequest::ReceiverCallSelection,
+            DeferredRequest::UndeclaredTypeName,
+            DeferredRequest::UndeclaredCallName,
+        ] {
+            program.record_deferred_refusal(selected, request, repeated);
+        }
+        assert_eq!(program.deferred_refusals.len(), 73);
+        assert!(
+            program
+                .deferred_refusals_of(selected)
+                .map(|row| (row.request, row.source_span))
+                .eq([
+                    (DeferredRequest::ReceiverCallSelection, repeated),
+                    (DeferredRequest::StaticApplication, original),
+                    (DeferredRequest::UndeclaredCallName, repeated),
+                    (DeferredRequest::UndeclaredTypeName, repeated),
+                ])
+        );
+        assert_eq!(
+            program.deferred_refusal(selected).unwrap().request,
+            DeferredRequest::UndeclaredCallName
+        );
+        for position in [0, 64, 66, 69] {
+            let adjacent = program
+                .deferred_refusal(declarations.handle_at(position))
+                .unwrap();
+            assert_eq!(adjacent.request, DeferredRequest::StaticApplication);
+            assert_eq!(adjacent.source_span, original);
+        }
+        let reused = SymbolHandle::from_parts(selected.arena_index(), selected.generation() + 1);
+        assert!(program.deferred_refusal(reused).is_none());
     }
 
     #[test]
