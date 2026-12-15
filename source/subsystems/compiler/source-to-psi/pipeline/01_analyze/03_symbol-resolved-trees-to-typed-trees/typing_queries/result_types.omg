@@ -398,40 +398,38 @@ data PushGenericArgsResult [copy] {
     overflow: bool;
 }
 
+// Rust visits zipped arguments from left to right. Push the last pair
+// first so the first occurrence of a parameter determines its binding.
 machine push_generic_args(
     child_args: @[u32],
     formal_start: u64,
     concrete_start: u64,
-    count: u64,
     cursor: u64,
     stack: @mutable [TypePairWork],
     depth: u64
 ) -> PushGenericArgsResult
     requires formal_start <= child_args.length
     requires concrete_start <= child_args.length
-    requires cursor <= count
     requires depth <= stack.length
     ensures result.depth <= stack.length
-    terminates by count - cursor
+    terminates by cursor
 {
-    transition cursor == count {
-        true -> PushGenericArgsResult { depth: depth, overflow: false },
+    transition depth == stack.length {
+        true -> PushGenericArgsResult { depth: depth, overflow: true },
         false -> {
-            transition depth == stack.length {
-                true -> PushGenericArgsResult { depth: depth, overflow: true },
-                false -> {
-                    let f_rem: u64 = child_args.length - formal_start;
-                    let c_rem: u64 = child_args.length - concrete_start;
-                    let in_bounds: bool = (cursor < f_rem) && (cursor < c_rem);
-                    transition in_bounds {
-                        false -> PushGenericArgsResult { depth: depth, overflow: true },
-                        true -> {
-                            stack[depth] = TypePairWork {
-                                formal: child_args[formal_start + cursor],
-                                concrete: child_args[concrete_start + cursor]
-                            };
-                            push_generic_args(child_args, formal_start, concrete_start, count, cursor + 1u64, stack, depth + 1u64)
-                        }
+            let f_rem: u64 = child_args.length - formal_start;
+            let c_rem: u64 = child_args.length - concrete_start;
+            let in_bounds: bool = (cursor < f_rem) && (cursor < c_rem);
+            transition in_bounds {
+                false -> PushGenericArgsResult { depth: depth, overflow: true },
+                true -> {
+                    stack[depth] = TypePairWork {
+                        formal: child_args[formal_start + cursor],
+                        concrete: child_args[concrete_start + cursor]
+                    };
+                    transition cursor == 0 {
+                        true -> PushGenericArgsResult { depth: depth + 1, overflow: false },
+                        false -> push_generic_args(child_args, formal_start, concrete_start, cursor - 1, stack, depth + 1)
                     }
                 }
             }
@@ -548,7 +546,18 @@ machine drain_type_arg_inference(
                                                                             match starts_ok {
                                                                                 false -> PushGenericArgsResult { depth: top, overflow: true },
                                                                                 true ->
-                                                                                    push_generic_args(child_args, f_start, c_start, min_count, 0u64, stack, top)
+                                                                                    match min_count == 0 {
+                                                                                        true -> PushGenericArgsResult { depth: top, overflow: false },
+                                                                                        false ->
+                                                                                            push_generic_args(
+                                                                                                child_args,
+                                                                                                f_start,
+                                                                                                c_start,
+                                                                                                min_count - 1,
+                                                                                                stack,
+                                                                                                top
+                                                                                            )
+                                                                                    }
                                                                             }
                                                                         }
                                                                     }
