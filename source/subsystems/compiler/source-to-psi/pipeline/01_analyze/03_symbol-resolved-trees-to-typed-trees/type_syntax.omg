@@ -349,38 +349,56 @@ machine expr_span_end(
     }
 }
 
-// Collection members need no declaration in the name pool. Read the
-// spelling from the same syntax occurrence as an ordinary field lookup.
-machine identifier_text<'a>(
-    source: @'a[u8],
-    arena: @'a |ids|::IdentifierTextArena,
-    identifier: |ids|::Identifier
-) -> @'a[u8] {
-    let span: |rel|::SyntaxSpan = identifier.source_span.span;
-    let start: u64 = identifier.owned_start;
-    let length: u64 = identifier.owned_len;
-    transition {
-        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> @source[span.start..span.end],
-        identifier.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
-            @arena.owned_bytes[start..start + length],
-        _ -> @source[..0]
-    }
-}
-
 machine lookup_identifier_name_id(
     source: @[u8],
     owned_arena: @|ids|::IdentifierTextArena,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     identifier: |ids|::Identifier
 ) -> u32 {
-    |rside|::lookup_name_id(@resolved.names, identifier_text(source, owned_arena, identifier))
+    transition identifier.kind {
+        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+            let start: u64 = identifier.source_span.span.start;
+            let end: u64 = identifier.source_span.span.end;
+            transition start <= end && end <= source.length {
+                true -> |rside|::lookup_name_id(@resolved.names, @source[start..end]),
+                false -> 0u32
+            }
+        },
+        |ids|::IDENT_KIND_OWNED -> {
+            let start: u64 = identifier.owned_start;
+            let length: u64 = identifier.owned_len;
+            transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
+                true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    }
 }
 
+// A builtin collection member need not occur in the declaration name
+// pool. Select it from the syntax spelling on the receiving page.
 machine is_collection_length(
-    spelling: @[u8]
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    member: |ids|::Identifier
 ) -> bool {
-    let measure: |selection|::CollectionMeasureResult = |selection|::collection_measure_from_spelling(spelling);
-    measure.found && measure.measure == |selection|::MEASURE_LENGTH
+    let span: |rel|::SyntaxSpan = member.source_span.span;
+    let start: u64 = member.owned_start;
+    let length: u64 = member.owned_len;
+    transition {
+        member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> matches(@source[span.start..span.end]),
+        member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            matches(@arena.owned_bytes[start..start + length]),
+        _ -> false
+    }
+
+    machine matches(
+        spelling: @[u8]
+    ) -> bool {
+        let measure: |selection|::CollectionMeasureResult = |selection|::collection_measure_from_spelling(spelling);
+        measure.found && measure.measure == |selection|::MEASURE_LENGTH
+    }
 }
 
 // construction_destinations::land_destination retains the receiving application
@@ -2709,14 +2727,13 @@ machine finish_expression_type(
                             let raw_recv_ty: u32 = get_expr_type(typed, value.receiver);
                             let recv_ty: u32 = deref_once_if_ref(@typed.pool, raw_recv_ty);
                             let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
-                            let spelling: @[u8] = identifier_text(source, @tables.expressions.path_text, value.member);
                             match {
-                                (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && is_collection_length(spelling) ->
+                                (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && is_collection_length(source, @tables.expressions.path_text, value.member) ->
                                     |tside|::TYPE_U64,
                                 recv_kind == |tside|::TY_KIND_DATA || recv_kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
                                     let data_sym: u32 = |tside|::type_data_a(@typed.pool, recv_ty);
                                     let owner: u32 = |saved_subjects|::field_owner(@tables.expressions, resolved, value.receiver, data_sym);
-                                    let mname_id: u32 = |rside|::lookup_name_id(@resolved.names, spelling);
+                                    let mname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, value.member);
                                     let field_sym: u32 = |saved_subjects|::select_field(resolved, owner, value.selector, mname_id);
                                     match field_sym == |rside|::SYMBOL_NONE {
                                         true -> {
