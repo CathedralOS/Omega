@@ -47,7 +47,7 @@ public machine local_record_operation(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        || kind == |structural|::OP_ESTABLISH_RECORD || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
 }
 
 public machine direct_call(
@@ -868,7 +868,7 @@ machine read_operations(
                         right: 0
                     };
                     transition {
-                        !kind.ok || unit != (op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
+                        !kind.ok || unit != (op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || op.kind == |structural|::OP_ESTABLISH_RECORD) || (!unit && !storage && result.id == 0) ->
                             false,
                         (direct_call(op.kind) && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != direct_call(op.kind) || !read_operands(bytes, pos, @mutable op, site, arguments, locals, @produced, @body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
@@ -906,7 +906,7 @@ machine read_operands(
     entry: bool
 ) -> bool {
     transition {
-        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || op.kind == |structural|::OP_ESTABLISH_RECORD -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             op.left = produced.prefix.slot_id;
             // A record reserves its nonzero field count. An array reserves no
@@ -916,7 +916,23 @@ machine read_operands(
                 true -> home.extent,
                 false -> home.storage
             };
-            entry && home.live && op.right > 0
+            transition {
+                !entry || !home.live || op.right == 0 -> false,
+                op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
+                home.count == 0 || op.argument_start > arguments.length || home.count > arguments.length - op.argument_start -> false,
+                _ -> {
+                    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                    op.argument_count = home.count;
+                    count.ok && (count.value as u64) == home.count && read_initializers(
+                        bytes,
+                        pos,
+                        locals,
+                        op.left,
+                        @mutable arguments[op.argument_start..op.argument_start + home.count],
+                        0
+                    )
+                }
+            }
         },
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
@@ -967,6 +983,40 @@ machine read_operands(
             }
         },
         _ -> operands(bytes, pos, op, site, arguments)
+    }
+}
+
+// Both publishers emit the declaration roster in order, including filled
+// defaults. Store only scalar values, using the same bounded operand space
+// as calls. The field ID is validated separately from its physical position.
+machine read_initializers(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|local_records|::Locals,
+    place: u64,
+    values: @mutable [u64],
+    index: u64
+) -> bool
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index == values.length {
+        true -> true,
+        false -> {
+            let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition {
+                !field.ok || |local_records|::field_position(locals, place, field.value, false) != index -> false,
+                !byte_is(bytes, pos, |structural|::RECORD_FIELD_SCALAR) -> false,
+                _ -> {
+                    let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                    values[index] = value.value;
+                    transition value.ok && value.value != 0 && byte_is(bytes, pos, 0) {
+                        false -> false,
+                        true -> read_initializers(bytes, pos, locals, place, values, index + 1)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2127,6 +2177,7 @@ machine check_values(
                         body,
                         params,
                         ops,
+                        arguments,
                         block_slot,
                         row.first_op,
                         row.op_count
@@ -2199,11 +2250,41 @@ machine valid_parameters(
     }
 }
 
+machine valid_initializers(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    arguments: @[u64],
+    block_slot: u64,
+    prior: u64,
+    op: ScalarOperation,
+    field: u64
+) -> bool
+    requires field <= op.argument_count
+    terminates by op.argument_count - field
+{
+    let base: u64 = op.argument_start;
+    transition {
+        field == op.argument_count -> true,
+        base >= arguments.length || field >= arguments.length - base -> false,
+        _ -> {
+            let expected: ScalarType = local_field_type(@body.layout, op.left, field);
+            let value: u64 = arguments[base + field];
+            transition expected.tag != 0 && same_type(visible_type(table, block_slot, params, body, ops, prior, value), expected) {
+                false -> false,
+                true -> valid_initializers(table, body, params, ops, arguments, block_slot, prior, op, field + 1)
+            }
+        }
+    }
+}
+
 machine valid_ops(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
+    arguments: @[u64],
     block_slot: u64,
     index: u64,
     remaining: u64
@@ -2219,10 +2300,11 @@ machine valid_ops(
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
-                local_record_operation(op.kind) -> valid_ops(table, body, params, ops, block_slot, index + 1, remaining - 1),
+                op.kind == |structural|::OP_ESTABLISH_RECORD && !valid_initializers(table, body, params, ops, arguments, block_slot, index, op, 0) -> false,
+                local_record_operation(op.kind) -> valid_ops(table, body, params, ops, arguments, block_slot, index + 1, remaining - 1),
                 !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, block_slot, params, body, ops, index, op.left), visible_type(table, block_slot, params, body, ops, index, op.right)) ->
                     false,
-                _ -> valid_ops(table, body, params, ops, block_slot, index + 1, remaining - 1)
+                _ -> valid_ops(table, body, params, ops, arguments, block_slot, index + 1, remaining - 1)
             }
         }
     }

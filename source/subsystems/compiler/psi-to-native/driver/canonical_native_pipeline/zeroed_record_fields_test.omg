@@ -48,10 +48,10 @@ machine require_ok(
 
 // The place, field declaration and scalar value occupy distinct namespaces.
 // The record uses field ID 7 for its first and only field.
-public machine test_zeroed_local_field_requires_its_declared_place(
-    bufs: @mutable RecordFieldTestBufs
+machine prepare_record(
+    bufs: @mutable RecordFieldTestBufs,
+    explicit: bool
 )
-    satisfies RecordFieldTests::run
     crashes? Trap
 {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -61,7 +61,6 @@ public machine test_zeroed_local_field_requires_its_declared_place(
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let one: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: word };
     let two: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 2, scalar_type: word };
-    let none: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     bufs.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: 1,
@@ -87,48 +86,69 @@ public machine test_zeroed_local_field_requires_its_declared_place(
         ..
     };
     bufs.publish_input.structural_field_count = 1;
-    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, 1) == 1);
-    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
-        id: 2,
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1,
         result: one,
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 21,
         ..
     };
-    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
-        result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
-        id_a: 1,
-        id_b: 7,
-        id_c: 1,
-        ..
+    let load: u64 = match explicit {
+        true -> {
+            bufs.publish_input.op_count = 1;
+            bufs.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+                field_id: 7,
+                value_tag: |structural|::RECORD_FIELD_SCALAR,
+                scalar_value: 1,
+                ..
+            };
+            bufs.publish_input.record_field_init_count = 1;
+            require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 2, 1, 0, 0, 1) == 1);
+            2
+        },
+        false -> {
+            bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
+            bufs.publish_input.ops[1].id = 2;
+            require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, 1) == 1);
+            let none: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
+            bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                id_a: 1,
+                id_b: 7,
+                id_c: 1,
+                ..
+            };
+            bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+                id: 3,
+                result: none,
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: 1,
+                ..
+            };
+            3
+        }
     };
-    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
-        id: 3,
-        result: none,
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 1,
-        ..
-    };
-    bufs.publish_input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+    let structural: u64 = load - 1;
+    bufs.publish_input.struct_ops[structural] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
         id_a: 1,
         id_b: 7,
         ..
     };
-    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
-        id: 4,
+    bufs.publish_input.ops[load] = |scalar_body|::ScalarOperation {
+        id: load + 1,
         result: two,
         kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 2,
+        constant: structural,
         ..
     };
-    bufs.publish_input.op_count = 4;
-    bufs.publish_input.struct_op_count = 3;
+    bufs.publish_input.op_count = load + 1;
+    bufs.publish_input.struct_op_count = load;
     bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
-        op_count: 4,
+        op_count: load + 1,
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 2 },
         ..
     };
@@ -148,6 +168,46 @@ public machine test_zeroed_local_field_requires_its_declared_place(
         ..
     };
     bufs.publish_input.machine_count = 1;
+}
+
+public machine test_explicit_record_validates_field_and_reaching_scalar(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record(bufs, true);
+    require_ok(admit(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    bufs.publish_input.record_field_inits[0].field_id = 1;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.record_field_inits[0].field_id = 7;
+    bufs.publish_input.record_field_inits[0].scalar_value = 2;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.record_field_inits[0].scalar_value = 1;
+    bufs.publish_input.ops[0].result.scalar_type = |scalar_body|::signed_type(64);
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.ops[0].result.scalar_type = |scalar_body|::unsigned_type(64);
+    bufs.publish_input.record_field_inits[0].has_range_obligation = true;
+    bufs.publish_input.record_field_inits[0].range_obligation = 1;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.record_field_inits[0].has_range_obligation = false;
+    bufs.publish_input.record_field_inits[0].range_obligation = 0;
+    bufs.publish_input.struct_ops[0].count_a = 0;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_ops[0].count_a = 1;
+    require_ok(admit(bufs));
+}
+
+public machine test_zeroed_local_field_requires_its_declared_place(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    prepare_record(bufs, false);
     require_ok(admit(bufs));
     require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
     require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
@@ -276,12 +336,23 @@ machine admit(
 ) -> bool
     crashes? Trap
 {
+    admit_published(bufs, false)
+}
+
+machine admit_published(
+    bufs: @mutable RecordFieldTestBufs,
+    require_publication: bool
+) -> bool
+    crashes? Trap
+{
     let wire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
         @mutable bufs.psiart_bytes[..]
     );
-    transition wire.ok && wire.written > 0 && wire.written <= bufs.psiart_bytes.length {
+    let published: bool = wire.ok && wire.written > 0 && wire.written <= bufs.psiart_bytes.length;
+    require_ok(!require_publication || published);
+    transition published {
         false -> false,
         true -> {
             let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
