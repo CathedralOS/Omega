@@ -2078,6 +2078,8 @@ public machine eval_full_scalar_arena(
                 };
             },
             kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
+            kind == SCALAR_KIND_INTEGER_BITWISE_AND || kind == SCALAR_KIND_INTEGER_BITWISE_OR || kind == SCALAR_KIND_INTEGER_BITWISE_XOR || kind == SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                eval_wide_bitwise(arena, output, node_index),
             ((kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD && kind <= SCALAR_KIND_SATURATING_MULTIPLY)) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
                 eval_wide_arithmetic(arena, output, node_index),
             _ -> {}
@@ -2132,6 +2134,71 @@ public machine eval_full_scalar_arena(
             start: node_index as u16,
             length: 1u16
         };
+    }
+
+    machine eval_wide_bitwise(
+        arena: @FullScalarArena,
+        output: @mutable FullScalarEvalTable,
+        node_index: u64
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        match validate_full_scalar_node(arena, node_index) == SCALAR_OK {
+            false -> {},
+            true -> {
+                mutable limbs: [u64; 128];
+                let result: |integer_types|::MagnitudeResult = bitwise_result(@arena.nodes[node_index], output, node_index, @mutable limbs[..]);
+                match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
+                    false -> {},
+                    true -> record_integer_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
+                }
+            }
+        }
+    }
+
+    machine bitwise_result(
+        node: @FullScalarNode,
+        output: @FullScalarEvalTable,
+        node_index: u64,
+        limbs: @mutable [u64]
+    ) -> |integer_types|::MagnitudeResult
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let left: u64 = node.left_node as u64;
+        let right: u64 = node.right_node as u64;
+        let unary: bool = node.kind == SCALAR_KIND_INTEGER_BITWISE_NOT;
+        transition {
+            left >= node_index || (!unary && right >= node_index) -> |integer_types|::MagnitudeResult { negative: false, length: 0u64 },
+            _ -> {
+                let left_negative: bool = output.magnitudes[left].negative;
+                let left_limbs: @[u64] = evaluated_limbs(output, left);
+                let right_negative: bool = !unary && right < node_index && output.magnitudes[right].negative;
+                let right_limbs: @[u64] = match !unary && right < node_index {
+                    true -> evaluated_limbs(output, right),
+                    false -> @output.limbs[0u64..0u64]
+                };
+                |integer_types|::bitwise_signed_magnitudes(
+                    node.primary_int_type,
+                    bitwise_operation(node.kind),
+                    left_negative,
+                    left_limbs,
+                    right_negative,
+                    right_limbs,
+                    limbs
+                )
+            }
+        }
+    }
+
+    machine bitwise_operation(
+        kind: u8
+    ) -> u8 {
+        transition {
+            kind == SCALAR_KIND_INTEGER_BITWISE_AND -> |integer_types|::BITWISE_AND,
+            kind == SCALAR_KIND_INTEGER_BITWISE_OR -> |integer_types|::BITWISE_OR,
+            kind == SCALAR_KIND_INTEGER_BITWISE_XOR -> |integer_types|::BITWISE_XOR,
+            _ -> |integer_types|::BITWISE_NOT
+        }
     }
 
     machine arithmetic_policy(
@@ -2198,13 +2265,13 @@ public machine eval_full_scalar_arena(
                 };
                 match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
                     false -> {},
-                    true -> record_arithmetic_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
+                    true -> record_integer_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
                 }
             }
         }
     }
 
-    machine record_arithmetic_result(
+    machine record_integer_result(
         output: @mutable FullScalarEvalTable,
         node_index: u64,
         carrier: |integer_types|::IntegerType,
