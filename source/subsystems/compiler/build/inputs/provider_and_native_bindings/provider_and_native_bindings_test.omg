@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -77,6 +76,17 @@ public machine test_native_build_outputs_validation_and_target_materialization()
     require_true(app.status == 0u8);
     require_true(app.appended_count == 1u64);
     require_true(out[0u64].locator_id == 501u32 && out[0u64].supplier_package == 7u32);
+
+    // Out-of-range out_start fails closed even when intents is empty; error leaves caller buffer untouched.
+    let empty_intents: [|nb|::NativeIntentRecord; 0] = [];
+    let oob_start: |nb|::AppendResult = |nb|::append_native_bindings_for_target(7u32, 100u32, 100u32, 2u64, @empty_intents[..], true, @mutable out[..], 5u64);
+    require_true(oob_start.status == 3u8 && oob_start.appended_count == 0u64);
+    let partial_bad: [|nb|::NativeIntentRecord; 2] = [
+        |nb|::NativeIntentRecord { declaration_idx: 0u64, target_id: 100u32, locator_id: 888u32 },
+        |nb|::NativeIntentRecord { declaration_idx: 9u64, target_id: 100u32, locator_id: 889u32 }
+    ];
+    let err_partial: |nb|::AppendResult = |nb|::append_native_bindings_for_target(7u32, 100u32, 100u32, 2u64, @partial_bad[..], true, @mutable out[..], 0u64);
+    require_true(err_partial.status == 2u8 && err_partial.appended_count == 0u64 && out[0u64].locator_id == 501u32);
 }
 
 public machine test_provider_source_seed_reachability_and_verified_cache()
@@ -94,6 +104,21 @@ public machine test_provider_source_seed_reachability_and_verified_cache()
     };
     let empty_e: |ps|::VerifiedEntry = |ps|::VerifiedEntry { key: key1, admitted_path_id: 0u32, admitted_stratum: 0u8 };
     mutable cache: [|ps|::VerifiedEntry; 4] = [empty_e, empty_e, empty_e, empty_e];
+
+    // Unknown stratum (>= 3) and over-capacity cache_len fail closed.
+    let bad_stratum_key: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 1u32,
+        origin: 1u8,
+        package_identity: 1u32,
+        stratum: 9u8,
+        path_id: 42u32,
+        root_id: 10u32,
+        content_digest: 9999u64
+    };
+    let bad_stratum: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(bad_stratum_key, 9999u64, @mutable cache[..], 0u64);
+    require_true(bad_stratum.status == 2u8 && bad_stratum.new_cache_len == 0u64);
+    let oob_cache: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], 5u64);
+    require_true(oob_cache.status == 3u8);
 
     // Digest mismatch fails closed with status 2.
     let bad: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 1111u64, @mutable cache[..], 0u64);
