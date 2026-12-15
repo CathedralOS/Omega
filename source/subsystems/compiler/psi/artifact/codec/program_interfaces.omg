@@ -1,0 +1,290 @@
+// Canonical ProgramInterfaces. Names, normalized service surfaces and target
+// strings all refer to the publisher's live byte pool. Only the surface owns
+// local identities. Terminal references are assigned by the module interner.
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {psi_wire_service_schema_wire}/entry_contract.omg as contract;
+use {psi_wire_service_schema_wire}/schema.omg;
+use {psi_wire_service_schema_wire}/method_body.omg as method;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_publication_records}/published_entry.omg as publication;
+use {wire}/codec_bytes.omg as bytes;
+
+public data ServiceSchema [copy] {
+    declaration: |wire|::ByteSpan;
+    application: |wire|::ByteSpan;
+    surface: |wire|::ByteSpan;
+    // Issued by source selection. A default (zero digest) package cannot
+    // supply an owner for an entry.
+    custody: |publication|::DeclarationCustody;
+}
+
+public data EntryContract [copy] {
+    target: |wire|::ByteSpan;
+    machine_id: u64;
+    schema_index: u64;
+    physical_source_digest: [u8; 32];
+}
+
+public data ProgramInterfaces {
+    schema_count: u64;
+    schemas: [ServiceSchema; 128];
+    entry_count: u64;
+    entries: [EntryContract; 64];
+}
+
+public data SchemaKey [copy] {
+    declaration: u32;
+    application: u32;
+}
+
+public data SchemaKeys {
+    rows: [SchemaKey; 128];
+}
+
+machine valid_span(
+    span: |wire|::ByteSpan,
+    size: u64
+) -> bool {
+    span.len != 0 && span.start <= size && span.len <= size - span.start
+}
+
+public machine insert(
+    keys: @mutable SchemaKeys,
+    index: u64,
+    key: SchemaKey
+) -> bool {
+    transition {
+        index >= keys.rows.length || key.declaration == 0 || key.application == 0 -> false,
+        !unique(@keys.rows[..index], key, 0) -> false,
+        _ -> {
+            keys.rows[index] = key;
+            true
+        }
+    }
+
+    machine unique(
+        previous: @[SchemaKey],
+        key: SchemaKey,
+        i: u64
+    ) -> bool
+        requires i <= previous.length
+        terminates by previous.length - i
+    {
+        transition {
+            i == previous.length -> true,
+            previous[i].declaration == key.declaration && previous[i].application == key.application -> false,
+            _ -> unique(previous, key, i + 1)
+        }
+    }
+}
+
+public machine write(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    interfaces: @ProgramInterfaces,
+    keys: @SchemaKeys,
+    machines: u64
+) -> |bytes|::WriteResult {
+    let schemas: u64 = interfaces.schema_count;
+    let entries: u64 = interfaces.entry_count;
+    let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
+    transition {
+        schemas > interfaces.schemas.length || schemas > keys.rows.length || entries > interfaces.entries.length -> bad,
+        _ -> {
+            let ids: @[SchemaKey] = @keys.rows[..schemas];
+            let count: |bytes|::WriteResult = |bytes|::write_u32(output, offset, schemas as u32);
+            mutable names: [|wire|::ByteSpan; 256];
+            mutable indices: [u32; 4096];
+            let rows: |bytes|::WriteResult = write_schemas(
+                output,
+                count,
+                text,
+                @interfaces.schemas[..schemas],
+                ids,
+                @mutable names[..],
+                @mutable indices[..],
+                0
+            );
+            transition rows.ok {
+                false -> bad,
+                true -> {
+                    let n: |bytes|::WriteResult = |bytes|::write_u32(output, rows.next_pos, entries as u32);
+                    write_entries(output, n, text, @interfaces.entries[..entries], ids, machines, 0)
+                }
+            }
+        }
+    }
+}
+
+machine write_schemas(
+    output: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    text: @[u8],
+    rows: @[ServiceSchema],
+    keys: @[SchemaKey],
+    names: @mutable [|wire|::ByteSpan],
+    indices: @mutable [u32],
+    i: u64
+) -> |bytes|::WriteResult
+    requires i <= rows.length && keys.length == rows.length
+    terminates by rows.length - i
+{
+    transition {
+        !cursor.ok || i == rows.length -> cursor,
+        _ -> {
+            let wrote: |method|::Written = |schema|::encode_surface(
+                output,
+                cursor.next_pos,
+                text,
+                rows[i].surface,
+                rows[i].application,
+                keys[i].declaration,
+                keys[i].application,
+                names,
+                indices
+            );
+            let next: |bytes|::WriteResult = |bytes|::WriteResult {
+                ok: wrote.status == |codec|::CODEC_OK,
+                next_pos: wrote.offset
+            };
+            write_schemas(output, next, text, rows, keys, names, indices, i + 1)
+        }
+    }
+}
+
+machine write_entries(
+    output: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    text: @[u8],
+    entries: @[EntryContract],
+    keys: @[SchemaKey],
+    machines: u64,
+    i: u64
+) -> |bytes|::WriteResult
+    requires i <= entries.length
+    terminates by entries.length - i
+{
+    transition {
+        !cursor.ok || i == entries.length -> cursor,
+        _ -> {
+            let row: EntryContract = entries[i];
+            let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
+            transition {
+                row.schema_index >= keys.length || row.machine_id == 0 || row.machine_id > machines -> bad,
+                !valid_span(row.target, text.length) || !unique_target(text, row.target, @entries[..i], 0) -> bad,
+                !|publication|::digest_is_nonzero(@row.physical_source_digest) -> bad,
+                _ -> {
+                    let key: SchemaKey = keys[row.schema_index];
+                    let entry: |contract|::ProgramEntryContract = |contract|::ProgramEntryContract {
+                        entry: row.machine_id,
+                        target: row.target,
+                        schema_declaration: key.declaration,
+                        schema_application: key.application,
+                        physical_source_digest: row.physical_source_digest
+                    };
+                    let wrote: |wire|::WireCursor = |contract|::encode(output, cursor.next_pos, text, @entry);
+                    let next: |bytes|::WriteResult = |bytes|::WriteResult { ok: wrote.code == |wire|::OK, next_pos: wrote.offset };
+                    write_entries(output, next, text, entries, keys, machines, i + 1)
+                }
+            }
+        }
+    }
+
+    machine unique_target(
+        text: @[u8],
+        target: |wire|::ByteSpan,
+        previous: @[EntryContract],
+        j: u64
+    ) -> bool
+        requires j <= previous.length
+        terminates by previous.length - j
+    {
+        transition {
+            j == previous.length -> true,
+            previous[j].target.len == target.len && |wire|::spans_equal_loop(text, previous[j].target.start, target.start, target.len) -> false,
+            _ -> unique_target(text, target, previous, j + 1)
+        }
+    }
+}
+
+// Publish one authenticated owner per declaration, even when several entry
+// targets or schema applications refer to it.
+public machine write_owners(
+    interfaces: @ProgramInterfaces,
+    keys: @SchemaKeys,
+    metadata: @mutable |publication|::PublishedEntryMetadata
+) -> bool {
+    transition {
+        interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
+        !collect(interfaces, keys, metadata, interfaces.entry_count) -> false,
+        _ -> {
+            |publication|::pub_canonicalize(metadata);
+            true
+        }
+    }
+
+    machine collect(
+        interfaces: @ProgramInterfaces,
+        keys: @SchemaKeys,
+        metadata: @mutable |publication|::PublishedEntryMetadata,
+        remaining: u64
+    ) -> bool
+        requires remaining <= interfaces.entries.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let slot: u64 = interfaces.entries[remaining - 1].schema_index;
+                transition {
+                    slot >= interfaces.schema_count || slot >= interfaces.schemas.length || slot >= keys.rows.length -> false,
+                    !record(metadata, keys.rows[slot].declaration, interfaces.schemas[slot].custody, 0) -> false,
+                    _ -> collect(interfaces, keys, metadata, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine record(
+        metadata: @mutable |publication|::PublishedEntryMetadata,
+        declaration: u32,
+        owner: |publication|::DeclarationCustody,
+        i: u64
+    ) -> bool
+        requires i <= metadata.entry_custody.length
+        terminates by metadata.entry_custody.length - i
+    {
+        transition {
+            i >= metadata.entry_custody.length -> false,
+            i == metadata.entry_custody_count -> {
+                let package: bool = owner.kind == |publication|::CUSTODY_PACKAGE;
+                let valid: bool = owner.kind <= |publication|::CUSTODY_TOOLCHAIN_CONTRACT && owner.kind != |publication|::CUSTODY_MISSING && package == |publication|::digest_is_nonzero(@owner.package_digest);
+                valid && |publication|::pub_push_entry_custody(
+                    metadata,
+                    |publication|::DeclarationOwnerRow { declaration: declaration, is_ok: true, custody: owner, .. }
+                )
+            },
+            metadata.entry_custody[i].declaration != declaration -> record(metadata, declaration, owner, i + 1),
+            _ -> {
+                let prior: |publication|::DeclarationCustody = metadata.entry_custody[i].custody;
+                prior.kind == owner.kind && same_digest(@prior.package_digest, @owner.package_digest, 0)
+            }
+        }
+    }
+
+    machine same_digest(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates by 32 - i
+    {
+        transition {
+            i == 32 -> true,
+            a[i] != b[i] -> false,
+            _ -> same_digest(a, b, i + 1)
+        }
+    }
+}

@@ -9,6 +9,7 @@ using the existing Omega wire and codec encoders.
 */
 
 use {wire}/codec_bytes.omg;
+use program_interfaces.omg as interfaces;
 use {psi_application_identity}/encoding.omg as identity;
 use {wire}/digest_encoder.omg as digest;
 use {omega_record_storage}/limits.omg as record_limits;
@@ -461,6 +462,7 @@ const BLOCK_SECTION_FORMATIONS: u8 = 2u8;
 const BLOCK_SECTION_BODY: u8 = 3u8;
 
 public data CanonicalPublishInput {
+    interfaces: |interfaces|::ProgramInterfaces;
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
     machine_count: u64;
@@ -583,6 +585,7 @@ public machine operand_fact_unknown(
 }
 
 public data CanonicalPublishScratch {
+    schema_keys: |interfaces|::SchemaKeys;
     identity_count: u64;
     identity_slots: [|prefix|::IdentitySlot; 1024];
     identity_text_len: u64;
@@ -628,6 +631,8 @@ public machine reset_publish_input(
     input: @mutable CanonicalPublishInput
 ) {
     input.entry = |prefix|::CallableEntry::None;
+    input.interfaces.schema_count = 0;
+    input.interfaces.entry_count = 0;
     input.machine_count = 0u64;
     |scalar|::reset_blocks(@mutable input.blocks);
     input.param_count = 0u64;
@@ -2528,6 +2533,36 @@ machine intern_declaration(
     }
 }
 
+machine intern_schemas(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    index: u64
+) -> bool
+    requires index <= input.interfaces.schema_count, input.interfaces.schema_count <= input.interfaces.schemas.length
+    requires input.name_len <= input.name_pool.length
+    terminates by input.interfaces.schema_count - index
+{
+    transition index == input.interfaces.schema_count {
+        true -> true,
+        false -> {
+            let row: |interfaces|::ServiceSchema = input.interfaces.schemas[index];
+            let d: u64 = row.declaration.start;
+            let a: u64 = row.application.start;
+            let dl: u64 = row.declaration.len;
+            let al: u64 = row.application.len;
+            transition {
+                d > input.name_len || dl > input.name_len - d || a > input.name_len || al > input.name_len - a -> false,
+                _ -> {
+                    let declaration: u32 = intern_identity(scratch, @input.name_pool[d..d + dl]);
+                    let application: u32 = intern_identity(scratch, @input.name_pool[a..a + al]);
+                    let key: |interfaces|::SchemaKey = |interfaces|::SchemaKey { declaration: declaration, application: application };
+                    |interfaces|::insert(@mutable scratch.schema_keys, index, key) && intern_schemas(input, scratch, index + 1)
+                }
+            }
+        }
+    }
+}
+
 machine build_identities(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
@@ -2546,7 +2581,12 @@ machine build_identities(
             && input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS {
         true ->
             match walk_structural_types(input, scratch, 0u64, 0u64, 0u64) && walk_structural_referents(input, scratch, 0u64, 0u64) {
-                true -> build_domain_and_service_identities(input, scratch),
+                true ->
+                    build_domain_and_service_identities(input, scratch) && input.interfaces.schema_count <= input.interfaces.schemas.length && intern_schemas(
+                        input,
+                        scratch,
+                        0
+                    ),
                 false -> false
             },
         _ -> false
@@ -6656,9 +6696,29 @@ machine encode_semantic_module(
             true -> write_boundary_machines(input, scratch, w5.next_pos),
             _ -> w5
         };
-        match w6.ok {
-            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w6.next_pos, 8u64),
-            _ -> w6
+        // Calling signatures, ABI declarations and policy requests precede
+        // the service schemas and program entry contracts.
+        let calling: |codec_bytes|::WriteResult = match w6.ok {
+            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w6.next_pos, 3),
+            false -> w6
+        };
+        transition {
+            !calling.ok || input.name_len > input.name_pool.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            _ -> {
+                let rows: |codec_bytes|::WriteResult = |interfaces|::write(
+                    @mutable scratch.semantic_bytes[..],
+                    calling.next_pos,
+                    @input.name_pool[..input.name_len],
+                    @input.interfaces,
+                    @scratch.schema_keys,
+                    input.machine_count
+                );
+                // Provider selections, exports and opaque representations.
+                match rows.ok {
+                    true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], rows.next_pos, 3),
+                    false -> rows
+                }
+            }
         }
     }
 
@@ -11578,7 +11638,8 @@ public machine publish_canonical_psiart_v4(
                         true -> fail,
                         _ -> {
                             |pub_entry|::pub_init(@mutable scratch.metadata, false);
-                            transition input.machine_count > CANONICAL_MAX_MACHINES || !populate_provenance(input, @mutable scratch.metadata, 0u64) {
+                            transition input.machine_count > CANONICAL_MAX_MACHINES || !populate_provenance(input, @mutable scratch.metadata, 0u64)
+                                    || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @mutable scratch.metadata) {
                                 true -> fail,
                                 _ -> {
                                     mutable writer: |record_writer|::RecordWriter;
