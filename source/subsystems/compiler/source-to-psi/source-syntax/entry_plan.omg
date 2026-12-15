@@ -4,6 +4,7 @@
 use source-syntax/source_syntax.omg as syntax;
 use source-syntax/resolve_source_batch.omg as bindings;
 use source-syntax/type_source_batch.omg as pages;
+use source-syntax/prepare_source_batch.omg as preparation;
 use {syntax_trees_text}/identifiers.omg as ids;
 use source-syntax/entry_realization.omg as realized;
 use source-syntax/entry_candidates.omg as candidates;
@@ -555,6 +556,7 @@ public machine bind_shapes(
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
                                     let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
+                                        && prepare_policy(entry.source_id, generation, plan, typed, workspace, page)
                                 }
                             }
                         }
@@ -789,6 +791,53 @@ machine resolve_provider_helper(
                 table,
                 typed,
                 0
+            )
+        }
+    }
+}
+
+// The provider and the imported helper page can reuse a call index. Only a
+// closed specialization on the provider page may satisfy the plan slot.
+public machine prepare_policy(
+    source_id: u64,
+    generation: u32,
+    plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    workspace: @mutable |candidates|::Workspace,
+    helpers: @Shapes
+) -> bool {
+    let root: u64 = plan.realization_index;
+    let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
+    let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
+    transition {
+        site.generation != generation || site.arena_index != plan.call.arena_index -> false,
+        plan.call.generation != generation || generation == 0 -> false,
+        workspace.symbols.file_alias_count != 3 || workspace.symbols.file_aliases[0].importer != source_id || workspace.symbols.file_aliases[1].importer != source_id || workspace.symbols.file_aliases[2].importer != helpers.binding.source_id ->
+            false,
+        workspace.symbols.file_aliases[1].scope != helpers.binding.module_scope || workspace.symbols.file_aliases[2].scope != plan.scope -> false,
+        root >= plan.root_syms.length || root >= workspace.page.roots.count || plan.helper == 0 -> false,
+        _ -> {
+            mutable entry: |bindings|::ResolvedPage = |pages|::current_binding(@workspace.symbols);
+            entry.source_id = source_id;
+            entry.generation = generation;
+            entry.root_syms = plan.root_syms;
+            mutable provider: |pages|::TypedPage;
+            provider.source_id = source_id;
+            provider.generation = generation;
+            provider.module_scope = entry.module_scope;
+            |pages|::save_page(typed, @mutable provider);
+            |preparation|::prepare_forwarding_call(
+                @workspace.page.roots,
+                @entry,
+                @provider,
+                @helpers.parsed.roots,
+                @helpers.binding,
+                @helpers.types,
+                @mutable workspace.symbols,
+                typed,
+                plan.root_syms[root],
+                plan.helper,
+                site
             )
         }
     }
