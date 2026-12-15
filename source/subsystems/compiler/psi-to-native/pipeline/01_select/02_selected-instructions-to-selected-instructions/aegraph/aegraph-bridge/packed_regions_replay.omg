@@ -1,0 +1,2305 @@
+// Flat packed region term-replay and AArch64 mixed literal-transfer verifier.
+//
+// 1:1 port of `aegraph/byte_replay/correspondence/packed/regions.rs` and
+// `aegraph/byte_replay/correspondence/packed/regions/literal_transfers.rs`:
+//   - Typed interned terms (`Input(reg, is_vector)`, `Scalar(u16)`,
+//     `VectorZero`, commutative `Lanes(op, min, max)` for U32x4 And/Or/Xor/Add).
+//   - Exact instruction execution with bank preservation, redefinition checks,
+//     and target-exact cost sums (`x86_64` & `AArch64`).
+//   - Top-down graph binding verification (`verify_packed_region_graph`),
+//     checking single-form classes, unique term bijection, and leaf cutoffs.
+//   - AArch64 mixed literal-transfer verification (`verify_packed_literal_transfers`):
+//     direct literal inventory replay, dead-copy pruning, unique latest survivor,
+//     primary/secondary realization authorization, and exact graph/cutoff check.
+//   - Full region verification (`verify_packed_region`) including instruction ID
+//     uniqueness/preservation, scratch liveness, and raw-input write hazard check.
+
+public const PREG_MAX_ITEMS: u64 = 64u64;
+public const PREG_NONE_U32: u32 = 4294967295u32;
+
+// Row & graph opcodes for packed regions.
+public const PROW_PACKED_ZERO: u8 = 0u8;
+public const PROW_PACKED_COPY: u8 = 1u8;
+public const PROW_COPY_I64: u8 = 2u8;
+public const PROW_MATERIALIZE_U16: u8 = 3u8;
+public const PROW_PACKED_AND_U32X4: u8 = 4u8;
+public const PROW_PACKED_OR_U32X4: u8 = 5u8;
+public const PROW_PACKED_XOR_U32X4: u8 = 6u8;
+public const PROW_PACKED_ADD_U32X4: u8 = 7u8;
+public const PROW_INPUT_SCALAR: u8 = 8u8;
+public const PROW_INPUT_VECTOR: u8 = 9u8;
+public const PROW_OTHER: u8 = 10u8;
+
+// Term kinds.
+public const PTERM_INPUT: u8 = 0u8;
+public const PTERM_SCALAR: u8 = 1u8;
+public const PTERM_VECTOR_ZERO: u8 = 2u8;
+public const PTERM_LANES: u8 = 3u8;
+
+// Status codes.
+public const PREG_STATUS_OK: u8 = 0u8;
+public const PREG_STATUS_UNSUPPORTED: u8 = 1u8;
+public const PREG_STATUS_INVALID_EFFECTS: u8 = 2u8;
+public const PREG_STATUS_INVALID_BANK: u8 = 3u8;
+public const PREG_STATUS_REDEFINITION: u8 = 4u8;
+public const PREG_STATUS_UNKNOWN_SOURCE: u8 = 5u8;
+public const PREG_STATUS_CHANGED_BANK: u8 = 6u8;
+public const PREG_STATUS_WRONG_ROW_COST: u8 = 7u8;
+public const PREG_STATUS_WRONG_COST_SUM: u8 = 8u8;
+public const PREG_STATUS_WRONG_USE_COUNT: u8 = 9u8;
+public const PREG_STATUS_BAD_PROPOSAL: u8 = 10u8;
+public const PREG_STATUS_CLASS_ALIAS: u8 = 11u8;
+public const PREG_STATUS_BAD_ARITY: u8 = 12u8;
+public const PREG_STATUS_ACTION_DIFFERS: u8 = 13u8;
+public const PREG_STATUS_UNREACHABLE_FORM: u8 = 14u8;
+public const PREG_STATUS_DUPLICATE_CLASS: u8 = 15u8;
+public const PREG_STATUS_LEAF_OR_CUTOFF_DIFFERS: u8 = 16u8;
+public const PREG_STATUS_SURPLUS_BINDINGS: u8 = 17u8;
+public const PREG_STATUS_BAD_REWRITE_SPAN: u8 = 18u8;
+public const PREG_STATUS_AMBIGUOUS_INST_ID: u8 = 19u8;
+public const PREG_STATUS_CHANGED_INST_OR_BANK: u8 = 20u8;
+public const PREG_STATUS_REUSED_INST_ID: u8 = 21u8;
+public const PREG_STATUS_OUTPUT_DIFFERS: u8 = 22u8;
+public const PREG_STATUS_UNUSED_SCRATCH: u8 = 23u8;
+public const PREG_STATUS_RAW_INPUT_HAZARD: u8 = 24u8;
+public const PREG_STATUS_LITERAL_IN_VECTOR_BANK: u8 = 25u8;
+public const PREG_STATUS_WRONG_LITERAL_INVENTORY: u8 = 26u8;
+public const PREG_STATUS_UNROOTED_LEAF: u8 = 27u8;
+public const PREG_STATUS_AMBIGUOUS_SURVIVOR: u8 = 28u8;
+public const PREG_STATUS_WRONG_OPERAND_TRANSFER: u8 = 29u8;
+public const PREG_STATUS_WRONG_MIXED_GRAPH: u8 = 30u8;
+public const PREG_STATUS_CAPACITY_EXCEEDED: u8 = 31u8;
+
+public data PackedTerm [copy] {
+    kind: u8;
+    is_vector: bool;
+    lane_op: u8;
+    scalar_bits: u16;
+    register_id: u32;
+    left_term: u32;
+    right_term: u32;
+}
+
+public data PackedRegionRow [copy] {
+    instruction_id: u32;
+    op_kind: u8;
+    read_count: u8;
+    read0: u32;
+    read1: u32;
+    read0_bank: u16;
+    read1_bank: u16;
+    destination: u32;
+    destination_bank: u16;
+    uses: u32;
+    imm_u16: u16;
+    has_bytes: bool;
+    encoded_bytes: u32;
+    has_effects: bool;
+}
+
+public data PackedPremiseLiteral [copy] {
+    source_reg: u32;
+    bits: u16;
+}
+
+public data PackedGraphForm [copy] {
+    op_kind: u8;
+    imm_u16: u16;
+    has_bytes: bool;
+    encoded_bytes: u32;
+    latency: u32;
+    child_count: u8;
+    child0: u32;
+    child1: u32;
+}
+
+public data PackedGraphClass [copy] {
+    forms_start: u32;
+    forms_len: u32;
+}
+
+public data PackedOutputEntry [copy] {
+    position: u64;
+    destination: u32;
+    term_index: u32;
+}
+
+public data PackedRegBinding [copy] {
+    register_id: u32;
+    term_index: u32;
+}
+
+public data PackedTransferClass [copy] {
+    canonical_term: PackedTerm;
+    primary_dest: u32;
+    has_winner: bool;
+    winner_source: u32;
+    winner_cutoff: u64;
+    winner_term_index: u32;
+    winner_tied: bool;
+    leaf_count: u64;
+}
+
+public data PackedRegionWorkspace {
+    terms: [PackedTerm; 64];
+    term_count: u64;
+    inputs: [PackedRegBinding; 64];
+    input_count: u64;
+    orig_state: [PackedRegBinding; 64];
+    orig_state_count: u64;
+    ret_state: [PackedRegBinding; 64];
+    ret_state_count: u64;
+    outputs: [PackedOutputEntry; 64];
+    output_count: u64;
+    assigned_term: [u32; 64];
+    pending_class: [u32; 64];
+    pending_term: [u32; 64];
+    seen_terms: [u32; 64];
+    direct_regs: [u32; 64];
+    direct_bits: [u16; 64];
+    direct_count: u64;
+    tclasses: [PackedTransferClass; 64];
+    tclass_count: u64;
+    tclass_roots: [u32; 64];
+    gen_leaves: [u32; 64];
+    gen_cutoffs: [u64; 64];
+    gen_leaf_count: u64;
+    gen_picks: [u32; 64];
+    gen_form_starts: [u32; 64];
+    gen_form_lens: [u32; 64];
+    gen_forms: [PackedGraphForm; 64];
+    gen_form_count: u64;
+}
+
+// =========================================================================
+// Core predicates & term helpers
+// =========================================================================
+
+machine prow_is_packed(
+    op_kind: u8
+) -> bool {
+    op_kind == PROW_PACKED_ZERO || op_kind == PROW_PACKED_COPY || op_kind == PROW_PACKED_AND_U32X4 || op_kind == PROW_PACKED_OR_U32X4 || op_kind == PROW_PACKED_XOR_U32X4
+        || op_kind == PROW_PACKED_ADD_U32X4
+}
+
+machine prow_is_lane_op(
+    op_kind: u8
+) -> bool {
+    op_kind == PROW_PACKED_AND_U32X4 || op_kind == PROW_PACKED_OR_U32X4 || op_kind == PROW_PACKED_XOR_U32X4 || op_kind == PROW_PACKED_ADD_U32X4
+}
+
+machine pterm_is_vector(
+    term: PackedTerm
+) -> bool {
+    match term.kind == PTERM_SCALAR {
+        true -> false,
+        false ->
+            match term.kind == PTERM_INPUT {
+                true -> term.is_vector,
+                false -> true
+            }
+    }
+}
+
+machine pterms_equal(
+    left: PackedTerm,
+    right: PackedTerm
+) -> bool {
+    left.kind == right.kind && left.is_vector == right.is_vector && left.lane_op == right.lane_op && left.scalar_bits == right.scalar_bits && left.register_id == right.register_id
+        && left.left_term == right.left_term && left.right_term == right.right_term
+}
+
+machine pforms_equal(
+    left: PackedGraphForm,
+    right: PackedGraphForm
+) -> bool {
+    left.op_kind == right.op_kind && left.imm_u16 == right.imm_u16 && left.has_bytes == right.has_bytes && left.encoded_bytes == right.encoded_bytes
+        && left.latency == right.latency && left.child_count == right.child_count && (left.child_count < 1u8 || left.child0 == right.child0) && (left.child_count < 2u8
+        || left.child1 == right.child1)
+}
+
+machine find_binding_loop(
+    buf: @[PackedRegBinding],
+    count: u64,
+    reg_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count || cursor >= buf.length {
+        true -> PREG_MAX_ITEMS,
+        false ->
+            match buf[cursor].register_id == reg_id {
+                true -> cursor,
+                false -> find_binding_loop(buf, count, reg_id, cursor + 1u64)
+            }
+    }
+}
+
+machine find_term_loop(
+    terms: @[PackedTerm],
+    count: u64,
+    target: PackedTerm,
+    cursor: u64
+) -> u64
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count || cursor >= terms.length {
+        true -> PREG_MAX_ITEMS,
+        false ->
+            match pterms_equal(terms[cursor], target) {
+                true -> cursor,
+                false -> find_term_loop(terms, count, target, cursor + 1u64)
+            }
+    }
+}
+
+machine intern_packed_term(
+    ws: @mutable PackedRegionWorkspace,
+    term: PackedTerm,
+    out_idx: @mutable u32
+) -> u8 {
+    let existing: u64 = find_term_loop(@ws.terms[..], ws.term_count, term, 0u64);
+    match existing < PREG_MAX_ITEMS {
+        true -> {
+            $out_idx = existing as u32;
+            PREG_STATUS_OK
+        },
+        false ->
+            match ws.term_count >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let slot: u64 = ws.term_count;
+                    ws.terms[slot] = term;
+                    ws.term_count = slot + 1u64;
+                    $out_idx = slot as u32;
+                    PREG_STATUS_OK
+                }
+            }
+    }
+}
+
+machine lookup_state_or_input(
+    state: @[PackedRegBinding],
+    state_count: u64,
+    inputs: @[PackedRegBinding],
+    input_count: u64,
+    reg_id: u32
+) -> u32 {
+    let s_hit: u64 = find_binding_loop(state, state_count, reg_id, 0u64);
+    match s_hit < state_count && s_hit < state.length {
+        true -> state [s_hit].term_index,
+        false -> {
+            let i_hit: u64 = find_binding_loop(inputs, input_count, reg_id, 0u64);
+            match i_hit < input_count && i_hit < inputs.length {
+                true -> inputs[i_hit].term_index,
+                false -> PREG_NONE_U32
+            }
+        }
+    }
+}
+
+machine register_input_if_new(
+    ws: @mutable PackedRegionWorkspace,
+    state_count: u64,
+    source: u32,
+    is_vec: bool
+) -> u8 {
+    let existing: u32 = lookup_state_or_input(@ws.orig_state[..], state_count, @ws.inputs[..], ws.input_count, source);
+    match existing != PREG_NONE_U32 {
+        true -> PREG_STATUS_OK,
+        false ->
+            match ws.input_count >= PREG_MAX_ITEMS || ws.term_count >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let t_slot: u64 = ws.term_count;
+                    ws.terms[t_slot] = PackedTerm {
+                        kind: PTERM_INPUT,
+                        is_vector: is_vec,
+                        lane_op: 0u8,
+                        scalar_bits: 0u16,
+                        register_id: source,
+                        left_term: 0u32,
+                        right_term: 0u32
+                    };
+                    ws.term_count = t_slot + 1u64;
+                    let i_slot: u64 = ws.input_count;
+                    ws.inputs[i_slot] = PackedRegBinding { register_id: source, term_index: t_slot as u32 };
+                    ws.input_count = i_slot + 1u64;
+                    PREG_STATUS_OK
+                }
+            }
+    }
+}
+
+// =========================================================================
+// Execute rows (`regions.rs::execute`)
+// =========================================================================
+
+machine row_bank_valid(
+    row: PackedRegionRow,
+    vector_bank: u16
+) -> bool {
+    let expect_bank: u16 = match prow_is_packed(row.op_kind) {
+        true -> vector_bank,
+        false -> 0u16
+    };
+    let d_ok: bool = row.destination_bank == expect_bank;
+    let r0_ok: bool = row.read_count < 1u8 || row.read0_bank == expect_bank;
+    let r1_ok: bool = row.read_count < 2u8 || row.read1_bank == expect_bank;
+    d_ok && r0_ok && r1_ok
+}
+
+machine execute_rows_loop(
+    rows: @[PackedRegionRow],
+    cursor: u64,
+    is_original: bool,
+    is_x86: bool,
+    vector_bank: u16,
+    total_cost: @mutable u32,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> PREG_STATUS_OK,
+        false -> {
+            let row: PackedRegionRow = rows[cursor];
+            match row.has_effects {
+                true -> PREG_STATUS_INVALID_EFFECTS,
+                false ->
+                    match !row_bank_valid(row, vector_bank) {
+                        true -> PREG_STATUS_INVALID_BANK,
+                        false -> {
+                            let is_vec: bool = prow_is_packed(row.op_kind);
+                            let orig_cnt0: u64 = ws.orig_state_count;
+                            let reg_s0: u8 = match is_original && row.read_count >= 1u8 {
+                                true -> register_input_if_new(ws, orig_cnt0, row.read0, is_vec),
+                                false -> PREG_STATUS_OK
+                            };
+                            match reg_s0 != PREG_STATUS_OK {
+                                true -> reg_s0,
+                                false -> {
+                                    let orig_cnt1: u64 = ws.orig_state_count;
+                                    let reg_s1: u8 = match is_original && row.read_count >= 2u8 {
+                                        true -> register_input_if_new(ws, orig_cnt1, row.read1, is_vec),
+                                        false -> PREG_STATUS_OK
+                                    };
+                                    match reg_s1 != PREG_STATUS_OK {
+                                        true -> reg_s1,
+                                        false -> {
+                                            let dup_dst: u32 = match is_original {
+                                                true ->
+                                                    lookup_state_or_input(
+                                                        @ws.orig_state[..],
+                                                        ws.orig_state_count,
+                                                        @ws.inputs[..],
+                                                        ws.input_count,
+                                                        row.destination
+                                                    ),
+                                                false ->
+                                                    lookup_state_or_input(
+                                                        @ws.ret_state[..],
+                                                        ws.ret_state_count,
+                                                        @ws.inputs[..],
+                                                        ws.input_count,
+                                                        row.destination
+                                                    )
+                                            };
+                                            match dup_dst != PREG_NONE_U32 {
+                                                true -> PREG_STATUS_REDEFINITION,
+                                                false -> {
+                                                    mutable step_status: u8 = PREG_STATUS_OK;
+                                                    mutable produced: PackedTerm = PackedTerm {
+                                                        kind: PTERM_VECTOR_ZERO,
+                                                        is_vector: true,
+                                                        lane_op: 0u8,
+                                                        scalar_bits: 0u16,
+                                                        register_id: 0u32,
+                                                        left_term: 0u32,
+                                                        right_term: 0u32
+                                                    };
+                                                    mutable expected_cost: u32 = 4u32;
+                                                    match row.op_kind == PROW_PACKED_ZERO && row.read_count == 0u8 {
+                                                        true -> {
+                                                            expected_cost = 4u32;
+                                                        },
+                                                        false ->
+                                                            match (row.op_kind == PROW_PACKED_COPY || row.op_kind == PROW_COPY_I64) && row.read_count == 1u8 {
+                                                                true -> {
+                                                                    let src_term: u32 = match is_original {
+                                                                        true ->
+                                                                            lookup_state_or_input(
+                                                                                @ws.orig_state[..],
+                                                                                ws.orig_state_count,
+                                                                                @ws.inputs[..],
+                                                                                ws.input_count,
+                                                                                row.read0
+                                                                            ),
+                                                                        false ->
+                                                                            lookup_state_or_input(
+                                                                                @ws.ret_state[..],
+                                                                                ws.ret_state_count,
+                                                                                @ws.inputs[..],
+                                                                                ws.input_count,
+                                                                                row.read0
+                                                                            )
+                                                                    };
+                                                                    match src_term == PREG_NONE_U32 || (src_term as u64) >= ws.term_count || (src_term as u64) >= PREG_MAX_ITEMS {
+                                                                        true -> {
+                                                                            step_status = PREG_STATUS_UNKNOWN_SOURCE;
+                                                                        },
+                                                                        false -> {
+                                                                            let t: PackedTerm = ws.terms[src_term as u64];
+                                                                            match pterm_is_vector(t) != is_vec {
+                                                                                true -> {
+                                                                                    step_status = PREG_STATUS_CHANGED_BANK;
+                                                                                },
+                                                                                false -> {
+                                                                                    produced = t;
+                                                                                    expected_cost = match is_x86 && row.op_kind == PROW_COPY_I64 {
+                                                                                        true -> 3u32,
+                                                                                        false -> 4u32
+                                                                                    };
+                                                                                }
+                                                                            };
+                                                                        }
+                                                                    };
+                                                                },
+                                                                false ->
+                                                                    match row.op_kind == PROW_MATERIALIZE_U16 && row.read_count == 0u8 {
+                                                                        true -> {
+                                                                            produced = PackedTerm {
+                                                                                kind: PTERM_SCALAR,
+                                                                                is_vector: false,
+                                                                                lane_op: 0u8,
+                                                                                scalar_bits: row.imm_u16,
+                                                                                register_id: 0u32,
+                                                                                left_term: 0u32,
+                                                                                right_term: 0u32
+                                                                            };
+                                                                            expected_cost = match is_x86 {
+                                                                                true -> 5u32,
+                                                                                false -> 4u32
+                                                                            };
+                                                                        },
+                                                                        false ->
+                                                                            match prow_is_lane_op(row.op_kind) && row.read_count == 2u8 {
+                                                                                true -> {
+                                                                                    let l_idx: u32 = match is_original {
+                                                                                        true ->
+                                                                                            lookup_state_or_input(
+                                                                                                @ws.orig_state[..],
+                                                                                                ws.orig_state_count,
+                                                                                                @ws.inputs[..],
+                                                                                                ws.input_count,
+                                                                                                row.read0
+                                                                                            ),
+                                                                                        false ->
+                                                                                            lookup_state_or_input(
+                                                                                                @ws.ret_state[..],
+                                                                                                ws.ret_state_count,
+                                                                                                @ws.inputs[..],
+                                                                                                ws.input_count,
+                                                                                                row.read0
+                                                                                            )
+                                                                                    };
+                                                                                    let r_idx: u32 = match is_original {
+                                                                                        true ->
+                                                                                            lookup_state_or_input(
+                                                                                                @ws.orig_state[..],
+                                                                                                ws.orig_state_count,
+                                                                                                @ws.inputs[..],
+                                                                                                ws.input_count,
+                                                                                                row.read1
+                                                                                            ),
+                                                                                        false ->
+                                                                                            lookup_state_or_input(
+                                                                                                @ws.ret_state[..],
+                                                                                                ws.ret_state_count,
+                                                                                                @ws.inputs[..],
+                                                                                                ws.input_count,
+                                                                                                row.read1
+                                                                                            )
+                                                                                    };
+                                                                                    match l_idx == PREG_NONE_U32 || r_idx == PREG_NONE_U32 || (l_idx as u64) >= ws.term_count
+                                                                                            || (r_idx as u64) >= ws.term_count || (l_idx as u64) >= PREG_MAX_ITEMS
+                                                                                            || (r_idx as u64) >= PREG_MAX_ITEMS {
+                                                                                        true -> {
+                                                                                            step_status = PREG_STATUS_UNKNOWN_SOURCE;
+                                                                                        },
+                                                                                        false -> {
+                                                                                            let lt: PackedTerm = ws.terms[l_idx as u64];
+                                                                                            let rt: PackedTerm = ws.terms[r_idx as u64];
+                                                                                            match pterm_is_vector(lt) != is_vec || pterm_is_vector(rt) != is_vec {
+                                                                                                true -> {
+                                                                                                    step_status = PREG_STATUS_CHANGED_BANK;
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    let lo: u32 = match l_idx <= r_idx {
+                                                                                                        true -> l_idx,
+                                                                                                        false -> r_idx
+                                                                                                    };
+                                                                                                    let hi: u32 = match l_idx <= r_idx {
+                                                                                                        true -> r_idx,
+                                                                                                        false -> l_idx
+                                                                                                    };
+                                                                                                    produced = PackedTerm {
+                                                                                                        kind: PTERM_LANES,
+                                                                                                        is_vector: true,
+                                                                                                        lane_op: row.op_kind,
+                                                                                                        scalar_bits: 0u16,
+                                                                                                        register_id: 0u32,
+                                                                                                        left_term: lo,
+                                                                                                        right_term: hi
+                                                                                                    };
+                                                                                                    expected_cost = 4u32;
+                                                                                                }
+                                                                                            };
+                                                                                        }
+                                                                                    };
+                                                                                },
+                                                                                false -> {
+                                                                                    step_status = PREG_STATUS_UNSUPPORTED;
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    };
+                                                    match step_status != PREG_STATUS_OK {
+                                                        true -> step_status,
+                                                        false ->
+                                                            match !row.has_bytes || row.encoded_bytes != expected_cost {
+                                                                true -> PREG_STATUS_WRONG_ROW_COST,
+                                                                false ->
+                                                                    match expected_cost > 4294967295u32 - $total_cost {
+                                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                                        false -> {
+                                                                            $total_cost = $total_cost + expected_cost;
+                                                                            mutable term_idx: u32 = 0u32;
+                                                                            let i_s: u8 = intern_packed_term(ws, produced, @mutable term_idx);
+                                                                            match i_s != PREG_STATUS_OK {
+                                                                                true -> i_s,
+                                                                                false -> {
+                                                                                    let commit_ok: bool = match is_original {
+                                                                                        true ->
+                                                                                            match ws.orig_state_count >= PREG_MAX_ITEMS {
+                                                                                                true -> false,
+                                                                                                false -> {
+                                                                                                    let slot: u64 = ws.orig_state_count;
+                                                                                                    ws.orig_state[slot] = PackedRegBinding {
+                                                                                                        register_id: row.destination,
+                                                                                                        term_index: term_idx
+                                                                                                    };
+                                                                                                    ws.orig_state_count = slot + 1u64;
+                                                                                                    true
+                                                                                                }
+                                                                                            },
+                                                                                        false ->
+                                                                                            match ws.ret_state_count >= PREG_MAX_ITEMS {
+                                                                                                true -> false,
+                                                                                                false -> {
+                                                                                                    let slot: u64 = ws.ret_state_count;
+                                                                                                    ws.ret_state[slot] = PackedRegBinding {
+                                                                                                        register_id: row.destination,
+                                                                                                        term_index: term_idx
+                                                                                                    };
+                                                                                                    ws.ret_state_count = slot + 1u64;
+                                                                                                    true
+                                                                                                }
+                                                                                            }
+                                                                                    };
+                                                                                    match !commit_ok {
+                                                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                                                        false ->
+                                                                                            execute_rows_loop(
+                                                                                                rows,
+                                                                                                cursor + 1u64,
+                                                                                                is_original,
+                                                                                                is_x86,
+                                                                                                vector_bank,
+                                                                                                total_cost,
+                                                                                                ws
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Output discovery, read scans, and cutoff computation
+// =========================================================================
+
+machine count_internal_reads_loop(
+    rows: @[PackedRegionRow],
+    reg_id: u32,
+    cursor: u64,
+    acc: u32
+) -> u32
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> acc,
+        false -> {
+            let row: PackedRegionRow = rows[cursor];
+            let c0: u32 = match row.read_count >= 1u8 && row.read0 == reg_id {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let c1: u32 = match row.read_count >= 2u8 && row.read1 == reg_id {
+                true -> 1u32,
+                false -> 0u32
+            };
+            count_internal_reads_loop(rows, reg_id, cursor + 1u64, acc +% c0 +% c1)
+        }
+    }
+}
+
+machine collect_outputs_loop(
+    original: @[PackedRegionRow],
+    cursor: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires cursor <= original.length
+    terminates by original.length - cursor
+{
+    transition cursor >= original.length {
+        true -> PREG_STATUS_OK,
+        false -> {
+            let row: PackedRegionRow = original[cursor];
+            let internal: u32 = count_internal_reads_loop(original, row.destination, 0u64, 0u32);
+            match row.uses < internal {
+                true -> PREG_STATUS_WRONG_USE_COUNT,
+                false ->
+                    match row.uses > internal {
+                        true ->
+                            match ws.output_count >= PREG_MAX_ITEMS || cursor >= ws.orig_state_count || cursor >= PREG_MAX_ITEMS {
+                                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                false -> {
+                                    let o_slot: u64 = ws.output_count;
+                                    ws.outputs[o_slot] = PackedOutputEntry {
+                                        position: cursor,
+                                        destination: row.destination,
+                                        term_index: ws.orig_state[cursor].term_index
+                                    };
+                                    ws.output_count = o_slot + 1u64;
+                                    collect_outputs_loop(original, cursor + 1u64, ws)
+                                }
+                            },
+                        false -> collect_outputs_loop(original, cursor + 1u64, ws)
+                    }
+            }
+        }
+    }
+}
+
+machine row_reads_reg(
+    row: PackedRegionRow,
+    reg_id: u32
+) -> bool {
+    (row.read_count >= 1u8 && row.read0 == reg_id) || (row.read_count >= 2u8 && row.read1 == reg_id)
+}
+
+machine last_read_position_loop(
+    rows: @[PackedRegionRow],
+    reg_id: u32,
+    cursor: u64,
+    found_pos: u64
+) -> u64
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> found_pos,
+        false -> {
+            let next_pos: u64 = match row_reads_reg(rows[cursor], reg_id) {
+                true -> cursor,
+                false -> found_pos
+            };
+            last_read_position_loop(rows, reg_id, cursor + 1u64, next_pos)
+        }
+    }
+}
+
+machine output_cutoff_for_pos_loop(
+    outputs: @[PackedOutputEntry],
+    output_count: u64,
+    last_pos: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= output_count
+    terminates by output_count - cursor
+{
+    transition cursor >= output_count || cursor >= outputs.length {
+        true -> cursor,
+        false ->
+            match outputs[cursor].position < last_pos {
+                true -> output_cutoff_for_pos_loop(outputs, output_count, last_pos, cursor + 1u64),
+                false -> cursor
+            }
+    }
+}
+
+// =========================================================================
+// Direct graph verification (`regions.rs::verify_graph`)
+// =========================================================================
+
+machine check_single_form_classes_and_zero_picks_loop(
+    classes: @[PackedGraphClass],
+    picks: @[u32],
+    cursor: u64
+) -> u8
+    requires cursor <= classes.length
+    terminates by classes.length - cursor
+{
+    transition cursor >= classes.length {
+        true -> PREG_STATUS_OK,
+        false ->
+            match classes[cursor].forms_len != 1u32 {
+                true -> PREG_STATUS_UNSUPPORTED,
+                false ->
+                    match cursor >= picks.length || picks[cursor] != 0u32 {
+                        true -> PREG_STATUS_BAD_PROPOSAL,
+                        false -> check_single_form_classes_and_zero_picks_loop(classes, picks, cursor + 1u64)
+                    }
+            }
+    }
+}
+
+machine fill_u32_none_loop(
+    buf: @mutable [u32],
+    count: u64,
+    cursor: u64
+)
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor < count {
+        true -> {
+            match cursor < buf.length {
+                true -> {
+                    buf[cursor] = PREG_NONE_U32;
+                },
+                false -> {}
+            };
+            fill_u32_none_loop(buf, count, cursor + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine seed_pending_roots_loop(
+    roots: @[u32],
+    count: u64,
+    cursor: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match cursor >= roots.length || cursor >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    ws.pending_class[cursor] = roots[cursor];
+                    ws.pending_term[cursor] = ws.outputs[cursor].term_index;
+                    seed_pending_roots_loop(roots, count, cursor + 1u64, ws)
+                }
+            }
+    }
+}
+
+machine bind_graph_classes_loop(
+    classes: @[PackedGraphClass],
+    forms: @[PackedGraphForm],
+    is_x86: bool,
+    ws: @mutable PackedRegionWorkspace,
+    sp: u64,
+    steps_left: u64
+) -> u8
+    terminates by steps_left
+{
+    transition sp == 0u64 {
+        true -> PREG_STATUS_OK,
+        false ->
+            match steps_left == 0u64 || sp > PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let cls_id: u64 = ws.pending_class[top] as u64;
+                    let term_idx: u32 = ws.pending_term[top];
+                    match cls_id >= classes.length || cls_id >= PREG_MAX_ITEMS || (term_idx as u64) >= ws.term_count || (term_idx as u64) >= PREG_MAX_ITEMS {
+                        true -> PREG_STATUS_BAD_PROPOSAL,
+                        false -> {
+                            let prior: u32 = ws.assigned_term[cls_id];
+                            match prior != PREG_NONE_U32 {
+                                true ->
+                                    match prior != term_idx {
+                                        true -> PREG_STATUS_CLASS_ALIAS,
+                                        false -> bind_graph_classes_loop(classes, forms, is_x86, ws, top, steps_left - 1u64)
+                                    },
+                                false -> {
+                                    ws.assigned_term[cls_id] = term_idx;
+                                    let form_idx: u64 = classes[cls_id].forms_start as u64;
+                                    match form_idx >= forms.length {
+                                        true -> PREG_STATUS_ACTION_DIFFERS,
+                                        false -> {
+                                            let form: PackedGraphForm = forms[form_idx];
+                                            let term: PackedTerm = ws.terms[term_idx as u64];
+                                            match term.kind == PTERM_LANES {
+                                                true ->
+                                                    match form.child_count != 2u8 {
+                                                        true -> PREG_STATUS_BAD_ARITY,
+                                                        false ->
+                                                            match form.op_kind != term.lane_op || !form.has_bytes || form.encoded_bytes != 4u32
+                                                                    || form.latency != 2u32 {
+                                                                true -> PREG_STATUS_ACTION_DIFFERS,
+                                                                false ->
+                                                                    match top + 2u64 > PREG_MAX_ITEMS {
+                                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                                        false -> {
+                                                                            ws.pending_class[top] = form.child0;
+                                                                            ws.pending_term[top] = term.left_term;
+                                                                            ws.pending_class[top + 1u64] = form.child1;
+                                                                            ws.pending_term[top + 1u64] = term.right_term;
+                                                                            bind_graph_classes_loop(classes, forms, is_x86, ws, top + 2u64, steps_left - 1u64)
+                                                                        }
+                                                                    }
+                                                            }
+                                                    },
+                                                false -> {
+                                                    let expect_op: u8 = match term.kind == PTERM_VECTOR_ZERO {
+                                                        true -> PROW_PACKED_ZERO,
+                                                        false ->
+                                                            match term.kind == PTERM_SCALAR {
+                                                                true -> PROW_MATERIALIZE_U16,
+                                                                false ->
+                                                                    match term.is_vector {
+                                                                        true -> PROW_INPUT_VECTOR,
+                                                                        false -> PROW_INPUT_SCALAR
+                                                                    }
+                                                            }
+                                                    };
+                                                    let expect_cost: u32 = match term.kind == PTERM_VECTOR_ZERO {
+                                                        true -> 4u32,
+                                                        false ->
+                                                            match term.kind == PTERM_SCALAR {
+                                                                true ->
+                                                                    match is_x86 {
+                                                                        true -> 5u32,
+                                                                        false -> 4u32
+                                                                    },
+                                                                false -> 0u32
+                                                            }
+                                                    };
+                                                    let expect_lat: u32 = match term.kind == PTERM_INPUT {
+                                                        true -> 0u32,
+                                                        false -> 1u32
+                                                    };
+                                                    let imm_ok: bool = term.kind != PTERM_SCALAR || form.imm_u16 == term.scalar_bits;
+                                                    match form.op_kind != expect_op || !imm_ok || !form.has_bytes || form.encoded_bytes != expect_cost
+                                                            || form.latency != expect_lat || form.child_count != 0u8 {
+                                                        true -> PREG_STATUS_ACTION_DIFFERS,
+                                                        false -> bind_graph_classes_loop(classes, forms, is_x86, ws, top, steps_left - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine u32_buf_contains_loop(
+    buf: @[u32],
+    count: u64,
+    target: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count || cursor >= buf.length {
+        true -> false,
+        false ->
+            match buf[cursor] == target {
+                true -> true,
+                false -> u32_buf_contains_loop(buf, count, target, cursor + 1u64)
+            }
+    }
+}
+
+machine verify_assigned_classes_and_leaves_loop(
+    class_count: u64,
+    cursor: u64,
+    original: @[PackedRegionRow],
+    expected_leaves: @[u32],
+    expected_cutoffs: @[u64],
+    leaf_cursor: @mutable u64,
+    seen_count: @mutable u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires cursor <= class_count
+    terminates by class_count - cursor
+{
+    transition cursor >= class_count {
+        true ->
+            match $leaf_cursor != expected_leaves.length || $leaf_cursor != expected_cutoffs.length {
+                true -> PREG_STATUS_SURPLUS_BINDINGS,
+                false -> PREG_STATUS_OK
+            },
+        false ->
+            match cursor >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let term_idx: u32 = ws.assigned_term[cursor];
+                    match term_idx == PREG_NONE_U32 || (term_idx as u64) >= ws.term_count || (term_idx as u64) >= PREG_MAX_ITEMS {
+                        true -> PREG_STATUS_UNREACHABLE_FORM,
+                        false ->
+                            match u32_buf_contains_loop(@ws.seen_terms[..], $seen_count, term_idx, 0u64) {
+                                true -> PREG_STATUS_DUPLICATE_CLASS,
+                                false ->
+                                    match $seen_count >= PREG_MAX_ITEMS {
+                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                        false -> {
+                                            let sc: u64 = $seen_count;
+                                            ws.seen_terms[sc] = term_idx;
+                                            $seen_count = sc + 1u64;
+                                            let term: PackedTerm = ws.terms[term_idx as u64];
+                                            match term.kind != PTERM_INPUT {
+                                                true ->
+                                                    verify_assigned_classes_and_leaves_loop(
+                                                        class_count,
+                                                        cursor + 1u64,
+                                                        original,
+                                                        expected_leaves,
+                                                        expected_cutoffs,
+                                                        leaf_cursor,
+                                                        seen_count,
+                                                        ws
+                                                    ),
+                                                false -> {
+                                                    let last: u64 = last_read_position_loop(original, term.register_id, 0u64, original.length);
+                                                    let limit: u64 = output_cutoff_for_pos_loop(@ws.outputs[..], ws.output_count, last, 0u64);
+                                                    let lc: u64 = $leaf_cursor;
+                                                    match lc >= expected_leaves.length || lc >= expected_cutoffs.length || expected_leaves[lc] != term.register_id
+                                                            || expected_cutoffs[lc] != limit {
+                                                        true -> PREG_STATUS_LEAF_OR_CUTOFF_DIFFERS,
+                                                        false -> {
+                                                            $leaf_cursor = lc + 1u64;
+                                                            verify_assigned_classes_and_leaves_loop(
+                                                                class_count,
+                                                                cursor + 1u64,
+                                                                original,
+                                                                expected_leaves,
+                                                                expected_cutoffs,
+                                                                leaf_cursor,
+                                                                seen_count,
+                                                                ws
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_packed_region_graph(
+    classes: @[PackedGraphClass],
+    forms: @[PackedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    expected_leaves: @[u32],
+    expected_cutoffs: @[u64],
+    original: @[PackedRegionRow],
+    is_x86: bool,
+    ws: @mutable PackedRegionWorkspace
+) -> u8 {
+    match classes.length > PREG_MAX_ITEMS || picks.length != classes.length || roots.length != ws.output_count {
+        true -> PREG_STATUS_BAD_PROPOSAL,
+        false -> {
+            let c_ok: u8 = check_single_form_classes_and_zero_picks_loop(classes, picks, 0u64);
+            match c_ok != PREG_STATUS_OK {
+                true -> c_ok,
+                false -> {
+                    fill_u32_none_loop(@mutable ws.assigned_term[..], classes.length, 0u64);
+                    let out_cnt: u64 = ws.output_count;
+                    let seed_ok: u8 = seed_pending_roots_loop(roots, out_cnt, 0u64, ws);
+                    match seed_ok != PREG_STATUS_OK {
+                        true -> seed_ok,
+                        false -> {
+                            let bind_ok: u8 = bind_graph_classes_loop(classes, forms, is_x86, ws, out_cnt, 256u64);
+                            match bind_ok != PREG_STATUS_OK {
+                                true -> bind_ok,
+                                false -> {
+                                    mutable leaf_cursor: u64 = 0u64;
+                                    mutable seen_count: u64 = 0u64;
+                                    verify_assigned_classes_and_leaves_loop(
+                                        classes.length,
+                                        0u64,
+                                        original,
+                                        expected_leaves,
+                                        expected_cutoffs,
+                                        @mutable leaf_cursor,
+                                        @mutable seen_count,
+                                        ws
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// AArch64 mixed literal transfers (`regions/literal_transfers.rs`)
+// =========================================================================
+
+machine find_producer_row_loop(
+    rows: @[PackedRegionRow],
+    dest_reg: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> rows.length,
+        false ->
+            match rows[cursor].destination == dest_reg {
+                true -> cursor,
+                false -> find_producer_row_loop(rows, dest_reg, cursor + 1u64)
+            }
+    }
+}
+
+machine find_premise_literal_loop(
+    premises: @[PackedPremiseLiteral],
+    reg_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= premises.length
+    terminates by premises.length - cursor
+{
+    transition cursor >= premises.length {
+        true -> premises.length,
+        false ->
+            match premises[cursor].source_reg == reg_id {
+                true -> cursor,
+                false -> find_premise_literal_loop(premises, reg_id, cursor + 1u64)
+            }
+    }
+}
+
+machine check_one_literal_read(
+    row: PackedRegionRow,
+    src_reg: u32,
+    incoming: @[PackedRegionRow],
+    premises: @[PackedPremiseLiteral],
+    match_cursor: @mutable u64
+) -> u8 {
+    let prod_idx: u64 = find_producer_row_loop(incoming, src_reg, 0u64);
+    let has_bits: bool = match prod_idx < incoming.length {
+        true -> incoming[prod_idx].op_kind == PROW_MATERIALIZE_U16,
+        false -> find_premise_literal_loop(premises, src_reg, 0u64) < premises.length
+    };
+    match !has_bits {
+        true -> PREG_STATUS_OK,
+        false -> {
+            let bits: u16 = match prod_idx < incoming.length {
+                true -> incoming[prod_idx].imm_u16,
+                false -> {
+                    let p_idx: u64 = find_premise_literal_loop(premises, src_reg, 0u64);
+                    match p_idx < premises.length {
+                        true -> premises[p_idx].bits,
+                        false -> 0u16
+                    }
+                }
+            };
+            match row.op_kind != PROW_COPY_I64 {
+                true -> PREG_STATUS_LITERAL_IN_VECTOR_BANK,
+                false -> {
+                    let mc: u64 = $match_cursor;
+                    match mc >= premises.length || premises[mc].source_reg != src_reg || premises[mc].bits != bits {
+                        true -> PREG_STATUS_WRONG_LITERAL_INVENTORY,
+                        false -> {
+                            $match_cursor = mc + 1u64;
+                            PREG_STATUS_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_literal_inventory_loop(
+    incoming: @[PackedRegionRow],
+    premises: @[PackedPremiseLiteral],
+    cursor: u64,
+    match_cursor: @mutable u64
+) -> u8
+    requires cursor <= incoming.length
+    terminates by incoming.length - cursor
+{
+    transition cursor >= incoming.length {
+        true ->
+            match $match_cursor != premises.length {
+                true -> PREG_STATUS_WRONG_LITERAL_INVENTORY,
+                false -> PREG_STATUS_OK
+            },
+        false -> {
+            let row: PackedRegionRow = incoming[cursor];
+            let allowed: bool = row.op_kind == PROW_PACKED_COPY || row.op_kind == PROW_PACKED_ZERO || row.op_kind == PROW_COPY_I64 || row.op_kind == PROW_MATERIALIZE_U16;
+            match !allowed {
+                true -> PREG_STATUS_UNSUPPORTED,
+                false -> {
+                    let s0: u8 = match row.read_count >= 1u8 {
+                        true -> check_one_literal_read(row, row.read0, incoming, premises, match_cursor),
+                        false -> PREG_STATUS_OK
+                    };
+                    match s0 != PREG_STATUS_OK {
+                        true -> s0,
+                        false -> {
+                            let s1: u8 = match row.read_count >= 2u8 {
+                                true -> check_one_literal_read(row, row.read1, incoming, premises, match_cursor),
+                                false -> PREG_STATUS_OK
+                            };
+                            match s1 != PREG_STATUS_OK {
+                                true -> s1,
+                                false -> verify_literal_inventory_loop(incoming, premises, cursor + 1u64, match_cursor)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_external_direct_literals_loop(
+    premises: @[PackedPremiseLiteral],
+    cursor: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires cursor <= premises.length
+    terminates by premises.length - cursor
+{
+    transition cursor >= premises.length {
+        true -> PREG_STATUS_OK,
+        false -> {
+            let p: PackedPremiseLiteral = premises[cursor];
+            let in_idx: u64 = find_binding_loop(@ws.inputs[..], ws.input_count, p.source_reg, 0u64);
+            let is_scalar_input: bool = match in_idx < ws.input_count && in_idx < PREG_MAX_ITEMS {
+                true -> {
+                    let t_idx: u64 = ws.inputs[in_idx].term_index as u64;
+                    match t_idx < ws.term_count && t_idx < PREG_MAX_ITEMS {
+                        true -> {
+                            let t: PackedTerm = ws.terms[t_idx];
+                            t.kind == PTERM_INPUT && t.register_id == p.source_reg && !t.is_vector
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            match !is_scalar_input {
+                true -> retain_external_direct_literals_loop(premises, cursor + 1u64, ws),
+                false ->
+                    match ws.direct_count >= PREG_MAX_ITEMS {
+                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                        false -> {
+                            let d_slot: u64 = ws.direct_count;
+                            ws.direct_regs[d_slot] = p.source_reg;
+                            ws.direct_bits[d_slot] = p.bits;
+                            ws.direct_count = d_slot + 1u64;
+                            retain_external_direct_literals_loop(premises, cursor + 1u64, ws)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_direct_literal_idx_loop(
+    regs: @[u32],
+    count: u64,
+    reg_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count || cursor >= regs.length {
+        true -> PREG_MAX_ITEMS,
+        false ->
+            match regs[cursor] == reg_id {
+                true -> cursor,
+                false -> find_direct_literal_idx_loop(regs, count, reg_id, cursor + 1u64)
+            }
+    }
+}
+
+machine canonicalize_transfer_term(
+    ws: @PackedRegionWorkspace,
+    term: PackedTerm
+) -> PackedTerm {
+    match term.kind == PTERM_INPUT && !term.is_vector {
+        true -> {
+            let hit: u64 = find_direct_literal_idx_loop(@ws.direct_regs[..], ws.direct_count, term.register_id, 0u64);
+            match hit < ws.direct_count && hit < PREG_MAX_ITEMS {
+                true ->
+                    PackedTerm {
+                        kind: PTERM_SCALAR,
+                        is_vector: false,
+                        lane_op: 0u8,
+                        scalar_bits: ws.direct_bits[hit],
+                        register_id: 0u32,
+                        left_term: 0u32,
+                        right_term: 0u32
+                    },
+                false -> term
+            }
+        },
+        false -> term
+    }
+}
+
+machine find_tclass_loop(
+    tclasses: @[PackedTransferClass],
+    count: u64,
+    target: PackedTerm,
+    cursor: u64
+) -> u64
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count || cursor >= tclasses.length {
+        true -> PREG_MAX_ITEMS,
+        false ->
+            match pterms_equal(tclasses[cursor].canonical_term, target) {
+                true -> cursor,
+                false -> find_tclass_loop(tclasses, count, target, cursor + 1u64)
+            }
+    }
+}
+
+machine build_tclasses_from_outputs_loop(
+    cursor: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires cursor <= ws.output_count
+    terminates by ws.output_count - cursor
+{
+    transition cursor >= ws.output_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match cursor >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let out: PackedOutputEntry = ws.outputs[cursor];
+                    let t_idx: u64 = out.term_index as u64;
+                    match t_idx >= ws.term_count || t_idx >= PREG_MAX_ITEMS {
+                        true -> PREG_STATUS_UNSUPPORTED,
+                        false -> {
+                            let canon: PackedTerm = canonicalize_transfer_term(ws, ws.terms[t_idx]);
+                            let existing: u64 = find_tclass_loop(@ws.tclasses[..], ws.tclass_count, canon, 0u64);
+                            match existing < ws.tclass_count && existing < PREG_MAX_ITEMS {
+                                true -> {
+                                    ws.tclass_roots[cursor] = existing as u32;
+                                    build_tclasses_from_outputs_loop(cursor + 1u64, ws)
+                                },
+                                false ->
+                                    match ws.tclass_count >= PREG_MAX_ITEMS {
+                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                        false -> {
+                                            let slot: u64 = ws.tclass_count;
+                                            ws.tclasses[slot] = PackedTransferClass {
+                                                canonical_term: canon,
+                                                primary_dest: out.destination,
+                                                has_winner: false,
+                                                winner_source: 0u32,
+                                                winner_cutoff: 0u64,
+                                                winner_term_index: 0u32,
+                                                winner_tied: false,
+                                                leaf_count: 0u64
+                                            };
+                                            ws.tclass_count = slot + 1u64;
+                                            ws.tclass_roots[cursor] = slot as u32;
+                                            build_tclasses_from_outputs_loop(cursor + 1u64, ws)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine all_reads_are_dead_copies_loop(
+    incoming: @[PackedRegionRow],
+    source_reg: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= incoming.length
+    terminates by incoming.length - cursor
+{
+    transition cursor >= incoming.length {
+        true -> true,
+        false -> {
+            let row: PackedRegionRow = incoming[cursor];
+            let dead_or_unused: bool = !row_reads_reg(row, source_reg) || (row.op_kind == PROW_COPY_I64 && row.uses == 0u32);
+            match !dead_or_unused {
+                true -> false,
+                false -> all_reads_are_dead_copies_loop(incoming, source_reg, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Attach external inputs to their canonical transfer class and compute unique latest survivor.
+// We do a per-class pass over `ws.inputs` in order so generated leaves & cutoffs emit in
+// class-major order (exact 1:1 with `literal_transfers.rs:140-157`).
+machine validate_all_live_inputs_rooted_loop(
+    incoming: @[PackedRegionRow],
+    cursor: u64,
+    ws: @PackedRegionWorkspace
+) -> u8
+    requires cursor <= ws.input_count
+    terminates by ws.input_count - cursor
+{
+    transition cursor >= ws.input_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match cursor >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let inp: PackedRegBinding = ws.inputs[cursor];
+                    let last: u64 = last_read_position_loop(incoming, inp.register_id, 0u64, incoming.length);
+                    match last >= incoming.length {
+                        true -> PREG_STATUS_UNROOTED_LEAF,
+                        false ->
+                            match all_reads_are_dead_copies_loop(incoming, inp.register_id, 0u64) {
+                                true -> validate_all_live_inputs_rooted_loop(incoming, cursor + 1u64, ws),
+                                false -> {
+                                    let t_idx: u64 = inp.term_index as u64;
+                                    match t_idx >= ws.term_count || t_idx >= PREG_MAX_ITEMS {
+                                        true -> PREG_STATUS_UNROOTED_LEAF,
+                                        false -> {
+                                            let canon: PackedTerm = canonicalize_transfer_term(ws, ws.terms[t_idx]);
+                                            let tc: u64 = find_tclass_loop(@ws.tclasses[..], ws.tclass_count, canon, 0u64);
+                                            match tc >= ws.tclass_count {
+                                                true -> PREG_STATUS_UNROOTED_LEAF,
+                                                false -> validate_all_live_inputs_rooted_loop(incoming, cursor + 1u64, ws)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine collect_leaves_for_tclass_loop(
+    incoming: @[PackedRegionRow],
+    tc_idx: u64,
+    inp_cursor: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires inp_cursor <= ws.input_count
+    terminates by ws.input_count - inp_cursor
+{
+    transition inp_cursor >= ws.input_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match inp_cursor >= PREG_MAX_ITEMS || tc_idx >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let inp: PackedRegBinding = ws.inputs[inp_cursor];
+                    match all_reads_are_dead_copies_loop(incoming, inp.register_id, 0u64) {
+                        true -> collect_leaves_for_tclass_loop(incoming, tc_idx, inp_cursor + 1u64, ws),
+                        false -> {
+                            let t_idx: u64 = inp.term_index as u64;
+                            match t_idx >= ws.term_count || t_idx >= PREG_MAX_ITEMS {
+                                true -> PREG_STATUS_UNROOTED_LEAF,
+                                false -> {
+                                    let canon: PackedTerm = canonicalize_transfer_term(ws, ws.terms[t_idx]);
+                                    match !pterms_equal(canon, ws.tclasses[tc_idx].canonical_term) {
+                                        true -> collect_leaves_for_tclass_loop(incoming, tc_idx, inp_cursor + 1u64, ws),
+                                        false ->
+                                            match ws.gen_leaf_count >= PREG_MAX_ITEMS || ws.gen_form_count >= PREG_MAX_ITEMS {
+                                                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                false -> {
+                                                    let last: u64 = last_read_position_loop(incoming, inp.register_id, 0u64, incoming.length);
+                                                    let limit: u64 = output_cutoff_for_pos_loop(@ws.outputs[..], ws.output_count, last, 0u64);
+                                                    let l_slot: u64 = ws.gen_leaf_count;
+                                                    ws.gen_leaves[l_slot] = inp.register_id;
+                                                    ws.gen_cutoffs[l_slot] = limit;
+                                                    ws.gen_leaf_count = l_slot + 1u64;
+                                                    let f_slot: u64 = ws.gen_form_count;
+                                                    ws.gen_forms[f_slot] = PackedGraphForm {
+                                                        op_kind: match pterm_is_vector(ws.tclasses[tc_idx].canonical_term) {
+                                                            true -> PROW_INPUT_VECTOR,
+                                                            false -> PROW_INPUT_SCALAR
+                                                        },
+                                                        imm_u16: 0u16,
+                                                        has_bytes: true,
+                                                        encoded_bytes: 0u32,
+                                                        latency: 0u32,
+                                                        child_count: 0u8,
+                                                        child0: 0u32,
+                                                        child1: 0u32
+                                                    };
+                                                    ws.gen_form_count = f_slot + 1u64;
+                                                    ws.tclasses[tc_idx].leaf_count = ws.tclasses[tc_idx].leaf_count +% 1u64;
+                                                    let cur_win: bool = ws.tclasses[tc_idx].has_winner;
+                                                    let cur_best: u64 = ws.tclasses[tc_idx].winner_cutoff;
+                                                    match !cur_win || limit > cur_best {
+                                                        true -> {
+                                                            ws.tclasses[tc_idx].has_winner = true;
+                                                            ws.tclasses[tc_idx].winner_source = inp.register_id;
+                                                            ws.tclasses[tc_idx].winner_cutoff = limit;
+                                                            ws.tclasses[tc_idx].winner_term_index = inp.term_index;
+                                                            ws.tclasses[tc_idx].winner_tied = false;
+                                                        },
+                                                        false ->
+                                                            match limit == cur_best {
+                                                                true -> {
+                                                                    ws.tclasses[tc_idx].winner_tied = true;
+                                                                },
+                                                                false -> {}
+                                                            }
+                                                    };
+                                                    collect_leaves_for_tclass_loop(incoming, tc_idx, inp_cursor + 1u64, ws)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_tclass_outputs_loop(
+    tc_idx: u64,
+    retained: @[PackedRegionRow],
+    out_cursor: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires out_cursor <= ws.output_count
+    terminates by ws.output_count - out_cursor
+{
+    transition out_cursor >= ws.output_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match out_cursor >= PREG_MAX_ITEMS || tc_idx >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let out: PackedOutputEntry = ws.outputs[out_cursor];
+                    let t_idx: u64 = out.term_index as u64;
+                    match t_idx >= ws.term_count || t_idx >= PREG_MAX_ITEMS {
+                        true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
+                        false -> {
+                            let canon: PackedTerm = canonicalize_transfer_term(ws, ws.terms[t_idx]);
+                            let cls: PackedTransferClass = ws.tclasses[tc_idx];
+                            match !pterms_equal(canon, cls.canonical_term) {
+                                true -> verify_tclass_outputs_loop(tc_idx, retained, out_cursor + 1u64, ws),
+                                false -> {
+                                    let r_idx: u64 = find_producer_row_loop(retained, out.destination, 0u64);
+                                    match r_idx >= retained.length {
+                                        true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
+                                        false -> {
+                                            let row: PackedRegionRow = retained[r_idx];
+                                            let copy_op: u8 = match pterm_is_vector(cls.canonical_term) {
+                                                true -> PROW_PACKED_COPY,
+                                                false -> PROW_COPY_I64
+                                            };
+                                            let authorized: bool = match out.destination != cls.primary_dest {
+                                                true -> row.op_kind == copy_op && row.read_count == 1u8 && row.read0 == cls.primary_dest,
+                                                false ->
+                                                    match cls.has_winner {
+                                                        true -> row.op_kind == copy_op && row.read_count == 1u8 && row.read0 == cls.winner_source,
+                                                        false ->
+                                                            match cls.canonical_term.kind == PTERM_VECTOR_ZERO {
+                                                                true -> row.op_kind == PROW_PACKED_ZERO,
+                                                                false ->
+                                                                    cls.canonical_term.kind == PTERM_SCALAR && row.op_kind == PROW_MATERIALIZE_U16
+                                                                        && row.imm_u16 == cls.canonical_term.scalar_bits
+                                                            }
+                                                    }
+                                            };
+                                            match !authorized {
+                                                true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
+                                                false -> {
+                                                    match cls.has_winner {
+                                                        true -> {
+                                                            ws.outputs[out_cursor].term_index = cls.winner_term_index;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    verify_tclass_outputs_loop(tc_idx, retained, out_cursor + 1u64, ws)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine finalize_tclasses_loop(
+    incoming: @[PackedRegionRow],
+    retained: @[PackedRegionRow],
+    tc_idx: u64,
+    ws: @mutable PackedRegionWorkspace
+) -> u8
+    requires tc_idx <= ws.tclass_count
+    terminates by ws.tclass_count - tc_idx
+{
+    transition tc_idx >= ws.tclass_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match tc_idx >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let form_start: u64 = ws.gen_form_count;
+                    let cls_term: PackedTerm = ws.tclasses[tc_idx].canonical_term;
+                    match cls_term.kind == PTERM_LANES {
+                        true -> PREG_STATUS_UNSUPPORTED,
+                        false -> {
+                            // For `Scalar(bits)`, `Const(bits)~1@4` precedes the input leaf forms!
+                            let pre_ok: bool = match cls_term.kind == PTERM_SCALAR {
+                                true ->
+                                    match ws.gen_form_count >= PREG_MAX_ITEMS {
+                                        true -> false,
+                                        false -> {
+                                            let f_slot: u64 = ws.gen_form_count;
+                                            ws.gen_forms[f_slot] = PackedGraphForm {
+                                                op_kind: PROW_MATERIALIZE_U16,
+                                                imm_u16: cls_term.scalar_bits,
+                                                has_bytes: true,
+                                                encoded_bytes: 4u32,
+                                                latency: 1u32,
+                                                child_count: 0u8,
+                                                child0: 0u32,
+                                                child1: 0u32
+                                            };
+                                            ws.gen_form_count = f_slot + 1u64;
+                                            true
+                                        }
+                                    },
+                                false -> true
+                            };
+                            match !pre_ok {
+                                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                false -> {
+                                    let leaf_s: u8 = collect_leaves_for_tclass_loop(incoming, tc_idx, 0u64, ws);
+                                    match leaf_s != PREG_STATUS_OK {
+                                        true -> leaf_s,
+                                        false ->
+                                            match ws.tclasses[tc_idx].has_winner && ws.tclasses[tc_idx].winner_tied {
+                                                true -> PREG_STATUS_AMBIGUOUS_SURVIVOR,
+                                                false -> {
+                                                    // For `VectorZero`, `VecZero~1@4` follows any leaves.
+                                                    let post_ok: bool = match cls_term.kind == PTERM_VECTOR_ZERO {
+                                                        true ->
+                                                            match ws.gen_form_count >= PREG_MAX_ITEMS {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let f_slot: u64 = ws.gen_form_count;
+                                                                    ws.gen_forms[f_slot] = PackedGraphForm {
+                                                                        op_kind: PROW_PACKED_ZERO,
+                                                                        imm_u16: 0u16,
+                                                                        has_bytes: true,
+                                                                        encoded_bytes: 4u32,
+                                                                        latency: 1u32,
+                                                                        child_count: 0u8,
+                                                                        child0: 0u32,
+                                                                        child1: 0u32
+                                                                    };
+                                                                    ws.gen_form_count = f_slot + 1u64;
+                                                                    true
+                                                                }
+                                                            },
+                                                        false -> true
+                                                    };
+                                                    match !post_ok || form_start > PREG_MAX_ITEMS || ws.gen_form_count < form_start || ws.gen_form_count > PREG_MAX_ITEMS {
+                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                        false -> {
+                                                            let form_len: u64 = ws.gen_form_count - form_start;
+                                                            ws.gen_form_starts[tc_idx] = form_start as u32;
+                                                            ws.gen_form_lens[tc_idx] = form_len as u32;
+                                                            ws.gen_picks[tc_idx] = match cls_term.kind == PTERM_SCALAR && ws.tclasses[tc_idx].has_winner {
+                                                                true -> 1u32,
+                                                                false -> 0u32
+                                                            };
+                                                            let out_s: u8 = verify_tclass_outputs_loop(tc_idx, retained, 0u64, ws);
+                                                            match out_s != PREG_STATUS_OK {
+                                                                true -> out_s,
+                                                                false -> finalize_tclasses_loop(incoming, retained, tc_idx + 1u64, ws)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine u32_slices_match_loop(
+    a: @[u32],
+    b: @[u32],
+    len: u64,
+    cursor: u64
+) -> bool
+    requires cursor <= len
+    terminates by len - cursor
+{
+    transition cursor >= len {
+        true -> true,
+        false ->
+            match cursor >= a.length || cursor >= b.length || a[cursor] != b[cursor] {
+                true -> false,
+                false -> u32_slices_match_loop(a, b, len, cursor + 1u64)
+            }
+    }
+}
+
+machine u64_slices_match_loop(
+    a: @[u64],
+    b: @[u64],
+    len: u64,
+    cursor: u64
+) -> bool
+    requires cursor <= len
+    terminates by len - cursor
+{
+    transition cursor >= len {
+        true -> true,
+        false ->
+            match cursor >= a.length || cursor >= b.length || a[cursor] != b[cursor] {
+                true -> false,
+                false -> u64_slices_match_loop(a, b, len, cursor + 1u64)
+            }
+    }
+}
+
+machine verify_generated_class_forms_loop(
+    gen_forms: @[PackedGraphForm],
+    gen_start: u64,
+    prop_forms: @[PackedGraphForm],
+    prop_start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+    terminates by len - offset
+{
+    transition offset >= len {
+        true -> true,
+        false ->
+            match gen_start > gen_forms.length || offset >= gen_forms.length - gen_start || prop_start > prop_forms.length || offset >= prop_forms.length - prop_start {
+                true -> false,
+                false ->
+                    match !pforms_equal(gen_forms[gen_start + offset], prop_forms[prop_start + offset]) {
+                        true -> false,
+                        false -> verify_generated_class_forms_loop(gen_forms, gen_start, prop_forms, prop_start, len, offset + 1u64)
+                    }
+            }
+    }
+}
+
+machine verify_generated_classes_loop(
+    classes: @[PackedGraphClass],
+    forms: @[PackedGraphForm],
+    cursor: u64,
+    ws: @PackedRegionWorkspace
+) -> bool
+    requires cursor <= ws.tclass_count
+    terminates by ws.tclass_count - cursor
+{
+    transition cursor >= ws.tclass_count {
+        true -> true,
+        false ->
+            match cursor >= classes.length || cursor >= PREG_MAX_ITEMS {
+                true -> false,
+                false -> {
+                    let cls: PackedGraphClass = classes[cursor];
+                    let g_len: u32 = ws.gen_form_lens[cursor];
+                    match cls.forms_len != g_len {
+                        true -> false,
+                        false ->
+                            match !verify_generated_class_forms_loop(
+                                    @ws.gen_forms[..],
+                                    ws.gen_form_starts[cursor] as u64,
+                                    forms,
+                                    cls.forms_start as u64,
+                                    g_len as u64,
+                                    0u64
+                                ) {
+                                true -> false,
+                                false -> verify_generated_classes_loop(classes, forms, cursor + 1u64, ws)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_packed_literal_transfers(
+    premises: @[PackedPremiseLiteral],
+    incoming: @[PackedRegionRow],
+    retained: @[PackedRegionRow],
+    classes: @[PackedGraphClass],
+    forms: @[PackedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    expected_leaves: @[u32],
+    expected_cutoffs: @[u64],
+    ws: @mutable PackedRegionWorkspace
+) -> u8 {
+    mutable match_cursor: u64 = 0u64;
+    let inv_s: u8 = verify_literal_inventory_loop(incoming, premises, 0u64, @mutable match_cursor);
+    match inv_s != PREG_STATUS_OK {
+        true -> inv_s,
+        false -> {
+            ws.direct_count = 0u64;
+            ws.tclass_count = 0u64;
+            ws.gen_leaf_count = 0u64;
+            ws.gen_form_count = 0u64;
+            let ret_s: u8 = retain_external_direct_literals_loop(premises, 0u64, ws);
+            match ret_s != PREG_STATUS_OK {
+                true -> ret_s,
+                false -> {
+                    let tc_s: u8 = build_tclasses_from_outputs_loop(0u64, ws);
+                    match tc_s != PREG_STATUS_OK {
+                        true -> tc_s,
+                        false -> {
+                            let rooted_s: u8 = validate_all_live_inputs_rooted_loop(incoming, 0u64, ws);
+                            match rooted_s != PREG_STATUS_OK {
+                                true -> rooted_s,
+                                false ->
+                                    match retained.length != ws.output_count {
+                                        true -> PREG_STATUS_BAD_REWRITE_SPAN,
+                                        false -> {
+                                            let fin_s: u8 = finalize_tclasses_loop(incoming, retained, 0u64, ws);
+                                            match fin_s != PREG_STATUS_OK {
+                                                true -> fin_s,
+                                                false -> {
+                                                    let leaves_ok: bool = ws.gen_leaf_count == expected_leaves.length && u32_slices_match_loop(
+                                                        @ws.gen_leaves[..],
+                                                        expected_leaves,
+                                                        ws.gen_leaf_count,
+                                                        0u64
+                                                    );
+                                                    let cutoffs_ok: bool = ws.gen_leaf_count == expected_cutoffs.length && u64_slices_match_loop(
+                                                        @ws.gen_cutoffs[..],
+                                                        expected_cutoffs,
+                                                        ws.gen_leaf_count,
+                                                        0u64
+                                                    );
+                                                    let picks_ok: bool = ws.tclass_count == picks.length && u32_slices_match_loop(
+                                                        @ws.gen_picks[..],
+                                                        picks,
+                                                        ws.tclass_count,
+                                                        0u64
+                                                    );
+                                                    let roots_ok: bool = ws.output_count == roots.length && u32_slices_match_loop(
+                                                        @ws.tclass_roots[..],
+                                                        roots,
+                                                        ws.output_count,
+                                                        0u64
+                                                    );
+                                                    let classes_ok: bool = ws.tclass_count == classes.length && verify_generated_classes_loop(
+                                                        classes,
+                                                        forms,
+                                                        0u64,
+                                                        ws
+                                                    );
+                                                    match !leaves_ok || !cutoffs_ok || !picks_ok || !roots_ok || !classes_ok {
+                                                        true -> PREG_STATUS_WRONG_MIXED_GRAPH,
+                                                        false -> PREG_STATUS_OK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Rewrite post-checks: IDs, outputs, scratch liveness, raw-input hazards
+// =========================================================================
+
+machine check_unique_row_ids_inner(
+    rows: @[PackedRegionRow],
+    target_id: u32,
+    cursor: u64,
+    limit: u64
+) -> bool
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor >= limit || cursor >= rows.length {
+        true -> true,
+        false ->
+            match rows[cursor].instruction_id == target_id {
+                true -> false,
+                false -> check_unique_row_ids_inner(rows, target_id, cursor + 1u64, limit)
+            }
+    }
+}
+
+machine check_unique_row_ids_loop(
+    rows: @[PackedRegionRow],
+    cursor: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> true,
+        false ->
+            match !check_unique_row_ids_inner(rows, rows[cursor].instruction_id, 0u64, cursor) {
+                true -> false,
+                false -> check_unique_row_ids_loop(rows, cursor + 1u64)
+            }
+    }
+}
+
+machine rows_contain_id_loop(
+    rows: @[PackedRegionRow],
+    target_id: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> false,
+        false ->
+            match rows[cursor].instruction_id == target_id {
+                true -> true,
+                false -> rows_contain_id_loop(rows, target_id, cursor + 1u64)
+            }
+    }
+}
+
+machine check_retained_ids_and_banks_loop(
+    original: @[PackedRegionRow],
+    retained: @[PackedRegionRow],
+    cursor: u64
+) -> u8
+    requires cursor <= retained.length
+    terminates by retained.length - cursor
+{
+    transition cursor >= retained.length {
+        true -> PREG_STATUS_OK,
+        false -> {
+            let row: PackedRegionRow = retained[cursor];
+            match row.uses != 0u32 {
+                true -> PREG_STATUS_BAD_REWRITE_SPAN,
+                false -> {
+                    let orig_pos: u64 = find_producer_row_loop(original, row.destination, 0u64);
+                    match orig_pos < original.length {
+                        true -> {
+                            let old: PackedRegionRow = original[orig_pos];
+                            match prow_is_packed(old.op_kind) != prow_is_packed(row.op_kind) || old.instruction_id != row.instruction_id {
+                                true -> PREG_STATUS_CHANGED_INST_OR_BANK,
+                                false -> check_retained_ids_and_banks_loop(original, retained, cursor + 1u64)
+                            }
+                        },
+                        false ->
+                            match rows_contain_id_loop(original, row.instruction_id, 0u64) {
+                                true -> PREG_STATUS_REUSED_INST_ID,
+                                false -> check_retained_ids_and_banks_loop(original, retained, cursor + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_retained_outputs_match_loop(
+    out_count: u64,
+    cursor: u64,
+    ws: @PackedRegionWorkspace
+) -> u8
+    requires cursor <= out_count
+    terminates by out_count - cursor
+{
+    transition cursor >= out_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match cursor >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let out: PackedOutputEntry = ws.outputs[cursor];
+                    let r_hit: u64 = find_binding_loop(@ws.ret_state[..], ws.ret_state_count, out.destination, 0u64);
+                    match r_hit >= ws.ret_state_count || r_hit >= PREG_MAX_ITEMS || ws.ret_state[r_hit].term_index != out.term_index {
+                        true -> PREG_STATUS_OUTPUT_DIFFERS,
+                        false -> check_retained_outputs_match_loop(out_count, cursor + 1u64, ws)
+                    }
+                }
+            }
+    }
+}
+
+machine is_output_dest_loop(
+    outputs: @[PackedOutputEntry],
+    count: u64,
+    dest: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor >= count || cursor >= outputs.length {
+        true -> false,
+        false ->
+            match outputs[cursor].destination == dest {
+                true -> true,
+                false -> is_output_dest_loop(outputs, count, dest, cursor + 1u64)
+            }
+    }
+}
+
+machine later_row_reads_reg_loop(
+    rows: @[PackedRegionRow],
+    reg_id: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> false,
+        false ->
+            match row_reads_reg(rows[cursor], reg_id) {
+                true -> true,
+                false -> later_row_reads_reg_loop(rows, reg_id, cursor + 1u64)
+            }
+    }
+}
+
+machine check_no_unused_scratch_loop(
+    retained: @[PackedRegionRow],
+    cursor: u64,
+    ws: @PackedRegionWorkspace
+) -> u8
+    requires cursor <= retained.length
+    terminates by retained.length - cursor
+{
+    transition cursor >= retained.length {
+        true -> PREG_STATUS_OK,
+        false -> {
+            let dest: u32 = retained[cursor].destination;
+            let is_out: bool = is_output_dest_loop(@ws.outputs[..], ws.output_count, dest, 0u64);
+            let used_later: bool = later_row_reads_reg_loop(retained, dest, cursor + 1u64);
+            match !is_out && !used_later {
+                true -> PREG_STATUS_UNUSED_SCRATCH,
+                false -> check_no_unused_scratch_loop(retained, cursor + 1u64, ws)
+            }
+        }
+    }
+}
+
+machine prefix_writes_reg_loop(
+    rows: @[PackedRegionRow],
+    limit: u64,
+    reg_id: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor >= limit || cursor >= rows.length {
+        true -> false,
+        false ->
+            match rows[cursor].destination == reg_id {
+                true -> true,
+                false -> prefix_writes_reg_loop(rows, limit, reg_id, cursor + 1u64)
+            }
+    }
+}
+
+machine any_output_hazards_raw_input_loop(
+    retained: @[PackedRegionRow],
+    orig_last_read: u64,
+    ret_last_read: u64,
+    out_cursor: u64,
+    ws: @PackedRegionWorkspace
+) -> bool
+    requires out_cursor <= ws.output_count
+    terminates by ws.output_count - out_cursor
+{
+    transition out_cursor >= ws.output_count || out_cursor >= PREG_MAX_ITEMS {
+        true -> false,
+        false -> {
+            let out: PackedOutputEntry = ws.outputs[out_cursor];
+            let hazard: bool = out.position >= orig_last_read && prefix_writes_reg_loop(retained, ret_last_read, out.destination, 0u64);
+            match hazard {
+                true -> true,
+                false -> any_output_hazards_raw_input_loop(retained, orig_last_read, ret_last_read, out_cursor + 1u64, ws)
+            }
+        }
+    }
+}
+
+machine check_raw_input_hazards_loop(
+    original: @[PackedRegionRow],
+    retained: @[PackedRegionRow],
+    inp_cursor: u64,
+    ws: @PackedRegionWorkspace
+) -> u8
+    requires inp_cursor <= ws.input_count
+    terminates by ws.input_count - inp_cursor
+{
+    transition inp_cursor >= ws.input_count {
+        true -> PREG_STATUS_OK,
+        false ->
+            match inp_cursor >= PREG_MAX_ITEMS {
+                true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    let src: u32 = ws.inputs[inp_cursor].register_id;
+                    let orig_last: u64 = last_read_position_loop(original, src, 0u64, original.length);
+                    let ret_last: u64 = last_read_position_loop(retained, src, 0u64, retained.length);
+                    match ret_last < retained.length && any_output_hazards_raw_input_loop(retained, orig_last, ret_last, 0u64, ws) {
+                        true -> PREG_STATUS_RAW_INPUT_HAZARD,
+                        false -> check_raw_input_hazards_loop(original, retained, inp_cursor + 1u64, ws)
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// Public top-level verifier (`regions.rs::verify`)
+// =========================================================================
+
+public machine verify_packed_region(
+    vector_bank: u16,
+    is_rewrite: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    original: @[PackedRegionRow],
+    retained: @[PackedRegionRow],
+    premises: @[PackedPremiseLiteral],
+    classes: @[PackedGraphClass],
+    forms: @[PackedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    expected_leaves: @[u32],
+    expected_cutoffs: @[u64],
+    ws: @mutable PackedRegionWorkspace
+) -> u8 {
+    match vector_bank != 2u16 && vector_bank != 5u16 {
+        true -> PREG_STATUS_UNSUPPORTED,
+        false ->
+            match premises.length > 0u64 && (vector_bank != 2u16 || !is_rewrite) {
+                true -> PREG_STATUS_UNSUPPORTED,
+                false -> {
+                    let is_x86: bool = vector_bank == 5u16;
+                    ws.term_count = 0u64;
+                    ws.input_count = 0u64;
+                    ws.orig_state_count = 0u64;
+                    ws.ret_state_count = 0u64;
+                    ws.output_count = 0u64;
+                    mutable orig_cost: u32 = 0u32;
+                    let exec_o: u8 = execute_rows_loop(original, 0u64, true, is_x86, vector_bank, @mutable orig_cost, ws);
+                    match exec_o != PREG_STATUS_OK {
+                        true -> exec_o,
+                        false ->
+                            match orig_cost != before_bytes {
+                                true -> PREG_STATUS_WRONG_COST_SUM,
+                                false -> {
+                                    let out_s: u8 = collect_outputs_loop(original, 0u64, ws);
+                                    match out_s != PREG_STATUS_OK {
+                                        true -> out_s,
+                                        false ->
+                                            match ws.output_count == 0u64 {
+                                                true -> PREG_STATUS_UNSUPPORTED,
+                                                false -> {
+                                                    let g_s: u8 = match premises.length == 0u64 {
+                                                        true ->
+                                                            verify_packed_region_graph(
+                                                                classes,
+                                                                forms,
+                                                                picks,
+                                                                roots,
+                                                                expected_leaves,
+                                                                expected_cutoffs,
+                                                                original,
+                                                                is_x86,
+                                                                ws
+                                                            ),
+                                                        false -> PREG_STATUS_OK
+                                                    };
+                                                    match g_s != PREG_STATUS_OK {
+                                                        true -> g_s,
+                                                        false ->
+                                                            match !is_rewrite {
+                                                                true ->
+                                                                    match before_bytes == after_bytes {
+                                                                        true -> PREG_STATUS_OK,
+                                                                        false -> PREG_STATUS_BAD_PROPOSAL
+                                                                    },
+                                                                false -> {
+                                                                    let lit_s: u8 = match premises.length > 0u64 {
+                                                                        true ->
+                                                                            verify_packed_literal_transfers(
+                                                                                premises,
+                                                                                original,
+                                                                                retained,
+                                                                                classes,
+                                                                                forms,
+                                                                                picks,
+                                                                                roots,
+                                                                                expected_leaves,
+                                                                                expected_cutoffs,
+                                                                                ws
+                                                                            ),
+                                                                        false -> PREG_STATUS_OK
+                                                                    };
+                                                                    match lit_s != PREG_STATUS_OK {
+                                                                        true -> lit_s,
+                                                                        false ->
+                                                                            match after_bytes > before_bytes || retained.length > original.length {
+                                                                                true -> PREG_STATUS_BAD_REWRITE_SPAN,
+                                                                                false ->
+                                                                                    match !check_unique_row_ids_loop(original, 0u64) || !check_unique_row_ids_loop(
+                                                                                            retained,
+                                                                                            0u64
+                                                                                        ) {
+                                                                                        true -> PREG_STATUS_AMBIGUOUS_INST_ID,
+                                                                                        false -> {
+                                                                                            let id_s: u8 = check_retained_ids_and_banks_loop(
+                                                                                                original,
+                                                                                                retained,
+                                                                                                0u64
+                                                                                            );
+                                                                                            match id_s != PREG_STATUS_OK {
+                                                                                                true -> id_s,
+                                                                                                false -> {
+                                                                                                    mutable ret_cost: u32 = 0u32;
+                                                                                                    let exec_r: u8 = execute_rows_loop(
+                                                                                                        retained,
+                                                                                                        0u64,
+                                                                                                        false,
+                                                                                                        is_x86,
+                                                                                                        vector_bank,
+                                                                                                        @mutable ret_cost,
+                                                                                                        ws
+                                                                                                    );
+                                                                                                    match exec_r != PREG_STATUS_OK {
+                                                                                                        true -> exec_r,
+                                                                                                        false ->
+                                                                                                            match ret_cost != after_bytes {
+                                                                                                                true -> PREG_STATUS_WRONG_COST_SUM,
+                                                                                                                false -> {
+                                                                                                                    let out_cnt_r: u64 = ws.output_count;
+                                                                                                                    let om_s: u8 = check_retained_outputs_match_loop(
+                                                                                                                        out_cnt_r,
+                                                                                                                        0u64,
+                                                                                                                        ws
+                                                                                                                    );
+                                                                                                                    match om_s != PREG_STATUS_OK {
+                                                                                                                        true -> om_s,
+                                                                                                                        false -> {
+                                                                                                                            let sc_s: u8 = check_no_unused_scratch_loop(
+                                                                                                                                retained,
+                                                                                                                                0u64,
+                                                                                                                                ws
+                                                                                                                            );
+                                                                                                                            match sc_s != PREG_STATUS_OK {
+                                                                                                                                true -> sc_s,
+                                                                                                                                false ->
+                                                                                                                                    check_raw_input_hazards_loop(
+                                                                                                                                        original,
+                                                                                                                                        retained,
+                                                                                                                                        0u64,
+                                                                                                                                        ws
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use aegraph_dp_extract_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_aegraph_dp_extract" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = builder.tests.group::<|test|::AegraphDpExtractTests::run, |test|::with_bufs>();
+}
