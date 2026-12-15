@@ -9,6 +9,7 @@ public const ERR_DUPLICATE_SPAN: u64 = 2u64;
 public const ERR_INVALID_COPY: u64 = 3u64;
 public const ERR_OVERFLOW: u64 = 4u64;
 public const ERR_SCRATCH_CAPACITY: u64 = 5u64;
+public const ERR_UNSORTED: u64 = 6u64;
 
 public data InstructionSpanEntry [copy] {
     instruction_id: u64;
@@ -100,21 +101,43 @@ machine partition_point_loop(
     }
 }
 
+machine entries_sorted_by_instruction_id_loop(
+    entries: @[InstructionSpanEntry],
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index >= entries.length {
+        true -> true,
+        false ->
+            match index == 0u64 || entries[index - 1u64].instruction_id <= entries[index].instruction_id {
+                true -> entries_sorted_by_instruction_id_loop(entries, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine entries_sorted_by_instruction_id(
+    entries: @[InstructionSpanEntry]
+) -> bool {
+    entries_sorted_by_instruction_id_loop(entries, 0u64)
+}
+
 public machine lookup_unique_instruction(
     sorted_entries: @[InstructionSpanEntry],
     instruction_id: u64
 ) -> LookupResult {
-    let pos: u64 = partition_point_loop(sorted_entries, instruction_id, 0u64, sorted_entries.length);
-    match pos >= sorted_entries.length {
-        true -> LookupResult {
-                status: ERR_MISSING_SPAN,
+    match entries_sorted_by_instruction_id(sorted_entries) {
+        false -> LookupResult {
+                status: ERR_UNSORTED,
                 row_index: 0u64,
                 code_offset: 0u64,
                 byte_count: 0u64
             },
-        false -> {
-            let found: InstructionSpanEntry = sorted_entries[pos];
-            match found.instruction_id != instruction_id {
+        true -> {
+            let pos: u64 = partition_point_loop(sorted_entries, instruction_id, 0u64, sorted_entries.length);
+            match pos >= sorted_entries.length {
                 true -> LookupResult {
                         status: ERR_MISSING_SPAN,
                         row_index: 0u64,
@@ -122,24 +145,36 @@ public machine lookup_unique_instruction(
                         byte_count: 0u64
                     },
                 false -> {
-                    let next_pos: u64 = pos + 1u64;
-                    let is_dup: bool = match next_pos < sorted_entries.length {
-                        true -> sorted_entries[next_pos].instruction_id == instruction_id,
-                        false -> false
-                    };
-                    match is_dup {
+                    let found: InstructionSpanEntry = sorted_entries[pos];
+                    match found.instruction_id != instruction_id {
                         true -> LookupResult {
-                                status: ERR_DUPLICATE_SPAN,
+                                status: ERR_MISSING_SPAN,
                                 row_index: 0u64,
                                 code_offset: 0u64,
                                 byte_count: 0u64
                             },
-                        false -> LookupResult {
-                                status: STATUS_OK,
-                                row_index: found.row_index,
-                                code_offset: found.code_offset,
-                                byte_count: found.byte_count
+                        false -> {
+                            let next_pos: u64 = pos + 1u64;
+                            let is_dup: bool = match next_pos < sorted_entries.length {
+                                true -> sorted_entries[next_pos].instruction_id == instruction_id,
+                                false -> false
+                            };
+                            match is_dup {
+                                true -> LookupResult {
+                                        status: ERR_DUPLICATE_SPAN,
+                                        row_index: 0u64,
+                                        code_offset: 0u64,
+                                        byte_count: 0u64
+                                    },
+                                false ->
+                                    LookupResult {
+                                        status: STATUS_OK,
+                                        row_index: found.row_index,
+                                        code_offset: found.code_offset,
+                                        byte_count: found.byte_count
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -502,76 +537,81 @@ public machine compute_copy_argument_extent(
                 byte_count: 0u64
             },
         false ->
-            match scratch_extents.length < extent_ids.length || scratch_transfers.length < transfer_ids.length {
+            match extent_ids.length >= 1073741824u64 || transfer_ids.length >= 1073741824u64 || scratch_extents.length < extent_ids.length || scratch_transfers.length < transfer_ids.length {
                 true -> ExtentResult {
                         status: ERR_SCRATCH_CAPACITY,
                         start_offset: 0u64,
                         byte_count: 0u64
                     },
-                false -> {
-                    let g1: GatherStatus = gather_extents_loop(
-                        sorted_entries,
-                        extent_ids,
-                        0u64,
-                        0u64,
-                        ByteSpan { offset: 0u64, size: 0u64 },
-                        true,
-                        scratch_extents
-                    );
-                    match g1.status != STATUS_OK {
-                        true -> ExtentResult { status: g1.status, start_offset: 0u64, byte_count: 0u64 },
-                        false -> {
-                            match g1.sorted {
-                                true -> {},
-                                false -> sort_spans_heapsort(scratch_extents, extent_ids.length)
-                            };
-                            let start: u64 = scratch_extents[0u64].offset;
-                            let ext_check: BoundCheck = check_monotone_spans_loop(scratch_extents, extent_ids.length, 0u64, start);
-                            match ext_check.status != STATUS_OK {
-                                true -> ExtentResult {
-                                        status: ext_check.status,
-                                        start_offset: 0u64,
-                                        byte_count: 0u64
-                                    },
+                false ->
+                    match entries_sorted_by_instruction_id(sorted_entries) {
+                        false -> ExtentResult { status: ERR_UNSORTED, start_offset: 0u64, byte_count: 0u64 },
+                        true -> {
+                            let g1: GatherStatus = gather_extents_loop(
+                                sorted_entries,
+                                extent_ids,
+                                0u64,
+                                0u64,
+                                ByteSpan { offset: 0u64, size: 0u64 },
+                                true,
+                                scratch_extents
+                            );
+                            match g1.status != STATUS_OK {
+                                true -> ExtentResult { status: g1.status, start_offset: 0u64, byte_count: 0u64 },
                                 false -> {
-                                    let g2: GatherStatus = gather_transfers_loop(sorted_entries, transfer_ids, 0u64, 0u64, true, scratch_transfers);
-                                    match g2.status != STATUS_OK {
-                                        true -> ExtentResult { status: g2.status, start_offset: 0u64, byte_count: 0u64 },
+                                    match g1.sorted {
+                                        true -> {},
+                                        false -> sort_spans_heapsort(scratch_extents, extent_ids.length)
+                                    };
+                                    let start: u64 = scratch_extents[0u64].offset;
+                                    let ext_check: BoundCheck = check_monotone_spans_loop(scratch_extents, extent_ids.length, 0u64, start);
+                                    match ext_check.status != STATUS_OK {
+                                        true -> ExtentResult {
+                                                status: ext_check.status,
+                                                start_offset: 0u64,
+                                                byte_count: 0u64
+                                            },
                                         false -> {
-                                            match g2.sorted {
-                                                true -> {},
-                                                false -> sort_transfers_heapsort(scratch_transfers, transfer_ids.length)
-                                            };
-                                            let tr_check: TransferCheck = check_transfers_loop(
-                                                scratch_transfers,
-                                                transfer_ids.length,
-                                                0u64,
-                                                false,
-                                                0u64,
-                                                0u64,
-                                                0u64
-                                            );
-                                            match tr_check.status != STATUS_OK {
-                                                true -> ExtentResult {
-                                                        status: tr_check.status,
-                                                        start_offset: 0u64,
-                                                        byte_count: 0u64
-                                                    },
-                                                false ->
-                                                    match !tr_check.has_first || tr_check.first_offset != start || tr_check.end_offset != ext_check.end_offset
-                                                            || ext_check.end_offset < start {
+                                            let g2: GatherStatus = gather_transfers_loop(sorted_entries, transfer_ids, 0u64, 0u64, true, scratch_transfers);
+                                            match g2.status != STATUS_OK {
+                                                true -> ExtentResult { status: g2.status, start_offset: 0u64, byte_count: 0u64 },
+                                                false -> {
+                                                    match g2.sorted {
+                                                        true -> {},
+                                                        false -> sort_transfers_heapsort(scratch_transfers, transfer_ids.length)
+                                                    };
+                                                    let tr_check: TransferCheck = check_transfers_loop(
+                                                        scratch_transfers,
+                                                        transfer_ids.length,
+                                                        0u64,
+                                                        false,
+                                                        0u64,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match tr_check.status != STATUS_OK {
                                                         true -> ExtentResult {
-                                                                status: ERR_INVALID_COPY,
+                                                                status: tr_check.status,
                                                                 start_offset: 0u64,
                                                                 byte_count: 0u64
                                                             },
                                                         false ->
-                                                            ExtentResult {
-                                                                status: STATUS_OK,
-                                                                start_offset: start,
-                                                                byte_count: ext_check.end_offset - start
+                                                            match !tr_check.has_first || tr_check.first_offset != start || tr_check.end_offset != ext_check.end_offset
+                                                                    || ext_check.end_offset < start {
+                                                                true -> ExtentResult {
+                                                                        status: ERR_INVALID_COPY,
+                                                                        start_offset: 0u64,
+                                                                        byte_count: 0u64
+                                                                    },
+                                                                false ->
+                                                                    ExtentResult {
+                                                                        status: STATUS_OK,
+                                                                        start_offset: start,
+                                                                        byte_count: ext_check.end_offset - start
+                                                                    }
                                                             }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -579,7 +619,6 @@ public machine compute_copy_argument_extent(
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -753,32 +792,60 @@ machine row_index_lower_bound(
     }
 }
 
+machine site_entry_le(
+    a: SiteRowEntry,
+    b: SiteRowEntry
+) -> bool {
+    a.site_id < b.site_id || (a.site_id == b.site_id && a.row_index <= b.row_index)
+}
+
+machine site_entries_sorted_loop(
+    entries: @[SiteRowEntry],
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index >= entries.length {
+        true -> true,
+        false ->
+            match index == 0u64 || site_entry_le(entries[index - 1u64], entries[index]) {
+                true -> site_entries_sorted_loop(entries, index + 1u64),
+                false -> false
+            }
+    }
+}
+
 public machine lookup_attribution_site_with_hint(
     raw_row_sites: @[u64],
     sorted_entries: @[SiteRowEntry],
     row_hint: u64,
     target_site: u64
 ) -> SiteLookupResult {
-    match row_hint < raw_row_sites.length && raw_row_sites[row_hint] == target_site {
-        true -> SiteLookupResult { found: true, row_index: row_hint },
-        false ->
-            match row_hint < raw_row_sites.length && row_hint + 1u64 < raw_row_sites.length && raw_row_sites[row_hint + 1u64] == target_site {
-                true -> SiteLookupResult { found: true, row_index: row_hint + 1u64 },
-                false -> {
-                    let start: u64 = site_lower_bound(sorted_entries, target_site, 0u64, sorted_entries.length, sorted_entries.length);
-                    match start < sorted_entries.length && sorted_entries[start].site_id == target_site {
-                        false -> SiteLookupResult { found: false, row_index: 0u64 },
-                        true -> {
-                            let end: u64 = site_upper_bound(sorted_entries, target_site, start, sorted_entries.length, sorted_entries.length - start);
-                            let match_pos: u64 = row_index_lower_bound(sorted_entries, row_hint, start, end, end - start);
-                            let chosen_pos: u64 = match match_pos < end {
-                                true -> match_pos,
-                                false -> start
-                            };
-                            SiteLookupResult { found: true, row_index: sorted_entries[chosen_pos].row_index }
+    match site_entries_sorted_loop(sorted_entries, 0u64) {
+        false -> SiteLookupResult { found: false, row_index: 0u64 },
+        true ->
+            match row_hint < raw_row_sites.length && raw_row_sites[row_hint] == target_site {
+                true -> SiteLookupResult { found: true, row_index: row_hint },
+                false ->
+                    match row_hint < raw_row_sites.length && row_hint + 1u64 < raw_row_sites.length && raw_row_sites[row_hint + 1u64] == target_site {
+                        true -> SiteLookupResult { found: true, row_index: row_hint + 1u64 },
+                        false -> {
+                            let start: u64 = site_lower_bound(sorted_entries, target_site, 0u64, sorted_entries.length, sorted_entries.length);
+                            match start < sorted_entries.length && sorted_entries[start].site_id == target_site {
+                                false -> SiteLookupResult { found: false, row_index: 0u64 },
+                                true -> {
+                                    let end: u64 = site_upper_bound(sorted_entries, target_site, start, sorted_entries.length, sorted_entries.length - start);
+                                    let match_pos: u64 = row_index_lower_bound(sorted_entries, row_hint, start, end, end - start);
+                                    let chosen_pos: u64 = match match_pos < end {
+                                        true -> match_pos,
+                                        false -> start
+                                    };
+                                    SiteLookupResult { found: true, row_index: sorted_entries[chosen_pos].row_index }
+                                }
+                            }
                         }
                     }
-                }
             }
     }
 }

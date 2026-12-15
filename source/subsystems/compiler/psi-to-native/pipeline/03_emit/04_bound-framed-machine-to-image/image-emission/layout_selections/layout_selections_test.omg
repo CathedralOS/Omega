@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -225,4 +224,124 @@ public machine test_multi_namespace_data_relocations_and_overflow_refusal()
     assert_true(|ls|::validate_image_data_relocations(@namespaces[..], @issued[..], @actual_ok[..]) == |ls|::STATUS_OK);
     assert_true(|ls|::validate_image_data_relocations(@namespaces[..], @issued[..], @actual_extra[..]) == |ls|::STATUS_RELOCATION_MISMATCH);
     assert_true(|ls|::validate_image_data_relocations(@overflow_ns[..], @issued[..], @actual_ok[..]) == |ls|::STATUS_OVERFLOW);
+}
+
+public machine test_fail_closed_tags_duplicates_prefixes_and_relocations()
+    satisfies LayoutSelectionsTests::run
+    crashes? Trap
+{
+    // Unknown reference_kind fails closed in prepare, code-descriptor, layout, and origin lookup.
+    let bad_kind_addr: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 1u32, instruction_id: 2u32, reference_kind: 9u32, reference_id: 0u32, is_machine_descriptor: false }];
+    let ok_addr: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 3u32, instruction_id: 10u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 42u32, is_machine_descriptor: true }];
+    let ok_origin: [|ls|::ImageAddressOriginRow; 1] = [|ls|::ImageAddressOriginRow { machine_id: 3u32, instruction_id: 10u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 42u32, has_contract: true, contract_id: 99u32 }];
+    let bad_kind_origin: [|ls|::ImageAddressOriginRow; 1] = [|ls|::ImageAddressOriginRow { machine_id: 3u32, instruction_id: 10u32, reference_kind: 9u32, reference_id: 42u32, has_contract: true, contract_id: 99u32 }];
+    let callables: [|ls|::CallableDescriptorRow; 1] = [|ls|::CallableDescriptorRow { descriptor_id: 42u32, contract_id: 99u32 }];
+    let dup_callables: [|ls|::CallableDescriptorRow; 2] = [
+        |ls|::CallableDescriptorRow { descriptor_id: 42u32, contract_id: 99u32 },
+        |ls|::CallableDescriptorRow { descriptor_id: 42u32, contract_id: 100u32 }
+    ];
+    let dup_origins: [|ls|::ImageAddressOriginRow; 2] = [
+        ok_origin[0u64],
+        |ls|::ImageAddressOriginRow {
+            machine_id: 3u32,
+            instruction_id: 10u32,
+            reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR,
+            reference_id: 42u32,
+            has_contract: true,
+            contract_id: 100u32
+        }
+    ];
+    assert_true(|ls|::prepare_current_image_selections(@bad_kind_addr[..], true) == |ls|::PREPARE_MISMATCH);
+    assert_true(!|ls|::require_image_selection(@bad_kind_origin[..], bad_kind_addr[0u64], false, 0u32));
+    assert_true(!|ls|::require_image_selection(@dup_origins[..], ok_addr[0u64], true, 99u32));
+    assert_true(|ls|::validate_code_descriptor_selections(
+        777u64,
+        false,
+        777u64,
+        false,
+        0u64,
+        @bad_kind_addr[..],
+        @ok_addr[..],
+        @callables[..],
+        true,
+        @ok_origin[..]
+    ) == |ls|::STATUS_DESCRIPTOR_INPUT_MISMATCH);
+    assert_true(|ls|::validate_code_descriptor_selections(
+        777u64,
+        true,
+        777u64,
+        false,
+        16u64,
+        @ok_addr[..],
+        @ok_addr[..],
+        @dup_callables[..],
+        true,
+        @ok_origin[..]
+    ) == |ls|::STATUS_SELECTION_MISMATCH);
+    assert_true(|ls|::validate_code_descriptor_selections(
+        777u64,
+        true,
+        777u64,
+        false,
+        16u64,
+        @ok_addr[..],
+        @ok_addr[..],
+        @callables[..],
+        true,
+        @dup_origins[..]
+    ) == |ls|::STATUS_SELECTION_MISMATCH);
+
+    // Earlier overflowing or overlapping descriptor span fails closed in prefix check.
+    let overflow_first_desc: [|ls|::CodeDescriptorSpan; 2] = [
+        |ls|::CodeDescriptorSpan { data_offset: 18446744073709551610u64, byte_count: 16u64 },
+        |ls|::CodeDescriptorSpan { data_offset: 16u64, byte_count: 24u64 }
+    ];
+    let overlapping_desc: [|ls|::CodeDescriptorSpan; 2] = [
+        |ls|::CodeDescriptorSpan { data_offset: 0u64, byte_count: 24u64 },
+        |ls|::CodeDescriptorSpan { data_offset: 16u64, byte_count: 24u64 }
+    ];
+    let layout_addr: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 5u32, instruction_id: 20u32, reference_kind: |ls|::REF_KIND_NATIVE_CODE_LAYOUT, reference_id: 12u32, is_machine_descriptor: false }];
+    let layout_origin: [|ls|::ImageAddressOriginRow; 1] = [|ls|::ImageAddressOriginRow { machine_id: 5u32, instruction_id: 20u32, reference_kind: |ls|::REF_KIND_NATIVE_CODE_LAYOUT, reference_id: 12u32, has_contract: false, contract_id: 0u32 }];
+    assert_true(|ls|::validate_native_code_layout_selections(
+        true,
+        @overflow_first_desc[..],
+        true,
+        40u64,
+        64u64,
+        @layout_addr[..],
+        @layout_addr[..],
+        true,
+        @layout_origin[..]
+    ) == |ls|::STATUS_OVERFLOW);
+    assert_true(|ls|::validate_native_code_layout_selections(
+        true,
+        @overlapping_desc[..],
+        true,
+        40u64,
+        64u64,
+        @layout_addr[..],
+        @layout_addr[..],
+        true,
+        @layout_origin[..]
+    ) == |ls|::STATUS_OVERFLOW);
+    assert_true(|ls|::validate_native_code_layout_selections(
+        false,
+        @overlapping_desc[..],
+        false,
+        0u64,
+        0u64,
+        @bad_kind_addr[..],
+        @layout_addr[..],
+        true,
+        @layout_origin[..]
+    ) == |ls|::STATUS_LAYOUT_SELECTION_MISMATCH);
+
+    // Ownerless namespace with relocations and unknown section_kind fail closed.
+    let ownerless_reloc_ns: [|ls|::DataNamespaceRow; 1] = [|ls|::DataNamespaceRow { stage14_matches: true, has_code_descriptor_pool: false, has_native_code_layout_pool: false, data_bytes_len: 0u64, symbols_valid: true, symbol_base: 0u32, data_offset: 0u64, relocation_start: 0u64, relocation_count: 1u64 }];
+    let owned_ns: [|ls|::DataNamespaceRow; 1] = [|ls|::DataNamespaceRow { stage14_matches: true, has_code_descriptor_pool: true, has_native_code_layout_pool: false, data_bytes_len: 16u64, symbols_valid: true, symbol_base: 0u32, data_offset: 0u64, relocation_start: 0u64, relocation_count: 1u64 }];
+    let valid_text_reloc: [|ls|::DataRelocationRow; 1] = [|ls|::DataRelocationRow { origin_symbol_handle: 1u32, section_kind: |ls|::SECTION_TEXT, offset: 0u64, byte_width: 4u32, symbol_handle: 2u32, addend: 0i64, relocation_kind: 1u32 }];
+    let bad_sec_reloc: [|ls|::DataRelocationRow; 1] = [|ls|::DataRelocationRow { origin_symbol_handle: 1u32, section_kind: 7u32, offset: 0u64, byte_width: 4u32, symbol_handle: 2u32, addend: 0i64, relocation_kind: 1u32 }];
+    assert_true(|ls|::validate_image_data_relocations(@ownerless_reloc_ns[..], @valid_text_reloc[..], @valid_text_reloc[..]) == |ls|::STATUS_MISSING_TABLE_OWNER);
+    assert_true(|ls|::validate_image_data_relocations(@owned_ns[..], @bad_sec_reloc[..], @valid_text_reloc[..]) == |ls|::STATUS_RELOCATION_MISMATCH);
+    assert_true(|ls|::validate_image_data_relocations(@owned_ns[..], @valid_text_reloc[..], @bad_sec_reloc[..]) == |ls|::STATUS_RELOCATION_MISMATCH);
 }

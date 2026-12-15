@@ -128,16 +128,63 @@ machine has_indexed_address_loop(
     }
 }
 
+machine reference_kind_is_valid(
+    reference_kind: u32
+) -> bool {
+    reference_kind <= REF_KIND_NATIVE_CODE_LAYOUT
+}
+
+machine addresses_have_valid_reference_kinds_loop(
+    addresses: @[PlacedImageAddressRow],
+    address_index: u64
+) -> bool
+    requires address_index <= addresses.length
+    terminates by addresses.length - address_index
+{
+    transition address_index < addresses.length {
+        true -> {
+            match reference_kind_is_valid(addresses[address_index].reference_kind) {
+                true -> addresses_have_valid_reference_kinds_loop(addresses, address_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine origins_have_valid_reference_kinds_loop(
+    origins: @[ImageAddressOriginRow],
+    origin_index: u64
+) -> bool
+    requires origin_index <= origins.length
+    terminates by origins.length - origin_index
+{
+    transition origin_index < origins.length {
+        true -> {
+            match reference_kind_is_valid(origins[origin_index].reference_kind) {
+                true -> origins_have_valid_reference_kinds_loop(origins, origin_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
 public machine prepare_current_image_selections(
     addresses: @[PlacedImageAddressRow],
     origins_ok: bool
 ) -> u32 {
-    match has_indexed_address_loop(addresses, 0u64) {
-        false -> PREPARE_ABSENT,
+    match addresses_have_valid_reference_kinds_loop(addresses, 0u64) {
+        false -> PREPARE_MISMATCH,
         _ -> {
-            match origins_ok {
-                true -> PREPARE_PRESENT,
-                _ -> PREPARE_MISMATCH
+            match has_indexed_address_loop(addresses, 0u64) {
+                false -> PREPARE_ABSENT,
+                _ -> {
+                    match origins_ok {
+                        true -> PREPARE_PRESENT,
+                        _ -> PREPARE_MISMATCH
+                    }
+                }
             }
         }
     }
@@ -214,6 +261,28 @@ machine find_callable_contract_loop(
     }
 }
 
+machine origin_key_exists_from_loop(
+    origins: @[ImageAddressOriginRow],
+    address: PlacedImageAddressRow,
+    origin_index: u64
+) -> bool
+    requires origin_index <= origins.length
+    terminates by origins.length - origin_index
+{
+    transition origin_index < origins.length {
+        true -> {
+            let origin: ImageAddressOriginRow = origins[origin_index];
+            let key_matches: bool = origin.machine_id == address.machine_id && origin.instruction_id == address.instruction_id && origin.reference_kind == address.reference_kind
+                && origin.reference_id == address.reference_id;
+            match key_matches {
+                true -> true,
+                _ -> origin_key_exists_from_loop(origins, address, origin_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
 machine require_image_selection_loop(
     origins: @[ImageAddressOriginRow],
     address: PlacedImageAddressRow,
@@ -230,7 +299,12 @@ machine require_image_selection_loop(
             let key_matches: bool = origin.machine_id == address.machine_id && origin.instruction_id == address.instruction_id && origin.reference_kind == address.reference_kind
                 && origin.reference_id == address.reference_id;
             match key_matches {
-                true -> (origin.has_contract == expected_has_contract && (!expected_has_contract || origin.contract_id == expected_contract_id)),
+                true ->
+                    (origin.has_contract == expected_has_contract && (!expected_has_contract || origin.contract_id == expected_contract_id) && !origin_key_exists_from_loop(
+                        origins,
+                        address,
+                        origin_index + 1u64
+                    )),
                 _ -> require_image_selection_loop(origins, address, expected_has_contract, expected_contract_id, origin_index + 1u64)
             }
         },
@@ -244,7 +318,10 @@ public machine require_image_selection(
     expected_has_contract: bool,
     expected_contract_id: u32
 ) -> bool {
-    require_image_selection_loop(origins, address, expected_has_contract, expected_contract_id, 0u64)
+    match reference_kind_is_valid(address.reference_kind) {
+        false -> false,
+        _ -> require_image_selection_loop(origins, address, expected_has_contract, expected_contract_id, 0u64)
+    }
 }
 
 machine verify_code_descriptor_pool_loop(
@@ -264,10 +341,16 @@ machine verify_code_descriptor_pool_loop(
                     let found_index: u64 = find_callable_contract_loop(callable_descriptors, address.reference_id, 0u64);
                     match found_index < callable_descriptors.length {
                         true -> {
-                            let contract_id: u32 = callable_descriptors[found_index].contract_id;
-                            match require_image_selection(selection_origins, address, true, contract_id) {
-                                true -> verify_code_descriptor_pool_loop(pool_addresses, callable_descriptors, selection_origins, address_index + 1u64),
-                                _ -> STATUS_SELECTION_MISMATCH
+                            let duplicate_index: u64 = find_callable_contract_loop(callable_descriptors, address.reference_id, found_index + 1u64);
+                            match duplicate_index < callable_descriptors.length {
+                                true -> STATUS_SELECTION_MISMATCH,
+                                _ -> {
+                                    let contract_id: u32 = callable_descriptors[found_index].contract_id;
+                                    match require_image_selection(selection_origins, address, true, contract_id) {
+                                        true -> verify_code_descriptor_pool_loop(pool_addresses, callable_descriptors, selection_origins, address_index + 1u64),
+                                        _ -> STATUS_SELECTION_MISMATCH
+                                    }
+                                }
                             }
                         },
                         _ -> STATUS_MISSING_CALLABLE_CONTRACT
@@ -297,27 +380,34 @@ public machine validate_code_descriptor_selections(
     has_selections: bool,
     selection_origins: @[ImageAddressOriginRow]
 ) -> u32 {
-    match has_code_descriptor_pool {
-        false -> {
-            let orphan_data: bool = data_bytes_len > 0u64 && !has_native_code_layout_pool;
-            let orphan_address: bool = has_reference_kind_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64);
-            match orphan_data || orphan_address {
-                true -> STATUS_MISSING_DESCRIPTOR_OWNER,
-                _ -> STATUS_OK
-            }
-        },
+    let kinds_valid: bool = addresses_have_valid_reference_kinds_loop(image_addresses, 0u64) && addresses_have_valid_reference_kinds_loop(pool_addresses, 0u64)
+        && origins_have_valid_reference_kinds_loop(selection_origins, 0u64);
+    match kinds_valid {
+        false -> STATUS_DESCRIPTOR_INPUT_MISMATCH,
         _ -> {
-            let catalogs_match: bool = pool_catalogs_digest == catalogs_digest;
-            let addresses_match: bool = filtered_addresses_match_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64, pool_addresses, 0u64);
-            match catalogs_match && addresses_match {
-                false -> STATUS_DESCRIPTOR_INPUT_MISMATCH,
+            match has_code_descriptor_pool {
+                false -> {
+                    let orphan_data: bool = data_bytes_len > 0u64 && !has_native_code_layout_pool;
+                    let orphan_address: bool = has_reference_kind_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64);
+                    match orphan_data || orphan_address {
+                        true -> STATUS_MISSING_DESCRIPTOR_OWNER,
+                        _ -> STATUS_OK
+                    }
+                },
                 _ -> {
-                    match pool_addresses.length == 0u64 {
-                        true -> STATUS_OK,
+                    let catalogs_match: bool = pool_catalogs_digest == catalogs_digest;
+                    let addresses_match: bool = filtered_addresses_match_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64, pool_addresses, 0u64);
+                    match catalogs_match && addresses_match {
+                        false -> STATUS_DESCRIPTOR_INPUT_MISMATCH,
                         _ -> {
-                            match has_selections {
-                                false -> STATUS_MISSING_SELECTION_INDEX,
-                                _ -> verify_code_descriptor_pool_loop(pool_addresses, callable_descriptors, selection_origins, 0u64)
+                            match pool_addresses.length == 0u64 {
+                                true -> STATUS_OK,
+                                _ -> {
+                                    match has_selections {
+                                        false -> STATUS_MISSING_SELECTION_INDEX,
+                                        _ -> verify_code_descriptor_pool_loop(pool_addresses, callable_descriptors, selection_origins, 0u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -327,22 +417,33 @@ public machine validate_code_descriptor_selections(
     }
 }
 
+machine descriptor_prefix_bytes_loop(
+    descriptors: @[CodeDescriptorSpan],
+    descriptor_index: u64,
+    prev_end: u64
+) -> PrefixResult
+    requires descriptor_index <= descriptors.length
+    terminates by descriptors.length - descriptor_index
+{
+    transition descriptor_index < descriptors.length {
+        true -> {
+            let span: CodeDescriptorSpan = descriptors[descriptor_index];
+            match span.data_offset >= prev_end && span.data_offset <= MAX_U64 - span.byte_count {
+                true -> descriptor_prefix_bytes_loop(descriptors, descriptor_index + 1u64, span.data_offset + span.byte_count),
+                _ -> PrefixResult { ok: false, prefix_bytes: 0u64 }
+            }
+        },
+        _ -> PrefixResult { ok: true, prefix_bytes: prev_end }
+    }
+}
+
 machine descriptor_prefix_bytes(
     has_code_descriptor_pool: bool,
     descriptors: @[CodeDescriptorSpan]
 ) -> PrefixResult {
     match has_code_descriptor_pool && descriptors.length > 0u64 {
         false -> PrefixResult { ok: true, prefix_bytes: 0u64 },
-        _ -> {
-            let last_span: CodeDescriptorSpan = descriptors[descriptors.length - 1u64];
-            match last_span.data_offset <= MAX_U64 - last_span.byte_count {
-                true -> PrefixResult {
-                        ok: true,
-                        prefix_bytes: last_span.data_offset + last_span.byte_count
-                    },
-                _ -> PrefixResult { ok: false, prefix_bytes: 0u64 }
-            }
-        }
+        _ -> descriptor_prefix_bytes_loop(descriptors, 0u64, 0u64)
     }
 }
 
@@ -376,29 +477,36 @@ public machine validate_native_code_layout_selections(
     has_selections: bool,
     selection_origins: @[ImageAddressOriginRow]
 ) -> u32 {
-    let prefix: PrefixResult = descriptor_prefix_bytes(has_code_descriptor_pool, descriptors);
-    match prefix.ok {
-        false -> STATUS_OVERFLOW,
+    let kinds_valid: bool = addresses_have_valid_reference_kinds_loop(image_addresses, 0u64) && addresses_have_valid_reference_kinds_loop(pool_addresses, 0u64)
+        && origins_have_valid_reference_kinds_loop(selection_origins, 0u64);
+    match kinds_valid {
+        false -> STATUS_LAYOUT_SELECTION_MISMATCH,
         _ -> {
-            match has_native_code_layout_pool {
-                false -> {
-                    let orphan_address: bool = has_reference_kind_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64);
-                    match orphan_address || data_bytes_len != prefix.prefix_bytes {
-                        true -> STATUS_MISSING_LAYOUT_OWNER,
-                        _ -> STATUS_OK
-                    }
-                },
+            let prefix: PrefixResult = descriptor_prefix_bytes(has_code_descriptor_pool, descriptors);
+            match prefix.ok {
+                false -> STATUS_OVERFLOW,
                 _ -> {
-                    let addresses_match: bool = filtered_addresses_match_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64, pool_addresses, 0u64);
-                    match addresses_match && pool_data_start == prefix.prefix_bytes {
-                        false -> STATUS_LAYOUT_SELECTION_MISMATCH,
+                    match has_native_code_layout_pool {
+                        false -> {
+                            let orphan_address: bool = has_reference_kind_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64);
+                            match orphan_address || data_bytes_len != prefix.prefix_bytes {
+                                true -> STATUS_MISSING_LAYOUT_OWNER,
+                                _ -> STATUS_OK
+                            }
+                        },
                         _ -> {
-                            match pool_addresses.length == 0u64 {
-                                true -> STATUS_OK,
+                            let addresses_match: bool = filtered_addresses_match_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64, pool_addresses, 0u64);
+                            match addresses_match && pool_data_start == prefix.prefix_bytes {
+                                false -> STATUS_LAYOUT_SELECTION_MISMATCH,
                                 _ -> {
-                                    match has_selections {
-                                        false -> STATUS_MISSING_SELECTION_INDEX,
-                                        _ -> verify_native_layout_pool_loop(pool_addresses, selection_origins, 0u64)
+                                    match pool_addresses.length == 0u64 {
+                                        true -> STATUS_OK,
+                                        _ -> {
+                                            match has_selections {
+                                                false -> STATUS_MISSING_SELECTION_INDEX,
+                                                _ -> verify_native_layout_pool_loop(pool_addresses, selection_origins, 0u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -407,6 +515,30 @@ public machine validate_native_code_layout_selections(
                 }
             }
         }
+    }
+}
+
+machine section_kind_is_valid(
+    section_kind: u32
+) -> bool {
+    section_kind == SECTION_TEXT || section_kind == SECTION_DATA
+}
+
+machine all_relocations_have_valid_section_kind_loop(
+    relocations: @[DataRelocationRow],
+    relocation_index: u64
+) -> bool
+    requires relocation_index <= relocations.length
+    terminates by relocations.length - relocation_index
+{
+    transition relocation_index < relocations.length {
+        true -> {
+            match section_kind_is_valid(relocations[relocation_index].section_kind) {
+                true -> all_relocations_have_valid_section_kind_loop(relocations, relocation_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
     }
 }
 
@@ -445,45 +577,36 @@ machine walk_namespace_relocations_loop(
     transition issued_index < issued_end {
         true -> {
             let record: DataRelocationRow = issued_relocations[issued_index];
-            match record.section_kind != SECTION_DATA {
-                true ->
-                    walk_namespace_relocations_loop(
-                        namespace_row,
-                        issued_relocations,
-                        actual_relocations,
-                        issued_index + 1u64,
-                        issued_end,
-                        actual_index,
-                        relocations_match
-                    ),
+            match section_kind_is_valid(record.section_kind) {
+                false -> RelocationWalkState {
+                        status: STATUS_RELOCATION_MISMATCH,
+                        actual_index: actual_index,
+                        relocations_match: false
+                    },
                 _ -> {
-                    let symbol_ok: bool = record.symbol_handle <= MAX_U32 - namespace_row.symbol_base;
-                    let origin_ok: bool = record.origin_symbol_handle <= MAX_U32 - namespace_row.symbol_base;
-                    let offset_ok: bool = record.offset <= MAX_U64 - namespace_row.data_offset;
-                    match symbol_ok && origin_ok && offset_ok {
-                        false -> RelocationWalkState {
-                                status: STATUS_OVERFLOW,
-                                actual_index: actual_index,
-                                relocations_match: false
-                            },
+                    match record.section_kind != SECTION_DATA {
+                        true ->
+                            walk_namespace_relocations_loop(
+                                namespace_row,
+                                issued_relocations,
+                                actual_relocations,
+                                issued_index + 1u64,
+                                issued_end,
+                                actual_index,
+                                relocations_match
+                            ),
                         _ -> {
-                            match relocations_match {
-                                false ->
-                                    walk_namespace_relocations_loop(
-                                        namespace_row,
-                                        issued_relocations,
-                                        actual_relocations,
-                                        issued_index + 1u64,
-                                        issued_end,
-                                        actual_index,
-                                        false
-                                    ),
+                            let symbol_ok: bool = record.symbol_handle <= MAX_U32 - namespace_row.symbol_base;
+                            let origin_ok: bool = record.origin_symbol_handle <= MAX_U32 - namespace_row.symbol_base;
+                            let offset_ok: bool = record.offset <= MAX_U64 - namespace_row.data_offset;
+                            match symbol_ok && origin_ok && offset_ok {
+                                false -> RelocationWalkState {
+                                        status: STATUS_OVERFLOW,
+                                        actual_index: actual_index,
+                                        relocations_match: false
+                                    },
                                 _ -> {
-                                    let expected_symbol: u32 = record.symbol_handle + namespace_row.symbol_base;
-                                    let expected_origin: u32 = record.origin_symbol_handle + namespace_row.symbol_base;
-                                    let expected_offset: u64 = record.offset + namespace_row.data_offset;
-                                    let matched_index: u64 = next_actual_data_relocation(actual_relocations, actual_index);
-                                    match matched_index < actual_relocations.length {
+                                    match relocations_match {
                                         false ->
                                             walk_namespace_relocations_loop(
                                                 namespace_row,
@@ -491,23 +614,41 @@ machine walk_namespace_relocations_loop(
                                                 actual_relocations,
                                                 issued_index + 1u64,
                                                 issued_end,
-                                                actual_relocations.length,
+                                                actual_index,
                                                 false
                                             ),
                                         _ -> {
-                                            let actual: DataRelocationRow = actual_relocations[matched_index];
-                                            let row_matches: bool = actual.origin_symbol_handle == expected_origin && actual.section_kind == SECTION_DATA
-                                                && actual.offset == expected_offset && actual.byte_width == record.byte_width && actual.symbol_handle == expected_symbol
-                                                && actual.addend == record.addend && actual.relocation_kind == record.relocation_kind;
-                                            walk_namespace_relocations_loop(
-                                                namespace_row,
-                                                issued_relocations,
-                                                actual_relocations,
-                                                issued_index + 1u64,
-                                                issued_end,
-                                                matched_index + 1u64,
-                                                row_matches
-                                            )
+                                            let expected_symbol: u32 = record.symbol_handle + namespace_row.symbol_base;
+                                            let expected_origin: u32 = record.origin_symbol_handle + namespace_row.symbol_base;
+                                            let expected_offset: u64 = record.offset + namespace_row.data_offset;
+                                            let matched_index: u64 = next_actual_data_relocation(actual_relocations, actual_index);
+                                            match matched_index < actual_relocations.length {
+                                                false ->
+                                                    walk_namespace_relocations_loop(
+                                                        namespace_row,
+                                                        issued_relocations,
+                                                        actual_relocations,
+                                                        issued_index + 1u64,
+                                                        issued_end,
+                                                        actual_relocations.length,
+                                                        false
+                                                    ),
+                                                _ -> {
+                                                    let actual: DataRelocationRow = actual_relocations[matched_index];
+                                                    let row_matches: bool = actual.origin_symbol_handle == expected_origin && actual.section_kind == SECTION_DATA
+                                                        && actual.offset == expected_offset && actual.byte_width == record.byte_width && actual.symbol_handle == expected_symbol
+                                                        && actual.addend == record.addend && actual.relocation_kind == record.relocation_kind;
+                                                    walk_namespace_relocations_loop(
+                                                        namespace_row,
+                                                        issued_relocations,
+                                                        actual_relocations,
+                                                        issued_index + 1u64,
+                                                        issued_end,
+                                                        matched_index + 1u64,
+                                                        row_matches
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -550,7 +691,7 @@ machine walk_namespaces_loop(
                     let neither_owner: bool = !namespace_row.has_code_descriptor_pool && !namespace_row.has_native_code_layout_pool;
                     match neither_owner {
                         true -> {
-                            match namespace_row.data_bytes_len > 0u64 {
+                            match namespace_row.data_bytes_len > 0u64 || namespace_row.relocation_count > 0u64 {
                                 true -> RelocationWalkState {
                                         status: STATUS_MISSING_TABLE_OWNER,
                                         actual_index: actual_index,
@@ -631,10 +772,15 @@ public machine validate_image_data_relocations(
     match walked.status != STATUS_OK {
         true -> walked.status,
         _ -> {
-            let trailing_data: u64 = next_actual_data_relocation(actual_relocations, walked.actual_index);
-            match walked.relocations_match && trailing_data == actual_relocations.length {
-                true -> STATUS_OK,
-                _ -> STATUS_RELOCATION_MISMATCH
+            match all_relocations_have_valid_section_kind_loop(actual_relocations, 0u64) {
+                false -> STATUS_RELOCATION_MISMATCH,
+                _ -> {
+                    let trailing_data: u64 = next_actual_data_relocation(actual_relocations, walked.actual_index);
+                    match walked.relocations_match && trailing_data == actual_relocations.length {
+                        true -> STATUS_OK,
+                        _ -> STATUS_RELOCATION_MISMATCH
+                    }
+                }
             }
         }
     }
