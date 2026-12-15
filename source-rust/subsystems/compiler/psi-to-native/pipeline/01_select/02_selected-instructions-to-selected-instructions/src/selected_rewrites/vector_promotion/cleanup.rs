@@ -67,54 +67,8 @@ pub(super) fn collect_vreg_use_counts(function: &SelectedFunction) -> StampMap<u
     counts
 }
 
-pub(super) fn merge_provenance_into(
-    target: &mut SelectedInstructionProvenance,
-    source: SelectedInstructionProvenance,
-) {
-    let source = source.into_data();
-    if !source.operations.is_empty() {
-        let mut ops = source.operations;
-        for op in std::mem::take(&mut target.operations) {
-            if !ops.contains(&op) {
-                ops.push(op);
-            }
-        }
-        target.operations = ops;
-    }
-    if !source.work.is_empty() {
-        let mut work = source.work;
-        for item in std::mem::take(&mut target.work) {
-            if let Some(existing) = work.iter_mut().find(|w| w.site == item.site) {
-                existing.units = existing.units.saturating_add(item.units);
-            } else {
-                work.push(item);
-            }
-        }
-        target.work = work;
-    }
-    if !source.obligations.is_empty() {
-        let mut obligations = source.obligations;
-        obligations.extend(std::mem::take(&mut target.obligations));
-        if obligations.len() > 1 {
-            if !obligations.is_sorted() {
-                obligations.sort();
-            }
-            obligations.dedup();
-        }
-        target.obligations = obligations;
-    }
-    if !source.edges.is_empty() {
-        let mut edges = source.edges;
-        edges.extend(std::mem::take(&mut target.edges));
-        if edges.len() > 1 {
-            if !edges.is_sorted() {
-                edges.sort();
-            }
-            edges.dedup();
-        }
-        target.edges = edges;
-    }
-}
+mod provenance;
+pub(super) use provenance::{merge_provenance_into, merge_transfers};
 
 pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstructionProvenance {
     match term {
@@ -239,9 +193,7 @@ pub(super) fn fold_boolean_branches(
                 removed_provs.push(inst.provenance);
             }
             let tp = term_prov_mut(&mut block.terminator);
-            for p in removed_provs.into_iter().rev() {
-                merge_provenance_into(tp, p);
-            }
+            merge_transfers(tp, removed_provs.into_iter().rev());
             changed = true;
         }
     }
@@ -1119,17 +1071,13 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             if !transferred_provs.is_empty() {
                 if can_transfer_to_term {
                     let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
-                    for p in transferred_provs {
-                        merge_provenance_into(tp, p);
-                    }
+                    merge_transfers(tp, transferred_provs);
                 } else if let Some(host) = insts
                     .iter_mut()
                     .rev()
                     .find(|inst| is_provenance_transfer_host(inst))
                 {
-                    for p in transferred_provs {
-                        merge_provenance_into(&mut host.provenance, p);
-                    }
+                    merge_transfers(&mut host.provenance, transferred_provs);
                 }
             }
         }
@@ -1502,16 +1450,12 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
     if !transferred_provs.is_empty() {
         if can_transfer_to_term {
             let tp = term_prov_mut(&mut function.blocks[entry_idx].terminator);
-            for p in transferred_provs {
-                merge_provenance_into(tp, p);
-            }
+            merge_transfers(tp, transferred_provs);
         } else if let Some(host) = insts
             .iter_mut()
             .find(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }))
         {
-            for p in transferred_provs {
-                merge_provenance_into(&mut host.provenance, p);
-            }
+            merge_transfers(&mut host.provenance, transferred_provs);
         }
     }
     true
@@ -2907,9 +2851,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 }
                 if !to_term.is_empty() {
                     let tp = term_prov_mut(&mut block.terminator);
-                    for p in to_term {
-                        merge_provenance_into(tp, p);
-                    }
+                    merge_transfers(tp, to_term);
                 }
                 if !to_host.is_empty() {
                     let is_removable_local_store = |inst: &SelectedInstruction| -> bool {
@@ -2947,9 +2889,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         });
                     if let Some(idx) = host_idx {
                         let host = &mut block.instructions[idx];
-                        for p in to_host {
-                            merge_provenance_into(&mut host.provenance, p);
-                        }
+                        merge_transfers(&mut host.provenance, to_host);
                     }
                 }
             }

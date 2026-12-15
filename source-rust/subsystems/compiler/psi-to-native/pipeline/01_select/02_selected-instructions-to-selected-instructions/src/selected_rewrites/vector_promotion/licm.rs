@@ -2532,9 +2532,7 @@ fn hoist_invariants(
                 function.blocks[b].instructions = keep;
                 if !left_provs.is_empty() {
                     let tp = cleanup::term_prov_mut(&mut function.blocks[b].terminator);
-                    for p in left_provs {
-                        cleanup::merge_provenance_into(tp, p);
-                    }
+                    cleanup::merge_transfers(tp, left_provs);
                 }
                 if !to_hoist.is_empty() {
                     function.blocks[preheader].instructions.extend(to_hoist);
