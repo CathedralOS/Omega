@@ -86,7 +86,7 @@ Before writing a new decoder, inspect the existing reader for discarded fields. 
 
 Use this when a compiler inlines machines, reorders branches or turns a tail call into a jump. A direct call count can change legitimately. First hold the original publication and source fixed. Require a full source check with `--psi-workload` on `samples/programs/arithmetic/wrapping_collatz_max/main.omg`. Look for `loop-source=checked` on the paired result. A zero obligation count alone gives no control guarantee.
 
-For a quick experiment, reuse an already checked pair from the same revision. Set `PAIR` to a private directory containing `published.psi`, `published.control`, the projection line in `rows` and the retained `direct/` and `saved/` files below. Use a matching `PsiCompatibilityCheck.olean` and imports on `LEAN_PATH`. The example expects the Linux x86-64 sample with entry 1 and an indexed first branch. It never runs a guest.
+For a quick experiment, reuse an already checked pair from the same revision. Set `PAIR` to a private directory containing `published.psi`, `published.control`, the projection line in `rows` and the retained `direct/` and `saved/` files below. Keep `psi.identity` beside each installed image. Use a matching `PsiCompatibilityCheck.olean` and imports on `LEAN_PATH`. The example expects the Linux x86-64 sample with entry 1 and an indexed first branch. It never runs a guest.
 
 ```bash
 (
@@ -99,19 +99,29 @@ pair=("$PAIR/rows" "$PAIR/saved/psi.dispatch" 1 "$PAIR/published.psi"
       "$PAIR/saved/program.oterm" "$PAIR/direct/psi.dispatch" "$PAIR/direct/program.oterm")
 source_check=(--loop-source "$root")
 cmp "$PAIR/direct/psi.vm" "$PAIR/saved/psi.vm"
-"${check[@]}" "${source_check[@]}" --control "$PAIR/published.control" "$PAIR/saved/psi.vm" "${pair[@]}" </dev/null
+cmp "$PAIR/direct/psi.identity" "$PAIR/saved/psi.identity"
+original=(--control "$PAIR/published.control" "$PAIR/saved/psi.vm" "${pair[@]}")
+"${check[@]}" "${source_check[@]}" "${original[@]}" </dev/null > "$trial/valid"
+grep -F 'control-bytes=checked' "$trial/valid"
+grep -qF 'loop-source=checked' "$trial/valid"
 sed -E 's/q:([0-9]+):([0-9]+):([0-9]+):([0-9]+)/q:\1:\4:\3:\2/' "$PAIR/published.control" > "$trial/control"
 sed -E 's/q:([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)/q:\1:\5:\6:\4:\2:\3/' "$PAIR/saved/psi.vm" > "$trial/vm"
 changed=(--control "$trial/control" "$trial/vm" "${pair[@]}")
-"${check[@]}" "${changed[@]}" </dev/null
+status=0
+"${check[@]}" "${changed[@]}" </dev/null > "$trial/body" 2>&1 || status=$?
+test "$status" -eq 1
+grep -F 'Unsupported or mismatched Psi machine bodies' "$trial/body"
 status=0
 "${check[@]}" "${source_check[@]}" "${changed[@]}" </dev/null > "$trial/refusal" 2>&1 || status=$?
 test "$status" -eq 1
 grep -F 'Unsupported or mismatched dispatch' "$trial/refusal"
+"${check[@]}" "${original[@]}" </dev/null
 )
 ```
 
-The first check must accept the original. The second swaps both branch targets and their VM indices while preserving the edge IDs. If that check fails, first confirm the selected branch is the same in both records. A rejection there does not isolate the source check. The final check must reject the coordinated change for the stated reason. These are altered reports in a verifier experiment. They cannot be used as a deployment test or to authorize a launch.
+The two positive checks must pass. The edit swaps both branch targets and their VM indices while preserving the edge IDs. Without the source input, the checker must identify a disagreement with the serialized machine bodies. With the source input, it rejects the changed transition during dispatch validation. If the first refusal names dispatch instead, check that the edit selected the same branch in both reports. Never use an edited report to authorize execution.
+
+To isolate a position error, use the mandatory fixture with generic dispatch. Move a call across an adjacent local operation in the same block. Leave its callee, all reports of call targets and the indexed VM unchanged. Only the machine-body comparison should distinguish the two. Check the actual serialized order even when the operation IDs suggest another order. Test the reader separately with a shorter section limit while leaving all later bytes accessible.
 
 For a second control, replace a forward jump with a jump back to its own block in both records. Check that the proof demands a finite path past local operations and jumps. Bound the search for that evidence, leaving the theorem quantified over all execution lengths. A loop with genuine source operations may run indefinitely.
 
