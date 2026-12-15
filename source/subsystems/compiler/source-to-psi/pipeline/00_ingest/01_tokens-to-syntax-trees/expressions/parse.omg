@@ -181,9 +181,17 @@ data Frame [copy] {
     case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, span: |rel|::SyntaxSourceSpan);
 }
 
+public data StaticTypeCall [copy] {
+    operand: |generic|::TypeOperand;
+    purpose: ArgumentsPurpose;
+    separator: |input|::ParserCursor;
+    depth: u64;
+}
+
 public data Step [copy] {
     case Membership(action: |membership|::Action);
     case Block(opening: |input|::ParserCursor, depth: u64);
+    case StaticType(call: StaticTypeCall);
     case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
     case AppliedRequirement(cursor: |input|::ParserCursor, head_end: u64, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
@@ -231,6 +239,7 @@ public machine advance(
 ) -> Step {
     transition step {
         Step::Stop { .. } -> step,
+        Step::StaticType { .. } -> step,
         Step::ZeroValue { .. } -> step,
         Step::AppliedRequirement { .. } -> step,
         Step::Membership { action } -> {
@@ -291,6 +300,15 @@ public machine advance(
                     let next: Step = match {
                         has_arguments -> {
                             match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
+                                |generic|::Result::TypeArgument { operand } ->
+                                    Step::StaticType {
+                                        call: StaticTypeCall {
+                                            operand: operand,
+                                            purpose: ArgumentsPurpose::Call { callee: handle },
+                                            separator: rest,
+                                            depth: depth
+                                        }
+                                    },
                                 |generic|::Result::Call { items, opening } ->
                                     begin_arguments(source, stream, table, stack, depth, ArgumentsPurpose::Call { callee: handle }, items, opening),
                                 |generic|::Result::Uninvoked { application, end, after } -> {
@@ -778,12 +796,46 @@ public machine begin_applied_requirement(
                 _ -> {
                     transition |generic|::try_parse_static_machine_arguments(source, stream, rest, type_reference.generation, table, receiver) {
                         |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, depth, purpose, items, opening),
+                        |generic|::Result::TypeArgument { operand } ->
+                            Step::StaticType {
+                                call: StaticTypeCall {
+                                    operand: operand,
+                                    purpose: purpose,
+                                    separator: rest,
+                                    depth: depth
+                                }
+                            },
                         |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
                         _ -> refuse(ExpressionError::ExplicitArguments, rest)
                     }
                 }
             }
         }
+    }
+}
+
+public machine resume_static_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    call: StaticTypeCall,
+    type_reference: |rel|::PageHandle,
+    rest: |input|::ParserCursor
+) -> Step {
+    transition |generic|::finish_type_argument(source, stream, table, call.operand, type_reference, rest) {
+        |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, call.depth, call.purpose, items, opening),
+        |generic|::Result::TypeArgument { operand } ->
+            Step::StaticType {
+                call: StaticTypeCall {
+                    operand: operand,
+                    purpose: call.purpose,
+                    separator: call.separator,
+                    depth: call.depth
+                }
+            },
+        |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
+        _ -> refuse(ExpressionError::ExplicitArguments, call.separator)
     }
 }
 

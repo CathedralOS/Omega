@@ -520,6 +520,7 @@ public data TableCallExpression [copy] {
 // expression identifier page. A projected evidence term has one member.
 public data StaticMachineArgument [copy] {
     case Name(path: |rel|::PageHandleSpan, application: StaticSymbolApplication);
+    case TypeReference(type_reference: |rel|::PageHandle);
     case EvidenceProjection(term: |identifiers|::Identifier, member: |identifiers|::Identifier);
     case ConstLiteral(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
 }
