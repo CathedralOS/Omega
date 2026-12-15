@@ -3656,7 +3656,7 @@ public machine resolve_data_types(
         true -> {
             let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
             let count: u64 = members_span.count as u64;
-            transition start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
+            match start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
                 true -> walk_members(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
