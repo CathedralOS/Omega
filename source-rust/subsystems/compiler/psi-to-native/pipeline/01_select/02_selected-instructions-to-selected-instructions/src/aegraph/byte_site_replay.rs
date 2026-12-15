@@ -92,6 +92,7 @@ pub(super) struct FinalGaps {
 pub(super) struct ShiftCatalog {
     pub(super) observed: usize,
     pub(super) examined: usize,
+    pub(super) folded_zero: usize,
     pub(super) failed: usize,
 }
 
@@ -477,7 +478,13 @@ impl Coverage {
             {
                 let checked =
                     premises.exact_origins.is_some() && matches!(verdict, Ok(Evidence::Scalar(_)));
-                self.pending[index].shifts(&span, witness, region, checked, catalog);
+                self.pending[index].shifts(
+                    &span,
+                    witness,
+                    region,
+                    checked.then_some(&premises),
+                    catalog,
+                );
             }
             if finished {
                 self.pending.swap_remove(index);

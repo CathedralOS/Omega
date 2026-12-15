@@ -3,6 +3,7 @@
 //! Internally consumed shifts with no surviving form can remain unclassified.
 use super::{Input, Site, Span};
 use crate::aegraph::byte_oracle::Graph;
+use crate::aegraph::byte_replay::correspondence::Premises;
 use crate::aegraph::byte_replay::graph;
 use crate::aegraph::byte_site_replay::ShiftCatalog;
 
@@ -196,6 +197,18 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
             }
             _ => return Some(false),
         };
+        if shift == 1 {
+            let mut additions = class.iter().filter(|form| {
+                form.children == [child, child] && form.name.starts_with("Add(_,_)~")
+            });
+            if !additions
+                .next()
+                .is_some_and(|form| form.name == "Add(_,_)~1" && form.bytes == Some(4))
+                || additions.next().is_some()
+            {
+                return Some(false);
+            }
+        }
         if required_root.is_some_and(|root| root != index)
             || !reachable[index]
             || found
@@ -300,7 +313,178 @@ struct Incoming<'region> {
     rows: &'region [Site],
     instructions: &'region str,
     retained: &'region str,
-    indexed_scalar: bool,
+    checked: Option<&'region Premises>,
+}
+
+// A zero shifted by any admitted count contributes nothing to an add.
+// Reconstruct the remaining output identities in demand order. No shift
+// or multiplication is owed when only the original inputs survive.
+fn folded_zero(
+    input: &Input,
+    region: &Incoming<'_>,
+    position: usize,
+    demands: &[usize],
+    graph: &Graph,
+    leaves: &str,
+) -> Option<()> {
+    let checked = region.checked?;
+    let input_only = graph.classes.iter().all(|class| match class.as_slice() {
+        [action] => {
+            action.name == "input~0" && action.bytes == Some(0) && action.children.is_empty()
+        }
+        _ => false,
+    });
+    if !input_only
+        || demands.is_empty()
+        || demands.len() != graph.roots.len()
+        || region.retained.is_empty()
+        || region
+            .retained
+            .split_terminator(';')
+            .any(|row| row.split('~').nth(1) != Some("CopyI64"))
+        || (0..graph.classes.len()).any(|index| !graph.roots.contains(&index))
+    {
+        return None;
+    }
+    let mut values: Vec<Option<usize>> = Vec::new();
+    for (index, site) in region.rows.iter().enumerate() {
+        let value = |source| match region.rows.iter().position(|row| row.writes == [source]) {
+            Some(writer) => values.get(writer).copied(),
+            None => input_class(graph, leaves, source).map(Some),
+        };
+        let result = match (site.kind.as_str(), site.reads.as_slice()) {
+            (_, &[source]) if index == position => {
+                let (_, _, producer) = checked
+                    .literals
+                    .iter()
+                    .find(|&&(register, bits, _)| register as usize == source && bits == 0)?;
+                let literal = &input.registers[*producer];
+                if literal.literal != Some(0)
+                    || !input.rows[literal.producer?].reads.is_empty()
+                    || leaves
+                        .split_terminator(',')
+                        .any(|leaf| leaf.parse() == Ok(source))
+                {
+                    return None;
+                }
+                None
+            }
+            ("CopyI64", &[source]) => value(source)?,
+            (kind, &[left, right])
+                if kind.starts_with("ExactAddI64{") || kind == "WrappingAddI64" =>
+            {
+                match (value(left)?, value(right)?) {
+                    (None, other) | (other, None) => other,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        values.push(result);
+    }
+    demands
+        .iter()
+        .zip(&graph.roots)
+        .all(|(&index, &root)| values[index] == Some(root))
+        .then_some(())
+}
+
+// Bind nested producers bottom up, retaining shared intermediate values.
+// A matching class must contain the original ordered operation, even if
+// extraction used a shorter equivalent expression.
+fn nested_shift(
+    input: &Input,
+    region: &Incoming<'_>,
+    position: usize,
+    demands: &[usize],
+    graph: &Graph,
+    leaves: &str,
+) -> Option<(usize, Option<bool>)> {
+    region.checked?;
+    let rows = region.rows;
+    let typed = |register: usize| {
+        let register = &input.registers[register];
+        register.integer && register.class == 0 && register.definitions == 1
+    };
+    let [source] = rows[position].reads.as_slice() else {
+        return None;
+    };
+    if !typed(rows[position].writes[0]) || !typed(*source) {
+        return None;
+    }
+    let mut classes: Vec<Option<usize>> = Vec::new();
+    for (site, raw) in rows[..position]
+        .iter()
+        .zip(region.instructions.split_terminator(';'))
+    {
+        let bind = || {
+            let (name, bytes, flags, arity) = match site.kind.as_str() {
+                "SignExtendI32" => ("Sext(_,32)~1", "3", "[]", 1),
+                "ZeroExtendU8" => ("Zext(_,8)~1", "3", "[]", 1),
+                "WrappingSubtractI64" => ("Sub(_,_)~1", "6", "[RegisterUnitId(96)]", 2),
+                "BitwiseAndI64" => ("And(_,_)~1", "6", "[RegisterUnitId(96)]", 2),
+                _ => return None,
+            };
+            let fields = raw.split('~').collect::<Vec<_>>();
+            if !typed(site.writes[0])
+                || site.reads.len() != arity
+                || fields[4..8] != [bytes, "[]", "[]", flags]
+                || !references_preserved(fields[8], region.retained, true)
+            {
+                return None;
+            }
+            let children = site
+                .reads
+                .iter()
+                .map(|&operand| {
+                    if !typed(operand) {
+                        return None;
+                    }
+                    match rows.iter().position(|row| row.writes == [operand]) {
+                        Some(index) => *classes.get(index)?,
+                        None => input_class(graph, leaves, operand),
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let mut found = None;
+            for (index, class) in graph.classes.iter().enumerate() {
+                for action in class {
+                    if action.name == name
+                        && (action.children == children
+                            || (site.kind == "BitwiseAndI64"
+                                && action.children == [children[1], children[0]]))
+                    {
+                        if found.is_some() || action.bytes != Some(bytes.parse().ok()?) {
+                            return None;
+                        }
+                        found = Some(index);
+                    }
+                }
+            }
+            found
+        };
+        classes.push(bind());
+    }
+    let writer = rows[..position]
+        .iter()
+        .position(|row| row.writes == [*source])?;
+    let child = classes[writer]?;
+    if demands.len() != graph.roots.len()
+        || demands.iter().zip(&graph.roots).any(|(&index, &root)| {
+            classes
+                .get(index)
+                .copied()
+                .flatten()
+                .is_some_and(|class| class != root)
+        })
+    {
+        return Some((*source, Some(false)));
+    }
+    let root = demands
+        .binary_search(&position)
+        .ok()
+        .map(|index| graph.roots[index]);
+    Some((*source, pair(graph, child, amount(&rows[position])?, root)))
 }
 
 fn produced_shift(
@@ -334,7 +518,7 @@ fn produced_shift(
             .nth(index)?
             .split('~')
             .collect::<Vec<_>>();
-        if !references_preserved(fields[8], region.retained, region.indexed_scalar) {
+        if !references_preserved(fields[8], region.retained, region.checked.is_some()) {
             return None;
         }
         if rows[index].kind != "CopyI64" {
@@ -386,7 +570,7 @@ impl Input {
         span: &Span,
         witness: &str,
         region: &str,
-        indexed_scalar: bool,
+        checked: Option<&Premises>,
         totals: &mut ShiftCatalog,
     ) {
         let start = self.blocks[span.block] + span.start;
@@ -404,7 +588,7 @@ impl Input {
             rows,
             instructions: incoming,
             retained,
-            indexed_scalar,
+            checked,
         };
         let mut capture = region.splitn(5, ' ');
         let mode = capture.next().unwrap();
@@ -436,29 +620,34 @@ impl Input {
             };
 
             let fields = raw.split('~').collect::<Vec<_>>();
-            if !references_preserved(fields[8], retained, indexed_scalar) {
+            if !references_preserved(fields[8], retained, checked.is_some()) {
                 skipped("unproved reference transport");
                 continue;
             }
             let graph = parsed.get_or_insert_with(|| graph(key));
+            let positions = demands.get_or_insert_with(|| demanded_positions(self, rows));
             let (source, valid) = if let Some(source) = external(self, rows, position) {
-                let positions = demands.get_or_insert_with(|| demanded_positions(self, rows));
-                (
-                    source,
-                    demanded_pair(graph, leaves, source, shift, positions, position),
-                )
-            } else if let Some(result) = produced_shift(
-                self,
-                &evidence,
-                position,
-                demands.get_or_insert_with(|| demanded_positions(self, rows)),
-                graph,
-                leaves,
-            ) {
+                let mut valid = demanded_pair(graph, leaves, source, shift, positions, position);
+                if valid.is_none()
+                    && mode == "rewrite"
+                    && folded_zero(self, &evidence, position, positions, graph, leaves).is_some()
+                {
+                    totals.folded_zero += 1;
+                    valid = Some(true);
+                }
+                (source, valid)
+            } else if let Some(result) =
+                produced_shift(self, &evidence, position, positions, graph, leaves)
+            {
                 result
             } else {
-                skipped("unbound producer or output");
-                continue;
+                let Some(result) =
+                    nested_shift(self, &evidence, position, positions, graph, leaves)
+                else {
+                    skipped("unbound producer or output");
+                    continue;
+                };
+                result
             };
             let Some(valid) = valid else {
                 skipped("unresolved graph binding");
@@ -483,6 +672,80 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::{check, graph, integer};
+    fn scalar_input(instructions: &str) -> super::Input {
+        let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
+        let registers = (0..5)
+            .map(|index| {
+                let origin = if index < 2 {
+                    "EntryParameter{}"
+                } else {
+                    "InstructionResult{}"
+                };
+                format!("{index}~0~{word}~{origin}~None~None;")
+            })
+            .collect::<String>();
+        super::Input::new(1, 1, "p0,p1,t2,", &format!("{registers}!{instructions}!"))
+    }
+
+    #[test]
+    fn zero_fold_requires_a_literal_and_the_exact_surviving_input() {
+        let mut input = scalar_input(
+            "MaterializeI64{value:Unsigned(0)}~~2,~;ShiftLeftI64Immediate{shift:4}~2,~3,~;WrappingAddI64~3,0,~4,~;",
+        );
+        let mut facts = super::Premises::default();
+        facts.literals.push((2, 0, 2));
+        let audit = |input: &super::Input, leaves, retained, key: &str, demand, checked| {
+            let region = super::Incoming {
+                rows: &input.rows[1..],
+                instructions: "",
+                retained,
+                checked,
+            };
+            super::folded_zero(input, &region, 0, &[demand], &graph(key), leaves)
+        };
+        let copies = "2~CopyI64~0.0.Use,4.0.Def,~0~3~[]~[]~[]~;";
+        let key = "0 input~0@0";
+        let checked = Some(&facts);
+        assert_eq!(audit(&input, "0,", copies, key, 1, checked), Some(()));
+        assert_eq!(audit(&input, "0,", copies, key, 1, None), None);
+        assert_eq!(audit(&input, "1,", copies, key, 1, checked), None);
+        assert_eq!(audit(&input, "0,", copies, key, 0, checked), None);
+        assert_eq!(audit(&input, "0,", "=", key, 1, checked), None);
+        assert_eq!(
+            audit(&input, "0,", copies, "0 input~0@0|input~0@0", 1, checked),
+            None
+        );
+        input.registers[2].literal = Some(1);
+        assert_eq!(audit(&input, "0,", copies, key, 1, checked), None);
+    }
+
+    #[test]
+    fn nested_shift_requires_ordered_subtraction_and_signed_extension() {
+        let input = scalar_input(
+            "WrappingSubtractI64~0,1,~2,~;SignExtendI32~2,~3,~;ShiftLeftI64Immediate{shift:1}~3,~4,~;",
+        );
+        let facts = super::Premises::default();
+        let region = super::Incoming {
+            rows: &input.rows,
+            instructions: "0~WrappingSubtractI64~0.0.Use,1.0.Use,2.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;1~SignExtendI32~2.0.Use,3.0.Def,~1~3~[]~[]~[]~;",
+            retained: "=",
+            checked: Some(&facts),
+        };
+        let key = "3,4 input~0@0|input~0@0|Sub(_,_)~1@6,0,1|Sext(_,32)~1@3,2|Add(_,_)~1@4,3,3;MulImm(_,2)~3@4,3;ShlImm(_,1)~1@6,3";
+        let audit =
+            |key: &str| super::nested_shift(&input, &region, 2, &[1, 2], &graph(key), "0,1,");
+        assert_eq!(audit(key), Some((3, Some(true))));
+        assert_eq!(audit(&key.replace("@6,0,1", "@6,1,0")), None);
+        assert_eq!(audit(&key.replace("Sext", "Zext")), None);
+        assert_eq!(audit(&key.replace("@3,2", "@2,2")), None);
+        for mutation in [
+            key.replace("3,4 ", "2,4 "),
+            key.replace("@4,3,3", "@4,3,2"),
+            key.replace("MulImm(_,2)~3@4,3;", ""),
+        ] {
+            assert_eq!(audit(&mutation), Some((3, Some(false))));
+        }
+    }
 
     #[test]
     fn equal_cost_shift_still_needs_the_product_of_the_same_argument() {
@@ -539,8 +802,12 @@ mod tests {
             let factor = 1_u64 << shift;
             let bytes = if factor <= 127 { 4 } else { 7 };
             let cost = if shift == 1 { 6 } else { 7 };
-            let key =
+            let mut key =
                 format!("1 input~0@0|ShlImm(_,{shift})~1@{cost},0;MulImm(_,{factor})~3@{bytes},0");
+            if shift == 1 {
+                assert_eq!(check(&graph(&key), "81,", 81, shift), Some(false));
+                key.push_str(";Add(_,_)~1@4,0,0");
+            }
             assert_eq!(check(&graph(&key), "81,", 81, shift), Some(true));
             assert_eq!(check(&graph(&key), "81,", 82, shift), None);
             let changed = key.replace(
@@ -583,7 +850,7 @@ mod tests {
             };
             let mut counts = ShiftCatalog::default();
             assert!(input.consume(&span, body, &mut Premises::default()));
-            input.shifts(&span, body, region, false, &mut counts);
+            input.shifts(&span, body, region, None, &mut counts);
             (counts.observed, counts.examined, counts.failed)
         };
         assert_eq!(audit(witness, original), (1, 1, 0));
@@ -683,7 +950,7 @@ mod tests {
             };
             let mut counts = ShiftCatalog::default();
             assert!(input.consume(&span, body, &mut Premises::default()));
-            input.shifts(&span, body, region, false, &mut counts);
+            input.shifts(&span, body, region, None, &mut counts);
             (counts.observed, counts.examined, counts.failed)
         };
         assert_eq!(audit(witness, original), (1, 1, 0));
