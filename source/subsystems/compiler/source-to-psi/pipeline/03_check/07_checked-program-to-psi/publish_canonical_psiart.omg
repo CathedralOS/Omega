@@ -1788,8 +1788,8 @@ machine publish_selected(
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
                                                 _ -> {
                                                     workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
-                                                    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-                                                        @workspace.input,
+                                                    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_source_psiart_v4(
+                                                        @mutable workspace.input,
                                                         @mutable workspace.scratch,
                                                         output
                                                     );

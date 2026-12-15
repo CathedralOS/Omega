@@ -1,6 +1,6 @@
-// A field ordinal addresses its immediate source declaration. The wire
-// operand uses published field IDs. Scalar accesses carry the leaf
-// separately. Replacing a whole structural field includes it in the path.
+// A field ordinal addresses its immediate source declaration. Scalar
+// accesses carry the leaf separately. Replacing a whole structural field
+// includes it in the path.
 use members.omg;
 use production/storage_types.omg as storage;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -13,8 +13,8 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 public data Projection {
     root: u64;
     count: u64;
-    // Canonical paths encode declaration identities. Operand paths
-    // encode zero-based ordinals within each immediate record.
+    // Retain the published field id through name interning. Canonical
+    // paths keep the id and operand paths use the resulting identity.
     segments: [|codec|::PublishedPathSeg; 17];
 }
 
@@ -51,15 +51,10 @@ public machine trace(
                     };
                     let member: Member = field(typed, program, map, input, ty, ordinal, op);
                     transition {
-                        member.id == 0 || ordinal > 4294967295u64 -> false,
+                        member.id == 0 -> false,
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
                         _ -> {
-                            path.segments[depth] = |codec|::PublishedPathSeg {
-                                tag: |tags|::SEG_FIELD,
-                                field_index: ordinal as u32,
-                                u64_a: member.id,
-                                ..
-                            };
+                            path.segments[depth] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: member.id, .. };
                             path.count = depth + 1;
                             // Trace runs backwards. The case precedes its field on the wire.
                             match member.variant != 0 {

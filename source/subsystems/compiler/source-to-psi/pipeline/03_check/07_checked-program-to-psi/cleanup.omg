@@ -261,20 +261,33 @@ machine complement(
         id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
         _ -> {
             let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
-            let selected: u64 = input.path_segs[leaf].field_index as u64;
+            let selected: u64 = input.path_segs[leaf].u64_a;
             let prefix: |codec|::PublishedPathSeg = input.path_segs[at];
             let index: u64 = prefix.u64_a -| 1;
             transition {
                 parent.id != id || parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup ->
                     false,
                 input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
-                moved.seg_count == 1 -> selected < parent.field_count && siblings(input, moved, selected, parent.first_field, parent.field_count),
+                moved.seg_count == 1 ->
+                    selected > parent.first_field && selected - parent.first_field <= parent.field_count && siblings(
+                        input,
+                        moved,
+                        selected,
+                        parent.first_field,
+                        parent.field_count
+                    ),
                 prefix.tag != |tags|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
                 index < parent.first_case || index -| parent.first_case >= parent.case_count || index >= input.structural_case_count || index >= input.structural_cases.length ->
                     false,
                 _ -> {
                     let variant: |codec|::PublishedStructuralCase = input.structural_cases[index];
-                    variant.id == prefix.u64_a && selected < variant.field_count && siblings(input, moved, selected, variant.first_field, variant.field_count)
+                    variant.id == prefix.u64_a && selected > variant.first_field && selected - variant.first_field <= variant.field_count && siblings(
+                        input,
+                        moved,
+                        selected,
+                        variant.first_field,
+                        variant.field_count
+                    )
                 }
             }
         }
@@ -294,13 +307,13 @@ machine siblings(
     transition {
         remaining == 0 -> true,
         at >= input.structural_field_count || at >= input.structural_fields.length -> false,
-        selected == remaining - 1 -> siblings(input, moved, selected, first, remaining - 1),
+        input.structural_fields[at].id == selected -> siblings(input, moved, selected, first, remaining - 1),
         _ -> {
             let field: |codec|::PublishedStructuralField = input.structural_fields[at];
             let ok: bool = match field.field_type {
                 |fields|::FieldType::Scalar { .. } -> true,
-                |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, remaining - 1, type_id),
-                |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, remaining - 1, field.inline_carrier),
+                |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, field.id, type_id),
+                |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
                 _ -> false
             };
             transition ok {
