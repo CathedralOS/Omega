@@ -623,3 +623,235 @@ public machine test_encoded_scalar_fail_closed_guards()
     require_true(lat3[1u64].state == |ess|::LATTICE_TOP);
     require_true(lat3[2u64].state == |ess|::LATTICE_TOP);
 }
+
+public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_closed()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    let blank_param: |ess|::ParamLatticeEntry = |ess|::ParamLatticeEntry {
+        active: false,
+        function_index: 0u32,
+        key_id: 0u32,
+        lattice: |ess|::const_bottom()
+    };
+    let blank_origin: |ess|::PtrOrigin = |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_NONE, id: 0u32, offset: 0u32 };
+    let empty_qwords: [|ess|::LocalQwordEntry; 0] = [];
+    let empty_outgoing: [|ess|::OutgoingArgTransfer; 0] = [];
+
+    // 1. Table capacity overflow in param_direct must poison all active entries to Top
+    //    instead of silently dropping a second callee/view transfer.
+    let ext_ov: [bool; 3] = [true, false, false];
+    let safe_ov: [u64; 3] = [0u64, 0u64, 0u64];
+    let ov_transfers: [|ess|::DirectCallArgTransfer; 2] = [
+        |ess|::DirectCallArgTransfer {
+            caller_function: 0u32,
+            callee_function: 1u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: |ess|::QwordSource {
+                kind: |ess|::QWORD_SOURCE_CONST,
+                primary_id: 0u32,
+                offset: 0u32,
+                const_value: 4u64
+            },
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 0u32,
+            callee_function: 2u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: |ess|::QwordSource {
+                kind: |ess|::QWORD_SOURCE_CONST,
+                primary_id: 0u32,
+                offset: 0u32,
+                const_value: 8u64
+            },
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        }
+    ];
+    // Capacity 1 cannot hold both fn 1 and fn 2 -> must poison fn 1's entry to Top!
+    mutable tiny_direct: [|ess|::ParamLatticeEntry; 1] = [blank_param];
+    mutable tiny_deref: [|ess|::ParamLatticeEntry; 2] = [blank_param, blank_param];
+    mutable tiny_in_dir: [|ess|::ParamLatticeEntry; 1] = [blank_param];
+    mutable tiny_in_deref: [|ess|::ParamLatticeEntry; 1] = [blank_param];
+    let _ov_rounds: u32 = |ess|::run_interprocedural_codec_fixpoint(
+        @ov_transfers[..],
+        @empty_outgoing[..],
+        @ext_ov[..],
+        @safe_ov[..],
+        @empty_qwords[..],
+        @mutable tiny_direct[..],
+        @mutable tiny_deref[..],
+        @mutable tiny_in_dir[..],
+        @mutable tiny_in_deref[..]
+    );
+    require_true(tiny_direct[0u64].active && tiny_direct[0u64].lattice.state == |ess|::LATTICE_TOP);
+
+    // 2. Reverse-ordered 9-hop call chain exceeds MAX_INTERPROCEDURAL_ROUNDS (8) without converging:
+    //    must poison all active entries to Top instead of leaving partial LATTICE_KNOWN values.
+    let ext_chain: [bool; 10] = [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let safe_chain: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let fwd_src: |ess|::QwordSource = |ess|::QwordSource {
+        kind: |ess|::QWORD_SOURCE_ENTRY_DIRECT,
+        primary_id: 1u32,
+        offset: 0u32,
+        const_value: 0u64
+    };
+    let chain_transfers: [|ess|::DirectCallArgTransfer; 9] = [
+        |ess|::DirectCallArgTransfer {
+            caller_function: 8u32,
+            callee_function: 9u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 7u32,
+            callee_function: 8u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 6u32,
+            callee_function: 7u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 5u32,
+            callee_function: 6u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 4u32,
+            callee_function: 5u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 3u32,
+            callee_function: 4u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 2u32,
+            callee_function: 3u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 1u32,
+            callee_function: 2u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: fwd_src,
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        },
+        |ess|::DirectCallArgTransfer {
+            caller_function: 0u32,
+            callee_function: 1u32,
+            callee_view: 1u32,
+            has_direct_source: true,
+            direct_source: |ess|::QwordSource {
+                kind: |ess|::QWORD_SOURCE_CONST,
+                primary_id: 0u32,
+                offset: 0u32,
+                const_value: 4u64
+            },
+            has_ptr_origin: false,
+            ptr_origin: blank_origin
+        }
+    ];
+    mutable chain_direct: [|ess|::ParamLatticeEntry; 12] = [
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param
+    ];
+    mutable chain_deref: [|ess|::ParamLatticeEntry; 12] = [
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param,
+        blank_param
+    ];
+    mutable chain_in_dir: [|ess|::ParamLatticeEntry; 2] = [blank_param, blank_param];
+    mutable chain_in_deref: [|ess|::ParamLatticeEntry; 2] = [blank_param, blank_param];
+    let chain_rounds: u32 = |ess|::run_interprocedural_codec_fixpoint(
+        @chain_transfers[..],
+        @empty_outgoing[..],
+        @ext_chain[..],
+        @safe_chain[..],
+        @empty_qwords[..],
+        @mutable chain_direct[..],
+        @mutable chain_deref[..],
+        @mutable chain_in_dir[..],
+        @mutable chain_in_deref[..]
+    );
+    require_true(chain_rounds == |ess|::MAX_INTERPROCEDURAL_ROUNDS);
+    let fn1_after: |ess|::ConstLattice = |ess|::resolve_qword_source(
+        1u32,
+        fwd_src,
+        @ext_chain[..],
+        @safe_chain[..],
+        @empty_qwords[..],
+        @chain_direct[..],
+        @chain_deref[..],
+        @chain_in_dir[..],
+        @chain_in_deref[..],
+        |ess|::DEFAULT_RESOLVE_DEPTH
+    );
+    require_true(fn1_after.state == |ess|::LATTICE_TOP);
+}
