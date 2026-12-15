@@ -233,13 +233,24 @@ machine write_op_header_struct(
     place_id: u64,
     type_id: u64
 ) {
+    write_structural_result(writer, buffer, op_id, place_id, type_id, |tags|::MULTIPLICITY_UNRESTRICTED);
+}
+
+machine write_structural_result(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    place_id: u64,
+    type_id: u64,
+    multiplicity: u8
+) {
     _ = |wire|::write_id(writer, buffer, op_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
     _ = |wire|::write_u8(writer, buffer, 2u8);
     _ = |wire|::write_id(writer, buffer, place_id);
     _ = |wire|::write_id(writer, buffer, type_id);
-    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_u8(writer, buffer, multiplicity);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
@@ -1649,6 +1660,17 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
 // Test 4: Atomics (93), ElementViews (81, 97, 114, 144, 147), & F16 SIMD (153)
 // ============================================================================
 
+machine write_subslice_source(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    access: u8,
+    multiplicity: u8
+) {
+    write_structural_result(writer, buffer, 519, 5, 33, multiplicity);
+    _ = |wire|::write_u8(writer, buffer, 114);
+    write_whole_struct_arg(writer, buffer, 4, access);
+}
+
 public machine test_atomics_element_views_and_f16_simd(
     bufs: @mutable EngineTestBufs
 )
@@ -1745,7 +1767,7 @@ public machine test_atomics_element_views_and_f16_simd(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
     // 17: Tag 98 EstablishMutableElementView(p4 <- p3, Whole=0)
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 516u64, 4u64, 33u64);
+    write_structural_result(@mutable writer, @mutable bufs.semantic[..], 516u64, 4u64, 33u64, |tags|::MULTIPLICITY_AFFINE);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 98u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3u64, 3u8);
@@ -1758,9 +1780,7 @@ public machine test_atomics_element_views_and_f16_simd(
     let end_operand_offset: u64 = writer.offset;
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 518u64, 16u64, scalar_u64_type(), 3u64, 0u64);
     let subslice_offset: u64 = writer.offset;
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 519u64, 5u64, 33u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 114u8);
-    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 4u64, 2u8);
+    write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_AFFINE);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 15u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 16u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 14u64);
@@ -1813,6 +1833,35 @@ public machine test_atomics_element_views_and_f16_simd(
     let p3_binding: |st|::PlaceBinding = bufs.vm.place_bindings[2u64];
     let written_cell: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, p3_binding.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 2u64));
     require_ok(written_cell.found && written_cell.val.lo == 0x41200000u64);
+
+    // The same read is valid through a shared subslice. The final write
+    // cannot upgrade that loan by asking for mutable access at the use site.
+    writer.offset = subslice_offset;
+    write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
+    require_ok(bufs.vm.scalar_vals[16].lo == 0xc0000000u64);
+    let unchanged: |st|::ScalarLookupResult = |st|::cell_get(
+        @bufs.vm,
+        bufs.vm.place_bindings[2].root_id,
+        |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 2)
+    );
+    require_ok(unchanged.found && unchanged.val.lo == 0xc0000000u64);
+    // Mutable input can lend a shared window. An affine output needs
+    // mutable input, and linear descriptors are not element subslices.
+    writer.offset = subslice_offset;
+    write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
+    require_ok(bufs.vm.place_bindings[4].access == |tags|::ACCESS_SHARED_BORROW);
+    writer.offset = subslice_offset;
+    write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE);
+    require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
+    require_ok(!|st|::frame_get_place(@bufs.vm, 5).found);
+    writer.offset = subslice_offset;
+    write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_LINEAR);
+    require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
+    require_ok(!|st|::frame_get_place(@bufs.vm, 5).found);
+    writer.offset = subslice_offset;
+    write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_AFFINE);
 
     // Keep the same in-bounds range but supply its end as i64.
     writer.offset = end_operand_offset;
