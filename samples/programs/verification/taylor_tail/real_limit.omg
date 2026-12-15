@@ -1,0 +1,17 @@
+use {omega}/language/core/math/real_exponential.omg;
+use {omega}/language/core/math/real.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+// Proof-only client. The numerator and the difference between
+// denominator and numerator may be arbitrarily large.
+public machine exponential(
+    factor: |nat|::Nat,
+    gap: |nat|::Nat
+) -> |real|::Real
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
+{
+    transition {
+        _ -> (|real_exponential|::exponential(factor, gap))
+    }
+}

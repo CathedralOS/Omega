@@ -1,0 +1,197 @@
+use proof/foundation.omg as proof;
+use math/nat.omg;
+
+// The first ratio after the cubic term is factor / (4 * divisor).
+// Each new term adds divisor to the factorial multiplier.
+public machine bottom(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(|nat|::add(offset, |nat|::add(|nat|::add(factor, factor), factor)), bottom(prev, factor, divisor, |nat|::add(offset, divisor))))
+    }
+}
+
+public machine tail(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(
+                factor,
+                |nat|::add(bottom(prev, factor, divisor, |nat|::add(offset, divisor)), tail(prev, factor, divisor, |nat|::add(offset, divisor)))
+            ))
+    }
+}
+
+public machine slack(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::add(
+                |nat|::mul(offset, bottom(prev, factor, divisor, |nat|::add(offset, divisor))),
+                |nat|::mul(factor, slack(prev, factor, divisor, |nat|::add(offset, divisor)))
+            ))
+    }
+}
+
+// bottom = twice the tail plus a nonnegative remainder.
+public machine bound(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, offset), |nat|::add(|nat|::add(tail(depth, factor, divisor, offset), tail(depth, factor, divisor, offset)), slack(depth, factor, divisor, offset)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> bound(prev, factor, divisor, |nat|::add(offset, divisor))
+    }
+    machine base() {
+    }
+}
+
+// Write offset as 1 + spare. Each factorial multiplier is then
+// 1 + 3 * factor + spare, so the product stays positive at every depth.
+public machine predecessor(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    spare: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> advance(prev, factor, divisor, spare)
+    }
+    machine advance(
+        prev: |nat|::Nat,
+        factor: |nat|::Nat,
+        divisor: |nat|::Nat,
+        spare: |nat|::Nat
+    ) -> |nat|::Nat {
+        let rest: |nat|::Nat = predecessor(prev, factor, divisor, |nat|::add(spare, divisor));
+        let multiplier: |nat|::Nat = |nat|::add(spare, |nat|::add(|nat|::add(factor, factor), factor));
+        |nat|::add(rest, |nat|::mul(multiplier, |nat|::Nat::Succ { prev: rest }))
+    }
+}
+
+public machine positive_bottom(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    spare: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, |nat|::Nat::Succ { prev: spare }), |nat|::Nat::Succ { prev: predecessor(depth, factor, divisor, spare) })
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> positive_bottom(prev, factor, divisor, |nat|::add(spare, divisor))
+    }
+    machine base() {
+    }
+}
+
+public machine combine(
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    width: |nat|::Nat,
+    product: |nat|::Nat,
+    rest: |nat|::Nat,
+    residual: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(upper, |nat|::add(lower, width)), |proof|::Identity::<|nat|::Nat>(product, |nat|::add(|nat|::add(rest, rest), residual))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, |nat|::add(|nat|::add(product, product), product)), |nat|::add(|nat|::add(|nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)), |nat|::mul(|nat|::add(width, width), |nat|::add(product, rest))), |nat|::mul(width, residual)))
+{
+}
+
+public let Split(divisor: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(divisor, |nat|::add(factor, gap));
+
+public let Scale(divisor: |nat|::Nat, denominator: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    denominator,
+    |nat|::add(
+        |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)),
+        |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))
+    )
+);
+
+public let Quadratic(divisor: |nat|::Nat, factor: |nat|::Nat, denominator: |nat|::Nat, lower: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    lower,
+    |nat|::add(
+        |nat|::add(
+            denominator,
+            |nat|::add(
+                |nat|::add(|nat|::mul(|nat|::mul(factor, divisor), divisor), |nat|::mul(|nat|::mul(factor, divisor), divisor)),
+                |nat|::add(|nat|::mul(|nat|::mul(factor, divisor), divisor), |nat|::mul(|nat|::mul(factor, divisor), divisor))
+            )
+        ),
+        |nat|::add(|nat|::mul(|nat|::mul(factor, factor), divisor), |nat|::mul(|nat|::mul(factor, factor), divisor))
+    )
+);
+
+public let Width(factor: |nat|::Nat, lower: |nat|::Nat, upper: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    upper,
+    |nat|::add(lower, |nat|::mul(|nat|::mul(factor, factor), factor))
+);
+
+public machine scaled_upper(
+    divisor: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    upper: |nat|::Nat,
+    depth: |nat|::Nat
+) -> |nat|::Nat {
+    let offset: |nat|::Nat = |nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap));
+    let product: |nat|::Nat = bottom(depth, factor, divisor, offset);
+    |nat|::mul(upper, |nat|::add(|nat|::add(product, product), product))
+}
+
+public machine extended_with_slack(
+    divisor: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    lower: |nat|::Nat,
+    depth: |nat|::Nat
+) -> |nat|::Nat {
+    let offset: |nat|::Nat = |nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap));
+    let product: |nat|::Nat = bottom(depth, factor, divisor, offset);
+    let cube: |nat|::Nat = |nat|::mul(|nat|::mul(factor, factor), factor);
+    let prefix: |nat|::Nat = |nat|::mul(lower, |nat|::add(|nat|::add(product, product), product));
+    let extension: |nat|::Nat = |nat|::mul(|nat|::add(cube, cube), |nat|::add(product, tail(depth, factor, divisor, offset)));
+    |nat|::add(|nat|::add(prefix, extension), |nat|::mul(cube, slack(depth, factor, divisor, offset)))
+}
+
+// Split makes the initial multiplier (divisor + 3 * gap) + 3 * factor
+// equal to 4 * divisor. Later multipliers grow by divisor.
+public machine first_ratio(
+    divisor: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat
+)
+    requires Split(divisor, factor, gap)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap)), |nat|::add(|nat|::add(factor, factor), factor)), |nat|::add(|nat|::add(divisor, divisor), |nat|::add(divisor, divisor)))
+{
+}

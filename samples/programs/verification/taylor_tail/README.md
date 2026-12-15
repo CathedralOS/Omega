@@ -45,19 +45,53 @@ for arbitrary d and its premises are independent of d. The return contract
 also checks the fields after the citation. The quadratic sum itself equals
 the lower endpoint.
 
-This is a proof about every finite Taylor continuation. Passing the bound
-to the real exponential uses convergence of its Taylor series. This sample
-does not formalize that limit step or connect to `exp_log.omg`. It uses no
-Lean code.
+## Connecting the fractions to an Omega Real
+
+[real_exponential.omg](../../../../source/library/core/math/real_exponential.omg)
+constructs the exponential of `factor / (factor + gap)` for natural numbers
+with positive sum. This proof-only input covers every rational in [0,1].
+The executable above uses u32 inputs and returns u128 fields.
+
+[The tail recurrence](../../../../source/library/core/math/taylor_tail.omg)
+is shared by the executable proof and the sequence. For each natural depth d,
+[the sequence](../../../../source/library/core/math/taylor_sequence.omg)
+represents the degree d + 3 sum as
+
+```text
+(constant × D + weight × (D + T)) / (scale × D)
+```
+
+[The exponential specialization](../../../../source/library/core/math/exponential_series.omg)
+sets constant to three times the quadratic numerator, weight to twice a³
+and scale to 12b³. Its `endpoints` and `enclosed` proofs connect the fields
+checked in `enclosure_law` to the denominator and both nonnegative margins
+of each sample.
+
+For any extension by m terms, `split_sum` puts the prefix and the added
+terms on the longer denominator. The `modulus` identity writes this
+denominator as (d + 2) times the extra numerator plus a natural remainder.
+Since weight ≤ scale, the scaled change is at most 1/d for positive d.
+Two samples at positive indices p and q both extend to p + q. The triangle
+inequality then bounds their distance by 1/p + 1/q. Omega checks positivity
+and regularity before `real::project` forms the Cauchy quotient.
+
+[precision.omg](precision.omg) checks the 1/p guarantee for arbitrary
+positive p and any continuation. [real_limit.omg](real_limit.omg) checks
+the public construction. This defines the real by this particular Taylor
+sequence. The endpoint inequalities are on its representative samples.
+There is no quotient order theorem, proof of independence from the input
+fraction's spelling, or accuracy result for `exp_billionths` here.
 
 ## Reproduce on Linux x86-64
 
 ```sh
 sample=samples/programs/verification/taylor_tail
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-timeout 95 omega --check --verify "$sample/taylor.omg" </dev/null
-timeout 220 omega run "$sample/build.omg" </dev/null
-timeout 230 omega build --target linux_x86_64 --build-dir "$sample/build" "$sample/build.omg" </dev/null
+timeout 780 omega --check --verify "$sample/real_limit.omg" </dev/null
+timeout 210 omega --check --verify "$sample/precision.omg" </dev/null
+timeout 210 omega --check --verify "$sample/taylor.omg" </dev/null
+timeout 300 omega run "$sample/build.omg" </dev/null
+timeout 300 omega build --target linux_x86_64 --build-dir "$sample/build" "$sample/build.omg" </dev/null
 timeout 15 "$sample/build/omega-program" </dev/null
 ```
 

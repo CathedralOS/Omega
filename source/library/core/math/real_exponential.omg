@@ -1,0 +1,56 @@
+use math/exponential_series.omg as sums;
+use math/taylor_sequence.omg as limit;
+use math/cauchy.omg;
+use math/rational_bounds.omg;
+use math/real.omg;
+use proof/foundation.omg as proof;
+use math/nat.omg;
+
+machine regular_at(
+    series: |limit|::Series,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.offset), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(series.scale, |nat|::add(series.weight, series.room))
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(|limit|::samples(series), |nat|::Nat::Succ { prev: first }), |cauchy|::sample(|limit|::samples(series), |nat|::Nat::Succ { prev: second }), |nat|::add(|nat|::Nat::Succ { prev: first }, |nat|::Nat::Succ { prev: second }), |nat|::mul(|nat|::Nat::Succ { prev: first }, |nat|::Nat::Succ { prev: second })), |nat|::Nat::Zero)
+{
+    |limit|::regular(series, |nat|::Nat::Succ { prev: first }, |nat|::Nat::Succ { prev: second });
+}
+
+machine project(
+    series: |limit|::Series,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+) -> |real|::Real
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.offset), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(series.scale, |nat|::add(series.weight, series.room))
+{
+    |limit|::positive(series, first);
+    regular_at(series, first, second);
+    transition {
+        _ -> (|real|::project(|limit|::samples(series)))
+    }
+}
+
+public machine value(
+    series: |limit|::Series
+) -> |real|::Real
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.offset), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(series.scale, |nat|::add(series.weight, series.room))
+{
+    transition {
+        _ -> (project(series, |nat|::Nat::Zero, |nat|::Nat::Zero))
+    }
+}
+
+// The exponential of factor / (factor + gap). The regularity and
+// positivity evidence is checked before projecting the sequence.
+public machine exponential(
+    factor: |nat|::Nat,
+    gap: |nat|::Nat
+) -> |real|::Real
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
+{
+    |sums|::valid(factor, gap);
+    transition {
+        _ -> (value(|sums|::expansion(factor, gap)))
+    }
+}
