@@ -481,4 +481,102 @@ public machine test_aggregate_proof_matching()
         @mutable stack[..],
         32u64
     ));
+
+    // Negative twin: unknown operational axis returns false in axis_flag and fails closed in compute_axis_dependency.
+    let term_only: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: false,
+        blocking: false,
+        trap: false,
+        abort: false,
+        termination: true
+    };
+    require_true(!|od|::axis_flag(term_only, 99u64));
+    let empty_calls: [|od|::DirectCallRow; 0] = [];
+    let empty_boundaries: [|od|::BoundaryCallRow; 0] = [];
+    let empty_callables: [|od|::AxisFlags; 0] = [];
+    let empty_forwarded: [|od|::ForwardedCallRow; 0] = [];
+    let empty_bindings: [|od|::ForwardedBindingRow; 0] = [];
+    let empty_apps: [|od|::CalleeAppRow; 0] = [];
+    let empty_deps: [|od|::ContractDepSlice; 0] = [];
+    let empty_params: [u64; 0] = [];
+    let empty_binders: [|od|::BinderRow; 0] = [];
+    let empty_effects: |od|::PublishedMachineEffects = |od|::PublishedMachineEffects {
+        has_declared_crashes: false,
+        declared_trap: false,
+        declared_abort: false,
+        own_trap: false,
+        own_abort: false,
+        published_suspend: false,
+        published_block: false,
+        published_trap: false,
+        published_abort: false
+    };
+    mutable out_conc: [bool; 1] = [false];
+    mutable out_params: [u64; 1] = [0u64];
+    mutable out_len: [u64; 1] = [0u64];
+    require_true(|od|::compute_axis_dependency(
+        @empty_calls[..],
+        @empty_boundaries[..],
+        @empty_callables[..],
+        @empty_forwarded[..],
+        @empty_bindings[..],
+        @empty_apps[..],
+        @empty_deps[..],
+        @empty_params[..],
+        @empty_binders[..],
+        @empty_binders[..],
+        empty_effects,
+        99u64,
+        @mutable out_conc[..],
+        @mutable out_params[..],
+        @mutable out_len[..]
+    ) == |od|::STATUS_ERR_CAPACITY);
+
+    // Negative twin: wrapping child_start near u64::MAX fails closed instead of reading index 0.
+    let wrap_terms: [|od|::ProofTermNode; 2] = [
+        |od|::ProofTermNode {
+            kind: |od|::TERM_ARRAY,
+            formal_position: 0u64,
+            type_identity: 200u64,
+            has_case_identity: false,
+            child_start: 18446744073709551615u64,
+            child_len: 2u64,
+            scalar_type: 0u64,
+            scalar_valid: false
+        },
+        |od|::ProofTermNode {
+            kind: |od|::TERM_CONSTRUCTION,
+            formal_position: 0u64,
+            type_identity: 300u64,
+            has_case_identity: false,
+            child_start: 18446744073709551615u64,
+            child_len: 2u64,
+            scalar_type: 0u64,
+            scalar_valid: false
+        }
+    ];
+    require_true(!|od|::aggregate_proof_matches(
+        @types[..],
+        @fields[..],
+        @caller_formals[..],
+        200u64,
+        @wrap_terms[..],
+        @array_elem_terms[..],
+        @record_field_terms[..],
+        0u64,
+        @mutable stack[..],
+        32u64
+    ));
+    require_true(!|od|::aggregate_proof_matches(
+        @types[..],
+        @fields[..],
+        @caller_formals[..],
+        300u64,
+        @wrap_terms[..],
+        @array_elem_terms[..],
+        @record_field_terms[..],
+        1u64,
+        @mutable stack[..],
+        32u64
+    ));
 }
