@@ -3,6 +3,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use source-syntax/type_source_batch.omg as type_batch;
 use source-syntax/source_syntax.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -303,6 +304,105 @@ public machine test_implicit_records_use_their_declared_destinations()
                 check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused);
                 check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
             }
+        }
+    }
+}
+
+public machine test_record_additions_keep_each_selected_domain_until_preparation()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
+    let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
+    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    let owned: u32 = workspace.resolved.domains[0].symbol;
+    let vacant: u32 = workspace.resolved.domains[1].symbol;
+    check(owned != 0 && vacant != 0 && owned != vacant);
+    check(workspace.prepared.refusal.related_symbol == vacant);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end >= 3 && end <= workspace.typed.membership_domains.length);
+    check(workspace.typed.membership_domains[end - 3] == vacant && workspace.typed.membership_domains[end - 2] == owned);
+}
+
+public machine test_record_additions_match_the_receiving_field()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned +Vacant } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; domain Block::Ready; data Boxed { block: Block in Ready & Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Ready +Owned } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Other {} domain Other::Owned; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned +Vacant } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned +Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as =Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned -Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned as +Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } data Other { size: u64; } domain Block::Owned; domain Other::Owned; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Other { size: 1u64 } as +Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: true } as +Owned } }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
         }
     }
 }
