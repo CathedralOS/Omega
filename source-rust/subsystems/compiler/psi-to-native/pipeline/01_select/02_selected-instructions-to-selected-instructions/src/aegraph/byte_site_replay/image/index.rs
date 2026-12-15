@@ -8,13 +8,20 @@ use iced_x86::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) enum Calculation {
-    Bias { immediate: i64, parameter: bool },
-    Mask { bits: u8, offset: u64 },
+    Bias {
+        immediate: i64,
+        parameter: Option<u32>,
+    },
+    Mask {
+        bits: u8,
+        offset: u64,
+    },
 }
 
 pub(super) struct Flow<'rows> {
     rows: &'rows [Instruction],
     differences: Vec<(usize, usize)>,
+    joined: Vec<(usize, usize, usize)>,
     branches: Vec<(u64, usize)>,
 }
 
@@ -36,6 +43,7 @@ impl<'rows> Flow<'rows> {
             rows,
             branches,
             differences: Vec::new(),
+            joined: Vec::new(),
         }
     }
 
@@ -53,7 +61,13 @@ impl<'rows> Flow<'rows> {
         preceding
     }
 
-    fn bias(&mut self, position: usize, mut index: Register, expected: i64, parameter: bool) {
+    fn bias(
+        &mut self,
+        position: usize,
+        mut index: Register,
+        expected: i64,
+        parameter: Option<u32>,
+    ) {
         let mut cursor = position;
         let mut extend = self.prior(cursor);
         if extend.code() == Code::Mov_r64_rm64 {
@@ -215,6 +229,7 @@ mod tests {
     fn byte_index_matches_signed_bias_across_spill() {
         verify(
             &[
+                0x0f, 0xb6, 0x1c, 0x32, // movzx ebx,[rdx+rsi]
                 0x0f, 0xb6, 0x04, 0x0a, // movzx eax,[rdx+rcx]
                 0x48, 0x29, 0xd8, // sub rax,rbx
                 0x48, 0x8d, 0x40, 3, // lea rax,[rax+3]
@@ -226,17 +241,17 @@ mod tests {
             ],
             Calculation::Bias {
                 immediate: 3,
-                parameter: true,
+                parameter: None,
             },
             &[
-                (1, 0xbe),
-                (5, 1),
-                (6, 0xc0),
-                (10, 4),
-                (13, 0xc2),
-                (16, 0x54),
-                (30, 16),
-                (33, 0x90),
+                (5, 0xbe),
+                (9, 1),
+                (10, 0xc0),
+                (14, 4),
+                (17, 0xc2),
+                (20, 0x54),
+                (34, 16),
+                (37, 0x90),
             ],
         );
     }

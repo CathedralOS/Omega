@@ -19,10 +19,17 @@ fn writes(access: OpAccess) -> bool {
 
 impl Flow<'_> {
     fn origin(&self, position: usize, location: Location) -> usize {
+        let [origin]: [usize; 1] = self
+            .origins(position, location)
+            .try_into()
+            .expect("expected one index producer");
+        origin
+    }
+    fn origins(&self, position: usize, location: Location) -> Vec<usize> {
         let mut pending = vec![(position, location)];
         let mut visited = vec![None; self.rows.len()];
         let mut factory = InstructionInfoFactory::new();
-        let mut origin = None;
+        let mut origins = Vec::new();
         while let Some((cursor, location)) = pending.pop() {
             if let Some(previous) = visited[cursor].replace(location) {
                 assert_eq!(previous, location, "ambiguous index transfer");
@@ -93,11 +100,9 @@ impl Flow<'_> {
                         } else if row.code() == Code::Mov_r64_rm64 {
                             Location::Slot(stack_slot(row, Code::Mov_r64_rm64))
                         } else {
-                            assert_eq!(
-                                *origin.get_or_insert(before),
-                                before,
-                                "multiple index producers"
-                            );
+                            if !origins.contains(&before) {
+                                origins.push(before);
+                            }
                             continue;
                         }
                     }
@@ -128,10 +133,15 @@ impl Flow<'_> {
                 pending.push((before, source));
             }
         }
-        origin.expect("no index producer")
+        origins
     }
 
-    pub(super) fn difference(&self, position: usize, register: Register, parameter: bool) -> usize {
+    pub(super) fn difference(
+        &mut self,
+        position: usize,
+        register: Register,
+        parameter: Option<u32>,
+    ) -> usize {
         let source = self.origin(position, Location::Register(register));
         let subtract = self.rows[source];
         assert!(
@@ -149,14 +159,124 @@ impl Flow<'_> {
             Location::Slot(stack_slot(subtract, Code::Sub_r64_rm64))
         };
         let first = self.byte_input(source, Location::Register(left));
-        if !parameter {
-            let second = self.byte_input(source, right);
-            assert_ne!(first, second, "aliased difference inputs");
-        }
+        let second = if let Some(fallback) = parameter {
+            self.incoming_byte(source, right, fallback)
+        } else {
+            self.byte_input(source, right)
+        };
+        assert_ne!(first, second, "aliased difference inputs");
         source
+    }
+    // A comparison sends the taken edge to the byte arm. An optional
+    // second comparison can return to the constant on an out-of-range index.
+    fn incoming_byte(&mut self, source: usize, right: Location, fallback: u32) -> usize {
+        let mut origins = self.origins(source, right);
+        origins.sort_unstable();
+        let [constant, byte]: [usize; 2] =
+            origins.try_into().expect("expected two incoming producers");
+        let value = self.rows[constant];
+        assert_eq!(value.code(), Code::Mov_r32_imm32);
+        assert_eq!(value.immediate32(), fallback, "wrong parameter fallback");
+        self.check_byte(byte, source);
+        let mut guard_position = constant - 1;
+        while self.rows[guard_position].mnemonic() == iced_x86::Mnemonic::Nop {
+            assert!(
+                self.branches
+                    .binary_search_by_key(&self.rows[guard_position].ip(), |edge| edge.0)
+                    .is_err(),
+                "branch into guard padding"
+            );
+            guard_position -= 1;
+        }
+        let guard = self.rows[guard_position];
+        assert!(
+            matches!(guard.code(), Code::Jae_rel32_64 | Code::Jae_rel8_64),
+            "wrong index guard"
+        );
+        assert_eq!(self.prior(guard_position).code(), Code::Cmp_rm64_r64);
+        let start = self
+            .rows
+            .binary_search_by_key(&guard.near_branch_target(), iced_x86::Instruction::ip)
+            .unwrap();
+        assert!(start > constant && start <= byte);
+        let mut alternate = None;
+        for position in start..byte {
+            let row = self.rows[position];
+            if matches!(row.code(), Code::Jae_rel32_64 | Code::Jae_rel8_64) {
+                assert_eq!(row.near_branch_target(), value.ip());
+                assert!(alternate.replace(position).is_none());
+                assert!(matches!(
+                    self.prior(position).code(),
+                    Code::Cmp_rm64_r64 | Code::Cmp_r64_rm64
+                ));
+            } else {
+                assert_eq!(row.flow_control(), FlowControl::Next);
+            }
+        }
+        let mut incoming = self
+            .branches
+            .iter()
+            .filter(|(target, _)| *target == value.ip())
+            .map(|edge| edge.1);
+        assert_eq!(incoming.next(), alternate);
+        assert!(incoming.next().is_none());
+        for position in start..=byte {
+            let mut entries = self
+                .branches
+                .iter()
+                .filter(|edge| edge.0 == self.rows[position].ip())
+                .map(|edge| edge.1);
+            assert_eq!(
+                entries.next(),
+                (position == start).then_some(guard_position)
+            );
+            assert!(entries.next().is_none());
+        }
+        let save = |position: usize| {
+            self.prior(position + 1);
+            let store = self.rows[position + 1];
+            assert_eq!(
+                store.op1_register(),
+                self.rows[position].op0_register().full_register()
+            );
+            stack_slot(store, Code::Mov_rm64_r64)
+        };
+        assert_eq!(save(constant), save(byte));
+        self.prior(byte + 2);
+        let join = self.rows[byte + 2];
+        assert_eq!(join.flow_control(), FlowControl::UnconditionalBranch);
+        let mut target = constant + 2;
+        while self.rows[target].mnemonic() == iced_x86::Mnemonic::Nop {
+            target += 1;
+        }
+        assert_eq!(
+            join.near_branch_target(),
+            self.rows[target].ip(),
+            "wrong incoming edge"
+        );
+        let ordinal = self.joined.partition_point(|&(prior, _, _)| prior < source);
+        if ordinal > 0 {
+            let (_, prior_constant, prior_byte) = self.joined[ordinal - 1];
+            assert!(
+                prior_constant < constant && prior_byte < byte,
+                "reused or reordered incoming index"
+            );
+        }
+        if let Some(&(_, next_constant, next_byte)) = self.joined.get(ordinal) {
+            assert!(
+                constant < next_constant && byte < next_byte,
+                "reused or reordered incoming index"
+            );
+        }
+        self.joined.insert(ordinal, (source, constant, byte));
+        byte
     }
     fn byte_input(&self, source: usize, location: Location) -> usize {
         let position = self.origin(source, location);
+        self.check_byte(position, source);
+        position
+    }
+    fn check_byte(&self, position: usize, source: usize) {
         let byte = self.rows[position];
         assert_eq!(
             byte.code(),
@@ -168,7 +288,6 @@ impl Flow<'_> {
         assert!(byte.memory_base().is_gpr64() && byte.memory_index().is_gpr64());
         assert_eq!(byte.memory_index_scale(), 1);
         assert_eq!(byte.memory_displacement64(), 0);
-        position
     }
 }
 
@@ -178,9 +297,10 @@ fn byte_difference_survives_only_preserved_registers_or_intact_slots() {
         let rows: Vec<_> = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE)
             .into_iter()
             .collect();
-        Flow::new(&rows).difference(rows.len() - 1, register, true)
+        Flow::new(&rows).difference(rows.len() - 1, register, None)
     };
     let mut code = vec![
+        0x0f, 0xb6, 0x04, 0x32, // movzx eax,[rdx+rsi]
         0x0f, 0xb6, 0x1c, 0x0a, // movzx ebx,[rdx+rcx]
         0x48, 0x29, 0xc3, // sub rbx,rax
         0x48, 0x89, 0x5c, 0x24, 8, // save rbx
@@ -189,10 +309,10 @@ fn byte_difference_survives_only_preserved_registers_or_intact_slots() {
         0x48, 0x8b, 0x44, 0x24, 8, // restore rax
         0x90,
     ];
-    assert_eq!(check(&code, Register::RBX), 1);
-    assert_eq!(check(&code, Register::RAX), 1);
+    assert_eq!(check(&code, Register::RBX), 2);
+    assert_eq!(check(&code, Register::RAX), 2);
     assert!(std::panic::catch_unwind(|| check(&code, Register::RCX)).is_err());
-    code[20] = 15;
+    code[24] = 15;
     assert!(std::panic::catch_unwind(|| check(&code, Register::RAX)).is_err());
 }
 
@@ -218,7 +338,7 @@ fn byte_difference_requires_distinct_loads_after_copies() {
         let rows: Vec<_> = iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE)
             .into_iter()
             .collect();
-        Flow::new(&rows).difference(rows.len() - 1, Register::RAX, false)
+        Flow::new(&rows).difference(rows.len() - 1, Register::RAX, None)
     };
     let mut code = [
         0x0f, 0xb6, 0x0c, 0x32, 0x0f, 0xb6, 0x1c, 0x3a, 0x48, 0x89, 0xc8, 0x48, 0x29, 0xd8, 0x90,
@@ -226,4 +346,42 @@ fn byte_difference_requires_distinct_loads_after_copies() {
     assert_eq!(check(&code), 3);
     code[10] = 0xd8;
     assert!(std::panic::catch_unwind(|| check(&code)).is_err());
+}
+
+#[test]
+fn byte_index_join_requires_two_producers_and_matching_guard() {
+    let check = |bytes: &[u8]| {
+        let rows: Vec<_> = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE)
+            .into_iter()
+            .collect();
+        let mut flow = Flow::new(&rows);
+        flow.difference(7, Register::RBX, Some(128))
+    };
+    let code = [
+        0x48, 0x39, 0xd1, // cmp rcx,rdx
+        0x73, 23, // jae byte
+        0xb8, 128, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 8, // fallback
+        0x0f, 0xb6, 0x1c, 0x0a, // joined path
+        0x48, 0x8b, 0x44, 0x24, 8, 0x48, 0x29, 0xc3, 0xc3, 0x0f, 0xb6, 0x04, 0x32, // byte
+        0x48, 0x89, 0x44, 0x24, 8, 0xeb, 0xe8,
+    ];
+    assert_eq!(check(&code), 6);
+    for (position, change) in [
+        (3, 0x72),
+        (4, 10),
+        (6, 127),
+        (14, 16),
+        (23, 16),
+        (29, 0xbe),
+        (31, 0x72),
+        (36, 16),
+        (38, 0xea),
+    ] {
+        let mut changed = code;
+        changed[position] = change;
+        assert!(
+            std::panic::catch_unwind(|| check(&changed)).is_err(),
+            "accepted mutation at {position}"
+        );
+    }
 }
