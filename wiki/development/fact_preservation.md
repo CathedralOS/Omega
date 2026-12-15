@@ -52,6 +52,8 @@ We timed six alternating pairs of fresh builds of the whole fixture. Median sele
 
 Trace both the default optimization selection and any explicitly enabled pass. A trace inside the packed promotion pass alone missed the baseline scalar path. When two descriptor lengths get distinct IDs, record the exact reads and intervening effects before considering reuse. Check work settlements on ordinary field reads even if the obligation list is empty.
 
+**Open question from [the live audit](https://github.com/CathedralOS/Omega/pull/17467).** Does baseline scalar optimization receive a callee's return bound when no addressing or control-flow rewrite changed the function? Compare `(bounded(word) & (salt << 8)) ^ salt` with a callee that admits 256 instead of 255. Use `salt <= 255` and have each callee return the input within its bound and zero above it. At `word = 256`, `salt = 1`, the answers must be 1 and 257. The Linux x86-64 probe on `b767796eec5` kept a shift, AND and XOR in both bodies. Trace the return range from selection to the graph optimizer and check the first point where the register identity may change.
+
 ### Timing procedure
 
 For compiler costs, pin each compiler process to CPUs 1 and 2 with `taskset -c 1,2`. Use fresh build directories for six pairs and alternate which compiler runs first. Record the third TSV column in microseconds for Native 05 and 06 and measure elapsed process time separately. Omit both validator flags for this timing run.
@@ -108,7 +110,7 @@ case_name=${case_name:-range_sweep}
 cases=source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive
 out=$(mktemp -d)
 timeout 240 "$compiler" build --target linux_x86_64 --compare-tests --build-dir "$out/tests" "$cases/$case_name/build.omg" </dev/null
-timeout 240 "$compiler" build --target linux_x86_64 --timings-tsv --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/image" "$cases/$case_name/build.omg" </dev/null
+timeout 240 "$compiler" build --target linux_x86_64 --timings-tsv --validator FactTransportAccounting --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/image" "$cases/$case_name/build.omg" </dev/null
 timeout 10 "$out/image/omega-program" </dev/null
 objdump -D -b binary -m i386:x86-64 --start-address=4096 "$out/image/omega-program"
 ```
