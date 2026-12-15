@@ -140,7 +140,7 @@ machine expected_memory_effect_len(
         28u8 -> 1u64,
         6u8 -> 3u64,
         7u8 -> 3u64,
-        8u8 -> 3u64,
+        8u8 -> 0u64,
         11u8 -> 4u64,
         1u8 -> 5u64,
         2u8 -> 5u64,
@@ -188,6 +188,7 @@ machine verify_all_tags(
     transition tag < 39u8 {
         true -> {
             out.len = 0u64;
+            out.failed = false;
             let m: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
                 tag: tag,
                 u16_0: 0x0201u16,
@@ -201,8 +202,15 @@ machine verify_all_tags(
             };
             |eff|::encode_memory_effect(out, m);
             let want: u64 = expected_memory_effect_len(tag);
-            require_true(out.len == want);
-            require_true(out.bytes[0] == tag);
+            match tag == 8u8 {
+                true -> {
+                    require_true(out.failed && out.len == 0u64);
+                },
+                false -> {
+                    require_true(!out.failed && out.len == want);
+                    require_true(out.bytes[0] == tag);
+                }
+            };
             verify_all_tags(out, tag + 1u8)
         },
         _ -> {}
@@ -219,6 +227,7 @@ public machine test_all_39_memory_effect_tags_and_lengths(
 
     // Pin the widest variant: TaskRegisterActivationV1 (tag 22, 13 bytes)
     bufs.out.len = 0u64;
+    bufs.out.failed = false;
     |eff|::encode_memory_effect(
         @mutable bufs.out,
         |eff|::EncodedMemoryEffect {
@@ -235,6 +244,25 @@ public machine test_all_39_memory_effect_tags_and_lengths(
     );
     require_true(bufs.out.len == 13u64 && !bufs.out.failed);
     require_true(bufs.out.bytes[0] == 22u8 && bufs.out.bytes[1] == 1u8 && bufs.out.bytes[2] == 2u8 && bufs.out.bytes[11] == 11u8 && bufs.out.bytes[12] == 12u8);
+
+    // Pin highest valid AtomicForm ordinal (40 = WIDE_COMPARE_EXCHANGE) on MEM_ATOMIC_POINTER
+    bufs.out.len = 0u64;
+    bufs.out.failed = false;
+    |eff|::encode_memory_effect(
+        @mutable bufs.out,
+        |eff|::EncodedMemoryEffect {
+            tag: |eff|::MEM_ATOMIC_POINTER,
+            u16_0: 0x0201u16,
+            u16_1: 0u16,
+            u16_2: 0u16,
+            u16_3: 0u16,
+            u16_4: 0u16,
+            u16_5: 0u16,
+            u32_0: 0u32,
+            atomic_ordinal: 40u8
+        }
+    );
+    require_true(bufs.out.len == 4u64 && !bufs.out.failed && bufs.out.bytes[0] == 11u8 && bufs.out.bytes[3] == 40u8);
 }
 
 public machine test_fail_closed_invalid_tags_oversized_lists_and_overflow(
@@ -249,9 +277,21 @@ public machine test_fail_closed_invalid_tags_oversized_lists_and_overflow(
     |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
     require_true(bufs.out.failed && bufs.out.len == 0u64);
 
-    // Unknown memory tag (>= 39) must fail closed.
+    // Retired memory tag (8) and unknown memory tag (>= 39) must fail closed.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.memory.tag = 8u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
     clear_effects(@mutable bufs.effects);
     bufs.effects.memory.tag = 39u8;
+    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
+    require_true(bufs.out.failed && bufs.out.len == 0u64);
+
+    // Out-of-range AtomicForm ordinal (>= 41) on MEM_ATOMIC_POINTER must fail closed.
+    clear_effects(@mutable bufs.effects);
+    bufs.effects.memory.tag = |eff|::MEM_ATOMIC_POINTER;
+    bufs.effects.memory.atomic_ordinal = |eff|::MEM_ATOMIC_FORM_COUNT;
     |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
     require_true(bufs.out.failed && bufs.out.len == 0u64);
 
