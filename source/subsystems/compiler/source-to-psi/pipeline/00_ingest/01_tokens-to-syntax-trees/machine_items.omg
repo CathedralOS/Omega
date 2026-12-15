@@ -123,8 +123,9 @@ machine parse_prefix(
             used
         ) {
         |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
-            let n: u32 = declaration.path.count;
-            transition n > 0 && n <= 4294967295u32 - used && (used as u64) < members.length && ((used + n - 1u32) as u64) < members.length && rest.pos > head.pos {
+            let member_count: u32 = declaration.path.count;
+            transition member_count > 0 && member_count <= 4294967295u32 - used && (used as u64) < members.length && ((used + member_count - 1u32) as u64) < members.length
+                    && rest.pos > head.pos {
                 false -> Result::Incomplete,
                 true -> {
                     let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
@@ -132,7 +133,7 @@ machine parse_prefix(
                             true -> declaration.qualifier_offset,
                             false -> members[used as u64].source_span.span.start
                         },
-                        end: members[(used + n - 1u32) as u64].source_span.span.end
+                        end: members[(used + member_count - 1u32) as u64].source_span.span.end
                     };
                     transition {
                         declaration.service_reach_is_installation_bound && declaration.bodyless && (!declaration.boundary || declaration.satisfies_clause.arena_index != 0) ->
@@ -153,7 +154,11 @@ machine parse_prefix(
                             },
                         !|qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) ->
                             Result::Incomplete,
-                        _ -> Result::Parsed { declaration: declaration, rest: rest, next_member: used + n }
+                        _ -> Result::Parsed {
+                                declaration: declaration,
+                                rest: rest,
+                                next_member: used + member_count
+                            }
                     }
                 }
             }
