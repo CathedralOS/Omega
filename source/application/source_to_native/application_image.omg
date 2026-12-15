@@ -77,30 +77,8 @@ public machine emit_default_application(
                 @mutable workspace.artifact[..]
             );
             transition {
+                portable -> verify_portable_application(published, slot.owner, workspace),
                 !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
-                portable -> {
-                    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-                    policy.entry = |verify|::target_entry(|targets|::profile_target_name(slot.owner));
-                    transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
-                        |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
-                            match reason {
-                                |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
-                                _ -> Outcome::PublicationFailed
-                            },
-                        |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
-                            transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
-                                    @summary.program_fingerprint,
-                                    @published.fingerprint
-                                ) {
-                                true -> Outcome::Portable {
-                                        length: published.written,
-                                        manifest: summary.artifact_identity
-                                    },
-                                false -> Outcome::IdentityMismatch
-                            }
-                        }
-                    }
-                },
                 _ ->
                     emit_native(
                         @workspace.artifact[..published.written],
@@ -110,6 +88,41 @@ public machine emit_default_application(
                         @mutable workspace.backend_workspace,
                         image
                     )
+            }
+        }
+    }
+}
+
+// Check the completed publication before retaining its written prefix. The
+// manifest must describe the same bytes and target as the selected entry.
+public machine verify_portable_application(
+    published: |frontend|::ApplicationPublication,
+    target: u8,
+    workspace: @mutable Workspace
+) -> Outcome {
+    transition {
+        !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
+        _ -> {
+            mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+            transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
+                |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
+                    match reason {
+                        |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
+                        _ -> Outcome::PublicationFailed
+                    },
+                |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
+                    transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
+                            @summary.program_fingerprint,
+                            @published.fingerprint
+                        ) {
+                        true -> Outcome::Portable {
+                                length: published.written,
+                                manifest: summary.artifact_identity
+                            },
+                        false -> Outcome::IdentityMismatch
+                    }
+                }
             }
         }
     }
