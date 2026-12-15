@@ -1470,6 +1470,11 @@ machine sum_plan_edges(
     }
 }
 
+data CycleCheckResult [copy] {
+    status: u8;
+    node: u64;
+}
+
 // Iterative 3-color DFS cycle detection on plan graph (100% tail-recursive).
 // color: 0 = unvisited, 1 = visiting (on stack), 2 = finished.
 machine cycle_dfs_iter(
@@ -1483,133 +1488,97 @@ machine cycle_dfs_iter(
     depth: u64,
     rem_unvisited: u64,
     rem_edges: u64
-) -> u64
+) -> CycleCheckResult
     requires depth <= CYCLE_DFS_BOUND && rem_unvisited <= CYCLE_DFS_BOUND && rem_edges <= CYCLE_DFS_BOUND
     terminates by 2u64 * rem_unvisited + rem_edges + depth
 {
-    transition depth == 0u64 || depth > dfs_nodes.length || depth > dfs_edge_pos.length {
-        true -> plan_count,
+    transition depth == 0u64 {
+        true -> CycleCheckResult { status: SYNC_OK, node: plan_count },
         _ -> {
-            let top_idx: u64 = depth - 1u64;
-            let node: u64 = dfs_nodes[top_idx];
-            let ei: u64 = dfs_edge_pos[top_idx];
-            transition node >= plan_count || node >= color.length || node >= plan_edge_starts.length || node >= plan_edge_lens.length {
-                true ->
-                    cycle_dfs_iter(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, top_idx, rem_unvisited, rem_edges),
+            transition depth > dfs_nodes.length || depth > dfs_edge_pos.length {
+                true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: 0u64 },
                 _ -> {
-                    let e_start: u64 = plan_edge_starts[node];
-                    let e_len: u64 = plan_edge_lens[node];
-                    transition e_start > plan_edges.length {
-                        true -> {
-                            color[node] = 2u8;
-                            cycle_dfs_iter(
-                                plan_count,
-                                plan_edge_starts,
-                                plan_edge_lens,
-                                plan_edges,
-                                color,
-                                dfs_nodes,
-                                dfs_edge_pos,
-                                top_idx,
-                                rem_unvisited,
-                                rem_edges
-                            )
-                        },
+                    let top_idx: u64 = depth - 1u64;
+                    let node: u64 = dfs_nodes[top_idx];
+                    let ei: u64 = dfs_edge_pos[top_idx];
+                    transition node >= plan_count || node >= color.length || node >= plan_edge_starts.length || node >= plan_edge_lens.length {
+                        true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
                         _ -> {
-                            transition e_len > plan_edges.length - e_start {
-                                true -> {
-                                    color[node] = 2u8;
-                                    cycle_dfs_iter(
-                                        plan_count,
-                                        plan_edge_starts,
-                                        plan_edge_lens,
-                                        plan_edges,
-                                        color,
-                                        dfs_nodes,
-                                        dfs_edge_pos,
-                                        top_idx,
-                                        rem_unvisited,
-                                        rem_edges
-                                    )
-                                },
+                            let e_start: u64 = plan_edge_starts[node];
+                            let e_len: u64 = plan_edge_lens[node];
+                            transition e_start > plan_edges.length {
+                                true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
                                 _ -> {
-                                    transition ei >= e_len {
-                                        true -> {
-                                            color[node] = 2u8;
-                                            cycle_dfs_iter(
-                                                plan_count,
-                                                plan_edge_starts,
-                                                plan_edge_lens,
-                                                plan_edges,
-                                                color,
-                                                dfs_nodes,
-                                                dfs_edge_pos,
-                                                top_idx,
-                                                rem_unvisited,
-                                                rem_edges
-                                            )
-                                        },
+                                    transition e_len > plan_edges.length - e_start {
+                                        true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
                                         _ -> {
-                                            dfs_edge_pos[top_idx] = next_edge_offset(e_len, ei);
-                                            let target: u64 = read_edge_checked(plan_edges, e_start, e_len, ei);
-                                            transition target >= plan_count || target >= color.length {
+                                            transition ei >= e_len {
                                                 true -> {
-                                                    transition rem_edges > 0u64 {
-                                                        true ->
-                                                            cycle_dfs_iter(
-                                                                plan_count,
-                                                                plan_edge_starts,
-                                                                plan_edge_lens,
-                                                                plan_edges,
-                                                                color,
-                                                                dfs_nodes,
-                                                                dfs_edge_pos,
-                                                                depth,
-                                                                rem_unvisited,
-                                                                rem_edges - 1u64
-                                                            ),
-                                                        _ -> plan_count
-                                                    }
+                                                    color[node] = 2u8;
+                                                    cycle_dfs_iter(
+                                                        plan_count,
+                                                        plan_edge_starts,
+                                                        plan_edge_lens,
+                                                        plan_edges,
+                                                        color,
+                                                        dfs_nodes,
+                                                        dfs_edge_pos,
+                                                        top_idx,
+                                                        rem_unvisited,
+                                                        rem_edges
+                                                    )
                                                 },
                                                 _ -> {
-                                                    transition color[target] == 1u8 {
-                                                        true -> target,
+                                                    dfs_edge_pos[top_idx] = next_edge_offset(e_len, ei);
+                                                    let target: u64 = read_edge_checked(plan_edges, e_start, e_len, ei);
+                                                    transition target >= plan_count || target >= color.length {
+                                                        true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
                                                         _ -> {
-                                                            transition color[target] == 0u8 && depth < dfs_nodes.length && depth < dfs_edge_pos.length
-                                                                    && depth < CYCLE_DFS_BOUND && rem_unvisited > 0u64 && rem_edges > 0u64 {
-                                                                true -> {
-                                                                    color[target] = 1u8;
-                                                                    dfs_nodes[depth] = target;
-                                                                    dfs_edge_pos[depth] = 0u64;
-                                                                    cycle_dfs_iter(
-                                                                        plan_count,
-                                                                        plan_edge_starts,
-                                                                        plan_edge_lens,
-                                                                        plan_edges,
-                                                                        color,
-                                                                        dfs_nodes,
-                                                                        dfs_edge_pos,
-                                                                        depth + 1u64,
-                                                                        rem_unvisited - 1u64,
-                                                                        rem_edges - 1u64
-                                                                    )
-                                                                },
+                                                            transition color[target] == 1u8 {
+                                                                true -> CycleCheckResult { status: SYNC_ERR_CYCLE, node: target },
                                                                 _ -> {
-                                                                    transition rem_edges > 0u64 {
-                                                                        true ->
-                                                                            cycle_dfs_iter(
-                                                                                plan_count,
-                                                                                plan_edge_starts,
-                                                                                plan_edge_lens,
-                                                                                plan_edges,
-                                                                                color,
-                                                                                dfs_nodes,
-                                                                                dfs_edge_pos,
-                                                                                depth,
-                                                                                rem_unvisited,
-                                                                                rem_edges - 1u64
-                                                                            ),
-                                                                        _ -> plan_count
+                                                                    transition color[target] == 0u8 {
+                                                                        true -> {
+                                                                            transition depth < dfs_nodes.length && depth < dfs_edge_pos.length
+                                                                                    && depth < CYCLE_DFS_BOUND && rem_unvisited > 0u64 && rem_edges > 0u64 {
+                                                                                true -> {
+                                                                                    color[target] = 1u8;
+                                                                                    dfs_nodes[depth] = target;
+                                                                                    dfs_edge_pos[depth] = 0u64;
+                                                                                    cycle_dfs_iter(
+                                                                                        plan_count,
+                                                                                        plan_edge_starts,
+                                                                                        plan_edge_lens,
+                                                                                        plan_edges,
+                                                                                        color,
+                                                                                        dfs_nodes,
+                                                                                        dfs_edge_pos,
+                                                                                        depth + 1u64,
+                                                                                        rem_unvisited - 1u64,
+                                                                                        rem_edges - 1u64
+                                                                                    )
+                                                                                },
+                                                                                _ -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: target }
+                                                                            }
+                                                                        },
+                                                                        _ -> {
+                                                                            transition rem_edges > 0u64 {
+                                                                                true ->
+                                                                                    cycle_dfs_iter(
+                                                                                        plan_count,
+                                                                                        plan_edge_starts,
+                                                                                        plan_edge_lens,
+                                                                                        plan_edges,
+                                                                                        color,
+                                                                                        dfs_nodes,
+                                                                                        dfs_edge_pos,
+                                                                                        depth,
+                                                                                        rem_unvisited,
+                                                                                        rem_edges - 1u64
+                                                                                    ),
+                                                                                _ -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -1642,8 +1611,7 @@ machine init_u8_zero(
             arr[i] = 0u8;
             init_u8_zero(arr, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1656,29 +1624,24 @@ machine check_cycles_loop(
     dfs_nodes: @mutable [u64],
     dfs_edge_pos: @mutable [u64],
     start: u64
-) -> u64
+) -> CycleCheckResult
     requires start <= plan_count
     terminates by plan_count - start
 {
     transition start < plan_count {
         true -> {
-            transition start >= color.length || dfs_nodes.length == 0u64 || dfs_edge_pos.length == 0u64 {
-                true -> plan_count,
+            transition start >= color.length || plan_count > color.length || plan_count > CYCLE_DFS_BOUND || plan_count > plan_edge_starts.length
+                    || plan_count > plan_edge_lens.length || dfs_nodes.length == 0u64 || dfs_edge_pos.length == 0u64 {
+                true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: start },
                 _ -> {
                     transition color[start] == 0u8 {
                         true -> {
                             color[start] = 1u8;
                             dfs_nodes[0u64] = start;
                             dfs_edge_pos[0u64] = 0u64;
-                            let rem_u: u64 = match plan_count <= color.length && plan_count <= CYCLE_DFS_BOUND {
-                                true -> count_unvisited_u8(@color[..], plan_count, 0u64, 0u64),
-                                _ -> 0u64
-                            };
-                            let rem_e: u64 = match plan_count <= plan_edge_starts.length && plan_count <= plan_edge_lens.length {
-                                true -> sum_plan_edges(plan_edge_starts, plan_edge_lens, plan_edges.length, plan_count, 0u64, 0u64),
-                                _ -> 0u64
-                            };
-                            let hit: u64 = cycle_dfs_iter(
+                            let rem_u: u64 = count_unvisited_u8(@color[..], plan_count, 0u64, 0u64);
+                            let rem_e: u64 = sum_plan_edges(plan_edge_starts, plan_edge_lens, plan_edges.length, plan_count, 0u64, 0u64);
+                            let hit: CycleCheckResult = cycle_dfs_iter(
                                 plan_count,
                                 plan_edge_starts,
                                 plan_edge_lens,
@@ -1690,7 +1653,7 @@ machine check_cycles_loop(
                                 rem_u,
                                 rem_e
                             );
-                            transition hit < plan_count {
+                            transition hit.status != SYNC_OK {
                                 true -> hit,
                                 _ -> check_cycles_loop(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, start + 1u64)
                             }
@@ -1700,7 +1663,7 @@ machine check_cycles_loop(
                 }
             }
         },
-        _ -> plan_count
+        _ -> CycleCheckResult { status: SYNC_OK, node: plan_count }
     }
 }
 
@@ -1730,6 +1693,11 @@ machine check_direct_entries_loop(
     }
 }
 
+data CeilingDfsResult [copy] {
+    status: u8;
+    uncovered_id: u64;
+}
+
 machine push_plan_all_rows_loop(
     rn_start: u64,
     rn_len: u64,
@@ -1737,7 +1705,7 @@ machine push_plan_all_rows_loop(
     i: u64,
     stack: @mutable [u64],
     stack_top: @mutable u64
-)
+) -> bool
     requires rn_start <= row_node_count && rn_len <= row_node_count - rn_start && i <= rn_len
     terminates by rn_len - i
 {
@@ -1750,12 +1718,10 @@ machine push_plan_all_rows_loop(
                     $stack_top = top + 1u64;
                     push_plan_all_rows_loop(rn_start, rn_len, row_node_count, i + 1u64, stack, stack_top)
                 },
-                _ -> {
-                }
+                _ -> false
             }
         },
-        _ -> {
-        }
+        _ -> true
     }
 }
 
@@ -1769,7 +1735,7 @@ machine push_node_edges_loop(
     plan_row_node_lens: @[u64],
     stack: @mutable [u64],
     stack_top: @mutable u64
-)
+) -> bool
     requires e_start <= row_edges.length && e_len <= row_edges.length - e_start && ei <= e_len
     terminates by e_len - ei
 {
@@ -1781,32 +1747,10 @@ machine push_node_edges_loop(
                     let rn_start: u64 = plan_row_node_starts[edge.target_plan];
                     let rn_len: u64 = plan_row_node_lens[edge.target_plan];
                     transition rn_start > row_node_count {
-                        true ->
-                            push_node_edges_loop(
-                                row_edges,
-                                e_start,
-                                e_len,
-                                ei + 1u64,
-                                row_node_count,
-                                plan_row_node_starts,
-                                plan_row_node_lens,
-                                stack,
-                                stack_top
-                            ),
+                        true -> false,
                         _ -> {
                             transition rn_len > row_node_count - rn_start {
-                                true ->
-                                    push_node_edges_loop(
-                                        row_edges,
-                                        e_start,
-                                        e_len,
-                                        ei + 1u64,
-                                        row_node_count,
-                                        plan_row_node_starts,
-                                        plan_row_node_lens,
-                                        stack,
-                                        stack_top
-                                    ),
+                                true -> false,
                                 _ -> {
                                     transition edge.has_target_row {
                                         true -> {
@@ -1830,10 +1774,16 @@ machine push_node_edges_loop(
                                                                 stack_top
                                                             )
                                                         },
-                                                        _ -> {
-                                                        }
+                                                        _ -> false
                                                     }
                                                 },
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> {
+                                            let pushed_all: bool = push_plan_all_rows_loop(rn_start, rn_len, row_node_count, 0u64, stack, stack_top);
+                                            transition !pushed_all {
+                                                true -> false,
                                                 _ ->
                                                     push_node_edges_loop(
                                                         row_edges,
@@ -1847,20 +1797,6 @@ machine push_node_edges_loop(
                                                         stack_top
                                                     )
                                             }
-                                        },
-                                        _ -> {
-                                            push_plan_all_rows_loop(rn_start, rn_len, row_node_count, 0u64, stack, stack_top);
-                                            push_node_edges_loop(
-                                                row_edges,
-                                                e_start,
-                                                e_len,
-                                                ei + 1u64,
-                                                row_node_count,
-                                                plan_row_node_starts,
-                                                plan_row_node_lens,
-                                                stack,
-                                                stack_top
-                                            )
                                         }
                                     }
                                 }
@@ -1868,11 +1804,10 @@ machine push_node_edges_loop(
                         }
                     }
                 },
-                _ -> push_node_edges_loop(row_edges, e_start, e_len, ei + 1u64, row_node_count, plan_row_node_starts, plan_row_node_lens, stack, stack_top)
+                _ -> false
             }
         },
-        _ -> {
-        }
+        _ -> true
     }
 }
 
@@ -1883,21 +1818,33 @@ machine check_node_direct_entries(
     invocations: @[ServiceSynchronousInvocation],
     allowed_start: u64,
     allowed_len: u64
-) -> u64 {
+) -> CeilingDfsResult {
     let authored_bit: u64 = 1u64 << 63u64;
     let is_authored: bool = (node.direct_start & authored_bit) != 0u64;
     let raw_start: u64 = node.direct_start & (authored_bit - 1u64);
     transition is_authored {
         true -> {
             transition raw_start > authored_entries.length || node.direct_len > authored_entries.length - raw_start {
-                true -> 0u64,
-                _ -> check_direct_entries_loop(authored_entries, raw_start, node.direct_len, 0u64, invocations, allowed_start, allowed_len)
+                true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
+                _ -> {
+                    let uncovered: u64 = check_direct_entries_loop(authored_entries, raw_start, node.direct_len, 0u64, invocations, allowed_start, allowed_len);
+                    transition uncovered != 0u64 {
+                        true -> CeilingDfsResult { status: SYNC_ERR_CEILING_EXCEEDED, uncovered_id: uncovered },
+                        _ -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 }
+                    }
+                }
             }
         },
         _ -> {
             transition raw_start > checked_entries.length || node.direct_len > checked_entries.length - raw_start {
-                true -> 0u64,
-                _ -> check_direct_entries_loop(checked_entries, raw_start, node.direct_len, 0u64, invocations, allowed_start, allowed_len)
+                true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
+                _ -> {
+                    let uncovered: u64 = check_direct_entries_loop(checked_entries, raw_start, node.direct_len, 0u64, invocations, allowed_start, allowed_len);
+                    transition uncovered != 0u64 {
+                        true -> CeilingDfsResult { status: SYNC_ERR_CEILING_EXCEEDED, uncovered_id: uncovered },
+                        _ -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 }
+                    }
+                }
             }
         }
     }
@@ -1919,69 +1866,61 @@ machine check_reachable_ceiling_dfs(
     stack_top: @mutable u64,
     rem_unvisited: u64,
     cur_top: u64
-) -> u64
+) -> CeilingDfsResult
     requires row_node_count <= row_nodes.length && stack.length <= 256u64 && rem_unvisited <= 256u64 && cur_top <= 256u64
     terminates by 257u64 * rem_unvisited + cur_top
 {
-    transition cur_top == 0u64 || cur_top > stack.length {
-        true -> 0u64,
+    transition cur_top == 0u64 {
+        true -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 },
         _ -> {
-            let next_top: u64 = cur_top - 1u64;
-            let node_idx: u64 = stack[next_top];
-            $stack_top = next_top;
-            transition node_idx >= row_node_count || node_idx >= visited.length {
-                true ->
-                    check_reachable_ceiling_dfs(
-                        row_nodes,
-                        row_node_count,
-                        row_edges,
-                        plan_row_node_starts,
-                        plan_row_node_lens,
-                        checked_entries,
-                        authored_entries,
-                        invocations,
-                        allowed_start,
-                        allowed_len,
-                        visited,
-                        stack,
-                        stack_top,
-                        rem_unvisited,
-                        next_top
-                    ),
+            transition cur_top > stack.length {
+                true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: 0u64 },
                 _ -> {
-                    transition visited[node_idx] != 0u8 {
-                        true ->
-                            check_reachable_ceiling_dfs(
-                                row_nodes,
-                                row_node_count,
-                                row_edges,
-                                plan_row_node_starts,
-                                plan_row_node_lens,
-                                checked_entries,
-                                authored_entries,
-                                invocations,
-                                allowed_start,
-                                allowed_len,
-                                visited,
-                                stack,
-                                stack_top,
-                                rem_unvisited,
-                                next_top
-                            ),
+                    let next_top: u64 = cur_top - 1u64;
+                    let node_idx: u64 = stack[next_top];
+                    $stack_top = next_top;
+                    transition node_idx >= row_node_count || node_idx >= visited.length {
+                        true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node_idx },
                         _ -> {
-                            visited[node_idx] = 1u8;
-                            let node: RowCompositionNode = row_nodes[node_idx];
-                            let uncovered: u64 = check_node_direct_entries(node, checked_entries, authored_entries, invocations, allowed_start, allowed_len);
-                            transition uncovered != 0u64 {
-                                true -> uncovered,
+                            transition visited[node_idx] != 0u8 {
+                                true ->
+                                    check_reachable_ceiling_dfs(
+                                        row_nodes,
+                                        row_node_count,
+                                        row_edges,
+                                        plan_row_node_starts,
+                                        plan_row_node_lens,
+                                        checked_entries,
+                                        authored_entries,
+                                        invocations,
+                                        allowed_start,
+                                        allowed_len,
+                                        visited,
+                                        stack,
+                                        stack_top,
+                                        rem_unvisited,
+                                        next_top
+                                    ),
                                 _ -> {
-                                    let ne_s: u64 = node.edges_start;
-                                    let ne_l: u64 = node.edges_len;
-                                    transition ne_s <= row_edges.length {
-                                        true -> {
-                                            transition ne_l <= row_edges.length - ne_s {
-                                                true -> {
-                                                    push_node_edges_loop(
+                                    visited[node_idx] = 1u8;
+                                    let node: RowCompositionNode = row_nodes[node_idx];
+                                    let direct_res: CeilingDfsResult = check_node_direct_entries(
+                                        node,
+                                        checked_entries,
+                                        authored_entries,
+                                        invocations,
+                                        allowed_start,
+                                        allowed_len
+                                    );
+                                    transition direct_res.status != SYNC_OK {
+                                        true -> direct_res,
+                                        _ -> {
+                                            let ne_s: u64 = node.edges_start;
+                                            let ne_l: u64 = node.edges_len;
+                                            transition ne_s > row_edges.length || ne_l > row_edges.length - ne_s {
+                                                true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
+                                                _ -> {
+                                                    let push_ok: bool = push_node_edges_loop(
                                                         row_edges,
                                                         ne_s,
                                                         ne_l,
@@ -1993,66 +1932,35 @@ machine check_reachable_ceiling_dfs(
                                                         stack_top
                                                     );
                                                     let pushed_top: u64 = $stack_top;
-                                                    transition rem_unvisited > 0u64 && pushed_top <= 256u64 && (257u64 * (rem_unvisited - 1u64) + pushed_top) < (257u64 * rem_unvisited + cur_top) {
-                                                        true ->
-                                                            check_reachable_ceiling_dfs(
-                                                                row_nodes,
-                                                                row_node_count,
-                                                                row_edges,
-                                                                plan_row_node_starts,
-                                                                plan_row_node_lens,
-                                                                checked_entries,
-                                                                authored_entries,
-                                                                invocations,
-                                                                allowed_start,
-                                                                allowed_len,
-                                                                visited,
-                                                                stack,
-                                                                stack_top,
-                                                                rem_unvisited - 1u64,
-                                                                pushed_top
-                                                            ),
-                                                        _ -> 0u64
+                                                    transition !push_ok {
+                                                        true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
+                                                        _ -> {
+                                                            transition rem_unvisited > 0u64 && pushed_top <= 256u64 && (257u64 * (rem_unvisited - 1u64) + pushed_top) < (257u64 * rem_unvisited + cur_top) {
+                                                                true ->
+                                                                    check_reachable_ceiling_dfs(
+                                                                        row_nodes,
+                                                                        row_node_count,
+                                                                        row_edges,
+                                                                        plan_row_node_starts,
+                                                                        plan_row_node_lens,
+                                                                        checked_entries,
+                                                                        authored_entries,
+                                                                        invocations,
+                                                                        allowed_start,
+                                                                        allowed_len,
+                                                                        visited,
+                                                                        stack,
+                                                                        stack_top,
+                                                                        rem_unvisited - 1u64,
+                                                                        pushed_top
+                                                                    ),
+                                                                _ -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id }
+                                                            }
+                                                        }
                                                     }
-                                                },
-                                                _ ->
-                                                    check_reachable_ceiling_dfs(
-                                                        row_nodes,
-                                                        row_node_count,
-                                                        row_edges,
-                                                        plan_row_node_starts,
-                                                        plan_row_node_lens,
-                                                        checked_entries,
-                                                        authored_entries,
-                                                        invocations,
-                                                        allowed_start,
-                                                        allowed_len,
-                                                        visited,
-                                                        stack,
-                                                        stack_top,
-                                                        rem_unvisited,
-                                                        next_top
-                                                    )
+                                                }
                                             }
-                                        },
-                                        _ ->
-                                            check_reachable_ceiling_dfs(
-                                                row_nodes,
-                                                row_node_count,
-                                                row_edges,
-                                                plan_row_node_starts,
-                                                plan_row_node_lens,
-                                                checked_entries,
-                                                authored_entries,
-                                                invocations,
-                                                allowed_start,
-                                                allowed_len,
-                                                visited,
-                                                stack,
-                                                stack_top,
-                                                rem_unvisited,
-                                                next_top
-                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2086,9 +1994,16 @@ machine check_all_ceilings_loop(
             // Fast path: leaf row with no outgoing edges skips visited/stack setup.
             transition root.edges_len == 0u64 {
                 true -> {
-                    let uncovered: u64 = check_node_direct_entries(root, checked_entries, authored_entries, invocations, root.allowed_start, root.allowed_len);
-                    transition uncovered != 0u64 {
-                        true -> sync_err(SYNC_ERR_CEILING_EXCEEDED, root.plan_index, ri, uncovered),
+                    let direct_res: CeilingDfsResult = check_node_direct_entries(
+                        root,
+                        checked_entries,
+                        authored_entries,
+                        invocations,
+                        root.allowed_start,
+                        root.allowed_len
+                    );
+                    transition direct_res.status != SYNC_OK {
+                        true -> sync_err(direct_res.status, root.plan_index, ri, direct_res.uncovered_id),
                         _ ->
                             check_all_ceilings_loop(
                                 row_nodes,
@@ -2112,7 +2027,7 @@ machine check_all_ceilings_loop(
                             init_u8_zero(visited, row_node_count, 0u64);
                             stack[0u64] = ri;
                             mutable stack_top: u64 = 1u64;
-                            let uncovered: u64 = check_reachable_ceiling_dfs(
+                            let ceiling_res: CeilingDfsResult = check_reachable_ceiling_dfs(
                                 row_nodes,
                                 row_node_count,
                                 row_edges,
@@ -2129,8 +2044,8 @@ machine check_all_ceilings_loop(
                                 row_node_count,
                                 1u64
                             );
-                            transition uncovered != 0u64 {
-                                true -> sync_err(SYNC_ERR_CEILING_EXCEEDED, root.plan_index, ri, uncovered),
+                            transition ceiling_res.status != SYNC_OK {
+                                true -> sync_err(ceiling_res.status, root.plan_index, ri, ceiling_res.uncovered_id),
                                 _ ->
                                     check_all_ceilings_loop(
                                         row_nodes,
@@ -2220,11 +2135,11 @@ public machine validate_selected_synchronous_composition(
             transition build_res.status != SYNC_OK {
                 true -> build_res,
                 _ -> {
-                    transition plans.length > scratch.color.length {
+                    transition plans.length > scratch.color.length || plans.length > scratch.dfs_nodes.length || plans.length > scratch.dfs_edge_pos.length {
                         true -> sync_err(SYNC_ERR_CAPACITY, 0u64, 0u64, plans.length),
                         _ -> {
                             init_u8_zero(@mutable scratch.color[..], plans.length, 0u64);
-                            let cycle_node: u64 = check_cycles_loop(
+                            let cycle_res: CycleCheckResult = check_cycles_loop(
                                 plans.length,
                                 @scratch.plan_edge_starts[..],
                                 @scratch.plan_edge_lens[..],
@@ -2234,8 +2149,13 @@ public machine validate_selected_synchronous_composition(
                                 @mutable scratch.dfs_edge_pos[..],
                                 0u64
                             );
-                            transition cycle_node < plans.length {
-                                true -> sync_err(SYNC_ERR_CYCLE, cycle_node, 0u64, plans[cycle_node].schema_trait_name_id),
+                            transition cycle_res.status != SYNC_OK {
+                                true -> {
+                                    transition cycle_res.status == SYNC_ERR_CYCLE && cycle_res.node < plans.length {
+                                        true -> sync_err(SYNC_ERR_CYCLE, cycle_res.node, 0u64, plans[cycle_res.node].schema_trait_name_id),
+                                        _ -> sync_err(SYNC_ERR_CAPACITY, cycle_res.node, 0u64, plans.length)
+                                    }
+                                },
                                 _ -> {
                                     transition row_node_count > scratch.row_nodes.length {
                                         true -> sync_err(SYNC_ERR_CAPACITY, 0u64, 0u64, row_node_count),
