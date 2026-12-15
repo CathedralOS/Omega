@@ -196,6 +196,28 @@ public machine physical_slot_and_storage_parent(
         2,
         @mutable storage.storage_page
     ));
+    // Keep the admitted signature and selected parent intact, but replace
+    // the first field type with an undeclared name on the real core page.
+    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, extent);
+    match copied.ok && copied.next_pos >= 14 && copied.next_pos <= duplicate.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14));
+            require_true(!|storage_parent|::project_parent(
+                |targets|::entry_slot_semantic_arrival_requirement(primary),
+                "memory/extent.omg",
+                @duplicate[..copied.next_pos],
+                40,
+                6,
+                parent,
+                2,
+                @mutable storage.storage_page
+            ));
+            require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
+        }
+    };
     require_true(!|storage_parent|::project_parent("ProgramStorageEntry::other", "memory/extent.omg", extent, 40, 6, parent, 2, @mutable storage.storage_page));
     require_true(storage.storage_page.generation == 0);
     let last: |driver|::EntryContractSourceFile = storage.sources.files[2];
@@ -638,6 +660,24 @@ machine check_binding(
     }
 }
 
+machine corrupt_address(
+    source: @mutable [u8],
+    end: u64
+) -> bool
+    requires end <= source.length
+    terminates by source.length - end
+{
+    transition {
+        end < 14 -> false,
+        |targets|::bytes_eq(@source[end - 14..end], "base: address;") -> {
+            source[end - 8] = 90u8;
+            true
+        },
+        end < source.length -> corrupt_address(source, end + 1),
+        _ -> false
+    }
+}
+
 machine check_storage(
     page: @|storage_parent|::Page
 )
@@ -664,6 +704,21 @@ machine check_storage(
         true -> {
             let extent: u32 = page.surface.types.pool.args[first];
             require_true(|typed|::type_kind(@page.surface.types.pool, extent) == |typed|::TY_KIND_DATA && extent == page.surface.types.pool.args[first + 1]);
+            let owner: u32 = |typed|::type_data_a(@page.surface.types.pool, extent);
+            let base: u64 = |symbols|::find_child_by_name_and_kind(
+                @page.symbols,
+                owner,
+                |symbols|::lookup_name_id(@page.symbols.names, "base"),
+                |symbols|::KIND_FIELD
+            ) as u64;
+            let length: u64 = |symbols|::find_child_by_name_and_kind(
+                @page.symbols,
+                owner,
+                |symbols|::lookup_name_id(@page.symbols.names, "length"),
+                |symbols|::KIND_FIELD
+            ) as u64;
+            require_true(base > 0 && base <= page.surface.types.sym_types.length && page.surface.types.sym_types[base - 1] == |typed|::TYPE_ADDRESS);
+            require_true(length > 0 && length <= page.surface.types.sym_types.length && page.surface.types.sym_types[length - 1] == |typed|::TYPE_U64);
         },
         false -> {
             crash Trap;
