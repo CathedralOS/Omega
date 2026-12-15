@@ -752,6 +752,43 @@ public machine test_wide_division_policies_distinguish_the_signed_endpoints(
     require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, saturating_remainder, @buffers.scalars_a, zero, @mutable buffers.expr_scratch));
 }
 
+public machine test_wide_division_policies_keep_truncation_and_reject_zero(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
+    let numerator: [u64; 3] = [1u64, 0u64, 1u64];
+    let dividend: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @numerator[..]);
+    let divisor: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(2i64));
+    let whole: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 0x8000000000000000u64, 0u64);
+    let residual: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(-1i64));
+    let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
+    check_policy(buffers, signed, |scalar_terms|::SCALAR_KIND_WRAPPING_DIVIDE, dividend, divisor, zero, whole);
+    check_policy(buffers, signed, |scalar_terms|::SCALAR_KIND_SATURATING_DIVIDE, dividend, divisor, zero, whole);
+    check_policy(buffers, signed, |scalar_terms|::SCALAR_KIND_WRAPPING_REMAINDER, dividend, divisor, zero, residual);
+    check_policy(buffers, signed, |scalar_terms|::SCALAR_KIND_SATURATING_REMAINDER, dividend, divisor, zero, residual);
+
+    machine check_policy(
+        buffers: @mutable PropositionsTestBufs,
+        carrier: |integer_types|::IntegerType,
+        kind: u8,
+        dividend: u16,
+        divisor: u16,
+        zero: u16,
+        expected: u16
+    )
+        crashes? Trap
+    {
+        let defined: u16 = push_integer_binary(buffers, kind, carrier, dividend, divisor);
+        check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, defined, expected, true);
+        let undefined: u16 = push_integer_binary(buffers, kind, carrier, dividend, zero);
+        check_unknown(buffers, carrier, undefined);
+    }
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )

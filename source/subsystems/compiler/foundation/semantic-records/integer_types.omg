@@ -4,6 +4,7 @@
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {wire}/codec_bytes.omg as cb;
+use numerics/arithmetic.omg;
 use numerics/integer_carrier.omg as ic;
 use semantic-records/scalars.omg as sc;
 use semantic-records/bit_ranges.omg as br;
@@ -672,6 +673,7 @@ public machine multiply_signed_magnitudes(
 // consume either a quotient or a remainder without copying the result.
 public machine divide_signed_magnitudes(
     carrier: IntegerType,
+    policy: u8,
     dividend_negative: bool,
     dividend: @[u64],
     divisor_negative: bool,
@@ -683,8 +685,10 @@ public machine divide_signed_magnitudes(
     let quotient_negative: bool = dividend_negative != divisor_negative;
     transition {
         dividend.length == 0u64 || divisor.length == 0u64 || divisor[divisor.length - 1u64] == 0u64 -> unavailable(),
-        want_remainder -> divide(carrier, quotient_negative, dividend_negative, dividend, divisor, scratch, destination, true),
-        _ -> divide(carrier, quotient_negative, dividend_negative, dividend, divisor, destination, scratch, false)
+        policy != |arithmetic|::ARITH_EXACT && (!int_type_has_closed_bits(carrier) || (policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING)) ->
+            unavailable(),
+        want_remainder -> divide(carrier, policy, quotient_negative, dividend_negative, dividend, divisor, scratch, destination, true),
+        _ -> divide(carrier, policy, quotient_negative, dividend_negative, dividend, divisor, destination, scratch, false)
     }
 
     machine unavailable(
@@ -692,8 +696,17 @@ public machine divide_signed_magnitudes(
         MagnitudeResult { negative: false, length: 0u64 }
     }
 
+    machine fits_carrier(
+        carrier: IntegerType,
+        negative: bool,
+        limbs: @[u64]
+    ) -> bool {
+        compact_from_magnitude(carrier, negative, limbs).some || int_type_admits_wide(carrier, negative, limbs)
+    }
+
     machine divide(
         carrier: IntegerType,
+        policy: u8,
         quotient_negative: bool,
         dividend_negative: bool,
         dividend: @[u64],
@@ -720,9 +733,18 @@ public machine divide_signed_magnitudes(
                 let whole: MagnitudeResult = trimmed(quotient, count, quotient_negative);
                 transition {
                     whole.length > quotient.length -> unavailable(),
-                    // MIN % -1 is undefined because the quotient does not fit.
-                    !compact_from_magnitude(carrier, whole.negative, @quotient[0u64..whole.length]).some && !int_type_admits_wide(carrier, whole.negative, @quotient[0u64..whole.length]) ->
-                        unavailable(),
+                    !fits_carrier(carrier, whole.negative, @quotient[0u64..whole.length]) -> {
+                        // An admitted MIN divided by -1 is the only quotient
+                        // overflow. Its magnitude is already in quotient and
+                        // the residual is zero. MAX is one less in magnitude.
+                        transition {
+                            policy == |arithmetic|::ARITH_EXACT || !dividend_negative || quotient_negative -> unavailable(),
+                            divisor.length != 1u64 || divisor[0u64] != 1u64 || !fits_carrier(carrier, true, dividend) -> unavailable(),
+                            want_remainder -> trimmed(residual, divisor.length, false),
+                            policy == |arithmetic|::ARITH_WRAPPING -> MagnitudeResult { negative: true, length: whole.length },
+                            _ -> add_signed_magnitudes(false, dividend, true, divisor, quotient)
+                        }
+                    },
                     !want_remainder -> whole,
                     _ -> trimmed(residual, divisor.length, dividend_negative)
                 }
