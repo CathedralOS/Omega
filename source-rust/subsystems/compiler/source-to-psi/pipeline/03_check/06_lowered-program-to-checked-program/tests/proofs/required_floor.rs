@@ -917,3 +917,38 @@ fn an_indexed_conjunct_keeps_the_range_of_its_index() {
         }
     }
 }
+
+#[test]
+fn strict_order_gives_the_difference_a_positive_lower_bound() {
+    for ty in ["u8", "u64"] {
+        let source = format!(
+            "machine gap(x: {ty}, y: {ty}) -> {ty} {{
+                transition x > y {{
+                    true -> (x - y) - 1{ty},
+                    false -> 0{ty}
+                }}
+            }}"
+        );
+        for safe in [&source, &source.replace("x > y", "y < x")] {
+            let program = Program::of(safe);
+            program.judged(|_| {}).accepted();
+            program.judged_floor_only().accepted();
+        }
+        for unsafe_gap in [
+            source.replace("x > y", "x >= y"),
+            source.replace(") - 1", ") - 2"),
+        ] {
+            let program = Program::of(&unsafe_gap);
+            for refusal in [
+                program.judged(|_| {}).rejected(),
+                program.judged_floor_only().rejected(),
+            ] {
+                assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+                assert!(
+                    refusal.unproved[0].starts_with("OperationSafety"),
+                    "{refusal:?}"
+                );
+            }
+        }
+    }
+}
