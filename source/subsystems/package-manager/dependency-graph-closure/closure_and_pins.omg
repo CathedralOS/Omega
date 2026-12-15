@@ -382,8 +382,9 @@ machine check_missing_targets_edges_loop(
     transition idx >= len {
         true -> false,
         false -> {
-            let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, start + idx);
-            match t_pos >= node_count {
+            let edge_slot: u64 = start + idx;
+            let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, edge_slot);
+            match edges[edge_slot].purpose > PURPOSE_BUILD || t_pos >= node_count {
                 true -> true,
                 false -> check_missing_targets_edges_loop(nodes, node_count, edges, resolved_targets, start, idx + 1u64, len)
             }
@@ -1127,62 +1128,62 @@ public machine resolve_git_exact_revision(
         tree_id: 0u64,
         acquisition: ACQ_ALLOW_FETCH
     };
-    match has_pins {
-        true -> {
-            let bypassed: bool = contains_u32_loop(update_lineages, 0u64, update_count, req_lineage_id);
-            match bypassed {
-                true ->
-                    match offline {
+    match pin_acquisition > ACQ_LOCKED_CACHE_ONLY {
+        true -> GitExactRevisionResult {
+                status: GIT_ERR_INVALID_ACQUISITION,
+                commit_id: 0u64,
+                has_tree: false,
+                tree_id: 0u64,
+                acquisition: ACQ_OFFLINE
+            },
+        false ->
+            match has_pins {
+                true -> {
+                    let bypassed: bool = contains_u32_loop(update_lineages, 0u64, update_count, req_lineage_id);
+                    match bypassed {
                         true ->
-                            GitExactRevisionResult {
-                                status: GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN,
-                                commit_id: 0u64,
-                                has_tree: false,
-                                tree_id: 0u64,
-                                acquisition: ACQ_OFFLINE
-                            },
-                        false -> zero
-                    },
-                false -> {
-                    let scan: PinScanState = scan_pins_loop(
-                        pins,
-                        0u64,
-                        pin_count,
-                        req_locator_id,
-                        req_revision_id,
-                        PinScanState {
-                            found: false,
-                            error_status: 0u8,
-                            is_git_resolution: false,
-                            commit_id: 0u64,
-                            tree_id: 0u64
-                        }
-                    );
-                    match scan.error_status != 0u8 {
-                        true -> GitExactRevisionResult {
-                                status: scan.error_status,
-                                commit_id: 0u64,
-                                has_tree: false,
-                                tree_id: 0u64,
-                                acquisition: ACQ_OFFLINE
-                            },
-                        false ->
-                            match scan.found {
+                            match offline {
                                 true ->
-                                    match !scan.is_git_resolution {
+                                    GitExactRevisionResult {
+                                        status: GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_OFFLINE
+                                    },
+                                false -> zero
+                            },
+                        false -> {
+                            let scan: PinScanState = scan_pins_loop(
+                                pins,
+                                0u64,
+                                pin_count,
+                                req_locator_id,
+                                req_revision_id,
+                                PinScanState {
+                                    found: false,
+                                    error_status: 0u8,
+                                    is_git_resolution: false,
+                                    commit_id: 0u64,
+                                    tree_id: 0u64
+                                }
+                            );
+                            match scan.error_status != 0u8 {
+                                true ->
+                                    GitExactRevisionResult {
+                                        status: scan.error_status,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_OFFLINE
+                                    },
+                                false ->
+                                    match scan.found {
                                         true ->
-                                            GitExactRevisionResult {
-                                                status: GIT_ERR_NON_GIT_RESOLUTION,
-                                                commit_id: 0u64,
-                                                has_tree: false,
-                                                tree_id: 0u64,
-                                                acquisition: ACQ_OFFLINE
-                                            },
-                                        false ->
-                                            match !offline && pin_acquisition > ACQ_LOCKED_CACHE_ONLY {
+                                            match !scan.is_git_resolution {
                                                 true ->
                                                     GitExactRevisionResult {
-                                                        status: GIT_ERR_INVALID_ACQUISITION,
+                                                        status: GIT_ERR_NON_GIT_RESOLUTION,
                                                         commit_id: 0u64,
                                                         has_tree: false,
                                                         tree_id: 0u64,
@@ -1199,49 +1200,49 @@ public machine resolve_git_exact_revision(
                                                             false -> pin_acquisition
                                                         }
                                                     }
-                                            }
-                                    },
-                                false ->
-                                    match offline {
-                                        true ->
-                                            GitExactRevisionResult {
-                                                status: GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN,
-                                                commit_id: 0u64,
-                                                has_tree: false,
-                                                tree_id: 0u64,
-                                                acquisition: ACQ_OFFLINE
                                             },
-                                        false -> zero
+                                        false ->
+                                            match offline {
+                                                true ->
+                                                    GitExactRevisionResult {
+                                                        status: GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN,
+                                                        commit_id: 0u64,
+                                                        has_tree: false,
+                                                        tree_id: 0u64,
+                                                        acquisition: ACQ_OFFLINE
+                                                    },
+                                                false -> zero
+                                            }
                                     }
                             }
-                    }
-                }
-            }
-        },
-        false ->
-            match is_full_git_commit_hex(req_revision_bytes) {
-                true ->
-                    GitExactRevisionResult {
-                        status: GIT_RES_EXACT,
-                        commit_id: parsed_commit_id,
-                        has_tree: false,
-                        tree_id: 0u64,
-                        acquisition: match offline {
-                            true -> ACQ_OFFLINE,
-                            false -> ACQ_ALLOW_FETCH
                         }
-                    },
+                    }
+                },
                 false ->
-                    match offline {
+                    match is_full_git_commit_hex(req_revision_bytes) {
                         true ->
                             GitExactRevisionResult {
-                                status: GIT_ERR_OFFLINE_NEEDS_FULL_COMMIT,
-                                commit_id: 0u64,
+                                status: GIT_RES_EXACT,
+                                commit_id: parsed_commit_id,
                                 has_tree: false,
                                 tree_id: 0u64,
-                                acquisition: ACQ_OFFLINE
+                                acquisition: match offline {
+                                    true -> ACQ_OFFLINE,
+                                    false -> ACQ_ALLOW_FETCH
+                                }
                             },
-                        false -> zero
+                        false ->
+                            match offline {
+                                true ->
+                                    GitExactRevisionResult {
+                                        status: GIT_ERR_OFFLINE_NEEDS_FULL_COMMIT,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_OFFLINE
+                                    },
+                                false -> zero
+                            }
                     }
             }
     }
@@ -1308,8 +1309,8 @@ machine match_packages_loop(
         false -> {
             let b: LockedPackageEntry = recorded[idx];
             let a: LockedPackageEntry = fresh[idx];
-            let ok: bool = b.key_id == a.key_id && (b.key_id == root_key || b.resolution_hash == a.resolution_hash) && b.navigation_id == a.navigation_id
-                && b.projection_hash == a.projection_hash;
+            let ok: bool = b.key_id == a.key_id && b.lineage_id == a.lineage_id && (b.key_id == root_key || b.resolution_hash == a.resolution_hash)
+                && b.navigation_id == a.navigation_id && b.projection_hash == a.projection_hash;
             match ok {
                 true -> match_packages_loop(recorded, fresh, idx + 1u64, count, root_key),
                 false -> false
@@ -1335,6 +1336,12 @@ public machine mutable_local_graph_matches(
 ) -> bool
     requires rec_count <= recorded.length && fresh_count <= fresh.length
 {
-    rec_context_hash == fresh_context_hash && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role && rec_root_key == fresh_root_key
-        && rec_count == fresh_count && dep_requests_equal && match_packages_loop(recorded, fresh, 0u64, rec_count, rec_root_key)
+    rec_root_role <= ROLE_WORKSPACE && rec_context_hash == fresh_context_hash && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role
+        && rec_root_key == fresh_root_key && rec_count == fresh_count && dep_requests_equal && match_packages_loop(
+        recorded,
+        fresh,
+        0u64,
+        rec_count,
+        rec_root_key
+    )
 }

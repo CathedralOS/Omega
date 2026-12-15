@@ -45,8 +45,78 @@ public machine validate_external_lifetime_partition(
         false ->
             match trait_lifetime_arguments.length == 0u64 {
                 true -> 0u8,
-                false -> walk(lifetime_parameter_count, trait_lifetime_arguments, requirement_lifetime_partition, seen_scratch, 0u64, 0u64)
+                false -> {
+                    let pre: u8 = precheck(lifetime_parameter_count, trait_lifetime_arguments, requirement_lifetime_partition, seen_scratch.length, 0u64, 0u64);
+                    match pre != 0u8 {
+                        true -> pre,
+                        false -> walk(lifetime_parameter_count, trait_lifetime_arguments, requirement_lifetime_partition, seen_scratch, 0u64, 0u64)
+                    }
+                }
             }
+    }
+
+    machine find_prior_arg(
+        args: @[u32],
+        limit: u64,
+        target: u32,
+        pos: u64
+    ) -> u64
+        requires limit <= args.length
+        requires pos <= limit
+        ensures result <= limit
+        terminates by limit - pos
+    {
+        transition pos < limit {
+            false -> limit,
+            true ->
+                match args[pos] == target {
+                    true -> pos,
+                    false -> find_prior_arg(args, limit, target, pos + 1u64)
+                }
+        }
+    }
+
+    machine precheck(
+        lifetime_parameter_count: u64,
+        args: @[u32],
+        partition: @[u32],
+        scratch_cap: u64,
+        distinct_count: u64,
+        idx: u64
+    ) -> u8
+        requires args.length == partition.length
+        requires idx <= args.length
+        requires distinct_count <= idx
+        terminates by args.length - idx
+    {
+        transition idx < args.length {
+            false -> 0u8,
+            true -> {
+                let ord: u32 = args[idx];
+                match (ord as u64) >= lifetime_parameter_count {
+                    true -> 1u8,
+                    false -> {
+                        let prior: u64 = find_prior_arg(args, idx, ord, 0u64);
+                        match prior < idx {
+                            true ->
+                                match partition[idx] != partition[prior] {
+                                    true -> 2u8,
+                                    false -> precheck(lifetime_parameter_count, args, partition, scratch_cap, distinct_count, idx + 1u64)
+                                },
+                            false ->
+                                match distinct_count >= scratch_cap {
+                                    true -> 3u8,
+                                    false ->
+                                        match (partition[idx] as u64) != distinct_count {
+                                            true -> 2u8,
+                                            false -> precheck(lifetime_parameter_count, args, partition, scratch_cap, distinct_count + 1u64, idx + 1u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine walk(
