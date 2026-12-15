@@ -70,27 +70,25 @@ public data ScopedAdmissionSummary [copy] {
 }
 
 machine count_executable_machines(
-    machines: [MachineBodySummary; 8],
-    machine_count: u64,
+    machines: @[MachineBodySummary],
     machine_index: u64,
     executable_count: u64
 ) -> u64
-    requires machine_count <= 8u64
-    requires machine_index <= machine_count
+    requires machine_index <= machines.length
     requires executable_count <= machine_index
-    terminates by (machine_count - machine_index) -> |nat|::Nat::Descending
+    terminates by (machines.length - machine_index) -> |nat|::Nat::Descending
 {
-    transition machine_index >= machine_count {
+    transition machine_index >= machines.length {
         true -> {
             executable_count
         },
         false -> {
             transition machines[machine_index].block_count > 0u64 {
                 true -> {
-                    count_executable_machines(machines, machine_count, machine_index + 1u64, executable_count + 1u64)
+                    count_executable_machines(machines, machine_index + 1u64, executable_count + 1u64)
                 },
                 false -> {
-                    count_executable_machines(machines, machine_count, machine_index + 1u64, executable_count)
+                    count_executable_machines(machines, machine_index + 1u64, executable_count)
                 }
             }
         }
@@ -100,11 +98,8 @@ machine count_executable_machines(
 public machine capture_folded_entry_roots(
     has_program_entry_contract: bool,
     program_entry_contract_count: u64,
-    machines: [MachineBodySummary; 8],
-    machine_count: u64
-) -> FoldedEntryCaptureSummary
-    requires machine_count <= 8u64
-{
+    machines: @[MachineBodySummary]
+) -> FoldedEntryCaptureSummary {
     transition has_program_entry_contract {
         true -> {
             transition program_entry_contract_count == 1u64 {
@@ -125,7 +120,7 @@ public machine capture_folded_entry_roots(
         false -> {
             transition program_entry_contract_count == 0u64 {
                 true -> {
-                    let executable_count: u64 = count_executable_machines(machines, machine_count, 0u64, 0u64);
+                    let executable_count: u64 = count_executable_machines(machines, 0u64, 0u64);
                     transition executable_count > 0u64 {
                         true -> {
                             FoldedEntryCaptureSummary {
@@ -153,16 +148,14 @@ public machine capture_folded_entry_roots(
 }
 
 machine contains_identifier(
-    identifiers: [u64; 8],
-    identifier_count: u64,
+    identifiers: @[u64],
     needle: u64,
     identifier_index: u64
 ) -> bool
-    requires identifier_count <= 8u64
-    requires identifier_index <= identifier_count
-    terminates by (identifier_count - identifier_index) -> |nat|::Nat::Descending
+    requires identifier_index <= identifiers.length
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
 {
-    transition identifier_index >= identifier_count {
+    transition identifier_index >= identifiers.length {
         true -> {
             false
         },
@@ -172,7 +165,7 @@ machine contains_identifier(
                     true
                 },
                 false -> {
-                    contains_identifier(identifiers, identifier_count, needle, identifier_index + 1u64)
+                    contains_identifier(identifiers, needle, identifier_index + 1u64)
                 }
             }
         }
@@ -180,12 +173,12 @@ machine contains_identifier(
 }
 
 machine has_earlier_candidate_boundary(
-    candidates: [FoldedPlanCandidateRecord; 8],
+    candidates: @[FoldedPlanCandidateRecord],
     limit_index: u64,
     target_boundary: u64,
     scan_index: u64
 ) -> bool
-    requires limit_index <= 8u64
+    requires limit_index <= candidates.length
     requires scan_index <= limit_index
     terminates by (limit_index - scan_index) -> |nat|::Nat::Descending
 {
@@ -209,25 +202,21 @@ machine has_earlier_candidate_boundary(
 machine collect_folded_dependencies_loop(
     deployment_target_identifier: u64,
     layout_only: bool,
-    reached_boundaries: [u64; 8],
-    reached_count: u64,
-    candidates: [FoldedPlanCandidateRecord; 8],
-    candidate_count: u64,
+    reached_boundaries: @[u64],
+    candidates: @[FoldedPlanCandidateRecord],
     candidate_index: u64,
     dependency_count: u64,
     local_candidate_count: u64,
     independent_candidate_count: u64,
     has_bound_applications: bool
 ) -> FoldedClosureSummary
-    requires reached_count <= 8u64
-    requires candidate_count <= 8u64
-    requires candidate_index <= candidate_count
+    requires candidate_index <= candidates.length
     requires dependency_count <= candidate_index
     requires local_candidate_count <= candidate_index
     requires independent_candidate_count <= candidate_index
-    terminates by (candidate_count - candidate_index) -> |nat|::Nat::Descending
+    terminates by (candidates.length - candidate_index) -> |nat|::Nat::Descending
 {
-    transition candidate_index >= candidate_count {
+    transition candidate_index >= candidates.length {
         true -> {
             transition has_bound_applications && dependency_count > 0u64 {
                 true -> {
@@ -300,12 +289,7 @@ machine collect_folded_dependencies_loop(
                                                     }
                                                 },
                                                 false -> {
-                                                    let is_reached: bool = contains_identifier(
-                                                        reached_boundaries,
-                                                        reached_count,
-                                                        candidate.boundary_identifier,
-                                                        0u64
-                                                    );
+                                                    let is_reached: bool = contains_identifier(reached_boundaries, candidate.boundary_identifier, 0u64);
                                                     let next_dependencies: u64 = match is_reached {
                                                         true -> dependency_count + 1u64,
                                                         false -> dependency_count
@@ -323,9 +307,7 @@ machine collect_folded_dependencies_loop(
                                                         deployment_target_identifier,
                                                         layout_only,
                                                         reached_boundaries,
-                                                        reached_count,
                                                         candidates,
-                                                        candidate_count,
                                                         candidate_index + 1u64,
                                                         next_dependencies,
                                                         next_local,
@@ -354,14 +336,9 @@ public machine bind_folded_entry_closure(
     already_folded_or_optimized: bool,
     layout_only: bool,
     has_bound_applications: bool,
-    reached_boundaries: [u64; 8],
-    reached_count: u64,
-    candidates: [FoldedPlanCandidateRecord; 8],
-    candidate_count: u64
-) -> FoldedClosureSummary
-    requires reached_count <= 8u64
-    requires candidate_count <= 8u64
-{
+    reached_boundaries: @[u64],
+    candidates: @[FoldedPlanCandidateRecord]
+) -> FoldedClosureSummary {
     transition already_folded_or_optimized {
         true -> {
             FoldedClosureSummary {
@@ -387,9 +364,7 @@ public machine bind_folded_entry_closure(
                         actual_target_identifier,
                         layout_only,
                         reached_boundaries,
-                        reached_count,
                         candidates,
-                        candidate_count,
                         0u64,
                         0u64,
                         0u64,
@@ -403,16 +378,14 @@ public machine bind_folded_entry_closure(
 }
 
 machine has_later_boundary(
-    selected_bodies: [BoundaryImplementationRecord; 8],
-    selected_count: u64,
+    selected_bodies: @[BoundaryImplementationRecord],
     target_boundary: u64,
     scan_index: u64
 ) -> bool
-    requires selected_count <= 8u64
-    requires scan_index <= selected_count
-    terminates by (selected_count - scan_index) -> |nat|::Nat::Descending
+    requires scan_index <= selected_bodies.length
+    terminates by (selected_bodies.length - scan_index) -> |nat|::Nat::Descending
 {
-    transition scan_index >= selected_count {
+    transition scan_index >= selected_bodies.length {
         true -> {
             false
         },
@@ -422,7 +395,7 @@ machine has_later_boundary(
                     true
                 },
                 false -> {
-                    has_later_boundary(selected_bodies, selected_count, target_boundary, scan_index + 1u64)
+                    has_later_boundary(selected_bodies, target_boundary, scan_index + 1u64)
                 }
             }
         }
@@ -430,20 +403,16 @@ machine has_later_boundary(
 }
 
 machine verify_body_agreement_loop(
-    selected_bodies: [BoundaryImplementationRecord; 8],
-    selected_count: u64,
-    logical_bodies: [BoundaryImplementationRecord; 8],
-    logical_count: u64,
+    selected_bodies: @[BoundaryImplementationRecord],
+    logical_bodies: @[BoundaryImplementationRecord],
     body_index: u64
 ) -> BodyAgreementSummary
-    requires selected_count <= 8u64
-    requires logical_count <= 8u64
-    requires body_index <= selected_count
-    terminates by (selected_count - body_index) -> |nat|::Nat::Descending
+    requires body_index <= selected_bodies.length
+    terminates by (selected_bodies.length - body_index) -> |nat|::Nat::Descending
 {
-    transition body_index >= selected_count {
+    transition body_index >= selected_bodies.length {
         true -> {
-            transition selected_count != logical_count {
+            transition selected_bodies.length != logical_bodies.length {
                 true -> {
                     BodyAgreementSummary {
                         status_code: BODY_AGREEMENT_LOGICAL_DIVERGENCE,
@@ -460,7 +429,7 @@ machine verify_body_agreement_loop(
         },
         false -> {
             let current_selected: BoundaryImplementationRecord = selected_bodies[body_index];
-            transition has_later_boundary(selected_bodies, selected_count, current_selected.boundary_identifier, body_index + 1u64) {
+            transition has_later_boundary(selected_bodies, current_selected.boundary_identifier, body_index + 1u64) {
                 true -> {
                     BodyAgreementSummary {
                         status_code: BODY_AGREEMENT_COMPETING_BODIES,
@@ -468,7 +437,7 @@ machine verify_body_agreement_loop(
                     }
                 },
                 false -> {
-                    transition current_selected.boundary_identifier == 0u64 || current_selected.machine_identifier == 0u64 || body_index >= logical_count
+                    transition current_selected.boundary_identifier == 0u64 || current_selected.machine_identifier == 0u64 || body_index >= logical_bodies.length
                             || logical_bodies[body_index].boundary_identifier != current_selected.boundary_identifier || logical_bodies[body_index].machine_identifier != current_selected.machine_identifier {
                         true -> {
                             BodyAgreementSummary {
@@ -477,7 +446,7 @@ machine verify_body_agreement_loop(
                             }
                         },
                         false -> {
-                            verify_body_agreement_loop(selected_bodies, selected_count, logical_bodies, logical_count, body_index + 1u64)
+                            verify_body_agreement_loop(selected_bodies, logical_bodies, body_index + 1u64)
                         }
                     }
                 }
@@ -487,28 +456,21 @@ machine verify_body_agreement_loop(
 }
 
 public machine verify_selected_logical_body_agreement(
-    selected_bodies: [BoundaryImplementationRecord; 8],
-    selected_count: u64,
-    logical_bodies: [BoundaryImplementationRecord; 8],
-    logical_count: u64
-) -> BodyAgreementSummary
-    requires selected_count <= 8u64
-    requires logical_count <= 8u64
-{
-    verify_body_agreement_loop(selected_bodies, selected_count, logical_bodies, logical_count, 0u64)
+    selected_bodies: @[BoundaryImplementationRecord],
+    logical_bodies: @[BoundaryImplementationRecord]
+) -> BodyAgreementSummary {
+    verify_body_agreement_loop(selected_bodies, logical_bodies, 0u64)
 }
 
 machine contains_call_site(
-    call_sites: [CallSiteRecord; 8],
-    call_site_count: u64,
+    call_sites: @[CallSiteRecord],
     target_site: CallSiteRecord,
     site_index: u64
 ) -> bool
-    requires call_site_count <= 8u64
-    requires site_index <= call_site_count
-    terminates by (call_site_count - site_index) -> |nat|::Nat::Descending
+    requires site_index <= call_sites.length
+    terminates by (call_sites.length - site_index) -> |nat|::Nat::Descending
 {
-    transition site_index >= call_site_count {
+    transition site_index >= call_sites.length {
         true -> {
             false
         },
@@ -519,7 +481,7 @@ machine contains_call_site(
                     true
                 },
                 false -> {
-                    contains_call_site(call_sites, call_site_count, target_site, site_index + 1u64)
+                    contains_call_site(call_sites, target_site, site_index + 1u64)
                 }
             }
         }
@@ -527,59 +489,34 @@ machine contains_call_site(
 }
 
 machine count_retained_settlements(
-    settlements: [SettlementRecord; 8],
-    settlement_count: u64,
-    demands: [u64; 8],
-    demand_count: u64,
-    executed_boundaries: [u64; 8],
-    executed_boundary_count: u64,
+    settlements: @[SettlementRecord],
+    demands: @[u64],
+    executed_boundaries: @[u64],
     settlement_index: u64,
     retained_count: u64
 ) -> u64
-    requires settlement_count <= 8u64
-    requires demand_count <= 8u64
-    requires executed_boundary_count <= 8u64
-    requires settlement_index <= settlement_count
+    requires settlement_index <= settlements.length
     requires retained_count <= settlement_index
-    terminates by (settlement_count - settlement_index) -> |nat|::Nat::Descending
+    terminates by (settlements.length - settlement_index) -> |nat|::Nat::Descending
 {
-    transition settlement_index >= settlement_count {
+    transition settlement_index >= settlements.length {
         true -> {
             retained_count
         },
         false -> {
             let settlement: SettlementRecord = settlements[settlement_index];
-            let demanded: bool = contains_identifier(demands, demand_count, settlement.requirement_identifier, 0u64);
+            let demanded: bool = contains_identifier(demands, settlement.requirement_identifier, 0u64);
             let boundary_executed: bool = !settlement.has_matched_boundary || contains_identifier(
                 executed_boundaries,
-                executed_boundary_count,
                 settlement.matched_boundary_identifier,
                 0u64
             );
             transition demanded && boundary_executed {
                 true -> {
-                    count_retained_settlements(
-                        settlements,
-                        settlement_count,
-                        demands,
-                        demand_count,
-                        executed_boundaries,
-                        executed_boundary_count,
-                        settlement_index + 1u64,
-                        retained_count + 1u64
-                    )
+                    count_retained_settlements(settlements, demands, executed_boundaries, settlement_index + 1u64, retained_count + 1u64)
                 },
                 false -> {
-                    count_retained_settlements(
-                        settlements,
-                        settlement_count,
-                        demands,
-                        demand_count,
-                        executed_boundaries,
-                        executed_boundary_count,
-                        settlement_index + 1u64,
-                        retained_count
-                    )
+                    count_retained_settlements(settlements, demands, executed_boundaries, settlement_index + 1u64, retained_count)
                 }
             }
         }
@@ -592,25 +529,19 @@ data CallbackScopeResult [copy] {
 }
 
 machine scope_callbacks_loop(
-    callbacks: [CallSiteRecord; 8],
-    callback_count: u64,
-    plan_call_sites: [CallSiteRecord; 8],
-    plan_call_site_count: u64,
-    module_call_sites: [CallSiteRecord; 8],
-    module_call_site_count: u64,
+    callbacks: @[CallSiteRecord],
+    plan_call_sites: @[CallSiteRecord],
+    module_call_sites: @[CallSiteRecord],
     callback_index: u64,
     retained_callback_count: u64,
     module_fallback_lookup_count: u64
 ) -> CallbackScopeResult
-    requires callback_count <= 8u64
-    requires plan_call_site_count <= 8u64
-    requires module_call_site_count <= 8u64
-    requires callback_index <= callback_count
+    requires callback_index <= callbacks.length
     requires retained_callback_count <= callback_index
     requires module_fallback_lookup_count <= callback_index
-    terminates by (callback_count - callback_index) -> |nat|::Nat::Descending
+    terminates by (callbacks.length - callback_index) -> |nat|::Nat::Descending
 {
-    transition callback_index >= callback_count {
+    transition callback_index >= callbacks.length {
         true -> {
             CallbackScopeResult {
                 retained_callback_count: retained_callback_count,
@@ -619,33 +550,27 @@ machine scope_callbacks_loop(
         },
         false -> {
             let callback_site: CallSiteRecord = callbacks[callback_index];
-            transition contains_call_site(plan_call_sites, plan_call_site_count, callback_site, 0u64) {
+            transition contains_call_site(plan_call_sites, callback_site, 0u64) {
                 true -> {
                     scope_callbacks_loop(
                         callbacks,
-                        callback_count,
                         plan_call_sites,
-                        plan_call_site_count,
                         module_call_sites,
-                        module_call_site_count,
                         callback_index + 1u64,
                         retained_callback_count + 1u64,
                         module_fallback_lookup_count
                     )
                 },
                 false -> {
-                    let absent_from_module: bool = !contains_call_site(module_call_sites, module_call_site_count, callback_site, 0u64);
+                    let absent_from_module: bool = !contains_call_site(module_call_sites, callback_site, 0u64);
                     let next_retained: u64 = match absent_from_module {
                         true -> retained_callback_count + 1u64,
                         false -> retained_callback_count
                     };
                     scope_callbacks_loop(
                         callbacks,
-                        callback_count,
                         plan_call_sites,
-                        plan_call_site_count,
                         module_call_sites,
-                        module_call_site_count,
                         callback_index + 1u64,
                         next_retained,
                         module_fallback_lookup_count + 1u64
@@ -657,47 +582,15 @@ machine scope_callbacks_loop(
 }
 
 public machine scope_prepared_provider_admission(
-    settlements: [SettlementRecord; 8],
-    settlement_count: u64,
-    demands: [u64; 8],
-    demand_count: u64,
-    executed_boundaries: [u64; 8],
-    executed_boundary_count: u64,
-    callbacks: [CallSiteRecord; 8],
-    callback_count: u64,
-    plan_call_sites: [CallSiteRecord; 8],
-    plan_call_site_count: u64,
-    module_call_sites: [CallSiteRecord; 8],
-    module_call_site_count: u64
-) -> ScopedAdmissionSummary
-    requires settlement_count <= 8u64
-    requires demand_count <= 8u64
-    requires executed_boundary_count <= 8u64
-    requires callback_count <= 8u64
-    requires plan_call_site_count <= 8u64
-    requires module_call_site_count <= 8u64
-{
-    let retained_settlement_count: u64 = count_retained_settlements(
-        settlements,
-        settlement_count,
-        demands,
-        demand_count,
-        executed_boundaries,
-        executed_boundary_count,
-        0u64,
-        0u64
-    );
-    let callback_scope: CallbackScopeResult = scope_callbacks_loop(
-        callbacks,
-        callback_count,
-        plan_call_sites,
-        plan_call_site_count,
-        module_call_sites,
-        module_call_site_count,
-        0u64,
-        0u64,
-        0u64
-    );
+    settlements: @[SettlementRecord],
+    demands: @[u64],
+    executed_boundaries: @[u64],
+    callbacks: @[CallSiteRecord],
+    plan_call_sites: @[CallSiteRecord],
+    module_call_sites: @[CallSiteRecord]
+) -> ScopedAdmissionSummary {
+    let retained_settlement_count: u64 = count_retained_settlements(settlements, demands, executed_boundaries, 0u64, 0u64);
+    let callback_scope: CallbackScopeResult = scope_callbacks_loop(callbacks, plan_call_sites, module_call_sites, 0u64, 0u64, 0u64);
     ScopedAdmissionSummary {
         retained_settlement_count: retained_settlement_count,
         retained_callback_count: callback_scope.retained_callback_count,

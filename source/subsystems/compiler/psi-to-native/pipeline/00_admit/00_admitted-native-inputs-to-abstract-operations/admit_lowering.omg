@@ -89,8 +89,8 @@ public machine validate_stage00_admit_envelope(
                             let abi_ok: bool = |s0_cpp|::default_abi_eligible(true, @empty_formals[..], @empty_operands[..]);
                             let empty_reqs: [|s0_cps|::CallingPolicyRequestSummary; 8];
                             let roster_s: u64 = |s0_cps|::validate_calling_policy_roster(empty_reqs, 0u64);
-                            let empty_bodies: [|s0_fes|::BoundaryImplementationRecord; 8];
-                            _ = |s0_fes|::verify_selected_logical_body_agreement(empty_bodies, 0u64, empty_bodies, 0u64);
+                            let empty_bodies: [|s0_fes|::BoundaryImplementationRecord; 0] = [];
+                            _ = |s0_fes|::verify_selected_logical_body_agreement(@empty_bodies[..], @empty_bodies[..]);
                             let empty_slot: |s0_nee|::ExternalBindingSlot;
                             let empty_slots: [|s0_nee|::ExternalBindingSlot; 0] = [];
                             _ = |s0_nee|::classify_direct_external_binding_merge(empty_slot, @empty_slots[..]);
