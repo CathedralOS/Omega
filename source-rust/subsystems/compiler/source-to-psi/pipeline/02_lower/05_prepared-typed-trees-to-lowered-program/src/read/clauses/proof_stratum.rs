@@ -288,7 +288,7 @@ impl Program<'_> {
         found
     }
 
-    fn proof_only_type(&self, reference: TypeReferenceHandle) -> bool {
+    pub(in crate::read) fn proof_only_type(&self, reference: TypeReferenceHandle) -> bool {
         self.names_data(reference)
             .and_then(|symbol| self.typed.unique_data_definition_by_symbol(symbol))
             .is_some_and(|data| self.is_mathematical_data(data))

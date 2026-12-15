@@ -19,6 +19,85 @@ impl Program<'_> {
         }
         let origin = SourceOrigin::of(table.source_span(expression));
         let violation = |what: &str| reject(id, origin, what);
+        if let ClauseUse::NaturalEquation(inputs) = usage {
+            use language_core::core_vocabulary::CoreVocabulary;
+            let unsupported = || {
+                refuse_at(
+                    id,
+                    Unserved::Contract("natural equation outside core addition and multiplication"),
+                )
+            };
+            return match table.expression(expression) {
+                ExpressionNode::Name(path)
+                    if !path.static_application.is_valid()
+                        && !path.reserved_result_of.is_valid()
+                        && table.name_path_members(path.members).len() == 1 =>
+                {
+                    let (_, term, used) = inputs
+                        .iter_mut()
+                        .find(|(symbol, _, _)| *symbol == path.symbol)
+                        .ok_or_else(unsupported)?;
+                    *used = true;
+                    Ok(ClauseTerm::Integer(term.clone()))
+                }
+                ExpressionNode::Call(call)
+                    if !call.receiver.is_valid()
+                        && call.evidence_arguments.is_empty()
+                        && !call
+                            .operational_acknowledgement
+                            .has_waiting_acknowledgement()
+                        && call.runtime_call.is_none()
+                        && !call.requirement_application.is_valid()
+                        && !call.exact_coercion_target.is_valid()
+                        && !call.build_selection.is_valid()
+                        && !call.static_machine_parameter.is_valid()
+                        && call.static_requirement_dispatch.is_none()
+                        && call.quotient_operation.is_none()
+                        && call.private_layout_operation.is_none()
+                        && call.installed_interrupt_operation.is_none()
+                        && call.layout_query.is_none()
+                        && call.native_code_layout.is_none() =>
+                {
+                    self.direct_selection(
+                        id,
+                        call.target_symbol,
+                        call.authored_call_selection,
+                        call.authored_call_binding,
+                    )?;
+                    self.applies_nothing(
+                        id,
+                        call.target_symbol,
+                        call.authored_machine_application,
+                        &call.machine_arguments,
+                    )?;
+                    let machine = self.called_machine(call).ok_or_else(unsupported)?;
+                    let operation = match self.typed.core_vocabulary(machine.symbol) {
+                        Some(CoreVocabulary::NaturalAddition) => IntegerMathTerm::Add,
+                        Some(CoreVocabulary::NaturalMultiplication) => IntegerMathTerm::Multiply,
+                        _ => return Err(unsupported()),
+                    };
+                    let [left, right] = table.expression_handles(call.arguments) else {
+                        return Err(unsupported());
+                    };
+                    Ok(ClauseTerm::Integer(operation(
+                        Box::new(
+                            self.clause_term(id, scope, *left, ClauseUse::NaturalEquation(inputs))?
+                                .integer(id)?,
+                        ),
+                        Box::new(
+                            self.clause_term(
+                                id,
+                                scope,
+                                *right,
+                                ClauseUse::NaturalEquation(inputs),
+                            )?
+                            .integer(id)?,
+                        ),
+                    )))
+                }
+                _ => Err(unsupported()),
+            };
+        }
         if matches!(usage, ClauseUse::Proposition)
             && let ExpressionNode::Call(call) = table.expression(expression)
         {

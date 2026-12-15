@@ -54,4 +54,84 @@ impl Program<'_> {
         }
         Ok(())
     }
+
+    /// Expand closed Nat equalities against their exact arguments. These
+    /// inputs have no running layout. Every formal must occur in the
+    /// resulting equation so formation of an actual cannot disappear.
+    pub(in crate::read) fn natural_equation(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        definition: &crate::source_state::mathematical::MathematicalDefinition,
+        arguments: &[ExpressionHandle],
+    ) -> Checked<Option<Proposition>> {
+        use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
+        use symbols::FixedCoreDeclaration;
+        let typed = self.typed;
+        if self.mathematical
+            || !definition.binders.is_empty()
+            || definition.application.is_some()
+            || arguments.is_empty()
+            || self.predicate_result(definition) != Some(FixedCoreDeclaration::Type)
+        {
+            return Ok(None);
+        }
+        let parameters = typed.mathematical_parameters(definition.parameters);
+        if !parameters.iter().all(|parameter| {
+            typed.mathematical_types.is_valid(parameter.ty)
+            && matches!(typed.mathematical_type(parameter.ty), MathematicalType::Ordinary(reference)
+                if typed.contains_type_reference(*reference)
+                && matches!(typed.type_reference_table.type_reference(*reference), TypeReferenceNode::Named {symbol, ..}
+                    if typed.core_vocabulary(*symbol) == Some(CoreVocabulary::ProofNatural)))
+        }) {
+            return Ok(None);
+        }
+        let MathematicalBody::Definition(body) = definition.body else {
+            return Ok(None);
+        };
+        let Some(call) = typed.expression_table.call_node(body) else {
+            return Ok(None);
+        };
+        if typed
+            .symbols
+            .fixed_core_declaration_for_symbol(call.target_symbol)
+            != Some(FixedCoreDeclaration::Identity)
+        {
+            return Ok(None);
+        }
+        let mut inputs = Vec::with_capacity(arguments.len());
+        for (parameter, &argument) in parameters.iter().zip(arguments) {
+            let term = self
+                .clause_term(id, scope, argument, ClauseUse::Natural)?
+                .integer(id)?;
+            inputs.push((parameter.symbol, term, false));
+        }
+        self.applied_propositions.push(AppliedProposition {
+            declaration: Some(definition.symbol),
+            argument_owner: Some(scope.owner),
+            arguments: Vec::new(),
+        });
+        let read = self.identity_inputs(id, scope, body, call);
+        self.applied_propositions.pop();
+        let (subject, [left, right], _) = read?;
+        if typed.core_vocabulary(subject) != Some(CoreVocabulary::ProofNatural) {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("natural equation with another carrier"),
+            ));
+        }
+        let left = self
+            .clause_term(id, scope, left, ClauseUse::NaturalEquation(&mut inputs))?
+            .integer(id)?;
+        let right = self
+            .clause_term(id, scope, right, ClauseUse::NaturalEquation(&mut inputs))?
+            .integer(id)?;
+        if inputs.iter().any(|(_, _, used)| !used) {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("natural equation with an unused input"),
+            ));
+        }
+        mathematical_relation(BinaryOperator::Equal, left, right, id).map(Some)
+    }
 }

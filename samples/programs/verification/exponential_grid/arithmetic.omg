@@ -1,4 +1,4 @@
-use {omega}/language/core/proof/foundation.omg as proof;
+use equations.omg;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/math/exponential.omg;
 
@@ -149,7 +149,7 @@ public machine remainders(
     high: u64
 ) -> Remainders
     requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
-    ensures |proof|::Identity::<|nat|::Nat>((embed(previous_low) * embed(index)) as |nat|::Nat, (embed(low) * embed(divisor) + embed(result.discarded)) as |nat|::Nat), |proof|::Identity::<|nat|::Nat>((embed(high) * embed(divisor)) as |nat|::Nat, (embed(previous_high) * embed(index) + embed(result.added)) as |nat|::Nat)
+    ensures |equations|::LowerStep(embed(previous_low) as |nat|::Nat, embed(index) as |nat|::Nat, embed(low) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(result.discarded) as |nat|::Nat), |equations|::UpperStep(embed(previous_high) as |nat|::Nat, embed(index) as |nat|::Nat, embed(high) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(result.added) as |nat|::Nat)
 {
     transition {
         _ -> Remainders {
@@ -218,7 +218,7 @@ public machine margins(
     upper: u128
 ) -> Margins
     requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000, answer * 1000000000000000000000 + 1 <= lower * lower + 500000000000000000000, upper * upper + 1 <= answer * 1000000000000000000000 + 500000000000000000000
-    ensures |proof|::Identity::<|nat|::Nat>((embed(lower) * embed(lower) + 500000000000000000000) as |nat|::Nat, (embed(answer) * 1000000000000000000000 + 1 + embed(result.left)) as |nat|::Nat), |proof|::Identity::<|nat|::Nat>((embed(answer) * 1000000000000000000000 + 500000000000000000000) as |nat|::Nat, (embed(upper) * embed(upper) + 1 + embed(result.right)) as |nat|::Nat)
+    ensures |equations|::LowerMargin(embed(lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.left)) as |nat|::Nat), |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.right)) as |nat|::Nat)
 {
     let center: u128 = answer * 1000000000000000000000;
     let half: u128 = 500000000000000000000;

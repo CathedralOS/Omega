@@ -50,6 +50,9 @@ pub(in crate::read) enum ClauseUse<'a> {
     Value(Option<ValueType>),
     /// An exact core Nat projection with a nonnegative integer denotation.
     Natural,
+    /// A closed natural equation over its declaration inputs. Mark each
+    /// input read so the caller can account for every formation obligation.
+    NaturalEquation(&'a mut [(SymbolHandle, IntegerMathTerm, bool)]),
     /// A mathematical integer, which no carrier bounds.
     Integer,
 }

@@ -666,6 +666,9 @@ impl<'t> Program<'t> {
                 "mathematical premise applied to the wrong number of arguments",
             ));
         }
+        if let Some(equation) = self.natural_equation(id, scope, definition, arguments)? {
+            return Ok(MathematicalPredicateBody::Proposition(equation));
+        }
         bound.reserve(parameters.len());
         let mut record_arguments = Vec::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
@@ -1690,6 +1693,47 @@ impl<'t> Program<'t> {
                 }
                 _ => None,
             })
+    }
+
+    /// A closed definition can be the only user of an imported inductive
+    /// type and its operations. Read them before the signature is frozen,
+    /// just as we do for the dependencies of proof machines.
+    pub(crate) fn read_definition_inputs(
+        &mut self,
+        id: MachineId,
+        definition: &MathematicalDefinition,
+    ) -> Checked<()> {
+        use crate::source_state::references::{TypeReferenceInputs, visit_expression};
+        let MathematicalBody::Definition(body) = definition.body else {
+            return Ok(());
+        };
+        if !definition.binders.is_empty() {
+            return Ok(());
+        }
+        let typed = self.typed;
+        for parameter in typed.mathematical_parameters(definition.parameters).iter() {
+            if let MathematicalType::Ordinary(reference) = typed.mathematical_type(parameter.ty)
+                && self.proof_only_type(*reference)
+                && matches!(
+                    typed.type_reference_table.type_reference(*reference),
+                    TypeReferenceNode::Named { .. }
+                )
+            {
+                self.value_type(id, *reference)?;
+            }
+        }
+        let mut inputs = TypeReferenceInputs::default();
+        visit_expression(typed, &mut inputs, body);
+        for expression in inputs.expressions {
+            if let Some(call) = typed.expression_table.call_node(expression)
+                && let Some(machine) = self.called_machine(call)
+                && !self.is_generic_template(machine)
+                && self.proof_machine(machine)
+            {
+                self.mathematical_root(machine.symbol)?;
+            }
+        }
+        Ok(())
     }
 
     /// Only a closed level-zero sort can be checked as a scalar predicate.
