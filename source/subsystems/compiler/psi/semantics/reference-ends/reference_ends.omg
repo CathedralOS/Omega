@@ -35,7 +35,7 @@ machine is_dense_ids_loop(
     match slot_index >= ids.length {
         true -> true,
         false ->
-            match ids[slot_index] == slot_index +% 1u64 {
+            match ids[slot_index] == slot_index + 1u64 {
                 true -> is_dense_ids_loop(ids, slot_index + 1u64),
                 false -> false
             }
@@ -252,8 +252,8 @@ machine visit_blocks(
         true -> {
             let block: u64 = current - 1u64;
             let unseen: bool = visits[block].discovery == 0u64;
-            let number: u64 = match unseen {
-                true -> discovery +% 1u64,
+            let number: u64 = match unseen && discovery < 18446744073709551615u64 {
+                true -> discovery + 1u64,
                 false -> discovery
             };
             let component_head: u64 = match unseen {
@@ -687,7 +687,13 @@ machine count_in_degrees_loop(
             let d: DepPair = deps[idx];
             match d.child_idx < count && d.parent_idx < count && selected[d.child_idx] && selected[d.parent_idx] {
                 true -> {
-                    in_degree[d.parent_idx] = in_degree[d.parent_idx] +% 1u64;
+                    let cur_deg: u64 = in_degree[d.parent_idx];
+                    match cur_deg < 18446744073709551615u64 {
+                        true -> {
+                            in_degree[d.parent_idx] = cur_deg + 1u64;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
@@ -988,7 +994,13 @@ machine index_release_parents(
                             previous_parent[edge_index] = slots[child].first_parent;
                             slots[child].first_parent = edge_index + 1u64;
                             // There is at most one increment per input edge.
-                            slots[parent].remaining_children = slots[parent].remaining_children +% 1u64;
+                            let cur_rem: u64 = slots[parent].remaining_children;
+                            match cur_rem < 18446744073709551615u64 {
+                                true -> {
+                                    slots[parent].remaining_children = cur_rem + 1u64;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {
                             selected[parent] = false;
@@ -1391,23 +1403,57 @@ machine write_candidates(
     }
 }
 
-// Later boundaries move by the same amount as their payloads. The caller
-// checks the capacity of the entire packed list before writing any slot.
-machine rebase_candidate_ends(
-    entries: @mutable [CandidateEntry],
+machine candidate_ends_monotonic_bounded(
+    entries: @[CandidateEntry],
     count: u64,
     index: u64,
-    removed: u64,
-    added: u64
-)
+    min_end: u64,
+    max_end: u64
+) -> bool
     requires count <= entries.length && index <= count
     terminates by count - index
 {
     transition index < count {
         true -> {
             let end: u64 = entries[index].candidate_end;
-            entries[index].candidate_end = end -% removed +% added;
-            rebase_candidate_ends(entries, count, index + 1u64, removed, added)
+            match end < min_end || end > max_end {
+                true -> false,
+                false -> candidate_ends_monotonic_bounded(entries, count, index + 1u64, end, max_end)
+            }
+        },
+        _ -> true
+    }
+}
+
+// Later boundaries move by the same amount as their payloads. The caller
+// checks the capacity and monotonicity of the packed list before writing any slot.
+machine rebase_candidate_ends(
+    entries: @mutable [CandidateEntry],
+    count: u64,
+    index: u64,
+    removed: u64,
+    added: u64,
+    max_end: u64
+)
+    requires count <= entries.length && index <= count && added <= max_end
+    terminates by count - index
+{
+    transition index < count {
+        true -> {
+            let end: u64 = entries[index].candidate_end;
+            match end >= removed {
+                true -> {
+                    let base: u64 = end - removed;
+                    match base <= max_end - added && base <= 18446744073709551615u64 - added {
+                        true -> {
+                            entries[index].candidate_end = base + added;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            rebase_candidate_ends(entries, count, index + 1u64, removed, added, max_end)
         },
         _ -> {}
     }
@@ -1471,11 +1517,16 @@ public machine candidates_upsert_position(
         false -> start
     };
     let used: u64 = candidate_start(@entries[..], entry_count);
+    let tail_entry_start: u64 = match found {
+        true -> index + 1u64,
+        false -> index
+    };
     match {
         append && group.length == 0u64 -> refused,
         !found && entry_count == entries.length -> refused,
         index >= entries.length || offset > end || end > used || used > releases.length -> refused,
         group.length > releases.length - offset -> refused,
+        !candidate_ends_monotonic_bounded(@entries[..], entry_count, tail_entry_start, end, used) -> refused,
         _ -> {
             let tail: u64 = used - end;
             let new_end: u64 = offset + group.length;
@@ -1506,7 +1557,7 @@ public machine candidates_upsert_position(
                     };
                     entries[index] = CandidateEntry { position: target, candidate_end: new_end };
                     match new_end != end && index + 1u64 < next_count && next_count <= entries.length {
-                        true -> rebase_candidate_ends(entries, next_count, index + 1u64, end - offset, group.length),
+                        true -> rebase_candidate_ends(entries, next_count, index + 1u64, end - offset, group.length, releases.length),
                         false -> {}
                     };
                     TableInsertResult {

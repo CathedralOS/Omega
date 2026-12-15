@@ -646,6 +646,35 @@ public machine test_packed_candidate_spans_and_capacity()
         true
     );
     assert_true(!skipped.applied && skipped.entry_count == 0u64);
+
+    // Negative twin: corrupt non-monotonic later candidate_end must be refused before mutating releases or entries.
+    mutable corrupt_entries: [|re|::CandidateEntry; 3] = [
+        |re|::CandidateEntry { position: first_block_start, candidate_end: 4u64 },
+        |re|::CandidateEntry { position: first_block_late, candidate_end: 2u64 },
+        |re|::CandidateEntry { position: third_block, candidate_end: 6u64 }
+    ];
+    mutable corrupt_releases: [u64; 10] = [
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let corrupt_refused: |re|::TableInsertResult = |re|::candidates_upsert_position(
+        @mutable corrupt_entries[..],
+        3u64,
+        @mutable corrupt_releases[..],
+        first_block_start,
+        @slots[..1],
+        false
+    );
+    assert_true(!corrupt_refused.applied && corrupt_entries[0u64].candidate_end == 4u64 && corrupt_entries[1u64].candidate_end == 2u64);
+    assert_true(corrupt_releases[0u64] == 10u64 && corrupt_releases[5u64] == 15u64);
 }
 
 machine test_scc_caller_dag_csr_dedup()

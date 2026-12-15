@@ -241,7 +241,11 @@ machine props_equal_loop(
                     let a: u32 = stack_a[next_top as u64];
                     let b: u32 = stack_b[next_top as u64];
                     match a == b {
-                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                        true ->
+                            match (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION {
+                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                _ -> false
+                            },
                         _ -> {
                             let a_idx: u64 = a as u64;
                             let b_idx: u64 = b as u64;
@@ -281,7 +285,8 @@ machine props_equal_loop(
                                                     }
                                                 },
                                                 _ ->
-                                                    match rem_expansions == 0u32 || pa.slice_len != pb.slice_len {
+                                                    match (pa.kind != PROP_CONJUNCTION && pa.kind != PROP_DISJUNCTION) || rem_expansions == 0u32
+                                                            || pa.slice_len != pb.slice_len {
                                                         true -> false,
                                                         _ -> {
                                                             let pushed: u32 = push_prop_pairs(
@@ -322,7 +327,7 @@ public machine props_equal(
     reaches none
 {
     match a == b {
-        true -> true,
+        true -> (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION,
         _ -> {
             mutable stack_a: [u32; 16];
             mutable stack_b: [u32; 16];
@@ -573,8 +578,7 @@ machine insert_scoped_cache(
                     };
                     scoped_len[0u64] = count + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
     }
 }
@@ -595,8 +599,7 @@ machine record_elaborated_cache(
 {
     insert_scoped_cache(scoped, scoped_len, scope_id, node_id, term_id, uses_local);
     match uses_local {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let count: u32 = ambient_len[0u64];
             let existing: u32 = lookup_ambient_cache(ambient, count, node_id, 0u32);
@@ -612,8 +615,7 @@ machine record_elaborated_cache(
                                 term_id: term_id
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
                 _ ->
@@ -627,8 +629,7 @@ machine record_elaborated_cache(
                             };
                             ambient_len[0u64] = count + 1u32;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
             }
         }
@@ -1231,7 +1232,8 @@ machine drive_loop(
                 true -> {
                     match cur_case_len < 2u32 || (cur_case_prop_start as u64) >= prop_lists.length || (cur_case_branch_start as u64) >= child_lists.length
                             || (pending_len as u64) >= pending.length || (roster_len as u64) >= local_roster.length || (positions_len as u64) >= local_positions.length
-                            || pending_len >= INVALID_TERM || depth >= INVALID_TERM || roster_len >= INVALID_TERM || positions_len >= INVALID_TERM {
+                            || pending_len >= INVALID_TERM || depth >= INVALID_TERM || roster_len >= INVALID_TERM || positions_len >= INVALID_TERM
+                            || next_scope >= 18446744073709551615u64 {
                         true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
                         _ -> {
                             let first_prop: u32 = prop_lists[cur_case_prop_start as u64];
@@ -1295,7 +1297,7 @@ machine drive_loop(
                                 roster_len + 1u32,
                                 positions_len + 1u32,
                                 next_scope,
-                                next_scope +% 1u64,
+                                next_scope + 1u64,
                                 steps,
                                 ambient_hits,
                                 exact_hits,
@@ -1313,6 +1315,10 @@ machine drive_loop(
                             match s_hit != INVALID_TERM && (s_hit as u64) < scoped_cache.length {
                                 true -> {
                                     let row: ScopedCacheRow = scoped_cache[s_hit as u64];
+                                    let next_exact_hits: u32 = match exact_hits < INVALID_TERM {
+                                        true -> exact_hits + 1u32,
+                                        _ -> exact_hits
+                                    };
                                     unwind_loop(
                                         props,
                                         prop_lists,
@@ -1342,7 +1348,7 @@ machine drive_loop(
                                         next_scope,
                                         next_steps,
                                         ambient_hits,
-                                        exact_hits +% 1u32,
+                                        next_exact_hits,
                                         remaining_steps - 1u64
                                     )
                                 },
@@ -1373,6 +1379,10 @@ machine drive_loop(
                                                     ),
                                                 _ -> {
                                                     insert_scoped_cache(scoped_cache, scoped_len, scope_id, cur_node_id, shifted, false);
+                                                    let next_ambient_hits: u32 = match ambient_hits < INVALID_TERM {
+                                                        true -> ambient_hits + 1u32,
+                                                        _ -> ambient_hits
+                                                    };
                                                     unwind_loop(
                                                         props,
                                                         prop_lists,
@@ -1401,7 +1411,7 @@ machine drive_loop(
                                                         scope_id,
                                                         next_scope,
                                                         next_steps,
-                                                        ambient_hits +% 1u32,
+                                                        next_ambient_hits,
                                                         exact_hits,
                                                         remaining_steps - 1u64
                                                     )
@@ -1439,7 +1449,8 @@ machine drive_loop(
                                                                 _ ->
                                                                     match (pending_len as u64) >= pending.length || (roster_len as u64) >= local_roster.length
                                                                             || (positions_len as u64) >= local_positions.length || pending_len >= INVALID_TERM
-                                                                            || depth >= INVALID_TERM || roster_len >= INVALID_TERM || positions_len >= INVALID_TERM {
+                                                                            || depth >= INVALID_TERM || roster_len >= INVALID_TERM || positions_len >= INVALID_TERM
+                                                                            || next_scope >= 18446744073709551615u64 {
                                                                         true ->
                                                                             fail_outcome(
                                                                                 ELAB_ERR_POOL_OVERFLOW,
@@ -1511,7 +1522,7 @@ machine drive_loop(
                                                                                 roster_len + 1u32,
                                                                                 positions_len + 1u32,
                                                                                 next_scope,
-                                                                                next_scope +% 1u64,
+                                                                                next_scope + 1u64,
                                                                                 next_steps,
                                                                                 ambient_hits,
                                                                                 exact_hits,
@@ -2304,7 +2315,7 @@ machine unwind_loop(
                                                     let p1_idx: u64 = (frame.case_prop_start as u64) + 1u64;
                                                     let b1_idx: u64 = (frame.case_branch_start as u64) + 1u64;
                                                     match p1_idx >= prop_lists.length || b1_idx >= child_lists.length || (restored_roster as u64) >= local_roster.length
-                                                            || (restored_pos as u64) >= local_positions.length {
+                                                            || (restored_pos as u64) >= local_positions.length || next_scope >= 18446744073709551615u64 {
                                                         true ->
                                                             fail_outcome(
                                                                 ELAB_ERR_POOL_OVERFLOW,
@@ -2377,7 +2388,7 @@ machine unwind_loop(
                                                                 restored_roster + 1u32,
                                                                 restored_pos + 1u32,
                                                                 next_scope,
-                                                                next_scope +% 1u64,
+                                                                next_scope + 1u64,
                                                                 steps,
                                                                 ambient_hits,
                                                                 exact_hits,
@@ -2389,7 +2400,7 @@ machine unwind_loop(
                                                 _ -> {
                                                     let bound_var: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_VAR, a: 0u32, b: 0u32, c: 0u32 });
                                                     match bound_var == INVALID_TERM || frame.case_prop_start >= INVALID_TERM || frame.case_branch_start >= INVALID_TERM
-                                                            || frame.case_len < 2u32 {
+                                                            || frame.case_len < 2u32 || next_scope >= 18446744073709551615u64 {
                                                         true ->
                                                             fail_outcome(
                                                                 ELAB_ERR_POOL_OVERFLOW,
@@ -2458,7 +2469,7 @@ machine unwind_loop(
                                                                 restored_roster,
                                                                 restored_pos,
                                                                 next_scope,
-                                                                next_scope +% 1u64,
+                                                                next_scope + 1u64,
                                                                 steps,
                                                                 ambient_hits,
                                                                 exact_hits,
