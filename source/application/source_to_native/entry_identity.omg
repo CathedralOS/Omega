@@ -10,6 +10,7 @@ use entry_surface.omg as service;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as parent;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {compiler_source_to_psi}/source-syntax/entry_realization.omg as realized;
+use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
 use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -34,6 +35,7 @@ public data Names {
     methods: |methods|::Entries;
     service: |service|::Surface;
     realization: |realized|::Realization;
+    plan: |plans|::Plan;
     policy_machine: Text;
     policy_entry: Text;
 }
@@ -42,6 +44,7 @@ public machine clear(
     names: @mutable Names
 ) {
     names.realization = |realized|::Realization { .. };
+    names.plan = |plans|::Plan { .. };
     names.policy_machine.length = 0;
     names.policy_entry.length = 0;
     names.service.length = 0;
@@ -62,8 +65,9 @@ public machine retain(
     path: @[u8],
     generation: u32,
     workspace: @mutable |frontend|::Workspace,
+    calling_file: |driver|::EntryContractSourceFile,
     imported: @|parser|::ParsedRootItems,
-    surface: @|projection|::LocalSurface,
+    surface: @mutable |projection|::LocalSurface,
     core: @[u8],
     storage: @|parent|::Page,
     binding: |vocabulary|::Binding,
@@ -118,7 +122,8 @@ public machine retain(
                         false -> {}
                     };
                     names.realization = |realized|::lower(@input[start..start + size], file.source_id, generation, binding, workspace);
-                    transition names.realization.generation == generation && bind_realization(
+                    names.plan = |plans|::check(input, file, calling_file, imported, binding, names.realization, workspace, @mutable surface.types);
+                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(
                             path,
                             @input[start..start + size],
                             @owner.digest,

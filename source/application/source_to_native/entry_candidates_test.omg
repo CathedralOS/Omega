@@ -89,6 +89,7 @@ public machine physical_and_cli_slots(
     require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
     x64_policy(@storage.names.calling);
     verify_x64(storage);
+    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
     check_surface(@storage.names.service, 4648, "b550ee80395cc44e6a61e7be8b7e52776ea4f7a61de9cb7ee8b0dc2be292e408");
     require_true(storage.names.methods.count == 2);
     method(
@@ -166,6 +167,7 @@ public machine physical_and_cli_slots(
     ) in |vocabulary|::Binding::Bound);
     x64_policy(@storage.names.calling);
     verify_x64(storage);
+    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
     check_surface(@storage.names.service, 4369, "f2e0f82760b1191af306372c96949c6903ecfb133ec624b5f76e78a2667e65c4");
     require_true(storage.names.methods.count == 2);
     method(
@@ -276,6 +278,7 @@ public machine typed_parent_requirements(
     );
     arm_policy(@storage.names.calling);
     verify_arm(storage);
+    check_plan(storage, @surface.types, "linux_arm64_entry_plan");
     check_surface(@storage.names.service, 4620, "dbe5acf768261c24af3c702a11a819dc0f2a0933c06afada57e0ac7ac14428a4");
     require_true(storage.names.methods.count == 2);
     method(
@@ -319,6 +322,7 @@ public machine typed_parent_requirements(
     );
     arm_policy(@storage.names.calling);
     verify_arm(storage);
+    check_plan(storage, @surface.types, "linux_arm64_entry_plan");
     check_surface(@storage.names.service, 4333, "1103c26b782cb1039c25c148048ccc9254f49c48174e8d2aaea29a8658ab06e4");
     require_true(storage.names.methods.count == 2);
     method(
@@ -455,6 +459,7 @@ machine refused(
     require_true(|receiver|::text(@storage.names.calling.argument).length == 0 && |receiver|::text(@storage.names.calling.application).length == 0);
     require_true(storage.names.methods.count == 0);
     require_true(storage.names.service.length == 0);
+    require_true(storage.names.plan.helper == 0);
     require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
@@ -738,6 +743,60 @@ machine check_realization(
                     crash Trap;
                 }
             }
+        }
+    }
+}
+
+// The call target in the actual Rust artifact is the target helper,
+// distinct from the policy's qualified realization. Both Boundary types
+// belong to the selected imported module, not the entry page.
+machine check_plan(
+    storage: @Storage,
+    typed: @|typed|::TypedSyntaxSideTable,
+    helper: @[u8]
+)
+    crashes? Trap
+{
+    let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
+    let scope: u32 = storage.names.plan.scope;
+    let target: u32 = storage.names.plan.helper;
+    let machine_type: u32 = storage.names.plan.machine_type;
+    let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
+    let argument: u32 = parameter(@typed.pool, machine_type, result);
+    require_true(|symbols|::is_ok(table) && |typed|::is_ok(typed));
+    require_true(table.file_alias_count == 1 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
+    require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
+    require_true(named(table, target as u64, |symbols|::ROOT_SYMBOL, helper));
+    require_true(argument == parameter(@typed.pool, storage.names.plan.helper_type, result));
+    require_true(|typed|::type_kind(@typed.pool, argument) == |typed|::TY_KIND_DATA);
+    // BoundaryPlanResult<'reason> has one elided lifetime and no type arguments.
+    require_true(|typed|::type_kind(@typed.pool, result) == |typed|::TY_KIND_GENERIC_INSTANCE && |typed|::type_data_c(@typed.pool, result) == 0);
+    let data_id: u64 = |typed|::type_data_a(@typed.pool, result) as u64;
+    require_true(named(table, data_id, scope, "BoundaryPlanResult"));
+    match data_id > 0 && data_id <= table.data_lifetime_count.length {
+        true -> require_true(table.data_lifetime_count[data_id - 1] == 1),
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(named(table, |typed|::type_data_a(@typed.pool, argument) as u64, scope, "BoundarySignature"));
+    let id: u64 = storage.names.plan.call.arena_index as u64;
+    transition id > 0 && id <= typed.expr_types.length {
+        true -> require_true(typed.expr_types[id - 1] == result),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine named(
+        table: @|symbols|::ResolvedSyntaxSideTable,
+        id: u64,
+        owner: u32,
+        expected: @[u8]
+    ) -> bool {
+        transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_parent.length && id <= table.symbol_name.length {
+            true -> table.symbol_parent[id - 1] == owner && |symbols|::name_equals(@table.names, table.symbol_name[id - 1], expected),
+            false -> false
         }
     }
 }

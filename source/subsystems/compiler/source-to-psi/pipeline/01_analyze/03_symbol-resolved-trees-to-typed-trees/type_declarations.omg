@@ -164,9 +164,19 @@ public machine init_typed_side_table(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |tside|::init_typed_side_table(typed);
+    extend_typed_side_table(resolved, typed, 0)
+}
+
+// A newly selected dependency may append declarations to a live module.
+// Preserve previously assigned type IDs and seed only its new symbols.
+public machine extend_typed_side_table(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    first: u64
+) {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
-        true -> seed_symbols(resolved, typed, 0u64, limit),
+    transition first <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
+        true -> seed_symbols(resolved, typed, first, limit),
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
     }
 
@@ -1833,6 +1843,50 @@ machine lower_state_parameters(
 
 // Lowers parameter types and return type for a machine (and its nested machines)
 // into `TY_KIND_MACHINE` entries in `typed.sym_types`.
+// Register an individual callable header without demanding the signatures
+// of the callable's own nested declarations.
+public machine type_machine_header(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    bind_const_parameters(tables, resolved, machine_sym, declaration.generics.type_parameters, 0, typed);
+    let span: |rel|::PageHandleSpan = declaration.parameters;
+    let count: u64 = span.count as u64;
+    let start: u64 = typed.pool.args_count as u64;
+    transition {
+        start > |tside|::MAX_TYPE_ARGS || count > |tside|::MAX_TYPE_ARGS - start -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        _ -> {
+            // Nested generic arguments must follow the complete signature.
+            typed.pool.args_count = (start + count) as u32;
+            lower_state_parameters(tables, resolved, parameters, span, machine_sym, ParameterDestination::MachineArguments { first: start }, typed);
+            let ret: u32 = match declaration.return_type.arena_index == 0u32 {
+                true -> |tside|::TYPE_UNIT,
+                false -> lower_type_reference(tables, resolved, declaration.return_type, typed)
+            };
+            transition |tside|::is_ok(typed) {
+                true -> {
+                    let ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, span.count, ret);
+                    transition ty == |tside|::TYPE_NONE {
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                        false -> {
+                            set_sym_type(typed, machine_sym, ty);
+                            match |rside|::overloaded(resolved, machine_sym) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
+                                true -> check_overload(resolved, parameters, (machine_sym - 1) as u64, ty, typed),
+                                false -> {}
+                            };
+                        }
+                    }
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
 public machine type_machine_signature(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1844,55 +1898,12 @@ public machine type_machine_signature(
     transition !|tside|::is_ok(typed) || machine_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
-            lower_signature(tables, resolved, parameters, declaration, machine_sym, typed);
+            type_machine_header(tables, resolved, parameters, declaration, machine_sym, typed);
             // Also index signatures of direct nested machines via an iterative worklist.
             mutable stack: MachineBodyStack;
             stack.len = 0u64;
             enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable stack, typed);
             drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-        }
-    }
-
-    machine lower_signature(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        parameters: @|machines|::ParameterPage,
-        declaration: |machines|::Machine,
-        machine_sym: u32,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    ) {
-        bind_const_parameters(tables, resolved, machine_sym, declaration.generics.type_parameters, 0, typed);
-        let span: |rel|::PageHandleSpan = declaration.parameters;
-        let count: u64 = span.count as u64;
-        let start: u64 = typed.pool.args_count as u64;
-        transition {
-            start > |tside|::MAX_TYPE_ARGS || count > |tside|::MAX_TYPE_ARGS - start ->
-                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-            _ -> {
-                // Nested generic arguments must follow the complete signature.
-                typed.pool.args_count = (start + count) as u32;
-                lower_state_parameters(tables, resolved, parameters, span, machine_sym, ParameterDestination::MachineArguments { first: start }, typed);
-                let ret: u32 = match declaration.return_type.arena_index == 0u32 {
-                    true -> |tside|::TYPE_UNIT,
-                    false -> lower_type_reference(tables, resolved, declaration.return_type, typed)
-                };
-                transition |tside|::is_ok(typed) {
-                    true -> {
-                        let ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, span.count, ret);
-                        transition ty == |tside|::TYPE_NONE {
-                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                            false -> {
-                                set_sym_type(typed, machine_sym, ty);
-                                match |rside|::overloaded(resolved, machine_sym) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
-                                    true -> check_overload(resolved, parameters, (machine_sym - 1) as u64, ty, typed),
-                                    false -> {}
-                                };
-                            }
-                        }
-                    },
-                    false -> {}
-                }
-            }
         }
     }
 
@@ -1918,7 +1929,7 @@ public machine type_machine_signature(
                         match mslot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
-                                lower_signature(tables, resolved, parameters, nested_decl, item.machine_sym, typed);
+                                type_machine_header(tables, resolved, parameters, nested_decl, item.machine_sym, typed);
                                 enqueue_nested_machines(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, typed);
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
