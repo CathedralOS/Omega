@@ -911,6 +911,117 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
 }
 
 #[test]
+fn wide_arithmetic_policies_respect_carrier_bounds() {
+    use bignum::BigInt;
+
+    type Operation =
+        fn(IntegerType, ScalarTerm, ScalarTerm) -> Result<ScalarTerm, PropositionError>;
+    let signed = IntegerType::new(IntegerSign::Signed, 129).unwrap();
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let one = BigInt::from_u64(1);
+    let minus_one = one.negate();
+    let zero = BigInt::from_u64(0);
+    let minimum = one.shl_bits(128).negate();
+    let maximum = BigInt::from_u128(u128::MAX);
+    let successor = maximum.negate();
+    let check = |carrier, cases: &[(Operation, &BigInt, &BigInt, &BigInt)]| {
+        for &(operation, left, right, expected) in cases {
+            let left = ScalarTerm::integer_literal(carrier, left.clone()).unwrap();
+            let right = ScalarTerm::integer_literal(carrier, right.clone()).unwrap();
+            let result = operation(carrier, left, right).unwrap();
+            assert_eq!(result.integer_big(), Some((carrier, expected.clone())));
+        }
+    };
+    check(
+        signed,
+        &[
+            (ScalarTerm::wrapping_integer_add, &maximum, &one, &minimum),
+            (ScalarTerm::saturating_integer_add, &maximum, &one, &maximum),
+            (
+                ScalarTerm::wrapping_integer_subtract,
+                &minimum,
+                &one,
+                &maximum,
+            ),
+            (
+                ScalarTerm::saturating_integer_subtract,
+                &minimum,
+                &one,
+                &minimum,
+            ),
+            (
+                ScalarTerm::wrapping_integer_multiply,
+                &minimum,
+                &minus_one,
+                &minimum,
+            ),
+            (
+                ScalarTerm::saturating_integer_multiply,
+                &minimum,
+                &minus_one,
+                &maximum,
+            ),
+            (
+                ScalarTerm::wrapping_integer_multiply,
+                &maximum,
+                &maximum,
+                &one,
+            ),
+            (
+                ScalarTerm::saturating_integer_multiply,
+                &maximum,
+                &maximum,
+                &maximum,
+            ),
+            (
+                ScalarTerm::wrapping_integer_multiply,
+                &minimum,
+                &maximum,
+                &minimum,
+            ),
+            (
+                ScalarTerm::saturating_integer_multiply,
+                &minimum,
+                &maximum,
+                &minimum,
+            ),
+            (ScalarTerm::wrapping_integer_add, &minimum, &one, &successor),
+            (
+                ScalarTerm::saturating_integer_add,
+                &minimum,
+                &one,
+                &successor,
+            ),
+        ],
+    );
+    check(
+        unsigned,
+        &[
+            (ScalarTerm::wrapping_integer_add, &maximum, &one, &zero),
+            (ScalarTerm::saturating_integer_add, &maximum, &one, &maximum),
+            (ScalarTerm::wrapping_integer_subtract, &zero, &one, &maximum),
+            (ScalarTerm::saturating_integer_subtract, &zero, &one, &zero),
+            (
+                ScalarTerm::wrapping_integer_multiply,
+                &maximum,
+                &maximum,
+                &one,
+            ),
+            (
+                ScalarTerm::saturating_integer_multiply,
+                &maximum,
+                &maximum,
+                &maximum,
+            ),
+        ],
+    );
+    let literal = |value| ScalarTerm::integer_literal(unsigned, value).unwrap();
+    let overflow = ScalarTerm::exact_integer_add(unsigned, literal(maximum), literal(one)).unwrap();
+    let invalid = ScalarTerm::wrapping_integer_multiply(unsigned, overflow, literal(zero)).unwrap();
+    assert_eq!(invalid.integer_big(), None);
+}
+
+#[test]
 fn wide_division_policies_distinguish_the_signed_endpoints() {
     use bignum::BigInt;
 
