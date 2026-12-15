@@ -2698,7 +2698,7 @@ CLI_DEPENDENCIES = {
         'omega_record_storage', 'omega_source_text', 'psi_application_identity', 'compiler_foundation',
         'psi_artifact_wire', 'psi_callable_encoding', 'psi_declaration_encoding',
         'psi_effect_contracts', 'psi_publication_records', 'wire',
-        'psi_wire_service_schema_wire',
+        'psi_wire_service_schema_wire', 'psi_wire_value_foundations',
     ),
     'psi_artifact_wire': ('psi_wire_block_wire', 'psi_wire_call_operations', 'psi_wire_external_provider_wire', 'psi_wire_machine_wire', 'psi_wire_service_schema_wire', 'psi_wire_storage_operations', 'psi_wire_structural_field_wire', 'psi_wire_structural_place_wire', 'psi_wire_structural_result_wire', 'psi_wire_structural_type_foundations', 'psi_wire_structural_type_wire', 'psi_wire_terminator_wire',
         'control_graph', 'psi_callable_encoding', 'psi_declaration_encoding',

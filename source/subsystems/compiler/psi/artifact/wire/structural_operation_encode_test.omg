@@ -642,6 +642,45 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 //  70/108, 79/98, 97, 113/114)
 // ============================================================================
 
+public machine test_scalar_array_establishment_keeps_order_and_rejects_zero_ids_before_writing()
+    satisfies StructuralOperationEncodeTests::run
+    crashes? Trap
+{
+    // Rust PSIART for [5u64, 42u64] uses operation 64 followed by Ids(1, 2).
+    let expected: [u8; 21] = [64, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable output: [u8; 21] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable ids: [u64; 2] = [1, 0];
+    require_true(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    ids[1] = 2;
+    require_true(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[0..20], @ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(writer.offset == 0 && all_bytes_equal(@output[..], 0, 0));
+    require_ok(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[..]));
+    require_true(writer.offset == 21 && equal(@output, @expected, 0));
+    writer.offset = 0;
+    ids[1] = 1;
+    require_ok(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[..]));
+    require_true(writer.offset == 21 && output[13] == 1);
+    writer.offset = 0;
+    require_ok(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[0..0]));
+    require_true(writer.offset == 5 && output[1] == 0);
+
+    machine equal(
+        a: @[u8; 21],
+        b: @[u8; 21],
+        index: u64
+    ) -> bool
+        requires index <= 21
+        terminates by 21 - index
+    {
+        transition {
+            index >= 21 -> true,
+            a[index] != b[index] -> false,
+            _ -> equal(a, b, index + 1)
+        }
+    }
+}
+
 public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap

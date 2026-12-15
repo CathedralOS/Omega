@@ -54,6 +54,7 @@ public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
 public const OP_STRUCTURAL_SCALAR_FIELD_STORE: u8 = 46u8;
 public const OP_SCALAR_STRUCTURAL_FIELD: u8 = 47u8;
 public const OP_PRIMITIVE_SCALAR_READ: u8 = 62u8;
+public const OP_ESTABLISH_SCALAR_ARRAY: u8 = 64u8;
 public const OP_ESTABLISH_RECORD: u8 = 68u8;
 public const OP_RELEASE_REFERENCE: u8 = 70u8;
 public const OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
@@ -1674,6 +1675,36 @@ public machine encode_structural_scalar_field_store(
                     }
                 }
             }
+        }
+    }
+}
+
+// EstablishScalarArray is an ordered Ids row. Repeated values are valid.
+public machine encode_establish_scalar_array(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    elements: @[u64]
+) -> u8 {
+    let payload: SizeCheck = validate_ids_size(elements);
+    let total: SizeCheck = add_size(1, payload.size);
+    transition {
+        payload.status != |codec|::CODEC_OK -> payload.status,
+        total.status != |codec|::CODEC_OK -> total.status,
+        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let tag: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_SCALAR_ARRAY);
+            let status: u8 = match tag == |codec|::CODEC_OK {
+                true -> |wire|::write_ids(@mutable cursor, buf, elements),
+                false -> tag
+            };
+            match status == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                },
+                false -> {}
+            };
+            status
         }
     }
 }
