@@ -460,8 +460,7 @@ public machine run_artifact(
 domain SourceRunScratch::RunMemory;
 data SourceRunScratch {
     build_inputs: |build_sources|::Workspace;
-    manifest: |planner|::ParsedBuildManifest;
-    plan: |planner|::ValidatedBuildPlan;
+    roots: |planner|::EntryDeclarations;
     frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     execution: RunScratch;
@@ -490,25 +489,24 @@ machine compile_and_run(
     terminates?
     crashes? Trap
 {
-    transition !|project|::parse_source(
-            |project|::SourceCommand::Run,
-            display_path,
-            source,
-            @mutable scratch.frontend_workspace.parsed,
-            @mutable scratch.manifest
-        ) {
+    transition !|project|::parse_source(|project|::SourceCommand::Run, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
         true -> |run_policy|::compile_failure_exit_status(true, false),
         false -> {
-            |project|::select_target(@scratch.manifest, logical_path, target, |planner|::default_plan_request(), @mutable scratch.plan);
-            let slot: |targets|::EntrySlotInfo = scratch.plan.default_main_slot;
+            let plan: |planner|::SelectedStage = |planner|::select_stage(
+                scratch.roots,
+                logical_path,
+                |targets|::profile_target_name(target),
+                |planner|::default_plan_request()
+            );
+            let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
             transition {
-                scratch.plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(scratch.plan.status)),
-                scratch.plan.stage_selection.has_build_root -> {
+                plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
+                plan.stage_selection.has_build_root -> {
                     transition |build_sources|::retain(source, @mutable scratch.build_inputs) {
                         false -> source_failure("build source exceeds hosted storage"),
                         true -> {
                             let outcome: |project|::BuildInputResult = |project|::prepare_build(
-                                @scratch.plan,
+                                @plan,
                                 logical_path,
                                 @mutable scratch.build_inputs,
                                 @mutable scratch.frontend_workspace

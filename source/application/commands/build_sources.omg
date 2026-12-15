@@ -65,7 +65,7 @@ public machine retain(
 
 // A failed batch publishes no pages, including on a reused project.
 public machine prepare(
-    plan: @|planner|::ValidatedBuildPlan,
+    plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     workspace: @mutable Workspace
 ) -> |batch|::BatchResult
@@ -202,7 +202,7 @@ public machine type_entry(
 }
 
 public machine select_entry(
-    plan: @|planner|::ValidatedBuildPlan,
+    plan: @|planner|::SelectedStage,
     inputs: @Workspace,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable

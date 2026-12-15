@@ -263,9 +263,11 @@ public machine test_negative_malformed_and_missing_product_twins()
     |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
 
-    // Missing `builder.product`.
+    // A Build root can be selected before its execution produces a Product.
     |planner|::manifest_init(@mutable parsed_manifest);
     parsed_manifest.free_build_machine_count = 1u64;
+    let stage: |planner|::SelectedStage = |planner|::select_stage(|planner|::manifest_entries(@parsed_manifest), "build.omg", "linux_x86_64", request);
+    require_true(stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root);
     |planner|::plan_build_manifest(@parsed_manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_MISSING_PRODUCT);
 

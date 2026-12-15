@@ -252,7 +252,7 @@ public machine run_project_build_driver(
 }
 
 public machine prepare_build_sources(
-    plan: @|manifest_planner|::ValidatedBuildPlan,
+    plan: @|manifest_planner|::SelectedStage,
     files: @mutable [|custody|::SourceFile],
     file_count: u64,
     bytes: @mutable [u8],
