@@ -452,7 +452,39 @@ public machine test_admit_paths()
 
     mutable missing_handler: |si|::AdmitInput = make_valid_admit_input();
     missing_handler.proposals_len = 1;
-    require_true(|si|::admit_static_interrupts(@missing_handler).status == |si|::SI_ERR_MISSING_REACHED_HANDLER);
+    let missing_result: |si|::AdmitResult = |si|::admit_static_interrupts(@missing_handler);
+    require_true(missing_result.status == |si|::SI_ERR_MISSING_REACHED_HANDLER && missing_result.admitted_count == 0);
+
+    // 9. Unsorted reached sites are sorted before binary search (positive + negative twins)
+    mutable unsorted_reached: |si|::AdmitInput = make_valid_admit_input();
+    unsorted_reached.reached[0] = |si|::OperationSite { machine_id: 2, operation_id: 30 };
+    unsorted_reached.reached[1] = |si|::OperationSite { machine_id: 1, operation_id: 20 };
+    unsorted_reached.reached[2] = |si|::OperationSite { machine_id: 1, operation_id: 10 };
+    let r_unsorted: |si|::AdmitResult = |si|::admit_static_interrupts(@unsorted_reached);
+    require_true(r_unsorted.status == |si|::SI_OK && r_unsorted.admitted_count == 2);
+
+    mutable unsorted_uncovered: |si|::AdmitInput = unsorted_reached;
+    unsorted_uncovered.helpers_len = 0;
+    require_true(|si|::admit_static_interrupts(@unsorted_uncovered).status == |si|::SI_ERR_HELPER_UNCOVERED);
+
+    mutable unsorted_missing: |si|::AdmitInput = unsorted_reached;
+    unsorted_missing.proposals_len = 1;
+    require_true(|si|::admit_static_interrupts(@unsorted_missing).status == |si|::SI_ERR_MISSING_REACHED_HANDLER);
+
+    // 10. Duplicate boundary declarations and invalid helper kinds fail closed in require_helper_associations / admit
+    mutable dup_admit_bound: |si|::AdmitInput = make_valid_admit_input();
+    dup_admit_bound.boundaries[3] = |si|::BoundaryDecl {
+        boundary_id: 200,
+        static_interrupt_op: |si|::SI_OP_NONE,
+        policy_allowed: true,
+        in_catalog: true
+    };
+    dup_admit_bound.boundaries_len = 4;
+    require_true(|si|::admit_static_interrupts(@dup_admit_bound).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
+
+    mutable bad_admit_helper_kind: |si|::AdmitInput = make_valid_admit_input();
+    bad_admit_helper_kind.helpers[0].kind = |si|::SI_OP_INSTALL;
+    require_true(|si|::admit_static_interrupts(@bad_admit_helper_kind).status == |si|::SI_ERR_INVALID_KIND);
 }
 
 public machine test_settle_paths()
@@ -526,16 +558,18 @@ public machine test_settle_paths()
     bad_helper_k.helpers[0].kind = |si|::SI_OP_ENABLE;
     require_true(|si|::settle_static_interrupts(@bad_helper_k).status == |si|::SI_ERR_HELPER_KIND_CHANGED);
 
-    // 5. Policy refusal and catalog absence
+    // 5. Policy refusal and catalog absence (error results keep settlement_count == 0)
     mutable no_policy: |si|::SettleInput = make_valid_settle_input();
     no_policy.boundaries[1].policy_allowed = false;
-    require_true(|si|::settle_static_interrupts(@no_policy).status == |si|::SI_ERR_POLICY_REFUSED);
+    let no_policy_res: |si|::SettleResult = |si|::settle_static_interrupts(@no_policy);
+    require_true(no_policy_res.status == |si|::SI_ERR_POLICY_REFUSED && no_policy_res.settlement_count == 0);
 
     mutable no_cat: |si|::SettleInput = make_valid_settle_input();
     no_cat.boundaries[2].in_catalog = false;
-    require_true(|si|::settle_static_interrupts(@no_cat).status == |si|::SI_ERR_CATALOG_ABSENT);
+    let no_cat_res: |si|::SettleResult = |si|::settle_static_interrupts(@no_cat);
+    require_true(no_cat_res.status == |si|::SI_ERR_CATALOG_ABSENT && no_cat_res.settlement_count == 0);
 
-    // 6. Over-capacity counts, execution buffer overflow, and invalid operation/interrupt kinds fail closed
+    // 6. Over-capacity counts, execution buffer overflow, and invalid operation/interrupt/helper kinds fail closed
     mutable over_admit: |si|::AdmitInput = make_valid_admit_input();
     over_admit.proposals_len = 17;
     require_true(|si|::admit_static_interrupts(@over_admit).status == |si|::SI_ERR_CAPACITY);
@@ -563,6 +597,10 @@ public machine test_settle_paths()
     mutable bad_settle_si_op: |si|::SettleInput = make_valid_settle_input();
     bad_settle_si_op.boundaries[4].static_interrupt_op = 9;
     require_true(|si|::settle_static_interrupts(@bad_settle_si_op).status == |si|::SI_ERR_INVALID_KIND);
+
+    mutable bad_settle_helper_kind: |si|::SettleInput = make_valid_settle_input();
+    bad_settle_helper_kind.helpers[0].kind = |si|::SI_OP_NONE;
+    require_true(|si|::settle_static_interrupts(@bad_settle_helper_kind).status == |si|::SI_ERR_INVALID_KIND);
 
     mutable over_execs: |si|::SettleInput = make_valid_settle_input();
     over_execs.plan_ops[0] = over_execs.plan_ops[1];
@@ -605,6 +643,7 @@ public machine test_pre_install_reachability_csr()
         |si|::CfgEdge { source_block: 5u64, target_block: 2u64 }
     ];
     let reach: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, true, 4u64, 2u64, @edges[..]);
+    require_true(reach.status == |si|::SI_OK);
     require_true(!reach.can_reach_install[0u64]);
     require_true(!reach.can_reach_install[1u64]);
     require_true(reach.can_reach_install[2u64]);
@@ -618,4 +657,31 @@ public machine test_pre_install_reachability_csr()
     require_true(reach.reachable_before_install[3u64]);
     require_true(reach.reachable_before_install[4u64]);
     require_true(!reach.reachable_before_install[5u64]);
+
+    // Positive twin without an entry block (entry_block_index is ignored when has_entry is false)
+    let no_entry: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, false, 99u64, 2u64, @edges[..]);
+    require_true(no_entry.status == |si|::SI_OK);
+    require_true(no_entry.can_reach_install[2u64] && no_entry.can_reach_install[4u64]);
+    require_true(!no_entry.reachable_before_install[4u64]);
+
+    // Negative twins: capacity overflow and malformed block/edge indices fail closed
+    let over_blocks: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(17u64, true, 0u64, 1u64, @edges[..]);
+    require_true(over_blocks.status == |si|::SI_ERR_CAPACITY);
+
+    mutable too_many_edges: [|si|::CfgEdge; 65];
+    let over_edges: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(2u64, true, 0u64, 1u64, @too_many_edges[..]);
+    require_true(over_edges.status == |si|::SI_ERR_CAPACITY);
+
+    let bad_install: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, true, 4u64, 6u64, @edges[..]);
+    require_true(bad_install.status == |si|::SI_ERR_INVALID_CFG);
+
+    let bad_entry: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, true, 6u64, 2u64, @edges[..]);
+    require_true(bad_entry.status == |si|::SI_ERR_INVALID_CFG);
+
+    let oob_edges: [|si|::CfgEdge; 2] = [
+        |si|::CfgEdge { source_block: 0u64, target_block: 1u64 },
+        |si|::CfgEdge { source_block: 1u64, target_block: 6u64 }
+    ];
+    let bad_edge: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, true, 0u64, 2u64, @oob_edges[..]);
+    require_true(bad_edge.status == |si|::SI_ERR_INVALID_CFG);
 }
