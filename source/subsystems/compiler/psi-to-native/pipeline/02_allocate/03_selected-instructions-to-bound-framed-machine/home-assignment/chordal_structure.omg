@@ -116,7 +116,42 @@ machine add_graph_edges_loop(
     }
 }
 
-// Mirrors structure.rs::Graph::new (rejecting self-edges as invalid).
+machine has_duplicate_vertex_id_after(
+    vertex_ids: @[u64],
+    target: u64,
+    scan: u64
+) -> bool
+    requires scan <= vertex_ids.length
+    terminates by vertex_ids.length - scan
+{
+    match scan < vertex_ids.length {
+        false -> false,
+        true ->
+            match vertex_ids[scan] == target {
+                true -> true,
+                false -> has_duplicate_vertex_id_after(vertex_ids, target, scan + 1u64)
+            }
+    }
+}
+
+machine vertex_ids_unique_loop(
+    vertex_ids: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= vertex_ids.length
+    terminates by vertex_ids.length - idx
+{
+    match idx < vertex_ids.length {
+        false -> true,
+        true ->
+            match has_duplicate_vertex_id_after(vertex_ids, vertex_ids[idx], idx + 1u64) {
+                true -> false,
+                false -> vertex_ids_unique_loop(vertex_ids, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors structure.rs::Graph::new (rejecting self-edges and duplicate vertex IDs as invalid).
 public machine build_chordal_graph(
     vertex_ids: @[u64],
     edges: @[GraphEdge]
@@ -127,7 +162,7 @@ public machine build_chordal_graph(
         false -> MAX_GRAPH_VERTICES
     };
     graph.edge_count = 0u64;
-    graph.valid = vertex_ids.length <= MAX_GRAPH_VERTICES;
+    graph.valid = vertex_ids.length <= MAX_GRAPH_VERTICES && vertex_ids_unique_loop(vertex_ids, 0u64);
     _ = init_graph_arrays_loop(vertex_ids, 0u64, @mutable graph);
     match graph.valid {
         true -> {

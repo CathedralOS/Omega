@@ -1446,6 +1446,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
 
     // 6. Large max_trials must saturate step_budget instead of wrapping (max_trials * 4 + 256) to 0.
     prob.views[1u64].write_mask = 2u64;
+    prob.views[1u64].saved_mask = 0u64;
     let huge_budget_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, 4611686018427387840u64, @mutable ws);
     require_ok(huge_budget_sol.status == |es|::SOLVER_STATUS_OPTIMAL && huge_budget_sol.has_optimum);
 
@@ -1460,13 +1461,91 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     let bad_edge_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
     require_ok(bad_edge_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !bad_edge_sol.has_optimum);
 
-    // 8. Negative twin: invalid ChordalGraph (self-edge) fails closed in predict_loses_chordality and lift_quotient_hole.
+    // Out-of-bounds copy edge fails closed in score_homes; invalid view (read_mask == 0) fails closed in solve_exact_homes & score_homes.
+    prob.interference_len = 0u64;
+    prob.copies_len = 1u64;
+    prob.copies[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 99u64 };
+    require_ok(!|es|::score_homes(@prob, @good_homes[..]).valid);
+    prob.copies_len = 0u64;
+    prob.views[0u64].read_mask = 0u64;
+    require_ok(!|es|::score_homes(@prob, @good_homes[..]).valid);
+    let bad_view_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
+    require_ok(bad_view_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !bad_view_sol.has_optimum);
+    prob.views[0u64].read_mask = 1u64;
+
+    // 8. Negative twin: invalid ChordalGraph (self-edge or duplicate vertex IDs) fails closed.
     let bad_ids: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let self_edges: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 0u64, right_vertex: 0u64 }];
     let invalid_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@bad_ids[..], @self_edges[..]);
     require_ok(!invalid_graph.valid);
     require_ok(!|cs|::predict_loses_chordality(@invalid_graph, 1u64, 2u64));
     require_ok(!|cs|::lift_quotient_hole(@invalid_graph, @bad_ids[..], 0u64, 1u64).valid);
+
+    let dup_ids: [u64; 3] = [10u64, 20u64, 10u64];
+    let no_edges: [|cs|::GraphEdge; 0] = [];
+    let dup_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@dup_ids[..], @no_edges[..]);
+    require_ok(!dup_graph.valid);
+
+    // 9. prepared_conflicts fail-closed checks: OOB query_conflict_mask blocks all views,
+    //    unsorted CSR row in lookup_domain_pair reports conflict, and malformed CSR/table in
+    //    propagate_singleton_domains_csr_worklist returns false.
+    let small_flat: [u64; 8] = [0u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64];
+    let pair_i: |pc|::DomainPair = |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false };
+    require_ok(|pc|::query_conflict_mask(@small_flat[..], pair_i, 99u16) == 18446744073709551615u64);
+
+    let uns_offsets: [u32; 2] = [0u32, 2u32];
+    let uns_ends: [u32; 1] = [2u32];
+    let uns_entries: [u32; 2] = [
+        |pc|::pack_neighbor(5u32, pair_i),
+        |pc|::pack_neighbor(2u32, pair_i)
+    ];
+    let uns_pair: |pc|::DomainPair = |pc|::lookup_domain_pair(@uns_offsets[..], @uns_ends[..], @uns_entries[..], 0u64, 9u32);
+    require_ok(uns_pair.interferes && uns_pair.left_defines && uns_pair.right_defines);
+
+    let bad_prop_offs: [u32; 3] = [0u32, 1u32, 1u32];
+    let bad_prop_ends: [u32; 2] = [5u32, 1u32];
+    let bad_prop_nbrs: [u32; 1] = [|pc|::pack_neighbor(1u32, pair_i)];
+    mutable bad_prop_masks: [u64; 2] = [1u64, 3u64];
+    mutable bad_prop_q: [u64; 2] = [0u64, 0u64];
+    mutable bad_prop_done: [bool; 2] = [false, false];
+    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+        2u64,
+        @bad_prop_offs[..],
+        @bad_prop_ends[..],
+        @bad_prop_nbrs[..],
+        @small_flat[..],
+        @mutable bad_prop_masks[..],
+        @mutable bad_prop_q[..],
+        @mutable bad_prop_done[..]
+    ));
+    let oob_nbr_ends: [u32; 2] = [1u32, 1u32];
+    let oob_nbrs: [u32; 1] = [|pc|::pack_neighbor(9u32, pair_i)];
+    bad_prop_masks[0u64] = 1u64;
+    bad_prop_masks[1u64] = 3u64;
+    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+        2u64,
+        @bad_prop_offs[..],
+        @oob_nbr_ends[..],
+        @oob_nbrs[..],
+        @small_flat[..],
+        @mutable bad_prop_masks[..],
+        @mutable bad_prop_q[..],
+        @mutable bad_prop_done[..]
+    ));
+    // Short conflict table (table_index >= cm_flat.length) fails closed.
+    let tiny_flat: [u64; 2] = [0u64, 1u64];
+    bad_prop_masks[0u64] = 2u64;
+    bad_prop_masks[1u64] = 3u64;
+    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+        2u64,
+        @bad_prop_offs[..],
+        @oob_nbr_ends[..],
+        @bad_prop_nbrs[..],
+        @tiny_flat[..],
+        @mutable bad_prop_masks[..],
+        @mutable bad_prop_q[..],
+        @mutable bad_prop_done[..]
+    ));
 }
 
 // Frozen allocation_research/positive/structure/gaps.csv, dijkstra x64
