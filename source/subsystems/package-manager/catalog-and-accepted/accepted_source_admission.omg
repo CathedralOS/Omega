@@ -259,6 +259,45 @@ machine bsearch_edge(
     }
 }
 
+machine pkgs_sorted_loop(
+    pkgs: @[LockedPackageRow; 16],
+    pkg_len: u64,
+    idx: u64
+) -> bool
+    requires pkg_len <= 16u64 && idx <= 16u64
+    terminates by 16u64 - idx
+{
+    transition (idx + 1u64 < pkg_len && idx < 15u64) {
+        false -> true,
+        true -> {
+            transition (pkgs[idx].key_id >= pkgs[idx + 1u64].key_id) {
+                true -> false,
+                false -> pkgs_sorted_loop(pkgs, pkg_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine edges_sorted_loop(
+    edges: @[LockedEdgeRow; 32],
+    edge_len: u64,
+    idx: u64
+) -> bool
+    requires edge_len <= 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition (idx + 1u64 < edge_len && idx < 31u64) {
+        false -> true,
+        true -> {
+            let next: LockedEdgeRow = edges[idx + 1u64];
+            transition (cmp_edge_key(edges[idx], next.requester_key, next.purpose, next.ordinal) != 0u64) {
+                true -> false,
+                false -> edges_sorted_loop(edges, edge_len, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine check_locked_request(
     edges: @[LockedEdgeRow; 32],
     edge_len: u64,
@@ -267,7 +306,7 @@ machine check_locked_request(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    transition (edge_len <= 32u64) {
+    transition (edge_len <= 32u64 && purpose <= PURPOSE_BUILD && edges_sorted_loop(edges, edge_len, 0u64)) {
         false -> ADM_ERR_OCCURRENCE_ABSENT,
         true -> {
             let eidx: u64 = bsearch_edge(edges, edge_len, req_key, purpose, ordinal);
@@ -299,7 +338,7 @@ public machine admit_locked_source_request(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    transition (pkg_len <= 16u64) {
+    transition (pkg_len <= 16u64 && pkgs_sorted_loop(pkgs, pkg_len, 0u64)) {
         false -> ADM_ERR_REQUESTER_ABSENT,
         true -> {
             let pidx: u64 = bsearch_pkg(pkgs, pkg_len, actual_key);
@@ -444,32 +483,37 @@ public machine admit_locked_issued_source_request(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    let init_s: OriginScan = OriginScan { match_count: 0u64, distinct_owner: false, first_idx: NO_IDX };
-    let scan: OriginScan = scan_origin_matches(pkgs, pkg_len, origin_lineage, origin_nav, 0u64, init_s);
-    transition (scan.match_count == 0u64) {
-        true -> {
-            let cidx: u64 = find_catalog_match(cats, cat_len, origin_lineage, origin_nav, ordinal, 0u64);
-            transition (cidx < 16u64) {
-                false -> ADM_ERR_REQUESTER_ABSENT,
-                true -> {
-                    let c: LockedCatalogRow = cats[cidx];
-                    let ok: bool = purpose == PURPOSE_BUILD && c.observer_resolution == origin_resolution && c.request_hash == request_hash;
-                    transition (ok) {
-                        true -> ADM_OK,
-                        false -> ADM_ERR_CATALOG_DIFFERS
-                    }
-                }
-            }
-        },
+    transition (pkg_len > 16u64 || cat_len > 16u64) {
+        true -> ADM_ERR_REQUESTER_ABSENT,
         false -> {
-            transition (scan.distinct_owner || scan.first_idx >= 16u64) {
-                true -> ADM_ERR_MULTI_OWNER,
+            let init_s: OriginScan = OriginScan { match_count: 0u64, distinct_owner: false, first_idx: NO_IDX };
+            let scan: OriginScan = scan_origin_matches(pkgs, pkg_len, origin_lineage, origin_nav, 0u64, init_s);
+            transition (scan.match_count == 0u64) {
+                true -> {
+                    let cidx: u64 = find_catalog_match(cats, cat_len, origin_lineage, origin_nav, ordinal, 0u64);
+                    transition (cidx < 16u64) {
+                        false -> ADM_ERR_REQUESTER_ABSENT,
+                        true -> {
+                            let c: LockedCatalogRow = cats[cidx];
+                            let ok: bool = purpose == PURPOSE_BUILD && c.observer_resolution == origin_resolution && c.request_hash == request_hash;
+                            transition (ok) {
+                                true -> ADM_OK,
+                                false -> ADM_ERR_CATALOG_DIFFERS
+                            }
+                        }
+                    }
+                },
                 false -> {
-                    let exp: LockedPackageRow = pkgs[scan.first_idx];
-                    transition (exp.key_id != root_key && exp.resolution_id != origin_resolution) {
-                        true -> ADM_ERR_CONTENT_DIFFERS,
+                    transition (scan.distinct_owner || scan.first_idx >= 16u64) {
+                        true -> ADM_ERR_MULTI_OWNER,
                         false -> {
-                            check_locked_request(edges, edge_len, exp.key_id, purpose, ordinal, request_hash)
+                            let exp: LockedPackageRow = pkgs[scan.first_idx];
+                            transition (exp.key_id != root_key && exp.resolution_id != origin_resolution) {
+                                true -> ADM_ERR_CONTENT_DIFFERS,
+                                false -> {
+                                    check_locked_request(edges, edge_len, exp.key_id, purpose, ordinal, request_hash)
+                                }
+                            }
                         }
                     }
                 }
@@ -523,5 +567,8 @@ public machine admit_locked_build_activation(
     origin_nav: u64,
     origin_resolution: u64
 ) -> u64 {
-    scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, 0u64, false)
+    transition (pkg_len > 16u64) {
+        true -> ADM_ERR_UNRECORDED_BUILD,
+        false -> scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, 0u64, false)
+    }
 }

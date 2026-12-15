@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -201,6 +200,20 @@ public machine test_boundary_realization_lookup_and_projected_borrows()
     require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], ok_intrinsic) == 0u8);
     require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], bad_schema) == 2u8);
     require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], bad_missing_row) == 3u8);
+    let bad_real_kind: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+        operator_decl_id: 100u32,
+        operator_owner_id: 1u32,
+        requirement_path_id: 20u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 9u8,
+        decl_id: 0u32,
+        intrinsic_exec_id: 77u32
+    };
+    require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], bad_real_kind) == 4u8);
+    let rows_unsorted: [|dbv|::ProviderRowKey; 2] = [rows[1u64], rows[0u64]];
+    let plans_unsorted: [|dbv|::ProviderPlanHeader; 1] = [|dbv|::ProviderPlanHeader { schema_decl_id: 100u32, first_row: 0u64, row_count: 2u64 }];
+    require_true(|dbv|::validate_boundary_realization(@plans_unsorted[..], @rows_unsorted[..], ok_nongeneric) == 3u8);
 
     // 2. Projected returned borrows with reusable scratch + single-origin fast path + duplicate detection
     mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
@@ -220,6 +233,20 @@ public machine test_boundary_realization_lookup_and_projected_borrows()
         }
     ];
     require_true(|dbv|::validate_projected_returned_borrows(@origins_two_ok[..], @paths_disjoint[..], 2u64, true, @mutable scratch[..]) == 0u8);
+
+    // Unknown origin kind fails closed without mutating scratch.
+    mutable sentinel_scratch: [u32; 4] = [777u32, 777u32, 777u32, 777u32];
+    let origins_bad_kind: [|dbv|::BorrowOriginEntry; 2] = [
+        origins_two_ok[0u64],
+        |dbv|::BorrowOriginEntry {
+            kind: 9u8,
+            param_index: 0u32,
+            first_result: 2u64,
+            result_count: 2u64
+        }
+    ];
+    require_true(|dbv|::validate_projected_returned_borrows(@origins_bad_kind[..], @paths_disjoint[..], 2u64, true, @mutable sentinel_scratch[..]) == 2u8);
+    require_true(sentinel_scratch[0u64] == 777u32);
 
     let paths_dup: [u32; 4] = [10u32, 20u32, 20u32, 30u32];
     require_true(|dbv|::validate_projected_returned_borrows(@origins_two_ok[..], @paths_dup[..], 2u64, true, @mutable scratch[..]) == 4u8);

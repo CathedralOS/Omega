@@ -233,8 +233,7 @@ machine build_sorted_sources_loop(
     terminates by 32u64 - source_index
 {
     transition (source_index < source_count && source_index < 32u64) {
-        false -> {
-        },
+        false -> {},
         true -> {
             insert_sorted_source_shift_loop(sorted_sources, sources[source_index], source_index);
             build_sorted_sources_loop(sources, source_count, source_index + 1u64, sorted_sources)
@@ -459,10 +458,15 @@ machine check_observer_and_ledger(
             }
         },
         false -> {
-            // Only un-prepared member observations must match complete dependency ledger.
-            transition (!d.has_preparation && !d.member_ledger_matches) {
-                true -> CAT_ERR_LEDGER_DISAGREE,
-                false -> CAT_OK
+            transition (d.observer_kind != OBS_MEMBER) {
+                true -> CAT_ERR_PROVIDER_SHAPE,
+                false -> {
+                    // Only un-prepared member observations must match complete dependency ledger.
+                    transition (!d.has_preparation && !d.member_ledger_matches) {
+                        true -> CAT_ERR_LEDGER_DISAGREE,
+                        false -> CAT_OK
+                    }
+                }
             }
         }
     }
@@ -479,31 +483,41 @@ public machine validate_catalog_dependencies(
     max_pkgs: u64,
     max_reqs: u64
 ) -> u64 {
-    // Empty-dependencies fast path matching Rust backport.
-    transition (dep_len == 0u64) {
-        true -> CAT_OK,
+    transition (dep_len > 16u64) {
+        true -> CAT_ERR_REQ_LIMIT,
         false -> {
-            let err: u64 = validate_deps_loop(
-                deps,
-                dep_len,
-                sources,
-                src_len,
-                subject_target,
-                max_pkgs,
-                max_reqs,
-                0u64,
-                subject_pkgs,
-                subject_reqs,
-                false,
-                0u64,
-                0u64
-            );
-            transition (err != CAT_OK) {
-                true -> err,
+            transition (src_len > 32u64) {
+                true -> CAT_ERR_PKG_LIMIT,
                 false -> {
-                    transition (has_custody_conflict(sources, src_len)) {
-                        true -> CAT_ERR_CUSTODY_CONFLICT,
-                        false -> CAT_OK
+                    // Empty-dependencies fast path matching Rust backport.
+                    transition (dep_len == 0u64) {
+                        true -> CAT_OK,
+                        false -> {
+                            let err: u64 = validate_deps_loop(
+                                deps,
+                                dep_len,
+                                sources,
+                                src_len,
+                                subject_target,
+                                max_pkgs,
+                                max_reqs,
+                                0u64,
+                                subject_pkgs,
+                                subject_reqs,
+                                false,
+                                0u64,
+                                0u64
+                            );
+                            transition (err != CAT_OK) {
+                                true -> err,
+                                false -> {
+                                    transition (has_custody_conflict(sources, src_len)) {
+                                        true -> CAT_ERR_CUSTODY_CONFLICT,
+                                        false -> CAT_OK
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -655,8 +669,7 @@ machine shift_projected_right_loop(
     terminates by cursor_index - insert_index
 {
     transition (cursor_index <= insert_index) {
-        true -> {
-        },
+        true -> {},
         false -> {
             projected[cursor_index] = projected[cursor_index - 1u64];
             shift_projected_right_loop(projected, insert_index, cursor_index - 1u64)
@@ -692,15 +705,12 @@ machine project_catalog_dependencies_loop(
                                 projected,
                                 projected_count
                             ),
-                        false -> CatalogProjectionSummary {
-                                status: CAT_ERR_OBSERVATION_DISAGREES,
-                                projected_count: projected_count
-                            }
+                        false -> CatalogProjectionSummary { status: CAT_ERR_OBSERVATION_DISAGREES, projected_count: 0u64 }
                     }
                 },
                 false -> {
                     transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64 || search.slot_index > projected_count) {
-                        true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
+                        true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: 0u64 },
                         false -> {
                             shift_projected_right_loop(projected, search.slot_index, projected_count);
                             projected[search.slot_index] = candidate;
@@ -720,11 +730,74 @@ machine project_catalog_dependencies_loop(
     }
 }
 
+machine copy_projected_loop(
+    src: @[ProjectedCatalogDependency; 16],
+    dst: @mutable [ProjectedCatalogDependency; 16],
+    count: u64,
+    idx: u64
+)
+    requires count <= 16u64 && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_projected_loop(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
 public machine project_catalog_dependencies(
     observations: @[ProjectedCatalogDependency; 16],
     observation_count: u64,
     maximum_dependency_requests: u64,
     projected: @mutable [ProjectedCatalogDependency; 16]
 ) -> CatalogProjectionSummary {
-    project_catalog_dependencies_loop(observations, observation_count, 0u64, maximum_dependency_requests, projected, 0u64)
+    transition (observation_count > 16u64) {
+        true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: 0u64 },
+        false -> {
+            let empty_entry: ProjectedCatalogDependency = ProjectedCatalogDependency {
+                observer_id: 0u64,
+                has_preparation: false,
+                preparation_ordinal: 0u64,
+                purpose: 0u64,
+                ordinal: 0u64,
+                custody_digest: 0u64
+            };
+            mutable staging: [ProjectedCatalogDependency; 16] = [
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry
+            ];
+            let summary: CatalogProjectionSummary = project_catalog_dependencies_loop(
+                observations,
+                observation_count,
+                0u64,
+                maximum_dependency_requests,
+                @mutable staging,
+                0u64
+            );
+            transition (summary.status == CAT_OK && summary.projected_count <= 16u64) {
+                true -> {
+                    copy_projected_loop(@staging, projected, summary.projected_count, 0u64);
+                    summary
+                },
+                false -> summary
+            }
+        }
+    }
 }

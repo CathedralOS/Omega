@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -638,6 +637,15 @@ public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
     ];
     let summary_conflict: |cv|::CatalogProjectionSummary = |cv|::project_catalog_dependencies(@observations_conflict, 3u64, 8u64, @mutable projected_out);
     assert_true(summary_conflict.status == |cv|::CAT_ERR_OBSERVATION_DISAGREES);
+    assert_true(summary_conflict.projected_count == 0u64);
+    // Caller's projected buffer remains untouched on projection error (staged copy).
+    assert_true(projected_out[0u64].custody_digest == 100u64);
+    assert_true(projected_out[1u64].custody_digest == 150u64);
+    assert_true(projected_out[2u64].custody_digest == 200u64);
+    // Over-capacity observation_count fails closed without mutating projected_out.
+    let summary_oob: |cv|::CatalogProjectionSummary = |cv|::project_catalog_dependencies(@observations_ok, 17u64, 16u64, @mutable projected_out);
+    assert_true(summary_oob.status == |cv|::CAT_ERR_REQ_LIMIT && summary_oob.projected_count == 0u64);
+    assert_true(projected_out[0u64].custody_digest == 100u64);
 
     // Unsorted sources exercise insertion-sort fallback + repeated workspace observer fast path
     let empty_row: |cv|::CatalogDepRow = empty_dep();
@@ -1010,4 +1018,8 @@ public machine test_catalog_and_accepted_lookup_fast_paths()
     assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 25u64, 2u64, 0u64, 22u64, |asa|::PURPOSE_PRODUCT, 0u64, 201u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
     assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 50u64, 4u64, 0u64, 44u64, |asa|::PURPOSE_PRODUCT, 0u64, 401u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
     assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 20u64, 2u64, 0u64, 22u64, |asa|::PURPOSE_PRODUCT, 1u64, 201u64) == |asa|::ADM_ERR_OCCURRENCE_ABSENT);
+    // Negative twins: unknown purpose, over-capacity pkg_len / edge_len / build activation pkg_len.
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, 99u64, 0u64, 101u64) == |asa|::ADM_ERR_OCCURRENCE_ABSENT);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 17u64, @edges, 4u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|asa|::admit_locked_build_activation(@pkgs, 17u64, 100u64, 0u64, 1u64) == |asa|::ADM_ERR_UNRECORDED_BUILD);
 }

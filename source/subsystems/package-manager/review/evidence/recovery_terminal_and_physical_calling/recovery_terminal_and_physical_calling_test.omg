@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -64,13 +63,41 @@ public machine test_terminal_disposition_and_intrinsic_recovery()
     let i_err: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op(@mutable ci);
     assert_true(i_err.status == |rec|::REC_INVALID_TAG);
 
-    // PrimitiveIntegerComparison rejects float numeric tag (>= 12).
+    // PrimitiveIntegerComparison rejects float numeric tag (>= 12) and restores cursor + zeros fields.
     mutable cmp: [u8; 128];
     cmp[0u64] = |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON;
     cmp[1u64] = 2u8;
     cmp[2u64] = 12u8;
     mutable cc: |rec|::RecCursor = |rec|::cursor_new(cmp, 3u64);
-    assert_true(|rec|::decode_intrinsic_tag_op(@mutable cc).status == |rec|::REC_INVALID_TAG);
+    let cmp_err: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op(@mutable cc);
+    assert_true(cmp_err.status == |rec|::REC_INVALID_TAG && cmp_err.tag == 0u8 && cmp_err.op == 0u8 && cmp_err.aux == 0u8 && cc.pos == 0u64);
+
+    // Retired gap tag 6 is rejected instead of accepted as zero-payload intrinsic.
+    mutable gap: [u8; 128];
+    gap[0u64] = 6u8;
+    mutable c_gap: |rec|::RecCursor = |rec|::cursor_new(gap, 1u64);
+    let gap_res: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op(@mutable c_gap);
+    assert_true(gap_res.status == |rec|::REC_INVALID_TAG && c_gap.pos == 0u64);
+
+    // Payload-bearing intrinsics (0, 2, 11, 12, 16) consume & validate their payloads and fail on truncation/bad tags.
+    mutable seg_ok: [u8; 128];
+    seg_ok[0u64] = |rec|::INTR_SEGMENT_RELOAD;
+    seg_ok[1u64] = 1u8;
+    mutable c_seg: |rec|::RecCursor = |rec|::cursor_new(seg_ok, 2u64);
+    let r_seg: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op(@mutable c_seg);
+    assert_true(r_seg.status == |rec|::REC_OK && r_seg.op == 1u8 && |rec|::cursor_finish(c_seg) == |rec|::REC_OK);
+
+    mutable seg_bad: [u8; 128];
+    seg_bad[0u64] = |rec|::INTR_SEGMENT_RELOAD;
+    seg_bad[1u64] = 2u8;
+    mutable c_seg_bad: |rec|::RecCursor = |rec|::cursor_new(seg_bad, 2u64);
+    assert_true(|rec|::decode_intrinsic_tag_op(@mutable c_seg_bad).status == |rec|::REC_INVALID_TAG && c_seg_bad.pos == 0u64);
+
+    mutable bi_trunc: [u8; 128];
+    bi_trunc[0u64] = |rec|::INTR_BUILTIN_FUNCTION;
+    bi_trunc[1u64] = 1u8;
+    mutable c_bi: |rec|::RecCursor = |rec|::cursor_new(bi_trunc, 2u64);
+    assert_true(|rec|::decode_intrinsic_tag_op(@mutable c_bi).status == |rec|::REC_UNEXPECTED_END && c_bi.pos == 0u64);
 }
 
 public machine test_physical_calling_policy_state_plan_and_shapes()
