@@ -164,6 +164,8 @@ public const TK_AT: u64 = 31;
 public const TK_QUEST: u64 = 32;
 public const TK_DOTDOT: u64 = 33;
 public const TK_STR: u64 = 34;
+public const TK_AMP: u64 = 35;
+public const TK_CARET: u64 = 36;
 
 // Operator stack kinds.
 public const OPK_OR: u64 = 1;
@@ -3101,11 +3103,24 @@ machine lex_punct(
         },
         _ -> {}
     };
-    match b == 38 && has2 && b2 == 38 {
+    match b == 38 {
         true -> {
-            st.tok_kind = TK_ANDAND;
-            st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
-            st.tok_len = 2;
+            match has2 && b2 == 38 {
+                true -> {
+                    st.tok_kind = TK_ANDAND;
+                    st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+                    st.tok_len = 2;
+                },
+                _ -> {
+                    st.tok_kind = TK_AMP;
+                }
+            };
+        },
+        _ -> {}
+    };
+    match b == 94 {
+        true -> {
+            st.tok_kind = TK_CARET;
         },
         _ -> {}
     };
