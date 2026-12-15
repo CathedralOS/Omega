@@ -49,7 +49,7 @@ machine build(
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
-            location: "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations"
+            location: "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations"
         })
     );
     let source_to_psi: DependencyRegistration = Build::dependency(

@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use data_and_domain_declarations_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_data_and_domain_declarations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
+    _ = builder.tests.group::<|data_and_domain_declarations_test|::Stage01DataAndDomainDeclarationsTests::run>();
+}

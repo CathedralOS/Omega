@@ -7,15 +7,15 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_parser_expressions" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../unary_prefixes_and_constants" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "unary_prefixes_and_constants" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../operators_and_postfix" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "operators_and_postfix" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pattern_bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../patterns/pattern_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../patterns" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../patterns_and_membership" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../patterns/patterns_and_membership" }));
     _ = builder.tests.group::<|ctest|::ContextTests::run>();
     _ = builder.tests.group::<|parse_test|::ExpressionListTests::run>();
     _ = builder.tests.group::<|primary_test|::Stage01PrimaryExpressionsTests::run>();

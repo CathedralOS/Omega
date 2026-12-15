@@ -1,0 +1,15 @@
+use {omega}/build/dependency.omg;
+use parameters_and_properties_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_parameters_and_properties" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../source" }));
+    _ = builder.tests.group::<|parameters_and_properties_test|::Stage01ParametersAndPropertiesTests::run>();
+}
