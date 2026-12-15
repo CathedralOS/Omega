@@ -177,12 +177,27 @@ impl TypedTrees {
         &self,
         receipt: &crate::source_state::MachineSpecialization,
     ) -> Result<Vec<(&super::super::Conformance, AppliedTraitScope<'_>)>, String> {
+        // Lowering must validate the entire receipt before checking any
+        // selected implementation against its bound.
+        let mut selections = Vec::new();
+        self.visit_refined_record_arguments(receipt, |selected, bound| {
+            selections.push((selected, bound));
+        })?;
+        Ok(selections)
+    }
+
+    /// Visit refined record arguments in retained binding order. A later
+    /// binding can fail, so discard any accumulated results on error.
+    pub fn visit_refined_record_arguments<'program>(
+        &'program self,
+        receipt: &crate::source_state::MachineSpecialization,
+        mut visit: impl FnMut(&'program super::super::Conformance, AppliedTraitScope<'program>),
+    ) -> Result<(), String> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
         let frame = self.invocation_frame(
             crate::callables::machine_instances::MachineInstantiation::Specialization(receipt),
         )?;
         let mut frame_bindings = None;
-        let mut selections = Vec::new();
         for binding in frame.bindings {
             let StaticMachineBindingValue::Const(reference) = binding.value else {
                 continue;
@@ -219,9 +234,9 @@ impl TypedTrees {
                     .and_then(|symbol| self.conformance_by_symbol(symbol))
                     .ok_or("refined argument needs a named implementation")?
             };
-            selections.push((selected, bound));
+            visit(selected, bound);
         }
-        Ok(selections)
+        Ok(())
     }
 
     pub fn static_record_bound_requirement<'program>(
@@ -690,6 +705,161 @@ mod tests {
     use super::*;
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn refined_record_arguments_keep_binding_order_and_reject_a_late_missing_operand() {
+        use crate::source_state::{
+            MachineSpecialization,
+            expression::StaticMachineArgument,
+            static_applications::{StaticMachineBinding, StaticMachineBindingValue},
+            trait_definition::{Conformance, TraitDefinition, TraitRequirement},
+            types::TypeReferenceNode,
+        };
+        let mut symbols = SymbolTableBuilder::default();
+        let stream = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Stream"));
+        let readable = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Readable"));
+        let file = symbols.insert_root(SymbolKind::Conformance, SymbolNameRef::Static("File"));
+        let buffer = symbols.insert_root(SymbolKind::Conformance, SymbolNameRef::Static("Buffer"));
+        let template = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("compare"));
+        let instance =
+            symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("compare_inputs"));
+        let inputs = symbols.insert_children(
+            template,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Original")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Copy")),
+            ],
+        );
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        program.push_trait_definition(TraitDefinition {
+            symbol: stream,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: readable,
+            refines: Some(TraitRequirement {
+                symbol: stream,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        for symbol in [file, buffer] {
+            program.push_conformance(Conformance {
+                symbol,
+                trait_symbol: readable,
+                ..Default::default()
+            });
+        }
+        let [schema, original, copy] = [readable, file, buffer].map(|symbol| {
+            program
+                .type_reference_table
+                .insert(TypeReferenceNode::Named {
+                    symbol,
+                    name: Default::default(),
+                })
+        });
+        let template_parameters =
+            program
+                .data_type_parameters
+                .insert_many(
+                    [inputs.start(), inputs.handle_at(1)].map(|symbol| TypeParameter {
+                        symbol,
+                        kind: TypeParameterKind::Const {
+                            type_reference: schema,
+                        },
+                        ..Default::default()
+                    }),
+                );
+        program.push_machine(Machine {
+            symbol: template,
+            type_parameters: template_parameters,
+            ..Default::default()
+        });
+        program.push_machine(Machine {
+            symbol: instance,
+            ..Default::default()
+        });
+        let arguments = [file, buffer].map(|symbol| StaticMachineArgument {
+            symbol,
+            ..Default::default()
+        });
+        let binding_application = program.expression_table.retain_static_machine_application(
+            template,
+            Default::default(),
+            &arguments,
+        );
+        let application = program
+            .expression_table
+            .static_machine_application_mut(binding_application);
+        application.binding_declaration = template;
+        application.lexical_owner = template;
+        let receipt = MachineSpecialization {
+            template,
+            template_parameters,
+            binding_application,
+            instance,
+            ..Default::default()
+        };
+        let mut bindings = [
+            StaticMachineBinding {
+                parameter: inputs.handle_at(1),
+                value: StaticMachineBindingValue::Const(copy),
+            },
+            StaticMachineBinding {
+                parameter: inputs.start(),
+                value: StaticMachineBindingValue::Const(original),
+            },
+        ];
+        program
+            .expression_table
+            .set_static_machine_application_bindings(binding_application, &bindings);
+        let expected = [(buffer, readable, template), (file, readable, template)];
+        let mut remaining = expected.into_iter();
+        program
+            .visit_refined_record_arguments(&receipt, |selected, bound| {
+                let actual = (
+                    selected.symbol,
+                    bound.declaration.symbol,
+                    bound.argument_owner,
+                );
+                assert_eq!(remaining.next(), Some(actual));
+            })
+            .unwrap();
+        assert_eq!(remaining.next(), None);
+        let collected = program.refined_record_arguments(&receipt).unwrap();
+        assert!(
+            collected
+                .iter()
+                .map(|(selected, bound)| {
+                    (
+                        selected.symbol,
+                        bound.declaration.symbol,
+                        bound.argument_owner,
+                    )
+                })
+                .eq(expected)
+        );
+
+        bindings[1].value = StaticMachineBindingValue::Const(Default::default());
+        program
+            .expression_table
+            .set_static_machine_application_bindings(binding_application, &bindings);
+        let mut first = None;
+        let failure = program
+            .visit_refined_record_arguments(&receipt, |selected, _| {
+                first = Some(selected.symbol);
+            })
+            .unwrap_err();
+        assert_eq!(first, Some(buffer));
+        assert_eq!(failure, "static operand has no retained type payload");
+        assert_eq!(
+            program.refined_record_arguments(&receipt).err(),
+            Some(failure)
+        );
+    }
 
     #[test]
     fn lexical_inheritance_path_requires_live_owners_on_the_same_chain() {

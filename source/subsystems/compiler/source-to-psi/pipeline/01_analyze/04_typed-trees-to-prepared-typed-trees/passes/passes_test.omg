@@ -980,10 +980,15 @@ public machine test_header_selection_and_scoped_requirements()
         }
     ];
     let demanded: [|selection|::SymbolKey; 2] = [realization, machine_owner];
-    let bound_symbols: [u32; 7] = [40u32, 0u32, 42u32, 41u32, 30u32, 32u32, 31u32];
-    let specialization_roots: [u32; 2] = [50u32, 51u32];
+    let bound_symbols: [u32; 9] = [40u32, 0u32, 42u32, 41u32, 30u32, 32u32, 31u32, 50u32, 51u32];
+    // Receipts can reuse a declaration's span. An empty receipt keeps its place.
+    let specialization_bounds: [|hsrf|::RefinedBoundSpan; 3] = [
+        |hsrf|::RefinedBoundSpan { start: 8u32, count: 2u32 },
+        |hsrf|::RefinedBoundSpan { .. },
+        conformances[0].refined_bounds
+    ];
     mutable requests: [|hsrf|::HeaderRequest; 4];
-    mutable roots: [u32; 8];
+    mutable roots: [u32; 10];
     let plan: |hsrf|::HeaderPlanResult = |hsrf|::plan_conformance_headers(
         @conformances[..],
         @rows[..],
@@ -994,15 +999,16 @@ public machine test_header_selection_and_scoped_requirements()
         1u64,
         false,
         @demanded[..],
-        @specialization_roots[..],
+        @specialization_bounds[..],
         @mutable requests[..],
         @mutable roots[..]
     );
-    require_true(plan.request_count == 2u64 && plan.root_count == 7u64);
+    require_true(plan.request_count == 2u64 && plan.root_count == 9u64);
     require_true(|selection|::symbol_key_eq(requests[0].supplying_owner, owner) && requests[0].requirement == 10u32);
     require_true(|selection|::symbol_key_eq(requests[1].supplying_owner, machine_owner) && requests[1].requirement == 133u32);
     require_true(roots[0] == 40u32 && roots[1] == 42u32 && roots[2] == 30u32 && roots[3] == 32u32);
-    require_true(roots[4] == 31u32 && roots[5] == 50u32 && roots[6] == 51u32 && roots[7] == 0u32);
+    require_true(roots[4] == 31u32 && roots[5] == 50u32 && roots[6] == 51u32);
+    require_true(roots[7] == 40u32 && roots[8] == 42u32 && roots[9] == 0u32);
 
     let excluded: [|selection|::SymbolKey; 3] = [owner, realization, machine_owner];
     let complement: |hsrf|::HeaderPlanResult = |hsrf|::plan_conformance_headers(
@@ -1015,7 +1021,7 @@ public machine test_header_selection_and_scoped_requirements()
         1u64,
         true,
         @excluded[..],
-        @specialization_roots[..0],
+        @specialization_bounds[..0],
         @mutable requests[..],
         @mutable roots[..]
     );
@@ -1025,7 +1031,7 @@ public machine test_header_selection_and_scoped_requirements()
 
 machine fill_refined_conformances(
     conformances: @mutable [|hsrf|::ConformanceDecl; 17],
-    bound_symbols: @mutable [u32; 18],
+    bound_symbols: @mutable [u32; 20],
     position: u64
 )
     requires position <= 17u64
@@ -1050,14 +1056,16 @@ public machine test_header_roots_fill_the_supplied_span_in_declaration_order()
     crashes? Trap
 {
     mutable conformances: [|hsrf|::ConformanceDecl; 17];
-    mutable bound_symbols: [u32; 18];
+    mutable bound_symbols: [u32; 20];
     fill_refined_conformances(@mutable conformances, @mutable bound_symbols, 0u64);
     bound_symbols[17] = 18u32;
+    bound_symbols[18] = 19u32;
+    bound_symbols[19] = 20u32;
     let rows: [|hsrf|::ConformanceRowDecl; 0] = [];
     let machines: [|hsrf|::MachineHeaderDecl; 1] = [|hsrf|::MachineHeaderDecl { const_refined_bounds: |hsrf|::RefinedBoundSpan { start: 18u32, count: 1u32 },.. }];
     let edges: [|hsrf|::MachineEdgeDecl; 0] = [];
     let symbols: [|selection|::SymbolKey; 0] = [];
-    let specialization_roots: [u32; 1] = [19u32];
+    let specialization_bounds: [|hsrf|::RefinedBoundSpan; 1] = [|hsrf|::RefinedBoundSpan { start: 19u32, count: 2u32 }];
     mutable requests: [|hsrf|::HeaderRequest; 0];
     mutable roots: [u32; 20];
     roots[19] = 91u32;
@@ -1071,7 +1079,7 @@ public machine test_header_roots_fill_the_supplied_span_in_declaration_order()
         1u64,
         true,
         @symbols[..],
-        @specialization_roots[..],
+        @specialization_bounds[..],
         @mutable requests[..],
         @mutable roots[..19]
     );
@@ -1104,6 +1112,7 @@ public machine test_header_bounds_skip_invalid_spans_and_stop_inside_a_span()
     let edges: [|hsrf|::MachineEdgeDecl; 0] = [];
     let symbols: [|selection|::SymbolKey; 0] = [];
     let bound_symbols: [u32; 4] = [90u32, 23u32, 23u32, 37u32];
+    let specialization_bounds: [|hsrf|::RefinedBoundSpan; 0] = [];
     mutable requests: [|hsrf|::HeaderRequest; 0];
     mutable roots: [u32; 3];
     roots[2] = 91u32;
@@ -1117,7 +1126,7 @@ public machine test_header_bounds_skip_invalid_spans_and_stop_inside_a_span()
         0u64,
         false,
         @symbols[..],
-        @bound_symbols[..0],
+        @specialization_bounds[..],
         @mutable requests[..],
         @mutable roots[..2]
     );
