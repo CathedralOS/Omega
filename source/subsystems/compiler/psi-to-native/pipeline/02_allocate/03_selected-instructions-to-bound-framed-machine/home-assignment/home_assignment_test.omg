@@ -102,6 +102,25 @@ public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
     let status: u32 = |pl|::assign_homes_packed(@specs[..], 0u64, @mutable homes[..]);
     require_ok(status == |pl|::ASSIGN_OK && homes[0u64] != homes[1u64] && homes[0u64] != homes[2u64] && homes[1u64] != homes[2u64] && homes[0u64] < 2u16
         && homes[2u64] < 2u16 && homes[1u64] == 2u16);
+
+    // Conflicting pair with only one shared viable view fails closed with ASSIGN_NO_COMPATIBLE_HOME.
+    let uncolorable: [|pl|::DomainSpec; 2] = [
+        |pl|::DomainSpec {
+            viable_mask: 1u64,
+            first_point: 0u32,
+            conflict_mask: 2u64,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 1u64,
+            first_point: 1u32,
+            conflict_mask: 1u64,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    mutable uncolorable_homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    let bad_status: u32 = |pl|::assign_homes_packed(@uncolorable[..], 0u64, @mutable uncolorable_homes[..]);
+    require_ok(bad_status == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
 }
 
 public machine test_assign_homes_affinity_coalescing_and_preservation_order()
