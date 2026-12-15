@@ -22,8 +22,7 @@ public machine check_supply(
     let index: u64 = symbol as u64;
     transition {
         !declaration.bodyless || declaration.boundary || declaration.satisfies_clause.arena_index != 0 || declaration.path.count != 2 -> {},
-        !|side|::is_ok(resolved) || index == 0 || index > resolved.symbol_name.length -> {},
-        _ -> {
+        |side|::is_ok(resolved) && index > 0 && index <= resolved.symbol_name.length -> {
             let name: u64 = resolved.symbol_name[index - 1] as u64;
             let row: |catalog|::RankingViewCatalogRow = lookup(@resolved.names, name);
             match {
@@ -36,7 +35,8 @@ public machine check_supply(
                     |side|::record_refusal(resolved, |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION, span.start, span.end, 0, symbol);
                 }
             };
-        }
+        },
+        _ -> {}
     }
 }
 
@@ -90,14 +90,14 @@ machine valid_header(
     {
         transition {
             remaining == 0 -> true,
-            slot >= (roots.parameters.used as u64) || slot >= roots.parameters.items.length -> false,
-            _ -> {
+            slot < (roots.parameters.used as u64) && slot < roots.parameters.items.length -> {
                 let param: |machines|::StateParameterNode = roots.parameters.items[slot];
                 transition {
                     param.is_const || param.is_mutable || !named_u64(source, @roots.tables.type_references, param.type_reference, generation) -> false,
                     _ -> parameters(source, roots, generation, slot + 1, remaining - 1)
                 }
-            }
+            },
+            _ -> false
         }
     }
 }
@@ -117,15 +117,16 @@ machine named_u64(
                     let first: u64 = name.path.start.arena_index as u64;
                     transition {
                         name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
-                        first == 0 || first > table.used || first > table.names.length -> false,
-                        _ -> {
+                        first > 0 && first <= table.used && first <= table.names.length -> {
                             let ident: |ids|::Identifier = table.names[first - 1];
-                            let span: |rel|::SyntaxSpan = ident.source_span.span;
-                            ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
-                                @source[span.start..span.end],
-                                "u64"
-                            )
-                        }
+                            let start: u64 = ident.source_span.span.start;
+                            let end: u64 = ident.source_span.span.end;
+                            transition ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
+                                true -> |keywords|::lexeme_equals(@source[start..end], "u64"),
+                                false -> false
+                            }
+                        },
+                        _ -> false
                     }
                 },
                 _ -> false
