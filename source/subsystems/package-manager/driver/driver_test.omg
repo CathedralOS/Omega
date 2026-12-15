@@ -1415,3 +1415,22 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     };
     require_condition(is_state_dir_appeared);
 }
+
+public machine test_pathless_check_keeps_the_nearest_entry_and_stops_at_the_volume()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    require_condition(|staged|::check_root_length("/project/leaf") == 1);
+    require_condition(|staged|::check_root_length("C:\\project") == 3);
+    require_condition(|staged|::check_root_length("\\\\?\\C:\\project") == 7);
+    require_condition(|staged|::check_root_length("\\\\host\\share\\project") == 12);
+    require_condition(|staged|::check_root_length("\\\\?\\UNC\\host\\share\\project") == 18);
+    require_condition(|staged|::check_root_length("relative") == 0);
+    mutable entries: |staged|::CheckEntries = |staged|::CheckEntries { .. };
+    require_condition(|staged|::observe_check_entry(@mutable entries, 27, false) in |staged|::CheckObservation::NotFile);
+    require_condition(entries.selected_length == 0);
+    require_condition(|staged|::observe_check_entry(@mutable entries, 27, true) in |staged|::CheckObservation::Selected);
+    require_condition(|staged|::observe_check_entry(@mutable entries, 19, false) in |staged|::CheckObservation::NotFile);
+    require_condition(|staged|::observe_check_entry(@mutable entries, 19, true) in |staged|::CheckObservation::Multiple);
+    require_condition(entries.selected_length == 27);
+}

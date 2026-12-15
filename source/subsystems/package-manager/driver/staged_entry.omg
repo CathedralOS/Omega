@@ -1,3 +1,5 @@
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as discovery;
+
 // LocalProjectPreparation::for_staged_entry splits the invocation before
 // canonicalization. Only the parent can be resolved through filesystem links.
 // A zero parent length means ".". A missing name is reported after the
@@ -67,5 +69,82 @@ machine component(
     transition {
         end <= prefix || end > path.length || separator(path[end - 1], windows) -> end,
         _ -> component(path, end - 1, prefix, windows)
+    }
+}
+
+// workspace_check.rs::discover_check_root only needs the first two
+// non-missing entries in nearest-first order. Stop before inspecting
+// another ancestor when the selection rule has already refused one.
+public data CheckEntries {
+    kinds: [u8; 2];
+    selected_length: u64;
+}
+
+public data CheckObservation [copy] {
+    case Selected;
+    case NotFile;
+    case Multiple;
+}
+
+public machine observe_check_entry(
+    entries: @mutable CheckEntries,
+    length: u64,
+    regular_or_link: bool
+) -> CheckObservation {
+    let slot: u64 = match entries.selected_length == 0 {
+        true -> 0,
+        false -> 1
+    };
+    entries.kinds[slot] = match regular_or_link {
+        true -> |discovery|::ENTRY_REGULAR_OR_SYMLINK,
+        false -> |discovery|::ENTRY_DIRECTORY_OR_OTHER
+    };
+    let outcome: |discovery|::DiscoverRootResult = |discovery|::discover_check_root(@entries.kinds[..], slot + 1);
+    transition {
+        outcome.err == |discovery|::ERR_MULTIPLE_ENCLOSING_BUILDS -> CheckObservation::Multiple,
+        outcome.err != |discovery|::STATUS_OK || length == 0 -> CheckObservation::NotFile,
+        _ -> {
+            entries.selected_length = length;
+            CheckObservation::Selected
+        }
+    }
+}
+
+// Canonical host paths include the volume root. Windows canonicalize may
+// retain its extended-length prefix. Never inspect above a share or drive.
+public machine check_root_length(
+    directory: @[u8]
+) -> u64 {
+    transition {
+        directory.length == 0 -> 0,
+        directory[0] == 47 -> 1,
+        directory.length >= 3 && directory[1] == 58 && directory[2] == 92 -> 3,
+        directory.length < 3 || directory[0] != 92 || directory[1] != 92 -> 0,
+        directory.length >= 4 && directory[2] == 63 && directory[3] == 92 ->
+            match {
+                directory.length >= 7 && directory[5] == 58 && directory[6] == 92 -> 7,
+                directory.length >= 8 && directory[4] == 85 && directory[5] == 78 && directory[6] == 67 && directory[7] == 92 -> share(directory, 8, false),
+                _ -> 0
+            },
+        _ -> share(directory, 2, false)
+    }
+
+    machine share(
+        path: @[u8],
+        index: u64,
+        server: bool
+    ) -> u64
+        requires index <= path.length
+        terminates by path.length - index
+    {
+        transition {
+            index == path.length ->
+                match server {
+                    true -> index,
+                    false -> 0
+                },
+            path[index] == 92 && server -> index,
+            _ -> share(path, index + 1, server || path[index] == 92)
+        }
     }
 }

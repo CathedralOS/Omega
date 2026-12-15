@@ -1,5 +1,7 @@
 // The program name occupies slot zero. Read option values literally after --.
 use arguments/build_inputs.omg as capture;
+use commands/staged_entry.omg as staged;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {system}/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -158,6 +160,7 @@ public data Invocation [copy] {
     case VersionUsage;
     case Build(request: |compile|::ProjectBuildRequest);
     case InputUsage(issue: |capture|::Issue);
+    case DiscoveryFailed;
     case BuildUsage(reason: |compile|::BuildRefusal);
     case SourceHelp;
     case ParseHelp;
@@ -1972,11 +1975,12 @@ machine parse_build(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
     terminates?
 {
     mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
-    build_arguments(args, output, names, inputs, @mutable options)
+    blocks? build_arguments(args, output, names, inputs, @mutable options)
 }
 
 machine build_arguments(
@@ -1986,19 +1990,33 @@ machine build_arguments(
     inputs: @mutable |capture|::Inventory,
     options: @mutable |compile|::BuildOptions
 ) -> Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
     terminates?
 {
     transition next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> {
             options.verbose = args.verbose;
-            transition |compile|::finish_build_arguments(options) {
+            let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
+            // Build source capture must be valid before querying the host for a root.
+            let issue: |capture|::Issue = |capture|::finish(inputs);
+            let selected: |compile|::BuildDecision = match decision in |compile|::BuildDecision::DiscoverRoot && issue in |capture|::Issue::None {
+                false -> decision,
+                true -> {
+                    options.discovered_length = blocks? |staged|::discover_check_root(output);
+                    |compile|::finish_build_arguments(options)
+                }
+            };
+            transition selected {
                 |compile|::BuildDecision::Help -> Invocation::Help,
                 |compile|::BuildDecision::Refused { reason } -> Invocation::BuildUsage { reason: reason },
                 |compile|::BuildDecision::Unavailable -> Invocation::Unavailable,
-                |compile|::BuildDecision::DiscoverRoot -> Invocation::Unavailable,
+                |compile|::BuildDecision::DiscoverRoot ->
+                    match issue in |capture|::Issue::None {
+                        true -> Invocation::DiscoveryFailed,
+                        false -> Invocation::InputUsage { issue: issue }
+                    },
                 |compile|::BuildDecision::Build { request } -> {
-                    let issue: |capture|::Issue = |capture|::finish(inputs);
                     transition {
                         request.input.saved && (inputs.count > 0 || !(issue in |capture|::Issue::None)) ->
                             Invocation::BuildUsage { reason: |compile|::BuildRefusal::SavedFlags },
@@ -2014,7 +2032,7 @@ machine build_arguments(
                 true -> {
                     let step: BuildStep = build_option(@output[..length], args.index - 1, options);
                     transition step {
-                        BuildStep::Next -> build_arguments(args, output, names, inputs, options),
+                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
                         BuildStep::Stop { command } -> command,
                         BuildStep::Value { kind } -> {
                             let value_index: u64 = args.index;
@@ -2025,7 +2043,7 @@ machine build_arguments(
                                         false -> Invocation::ReadError,
                                         true -> {
                                             transition accept_build_value(kind, @output[..n], value_index, options, names, inputs) {
-                                                BuildStep::Next -> build_arguments(args, output, names, inputs, options),
+                                                BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
                                                 BuildStep::Stop { command } -> command,
                                                 _ -> Invocation::ReadError
                                             }
@@ -3009,7 +3027,8 @@ public machine parse(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
     terminates?
 {
     mutable args: Arguments = Arguments { index: 1, verbose: false };
@@ -3022,10 +3041,10 @@ public machine parse(
                 true -> {
                     let token: @[u8] = @output[0..length];
                     transition {
-                        |tokens|::bytes_equal(token, "build") -> parse_build(false, @mutable args, output, names, inputs),
+                        |tokens|::bytes_equal(token, "build") -> blocks? parse_build(false, @mutable args, output, names, inputs),
                         (|tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") || |tokens|::bytes_equal(token, "--check") || |tokens|::bytes_equal(token, "--target") || |tokens|::bytes_equal(token, "--build-dir") || |tokens|::bytes_equal(token, "--offline") || |tokens|::bytes_equal(token, "--floor-only") || |tokens|::bytes_equal(token, "--verify") || |tokens|::bytes_equal(token, "--emit-psi") || |tokens|::bytes_equal(token, "--max-psi-output-bytes") || |tokens|::bytes_equal(token, "--max-psi-input-bytes") || |tokens|::bytes_equal(token, "--trusted-artifact") || |tokens|::has_psi_extension(token)) && args.index > 0 -> {
                             args.index = args.index - 1;
-                            parse_build(true, @mutable args, output, names, inputs)
+                            blocks? parse_build(true, @mutable args, output, names, inputs)
                         },
                         |tokens|::bytes_equal(token, "packages") -> packages_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "source") -> source_command(@mutable args, output),
