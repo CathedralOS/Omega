@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -616,4 +615,253 @@ public machine test_retry_observation_dag_and_word_merge()
     assert_true(|ror|::merge_edge_word(true, wb1, wb1) == |ror|::MERGE_UNCHANGED);
     assert_true(|ror|::merge_edge_word(true, wb1, wb2) == |ror|::MERGE_SELECT_BOOL);
     assert_true(|ror|::merge_edge_word(true, wb1, wa1) == |ror|::MERGE_REJECT);
+}
+
+machine chain_jump_block(
+    next: u64,
+    has_load: bool
+) -> |ror|::ObsBlockRow {
+    |ror|::ObsBlockRow {
+        present: true,
+        ops_empty: false,
+        has_atomic_load: has_load,
+        term_kind: |ror|::TERM_JUMP,
+        cleanup_empty: true,
+        succ0: next,
+        succ1: 0u64
+    }
+}
+
+public machine test_retry_dag_rejects_full_16_block_cycle_and_oob_successors()
+    satisfies SpinObservationsAndHelpersTests::run
+    crashes? Trap
+{
+    let b0: |ror|::ObsBlockRow = empty_obs_block();
+
+    // All 16 blocks reachable: 0 -> 1 -> ... -> 14 -> Cond(15, 0), 15 -> Jump(14).
+    // Block 14 is already reachable when reachable_count reaches 16; its back-edge from 15 must still increment indegree.
+    let full_cycle: [|ror|::ObsBlockRow; 16] = [
+        chain_jump_block(1u64, true),
+        chain_jump_block(2u64, false),
+        chain_jump_block(3u64, false),
+        chain_jump_block(4u64, false),
+        chain_jump_block(5u64, false),
+        chain_jump_block(6u64, false),
+        chain_jump_block(7u64, false),
+        chain_jump_block(8u64, false),
+        chain_jump_block(9u64, false),
+        chain_jump_block(10u64, false),
+        chain_jump_block(11u64, false),
+        chain_jump_block(12u64, false),
+        chain_jump_block(13u64, false),
+        chain_jump_block(14u64, false),
+        |ror|::ObsBlockRow {
+            present: true,
+            ops_empty: false,
+            has_atomic_load: false,
+            term_kind: |ror|::TERM_COND,
+            cleanup_empty: true,
+            succ0: 15u64,
+            succ1: 0u64
+        },
+        chain_jump_block(14u64, false)
+    ];
+    assert_true(!|ror|::validate_retry_dag_topological(@full_cycle, 0u64, false, 0u64).ok);
+
+    // Single-block fast path must reject OOB successor (>= 16) rather than treating it as an external exit.
+    let oob_single: [|ror|::ObsBlockRow; 16] = [
+        |ror|::ObsBlockRow {
+            present: true,
+            ops_empty: false,
+            has_atomic_load: true,
+            term_kind: |ror|::TERM_COND,
+            cleanup_empty: true,
+            succ0: 0u64,
+            succ1: 16u64
+        },
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0
+    ];
+    assert_true(!|ror|::validate_retry_dag_topological(@oob_single, 0u64, true, 1u64).ok);
+
+    // Multi-block path must also reject OOB successor (>= 16) when retry_region_mask is active.
+    let oob_multi: [|ror|::ObsBlockRow; 16] = [
+        |ror|::ObsBlockRow {
+            present: true,
+            ops_empty: false,
+            has_atomic_load: true,
+            term_kind: |ror|::TERM_JUMP,
+            cleanup_empty: true,
+            succ0: 1u64,
+            succ1: 0u64
+        },
+        |ror|::ObsBlockRow {
+            present: true,
+            ops_empty: false,
+            has_atomic_load: false,
+            term_kind: |ror|::TERM_COND,
+            cleanup_empty: true,
+            succ0: 0u64,
+            succ1: 16u64
+        },
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0
+    ];
+    assert_true(!|ror|::validate_retry_dag_topological(@oob_multi, 0u64, true, 3u64).ok);
+}
+
+public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len()
+    satisfies SpinObservationsAndHelpersTests::run
+    crashes? Trap
+{
+    let s0: |seh|::ExprStep = empty_step();
+    let r0: |seh|::CellReading = empty_reading();
+    let cells_ok: [|seh|::CellReading; 8] = [
+        |seh|::CellReading { status: |seh|::RES_OK, value: 9u64 },
+        |seh|::CellReading { status: 99u64, value: 0u64 },
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+    let params_ok: [|seh|::CellReading; 8] = [
+        |seh|::CellReading { status: |seh|::RES_OK, value: 3u64 },
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+
+    // step_len > 16 fails closed instead of truncating.
+    let steps_empty: [|seh|::ExprStep; 16] = [s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0];
+    let o_len: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_empty, 17u64, @cells_ok, @params_ok);
+    assert_true(o_len.failed && o_len.fail_cause == |seh|::RES_ERR_UNPROVED);
+
+    // Unknown step.kind fails closed as RES_ERR_UNPROVED (and aborts when can_trap).
+    let steps_bad_kind: [|seh|::ExprStep; 16] = [
+        |seh|::ExprStep {
+            kind: 99u64,
+            cell_slot: 0u64,
+            op: |seh|::APPLY_ADD,
+            can_trap: true,
+            lhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 1u64 },
+            rhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 2u64 },
+            reads_cell: false
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let o_bad_kind: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_kind, 1u64, @cells_ok, @params_ok);
+    assert_true(o_bad_kind.failed && o_bad_kind.fail_cause == |seh|::RES_ERR_UNPROVED);
+
+    // Unknown input.kind fails closed as RES_ERR_UNPROVED.
+    let steps_bad_input: [|seh|::ExprStep; 16] = [
+        |seh|::ExprStep {
+            kind: |seh|::STEP_APPLY,
+            cell_slot: 0u64,
+            op: |seh|::APPLY_ADD,
+            can_trap: false,
+            lhs: |seh|::ExprInput { kind: 99u64, val: 0u64 },
+            rhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 1u64 },
+            reads_cell: false
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let o_bad_in: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_input, 1u64, @cells_ok, @params_ok);
+    assert_true(!o_bad_in.failed && o_bad_in.last_status == |seh|::RES_ERR_UNPROVED);
+
+    // Unknown CellReading.status (>= 3) maps to RES_ERR_UNPROVED rather than RES_ERR_ABSENT.
+    let steps_bad_status: [|seh|::ExprStep; 16] = [
+        |seh|::ExprStep {
+            kind: |seh|::STEP_LOAD,
+            cell_slot: 1u64,
+            op: |seh|::APPLY_ADD,
+            can_trap: false,
+            lhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+            rhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+            reads_cell: true
+        },
+        |seh|::ExprStep {
+            kind: |seh|::STEP_APPLY,
+            cell_slot: 0u64,
+            op: |seh|::APPLY_ADD,
+            can_trap: false,
+            lhs: |seh|::ExprInput { kind: |seh|::INPUT_PREVIOUS, val: 0u64 },
+            rhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 1u64 },
+            reads_cell: true
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let o_bad_st: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_status, 2u64, @cells_ok, @params_ok);
+    assert_true(!o_bad_st.failed && o_bad_st.last_status == |seh|::RES_ERR_UNPROVED);
 }

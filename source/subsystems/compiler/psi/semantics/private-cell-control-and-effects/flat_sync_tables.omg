@@ -110,8 +110,7 @@ machine pending_shift_right(
             fr.pending[cur] = fr.pending[cur - 1u64];
             pending_shift_right(fr, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -129,8 +128,7 @@ machine visited_shift_right(
             fr.visited[cur] = fr.visited[cur - 1u64];
             visited_shift_right(fr, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -155,6 +153,64 @@ machine frontier_insert_new_pending(
     }
 }
 
+machine asc_u64_strictly_sorted_loop(
+    xs: @[u64],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= xs.length
+    reaches none
+    terminates by xs.length - idx
+{
+    match idx >= xs.length {
+        true -> true,
+        false ->
+            match xs[idx - 1u64] < xs[idx] {
+                false -> false,
+                true -> asc_u64_strictly_sorted_loop(xs, idx + 1u64)
+            }
+    }
+}
+
+machine asc_u64_strictly_sorted(
+    xs: @[u64]
+) -> bool
+    reaches none
+{
+    match xs.length <= 1u64 {
+        true -> true,
+        false -> asc_u64_strictly_sorted_loop(xs, 1u64)
+    }
+}
+
+machine desc_coord_strictly_sorted_loop(
+    entries: @[FrontierEntry],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= entries.length
+    reaches none
+    terminates by entries.length - idx
+{
+    match idx >= entries.length {
+        true -> true,
+        false ->
+            match entries[idx - 1u64].coord > entries[idx].coord {
+                false -> false,
+                true -> desc_coord_strictly_sorted_loop(entries, idx + 1u64)
+            }
+    }
+}
+
+machine desc_coord_strictly_sorted(
+    entries: @[FrontierEntry]
+) -> bool
+    reaches none
+{
+    match entries.length <= 1u64 {
+        true -> true,
+        false -> desc_coord_strictly_sorted_loop(entries, 1u64)
+    }
+}
+
 public machine frontier_queue(
     fr: @mutable DescendingFrontier,
     coord: u64,
@@ -166,26 +222,31 @@ public machine frontier_queue(
     let p_len: u64 = fr.pending_len;
     transition v_len <= FS_MAX_ROWS && p_len <= FS_MAX_ROWS {
         true -> {
-            let v_pos: u64 = asc_u64_lower_bound(@fr.visited[0u64..v_len], 0u64, v_len, coord);
-            let already_visited: bool = match v_pos < v_len {
-                true -> fr.visited[v_pos] == coord,
-                _ -> false
-            };
-            transition already_visited {
-                true -> FRONTIER_CYCLE,
-                false -> {
-                    let p_pos: u64 = desc_coord_lower_bound(@fr.pending[0u64..p_len], 0u64, p_len, coord);
-                    transition p_pos < p_len {
-                        true -> {
-                            transition fr.pending[p_pos].coord == coord {
+            transition asc_u64_strictly_sorted(@fr.visited[0u64..v_len]) && desc_coord_strictly_sorted(@fr.pending[0u64..p_len]) {
+                false -> FRONTIER_FULL,
+                true -> {
+                    let v_pos: u64 = asc_u64_lower_bound(@fr.visited[0u64..v_len], 0u64, v_len, coord);
+                    let already_visited: bool = match v_pos < v_len {
+                        true -> fr.visited[v_pos] == coord,
+                        _ -> false
+                    };
+                    transition already_visited {
+                        true -> FRONTIER_CYCLE,
+                        false -> {
+                            let p_pos: u64 = desc_coord_lower_bound(@fr.pending[0u64..p_len], 0u64, p_len, coord);
+                            transition p_pos < p_len {
                                 true -> {
-                                    fr.pending[p_pos].payload_mask = fr.pending[p_pos].payload_mask | payload_mask;
-                                    FRONTIER_JOINED
+                                    transition fr.pending[p_pos].coord == coord {
+                                        true -> {
+                                            fr.pending[p_pos].payload_mask = fr.pending[p_pos].payload_mask | payload_mask;
+                                            FRONTIER_JOINED
+                                        },
+                                        false -> frontier_insert_new_pending(fr, p_pos, p_len, coord, payload_mask)
+                                    }
                                 },
                                 false -> frontier_insert_new_pending(fr, p_pos, p_len, coord, payload_mask)
                             }
-                        },
-                        false -> frontier_insert_new_pending(fr, p_pos, p_len, coord, payload_mask)
+                        }
                     }
                 }
             }
@@ -203,27 +264,36 @@ public machine frontier_pop_first(
     let v_len: u64 = fr.visited_len;
     transition p_len > 0u64 && p_len <= FS_MAX_ROWS && v_len <= FS_MAX_ROWS {
         true -> {
-            let last_idx: u64 = p_len - 1u64;
-            let item: FrontierEntry = fr.pending[last_idx];
-            fr.pending_len = last_idx;
-            let v_pos: u64 = asc_u64_lower_bound(@fr.visited[0u64..v_len], 0u64, v_len, item.coord);
-            let exists: bool = match v_pos < v_len {
-                true -> fr.visited[v_pos] == item.coord,
-                _ -> false
-            };
-            match !exists && v_len < FS_MAX_ROWS && v_pos <= v_len {
+            transition asc_u64_strictly_sorted(@fr.visited[0u64..v_len]) && desc_coord_strictly_sorted(@fr.pending[0u64..p_len]) {
+                false -> FrontierPop { found: false, coord: 0u64, payload_mask: 0u64 },
                 true -> {
-                    visited_shift_right(fr, v_pos, v_len);
-                    fr.visited[v_pos] = item.coord;
-                    fr.visited_len = v_len + 1u64;
-                },
-                false -> {
+                    let last_idx: u64 = p_len - 1u64;
+                    let item: FrontierEntry = fr.pending[last_idx];
+                    let v_pos: u64 = asc_u64_lower_bound(@fr.visited[0u64..v_len], 0u64, v_len, item.coord);
+                    let exists: bool = match v_pos < v_len {
+                        true -> fr.visited[v_pos] == item.coord,
+                        _ -> false
+                    };
+                    transition exists || (v_len < FS_MAX_ROWS && v_pos <= v_len) {
+                        false -> FrontierPop { found: false, coord: 0u64, payload_mask: 0u64 },
+                        true -> {
+                            fr.pending_len = last_idx;
+                            match !exists && v_len < FS_MAX_ROWS && v_pos <= v_len {
+                                true -> {
+                                    visited_shift_right(fr, v_pos, v_len);
+                                    fr.visited[v_pos] = item.coord;
+                                    fr.visited_len = v_len + 1u64;
+                                },
+                                false -> {}
+                            };
+                            FrontierPop {
+                                found: true,
+                                coord: item.coord,
+                                payload_mask: item.payload_mask
+                            }
+                        }
+                    }
                 }
-            };
-            FrontierPop {
-                found: true,
-                coord: item.coord,
-                payload_mask: item.payload_mask
             }
         },
         false -> FrontierPop { found: false, coord: 0u64, payload_mask: 0u64 }
@@ -286,14 +356,13 @@ public machine stable_words_record(
             transition found < len {
                 true -> {
                     let cur: u64 = sw.counts[found];
-                    match cur < 1000000u64 {
+                    transition cur < 1000000u64 {
                         true -> {
                             sw.counts[found] = cur + 1u64;
+                            found
                         },
-                        false -> {
-                        }
-                    };
-                    found
+                        false -> FS_MAX_ROWS
+                    }
                 },
                 false -> {
                     transition len < FS_MAX_ROWS {
@@ -321,6 +390,35 @@ public data IncomingRow [copy] {
 public data FlatIncomingTable [copy] {
     rows: [IncomingRow; 16];
     len: u64;
+}
+
+machine incoming_strictly_sorted_loop(
+    rows: @[IncomingRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> true,
+        false ->
+            match rows[idx - 1u64].block_id < rows[idx].block_id {
+                false -> false,
+                true -> incoming_strictly_sorted_loop(rows, idx + 1u64)
+            }
+    }
+}
+
+machine incoming_strictly_sorted(
+    rows: @[IncomingRow]
+) -> bool
+    reaches none
+{
+    match rows.length <= 1u64 {
+        true -> true,
+        false -> incoming_strictly_sorted_loop(rows, 1u64)
+    }
 }
 
 machine incoming_lower_bound(
@@ -366,8 +464,7 @@ machine incoming_shift_right(
             tbl.rows[cur] = tbl.rows[cur - 1u64];
             incoming_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -401,26 +498,30 @@ public machine incoming_add_edge(
     let len: u64 = tbl.len;
     transition len <= FS_MAX_ROWS {
         true -> {
-            let pos: u64 = incoming_lower_bound(@tbl.rows[0u64..len], 0u64, len, block_id);
-            transition pos < len {
+            transition incoming_strictly_sorted(@tbl.rows[0u64..len]) {
+                false -> false,
                 true -> {
-                    transition tbl.rows[pos].block_id == block_id {
+                    let pos: u64 = incoming_lower_bound(@tbl.rows[0u64..len], 0u64, len, block_id);
+                    transition pos < len {
                         true -> {
-                            let cur: u64 = tbl.rows[pos].indegree;
-                            let was_zero: bool = cur == 0u64;
-                            match cur < 1000000u64 {
+                            transition tbl.rows[pos].block_id == block_id {
                                 true -> {
-                                    tbl.rows[pos].indegree = cur + 1u64;
+                                    let cur: u64 = tbl.rows[pos].indegree;
+                                    let was_zero: bool = cur == 0u64;
+                                    transition cur < 1000000u64 {
+                                        true -> {
+                                            tbl.rows[pos].indegree = cur + 1u64;
+                                            was_zero
+                                        },
+                                        false -> false
+                                    }
                                 },
-                                false -> {
-                                }
-                            };
-                            was_zero
+                                false -> incoming_insert_new(tbl, pos, len, block_id)
+                            }
                         },
                         false -> incoming_insert_new(tbl, pos, len, block_id)
                     }
-                },
-                false -> incoming_insert_new(tbl, pos, len, block_id)
+                }
             }
         },
         false -> false
@@ -437,20 +538,25 @@ public machine incoming_release_edge(
     let len: u64 = tbl.len;
     transition len <= FS_MAX_ROWS {
         true -> {
-            let pos: u64 = incoming_lower_bound(@tbl.rows[0u64..len], 0u64, len, block_id);
-            transition pos < len {
+            transition incoming_strictly_sorted(@tbl.rows[0u64..len]) {
+                false -> false,
                 true -> {
-                    let cur: u64 = tbl.rows[pos].indegree;
-                    transition tbl.rows[pos].block_id == block_id && cur > 0u64 {
+                    let pos: u64 = incoming_lower_bound(@tbl.rows[0u64..len], 0u64, len, block_id);
+                    transition pos < len {
                         true -> {
-                            let next: u64 = cur - 1u64;
-                            tbl.rows[pos].indegree = next;
-                            next == 0u64
+                            let cur: u64 = tbl.rows[pos].indegree;
+                            transition tbl.rows[pos].block_id == block_id && cur > 0u64 {
+                                true -> {
+                                    let next: u64 = cur - 1u64;
+                                    tbl.rows[pos].indegree = next;
+                                    next == 0u64
+                                },
+                                false -> false
+                            }
                         },
                         false -> false
                     }
-                },
-                false -> false
+                }
             }
         },
         false -> false
