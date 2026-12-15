@@ -214,6 +214,23 @@ public machine test_native_locator_shapes_and_width_validation()
     require_true(!|loc|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, true));
 }
 
+public machine test_binding_snapshot_survives_in_place_replacement()
+    satisfies NativeLocatorsAndExpressionSpansTests::run
+    crashes? Trap
+{
+    mutable bindings: [u64; 7] = [11, 21, 22, 23, 0, 0, 0];
+    let source: |spans|::SpanSlice = |spans|::SpanSlice { start: 1, len: 3 };
+    let snapshot: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable bindings[..], 4, source);
+    require_true(snapshot.span.start == 4 && snapshot.span.len == 3 && snapshot.arena_len == 7);
+    let replacement: [u64; 3] = [31, 32, 33];
+    let updated: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable bindings[..], snapshot.arena_len, source, @replacement[..], 3);
+    require_true(updated.outcome == 1 && updated.arena_len == 7);
+    require_true(bindings[0] == 11 && bindings[1] == 31 && bindings[2] == 32 && bindings[3] == 33);
+    require_true(bindings[4] == 21 && bindings[5] == 22 && bindings[6] == 23);
+    let empty: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable bindings[..], updated.arena_len, |spans|::SpanSlice { start: 7, len: 0 });
+    require_true(empty.span.start == 0 && empty.span.len == 0 && empty.arena_len == 7);
+}
+
 public machine test_expression_span_in_place_reuse_and_saved_subject()
     satisfies NativeLocatorsAndExpressionSpansTests::run
     crashes? Trap
