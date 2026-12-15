@@ -456,8 +456,14 @@ public machine test_case_uses_only_the_selected_payload(
     require_ok(admit(bufs));
     bufs.publish_input.struct_ops[0].id_a = 3;
     require_ok(!admit_published(bufs, true));
+    // Unknown cases fail at publication, before the native reader.
     bufs.publish_input.struct_ops[0].id_a = 6;
-    require_ok(!admit_published(bufs, true));
+    let unknown: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(!unknown.ok);
     bufs.publish_input.struct_ops[0].id_a = 5;
     bufs.publish_input.record_field_inits[0].field_id = 3;
     require_ok(!admit_published(bufs, true));
