@@ -23,6 +23,7 @@ data ConstantTrackTable {
     known: [bool; 64];
     values: [u64; 64];
     clean_bits: [u8; 64];
+    signed_bits: [u8; 64];
     has_copy_of: [bool; 64];
     copy_of: [u64; 64];
     lvn_valid: [bool; 64];
@@ -1116,6 +1117,7 @@ machine clear_constant_track(
                 table.known[vreg_index] = false;
                 table.values[vreg_index] = 0u64;
                 table.clean_bits[vreg_index] = 64u8;
+                table.signed_bits[vreg_index] = 64u8;
                 table.has_copy_of[vreg_index] = false;
                 table.copy_of[vreg_index] = 0u64;
                 table.lvn_valid[vreg_index] = false;
@@ -1124,6 +1126,109 @@ machine clear_constant_track(
             },
             false -> {}
         }
+    }
+}
+
+machine compute_result_clean_bits(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable
+) -> u8 {
+    let lhs_cb: u8 = match inst.source_left_vreg < MAX_REWRITE_VREGS {
+        true -> constants.clean_bits[inst.source_left_vreg],
+        false -> 64u8
+    };
+    let rhs_cb: u8 = match inst.source_right_vreg < MAX_REWRITE_VREGS {
+        true -> constants.clean_bits[inst.source_right_vreg],
+        false -> 64u8
+    };
+    match inst.opcode {
+        |selected_ir|::SEL_OP_MOV_IMM64 -> |clean_pass|::unsigned_bits_of_u64(inst.immediate_value),
+        |selected_ir|::SEL_OP_COPY_I64 -> lhs_cb,
+        |selected_ir|::SEL_OP_MAT_BOOL -> 1u8,
+        |selected_ir|::SEL_OP_ZEXT_U8 -> 8u8,
+        |selected_ir|::SEL_OP_ZEXT_U16 -> 16u8,
+        |selected_ir|::SEL_OP_ZEXT_U32 -> 32u8,
+        |selected_ir|::SEL_OP_LOAD_MEM ->
+            match inst.memory_width_bytes {
+                1u8 -> 8u8,
+                2u8 -> 16u8,
+                4u8 -> 32u8,
+                _ -> 64u8
+            },
+        |selected_ir|::SEL_OP_AND_RI -> {
+            let imm_cb: u8 = |clean_pass|::unsigned_bits_of_u64(inst.immediate_value);
+            match imm_cb < lhs_cb {
+                true -> imm_cb,
+                false -> lhs_cb
+            }
+        },
+        |selected_ir|::SEL_OP_SHR_U_RI -> {
+            let shift_bits: u8 = inst.shift_amount & 63u8;
+            match shift_bits >= lhs_cb {
+                true -> 1u8,
+                false -> lhs_cb - shift_bits
+            }
+        },
+        |selected_ir|::SEL_OP_AND_RR ->
+            match lhs_cb < rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
+        |selected_ir|::SEL_OP_OR_RR ->
+            match lhs_cb > rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
+        |selected_ir|::SEL_OP_XOR_RR ->
+            match lhs_cb > rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
+        _ -> 64u8
+    }
+}
+
+machine compute_result_signed_bits(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable,
+    result_cb: u8
+) -> u8 {
+    let lhs_sb: u8 = match inst.source_left_vreg < MAX_REWRITE_VREGS {
+        true -> constants.signed_bits[inst.source_left_vreg],
+        false -> 64u8
+    };
+    let rhs_sb: u8 = match inst.source_right_vreg < MAX_REWRITE_VREGS {
+        true -> constants.signed_bits[inst.source_right_vreg],
+        false -> 64u8
+    };
+    let from_cb: u8 = match result_cb < 64u8 {
+        true -> result_cb + 1u8,
+        false -> 64u8
+    };
+    match inst.opcode {
+        |selected_ir|::SEL_OP_MOV_IMM64 -> |clean_pass|::signed_bits_of_i64_bits(inst.immediate_value),
+        |selected_ir|::SEL_OP_COPY_I64 -> lhs_sb,
+        |selected_ir|::SEL_OP_SEXT_I8 -> 8u8,
+        |selected_ir|::SEL_OP_SEXT_I16 -> 16u8,
+        |selected_ir|::SEL_OP_SEXT_I32 -> 32u8,
+        |selected_ir|::SEL_OP_SHR_S_RI -> {
+            let shift_bits: u8 = inst.shift_amount & 63u8;
+            match shift_bits >= lhs_sb {
+                true -> 1u8,
+                false -> lhs_sb - shift_bits
+            }
+        },
+        |selected_ir|::SEL_OP_OR_RR ->
+            match lhs_sb > rhs_sb {
+                true -> lhs_sb,
+                false -> rhs_sb
+            },
+        |selected_ir|::SEL_OP_XOR_RR ->
+            match lhs_sb > rhs_sb {
+                true -> lhs_sb,
+                false -> rhs_sb
+            },
+        _ -> from_cb
     }
 }
 
@@ -1648,6 +1753,48 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    // 2f2. Eliminate redundant ZEXT/SEXT and low-bit AND_RI masks via tracked clean_bits/signed_bits (`cleanup_passes`).
+                    let ext_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    match !ext_cand.writes_flags && ext_cand.source_left_vreg < MAX_REWRITE_VREGS {
+                        true -> {
+                            let ext_kind: u32 = match ext_cand.opcode {
+                                |selected_ir|::SEL_OP_SEXT_I8 -> 1u32,
+                                |selected_ir|::SEL_OP_SEXT_I16 -> 2u32,
+                                |selected_ir|::SEL_OP_SEXT_I32 -> 3u32,
+                                |selected_ir|::SEL_OP_ZEXT_U8 -> 4u32,
+                                |selected_ir|::SEL_OP_ZEXT_U16 -> 5u32,
+                                |selected_ir|::SEL_OP_ZEXT_U32 -> 6u32,
+                                |selected_ir|::SEL_OP_AND_RI -> 7u32,
+                                _ -> 0u32
+                            };
+                            match ext_kind != 0u32 {
+                                true -> {
+                                    let src_cb: u8 = constants.clean_bits[ext_cand.source_left_vreg];
+                                    let src_sb: u8 = constants.signed_bits[ext_cand.source_left_vreg];
+                                    let is_redundant: bool = |clean_pass|::is_extension_redundant(
+                                        ext_kind,
+                                        ext_cand.immediate_value,
+                                        src_cb < 64u8,
+                                        src_cb,
+                                        src_sb < 64u8,
+                                        src_sb
+                                    );
+                                    match is_redundant {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.instructions[cursor].shift_amount = 0u8;
+                                            program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     // 2g. Fuse AArch64 ALU_RR with an in-block SHL_RI operand into single-instruction SEL_OP_SHIFTED_ALU_RR.
                     match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                         true -> {
@@ -1945,13 +2092,17 @@ machine rewrite_block_instructions_loop(
                                             constants.known[final_inst.destination_vreg] = true;
                                             constants.values[final_inst.destination_vreg] = final_inst.immediate_value;
                                             constants.clean_bits[final_inst.destination_vreg] = |clean_pass|::unsigned_bits_of_u64(final_inst.immediate_value);
+                                            constants.signed_bits[final_inst.destination_vreg] = |clean_pass|::signed_bits_of_i64_bits(final_inst.immediate_value);
                                         },
                                         false ->
                                             match opcode_writes_destination(final_inst.opcode) {
                                                 true -> {
+                                                    let next_cb: u8 = compute_result_clean_bits(final_inst, constants);
+                                                    let next_sb: u8 = compute_result_signed_bits(final_inst, constants, next_cb);
                                                     constants.known[final_inst.destination_vreg] = false;
                                                     constants.values[final_inst.destination_vreg] = 0u64;
-                                                    constants.clean_bits[final_inst.destination_vreg] = 64u8;
+                                                    constants.clean_bits[final_inst.destination_vreg] = next_cb;
+                                                    constants.signed_bits[final_inst.destination_vreg] = next_sb;
                                                 },
                                                 false -> {}
                                             }
