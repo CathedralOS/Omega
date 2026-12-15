@@ -378,10 +378,11 @@ def rooted_application_cases():
 
     # Wasm locators are inert on Alpha, but even a non-activated helper must
     # resolve the two core constructors and validate the decoded coordinates.
-    external = (b'public data DllImport<const M:u64,const N:u64,const V:u64> {'
-                b'case WasmImport(module:[u8; M],name:[u8; N]); } '
-                b'public data ForeignBinding<const M:u64,const N:u64,const V:u64> {'
-                b'case DllImport(import:DllImport<M,N,V>); }')
+    # Keep the actual import and syscall declarations, without pulling in
+    # the unrelated export and reflection interfaces from the same file.
+    declarations = (core / 'process/external_binding.omg').read_bytes()
+    declarations = declarations[declarations.index(b'public data DllImport<'):
+                                declarations.index(b'public data ForeignExport<')]
     native = b'use {omega}/language/core/process/external_binding.omg as link; '
     slot = b'Build::bind_native::<|files|::Files::path_open>(builder,wasm32_wasi,'
     locator = (b'|link|::ForeignBinding::DllImport{import:|link|::DllImport::WasmImport{'
@@ -392,13 +393,13 @@ def rooted_application_cases():
     def binding(name, call, outcome='root', *, imports=native, extra=()):
         build = imports + b'use files.omg; ' + config[:-1] + call + b'}'
         return trial('build-wasm-' + name, build, outcome=outcome, application_files=[*files, *extra],
-                     core_files=[('process/external_binding.omg', external)])
+                     core_files=[('process/external_binding.omg', declarations)])
 
     for target in ('wasm32_wasi', 'wasm32_freestanding', 'wasm32_wasi_p2', 'wasm64_wasi', 'wasm64_freestanding'):
         yield binding(target, operation.replace(b'wasm32_wasi', target.encode()), 42)
     yield binding('reordered', operation.replace(b'module:"wasi_snapshot_preview1",name:"path_open"',
                                                 b'name:"\\xc3\\xa9",module:"wasi:cli/exit@0.2.0"'), 42)
-    yield binding('spoofed-core', operation, imports=b'use substitute.omg as link;', extra=[('substitute.omg', external)])
+    yield binding('spoofed-core', operation, imports=b'use substitute.omg as link;', extra=[('substitute.omg', declarations)])
     yield binding('wrong-member', operation.replace(b'Files::path_open', b'Files::missing'))
     yield binding('shadowed-target', b'let wasm32_wasi: Source = Source::Bundled{name:"system"};' + operation)
     yield binding('wrong-binding', operation.replace(b'::ForeignBinding', b'::DllImport'))
@@ -417,6 +418,72 @@ def rooted_application_cases():
     yield binding('malformed-utf8', operation.replace(b'"path_open"', b'"\\xc0\\x80"'))
     yield binding('non-string', operation.replace(b'"path_open"', b'42'))
     yield binding('inactive-invalid', b'} machine unused(builder:@mutable BuildPlan){' + slot + b'0);')
+
+    def literal(name, target, value, outcome='root', *, inactive=False, schema=declarations):
+        imports, extra = native, []
+        if b'|other|' in value:
+            imports += b'use substitute.omg as other; '
+            extra.append(('substitute.omg', declarations))
+        call = slot.replace(b'wasm32_wasi', target) + value + b');'
+        if inactive:
+            call = b'} machine unused(builder:@mutable BuildPlan){' + call
+        build = imports + b'use files.omg; ' + config[:-1] + call + b'}'
+        return trial('build-native-literal-' + name, build, outcome=outcome, application_files=[*files, *extra],
+                     core_files=[('process/external_binding.omg', schema)])
+
+    def dll(import_value):
+        return b'|link|::ForeignBinding::DllImport{import:|link|::DllImport::' + import_value + b'}'
+
+    pe = dll(b'PeByName{library:"files.dll",export:"path_open"}')
+    ordinal = dll(b'PeByOrdinal{ordinal:1,library:"files.dll"}')
+    elf = dll(b'ElfVersioned{version:"LIB_1",symbol:"path_open",object:"libfiles.so"}')
+    macho = dll(b'MachODylibSymbol{symbol:"_path_open",install_name:"/usr/lib/libfiles.dylib"}')
+    syscall = b'|link|::ForeignBinding::Syscall{number:0}'
+    windows, linux, macos = b'windows_x86_64', b'linux_x86_64', b'macos_arm64'
+    yield literal('pe-name', windows, pe, 42)
+    yield literal('pe-ordinal-min', b'windows_arm64', ordinal, 42)
+    yield literal('pe-ordinal-max', windows, ordinal.replace(b'ordinal:1', b'ordinal:65535'), 42)
+    yield literal('elf', linux, elf, 42)
+    yield literal('elf-arm', b'linux_arm64', elf, 42)
+    yield literal('macho', macos, macho, 42)
+    # Unlike Wasm, object-format coordinates can contain non-UTF-8 bytes.
+    yield literal('macho-bytes', b'macos_x86_64', macho.replace(b'_path_open', b'\\xff'), 42)
+    yield literal('syscall-zero', linux, syscall, 42)
+    yield literal('syscall-max', b'linux_arm64', syscall.replace(b':0', b':4294967295'), 42)
+    yield literal('ordinal-typed', windows, ordinal.replace(b'ordinal:1', b'ordinal:0xffffu16'), 42)
+    yield literal('syscall-typed', linux, syscall.replace(b':0', b':0xffff_ffffu64'), 42)
+    yield literal('ordinal-carrier', windows, ordinal.replace(b'ordinal:1', b'ordinal:1u64'))
+    yield literal('syscall-carrier', linux, syscall.replace(b':0', b':0u16'))
+    yield literal('untagged-zero', linux, b'0')
+    yield literal('untagged-integer', windows, b'65536')
+    yield literal('untagged-uefi', b'uefi_x86_64', b'0')
+    yield literal('undeclared-case', linux, syscall, schema=declarations.replace(b'case Syscall(number: u64);', b''))
+    yield literal('wrong-number-type', linux, syscall, schema=declarations.replace(b'number: u64', b'number: u32'))
+    yield literal('wrong-width', linux, elf, schema=declarations.replace(b'object: [u8; ObjectLength]', b'object: [u8; SymbolLength]'))
+    yield literal('wrong-ordinal-type', windows, ordinal, schema=declarations.replace(b'ordinal: u16', b'ordinal: u32'))
+    yield literal('wrong-application', windows, pe, schema=declarations.replace(
+        b'DllImport<ObjectLength, SymbolLength, VersionLength>', b'DllImport<ObjectLength, ObjectLength, VersionLength>'))
+    yield literal('outer-owner', windows, pe.replace(b'|link|', b'|other|', 1))
+    yield literal('inner-owner', linux, elf.replace(b'|link|::DllImport', b'|other|::DllImport'))
+    yield literal('unknown-binding', linux, syscall.replace(b'Syscall', b'Other'))
+    yield literal('unknown-import', macos, macho.replace(b'MachODylibSymbol', b'Other'))
+    yield literal('pe-on-uefi', b'uefi_x86_64', pe)
+    yield literal('elf-on-macos', macos, elf)
+    yield literal('macho-on-linux', linux, macho)
+    yield literal('syscall-on-windows', windows, syscall)
+    yield literal('pe-nul', windows, pe.replace(b'files.dll', b'files\\0.dll'))
+    yield literal('ordinal-zero', windows, ordinal.replace(b'ordinal:1', b'ordinal:0'))
+    yield literal('ordinal-overflow', windows, ordinal.replace(b'ordinal:1', b'ordinal:65536'))
+    yield literal('ordinal-string', windows, ordinal.replace(b'ordinal:1', b'ordinal:"1"'))
+    yield literal('elf-missing', linux, elf.replace(b'symbol:"path_open",', b''))
+    yield literal('elf-duplicate', linux, elf.replace(b'version:', b'object:'))
+    yield literal('elf-empty', linux, elf.replace(b'LIB_1', b''))
+    yield literal('macho-hex-nul', macos, macho.replace(b'_path_open', b'_path\\x00open'))
+    yield literal('macho-non-string', macos, macho.replace(b'"_path_open"', b'42'))
+    yield literal('syscall-overflow', linux, syscall.replace(b':0', b':4294967296'))
+    yield literal('syscall-string', linux, syscall.replace(b':0', b':"0"'))
+    yield literal('syscall-field', linux, syscall.replace(b'number:', b'ordinal:'))
+    yield literal('inactive-invalid', windows, pe.replace(b'export:', b'library:'), inactive=True)
 
     # A function table selector is checked even when the target is inert.
     table_files = [
@@ -465,6 +532,10 @@ def rooted_application_cases():
     yield table_case('wrong-field', local.replace(b'Fields::read', b'Fields::status') + issue)
     yield table_case('missing-field', local.replace(b'Fields::read', b'Fields::absent') + issue)
     yield table_case('wrong-reflection', local.replace(b'::parameter(', b'::field(') + issue)
+    yield table_case('spoofed-binding', local + issue,
+                     prefix=imports.replace(b'{omega}/language/core/process/external_binding.omg', b'impostor.omg'),
+                     others=[('impostor.omg', table_files[0][1].replace(b'types/reflect.omg',
+                                                                       b'{omega}/language/core/types/reflect.omg'))])
     yield table_case('spoofed-reflection', local + issue,
                      prefix=imports.replace(b'{omega}/language/core/types/reflect.omg', b'impostor.omg'),
                      others=[('impostor.omg', table_files[1][1])])
