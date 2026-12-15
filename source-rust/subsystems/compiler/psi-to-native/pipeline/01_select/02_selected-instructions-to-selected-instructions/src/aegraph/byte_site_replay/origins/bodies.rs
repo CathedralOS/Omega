@@ -409,7 +409,20 @@ pub(super) fn expansions(
                     literal.slot, literal.value
                 );
             } else if original(leaf).is_empty() {
-                audit.check(stage, root, operation, leaf);
+                let (block, node) =
+                    branches::call_site(machine(root), operation).expect("missing outer call");
+                let result = block.operations[node]
+                    .result
+                    .as_scalar()
+                    .expect("expected scalar inline result");
+                let expected = format!(
+                    "0~{:?}~{}~Some(Node{{block:{:?},node:{node}}})",
+                    result.scalar_type,
+                    result.id.get(),
+                    block.id
+                )
+                .replace(' ', "");
+                audit.check(stage, root, operation, leaf, &expected);
                 compared += 1;
             }
         }
