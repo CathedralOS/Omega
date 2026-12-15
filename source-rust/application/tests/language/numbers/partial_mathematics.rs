@@ -43,3 +43,24 @@ fn partial_mathematics_in_a_proof_body_retains_the_supplied_sequence() {
         "{report}"
     );
 }
+
+#[test]
+fn pointwise_citation_opens_a_stored_premise_only_for_its_strict_goal() {
+    let sample = include_str!("../../fixtures/partial_mathematics/pass/strict/main.omg");
+    let (output, report) = invoke(sample, &["--check", "--verify"]);
+    assert!(output.status.success(), "{report}");
+    let relevant = sample.replace(
+        "|proof|::Squash::<|real|::Positive(input.samples)>",
+        "|real|::Positive(input.samples)",
+    );
+    let unrelated = sample
+        .replace("retains(input:", "retains(other: |cauchy|::Samples, input:")
+        .replace("input.samples", "other");
+    for rejected in [relevant, unrelated] {
+        let (output, report) = invoke(&rejected, &["--check", "--verify"]);
+        assert!(
+            !output.status.success() && report.contains("cannot prove ensures"),
+            "{report}"
+        );
+    }
+}

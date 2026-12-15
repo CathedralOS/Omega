@@ -622,7 +622,8 @@ pub(super) fn render(
 }
 
 impl Proving<'_> {
-    /// A fully applied citation has already met its premises at the call.
+    /// A standalone pointwise proof can meet its premises under a strict goal.
+    /// In a larger script each citation first meets its premises at the call.
     /// For an arrow conclusion, try its *statement* again with fresh inputs
     /// in place of trailing variables. The instance alone proves nothing
     /// about other inputs. Induction hypotheses stay at their smaller values.
