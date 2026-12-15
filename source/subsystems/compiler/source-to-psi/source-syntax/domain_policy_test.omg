@@ -7,6 +7,7 @@ use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 use source-syntax/type_source_batch.omg as type_batch;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg;
 
 public trait DomainPolicyTests {
     machine run()
@@ -163,6 +164,41 @@ public machine test_cleanup_subject_uses_declaration_order_independent_of_machin
     check(resolved.static_syms[0] != 0 && resolved.static_syms[1] != 0 && resolved.static_syms[0] != resolved.static_syms[1]);
     check(|types|::type_data_a(@typed.pool, typed.pool.args[start]) == resolved.static_syms[1]);
     check(|types|::type_data_a(@typed.pool, typed.pool.args[start + 1]) == resolved.static_syms[0]);
+}
+
+public machine test_cleanup_binds_explicit_lifetimes_in_authored_order()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Lease<'storage, 'view> dropped by release<'view, 'storage> { mark: u32; } machine release<'first, 'second>(lease: Lease<'second, 'first>) {}";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let lease: u32 = root_declaration(@resolved, "Lease", |side|::KIND_DATA);
+    check(lease > 0 && (lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    let cleanup: |types|::CleanupSelection = typed.cleanup_selections[(lease - 1) as u64];
+    check(cleanup.application.arena_index == 1 && page.roots.tables.expressions.lifetime_count == 2);
+    match page.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::Name { application,.. } -> {
+            check(application.lifetime_arguments.start.arena_index == 1 && application.lifetime_arguments.count == 2);
+            check(application.lifetime_arguments.start.generation == cleanup.application.generation);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(page.roots.tables.expressions.lifetimes[0].source_span.span.start == 48);
+    check(page.roots.tables.expressions.lifetimes[1].source_span.span.start == 55);
+    // The arity still matches, but the second row is no longer published.
+    page.roots.tables.expressions.lifetime_count = 1;
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(typed.cleanup_selections[(lease - 1) as u64].application.arena_index == 0);
 }
 
 public machine test_cleanup_lifetime_arguments_must_match_the_selected_machine()
