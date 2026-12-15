@@ -2607,11 +2607,12 @@ fn low_masks_share_the_immediate_encoder_and_reject_invalid_widths() {
 }
 
 #[test]
-fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() {
+fn group_two_immediate_shifts_and_rotations_match_assembler_for_all_register_pairs() {
     let physical = phys();
-    let registers = GENERAL_REGISTERS;
+    let registers =
+        GENERAL_REGISTERS.map(|name| (name, physical.model().view_named(name).unwrap().id));
     let mut actual = Vec::new();
-    for shift in [1, 2] {
+    for shift in 0..=u8::MAX {
         for (kind, family) in [
             (
                 Kind::ShiftLeftI64Immediate { shift },
@@ -2635,12 +2636,18 @@ fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() 
             ),
         ] {
             let key = Key { family, variant: 0 };
-            for source in registers {
-                for destination in registers {
-                    let operands = views(physical, &[source, destination]);
+            let width = if family == Family::RotateRightI32Immediate {
+                32
+            } else {
+                64
+            };
+            let outside_width = shift == 0 || shift >= width;
+            for (source, source_view) in registers {
+                for (destination, destination_view) in registers {
+                    let operands = [source_view, destination_view];
                     let encoded = encode_x86_64_selected_form(physical, kind, key, &operands);
-                    if source == "rsp" || destination == "rsp" {
-                        assert!(encoded.is_err(), "stack pointer must stay reserved");
+                    if outside_width || source == "rsp" || destination == "rsp" {
+                        assert!(encoded.is_err(), "{kind:?} {source} -> {destination}");
                         continue;
                     }
                     let encoded = encoded.unwrap();
@@ -2663,17 +2670,43 @@ fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() 
                         wrong_count[bytes.len() - 1] = 1;
                     }
                     assert!(validate(&wrong_count).is_err());
+                    // Change only the operation or the destination in ModRM.
+                    // A same-size instruction can compute a different result.
+                    let operand = bytes.len() - if shift == 1 { 1 } else { 2 };
+                    for mask in [0x08, 0x01] {
+                        let mut changed = bytes.to_vec();
+                        changed[operand] ^= mask;
+                        assert!(validate(&changed).is_err());
+                    }
+                    if source != destination {
+                        let mut wrong_source = bytes.to_vec();
+                        let copy_operand = if bytes[0] == 0x89 { 1 } else { 2 };
+                        assert_eq!(bytes[copy_operand - 1], 0x89);
+                        wrong_source[copy_operand] ^= 0x08;
+                        assert!(validate(&wrong_source).is_err());
+                    }
                 }
             }
         }
+        if shift == 2 {
+            // Retain the original Clang reference for counts one and two.
+            assert_assembler_bytes(
+                "OMEGA_X86_SHIFT_REFERENCE",
+                &actual,
+                13_881,
+                0x5f30_9508_3784_b081,
+            );
+        }
     }
-    // clang -cc1as -triple x86_64-apple-macos -show-encoding, AT&T syntax.
-    // 2 counts x 5 operations x 15 x 15 allocatable pairs, MOV only for distinct operands.
+    // GNU as 2.44 --64, AT&T order. For each count, assemble shlq, shrq,
+    // sarq, rorq and (through 31) rorl in GENERAL_REGISTERS pair order,
+    // excluding rsp. Emit movq or movl before distinct-register cases.
+    // (4 * 63 + 31) * 15 * 15 = 63,675 admitted encodings.
     assert_assembler_bytes(
-        "OMEGA_X86_SHIFT_REFERENCE",
+        "OMEGA_X86_ALL_SHIFT_REFERENCE",
         &actual,
-        13_881,
-        0x5f30_9508_3784_b081,
+        427_308,
+        0x9262_9624_44c8_a55d,
     );
 }
 
