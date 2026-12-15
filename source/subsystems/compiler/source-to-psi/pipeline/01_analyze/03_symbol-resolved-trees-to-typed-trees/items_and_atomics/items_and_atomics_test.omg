@@ -295,46 +295,38 @@ public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_i
         has_access_policy: false
     }) == 0u8);
 
-    // 2. Domain cleanup lifetime binding (empty fast path + indexed lookup + arity mismatch)
-    let machines: [|it|::CleanupMachineRow; 1] = [|it|::CleanupMachineRow { machine_symbol: 10u32, lifetime_param_start: 0u32, lifetime_param_count: 2u32, }];
-    let machine_lps: [u32; 2] = [100u32, 101u32];
-    let valid_args: [u32; 2] = [200u32, 201u32];
-    let bad_args: [u32; 1] = [200u32];
-    mutable bindings: [|it|::CleanupLifetimeBinding; 2] = [
-        |it|::CleanupLifetimeBinding { parameter_name_id: 0u32, argument_name_id: 0u32 },
-        |it|::CleanupLifetimeBinding { parameter_name_id: 0u32, argument_name_id: 0u32 }
+    // Read the selected machine's nonzero parameter offset in declaration order.
+    let machines: [|it|::CleanupMachineRow; 2] = [
+        |it|::CleanupMachineRow { .. },
+        |it|::CleanupMachineRow {
+            machine_symbol: 2,
+            lifetime_parameter_start: 1,
+            lifetime_parameter_count: 2
+        }
     ];
+    let parameters: [u32; 3] = [99, 100, 101];
+    let arguments: [u32; 2] = [201, 200];
+    mutable bindings: [|it|::CleanupLifetimeBinding; 2] = [
+        |it|::CleanupLifetimeBinding { .. },
+        |it|::CleanupLifetimeBinding { .. }
+    ];
+    let empty: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0, @machines[..0], @parameters[..0], @arguments[..0], @mutable bindings[..0]);
+    require_true(empty.status == |it|::CLEANUP_BOUND && empty.bound_count == 0 && !empty.looked_up_machine);
 
-    let fast_empty: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(
-        0u32,
-        true,
-        @machines[..],
-        @machine_lps[..],
-        @valid_args[0u64..0u64],
-        @mutable bindings[..]
-    );
-    require_true(fast_empty.status == 0u8);
-    require_true(fast_empty.bound_count == 0u32);
-    require_true(!fast_empty.looked_up_machine);
+    let absent: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0, @machines[..], @parameters[..], @arguments[..], @mutable bindings[..]);
+    require_true(absent.status == |it|::CLEANUP_INVALID_LIFETIMES && absent.bound_count == 0);
+    let mismatched: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..], @arguments[..1], @mutable bindings[..]);
+    require_true(mismatched.status == |it|::CLEANUP_INVALID_LIFETIMES && mismatched.bound_count == 0);
+    let truncated: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..2], @arguments[..], @mutable bindings[..]);
+    require_true(truncated.status == |it|::CLEANUP_INVALID_LIFETIMES && truncated.bound_count == 0);
+    let full: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..], @arguments[..], @mutable bindings[..1]);
+    require_true(full.status == |it|::CLEANUP_BINDINGS_FULL && full.bound_count == 0);
+    require_true(bindings[0].parameter_name_id == 0 && bindings[1].parameter_name_id == 0);
 
-    let bound_ok: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0u32, true, @machines[..], @machine_lps[..], @valid_args[..], @mutable bindings[..]);
-    require_true(bound_ok.status == 0u8);
-    require_true(bound_ok.bound_count == 2u32);
-    require_true(bound_ok.looked_up_machine);
-    require_true(bindings[0u64].parameter_name_id == 100u32);
-    require_true(bindings[0u64].argument_name_id == 200u32);
-    require_true(bindings[1u64].parameter_name_id == 101u32);
-    require_true(bindings[1u64].argument_name_id == 201u32);
-
-    let bound_arity_err: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(
-        0u32,
-        true,
-        @machines[..],
-        @machine_lps[..],
-        @bad_args[..],
-        @mutable bindings[..]
-    );
-    require_true(bound_arity_err.status == 1u8);
+    let bound: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..], @arguments[..], @mutable bindings[..]);
+    require_true(bound.status == |it|::CLEANUP_BOUND && bound.bound_count == 2 && bound.looked_up_machine);
+    require_true(bindings[0].parameter_name_id == 100 && bindings[0].argument_name_id == 201);
+    require_true(bindings[1].parameter_name_id == 101 && bindings[1].argument_name_id == 200);
 
     // 3. Type alias asserted multiplicity check
     require_true(|it|::check_type_alias_multiplicity(0u8, 2u8) == 0u8);

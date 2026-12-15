@@ -7,7 +7,6 @@ use crate::tables::expression_table_mut;
 use crate::types::type_reference::lower_type_reference_into_table;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
-use typed::static_applications::StaticMachineLifetimeBinding as LifetimeBinding;
 
 pub(crate) fn lower_domain_definition(
     lowerer: &mut Lowerer,
@@ -150,45 +149,23 @@ pub(crate) fn lower_cleanup_selection(
         lowerer.type_reference_exposure,
         selection,
     )?;
-    let arguments = selected
-        .application
-        .as_ref()
-        .map_or(&[][..], |application| &application.arguments);
-    let application = expression_table_mut(&mut lowerer.typed_trees)
-        .retain_static_machine_application(
-            selected.symbol,
-            selected.path.last().cloned().unwrap_or_default(),
-            arguments,
-        );
-    let row =
-        expression_table_mut(&mut lowerer.typed_trees).static_machine_application_mut(application);
-    row.lexical_owner = owner;
-    row.binding_declaration = selected.symbol;
-    if let Some(authored) = &selected.application {
-        if authored.lifetime_arguments.is_empty() {
-            expression_table_mut(&mut lowerer.typed_trees)
-                .set_static_machine_application_lifetimes(application, selected.symbol, &[]);
-        } else {
-            let parameters = lowerer
-                .source_trees
-                .machine(selected.symbol)
-                .map_or(&[][..], |machine| &machine.lifetime_parameters);
-            if authored.lifetime_arguments.len() != parameters.len() {
-                return Err(Diagnostic::error(
-                    "cleanup application lifetime argument arity does not match its selected machine",
-                )
-                .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument));
-            }
-            let mut lifetimes = Vec::with_capacity(parameters.len());
-            for (parameter, argument) in parameters.iter().zip(authored.lifetime_arguments.iter()) {
-                lifetimes.push(LifetimeBinding {
-                    parameter: crate::lowerer::name::lower_name(parameter),
-                    argument: argument.clone(),
-                });
-            }
-            expression_table_mut(&mut lowerer.typed_trees)
-                .set_static_machine_application_lifetimes(application, selected.symbol, &lifetimes);
-        }
+    let lifetime_parameters = match &selected.application {
+        Some(authored) if !authored.lifetime_arguments.is_empty() => lowerer
+            .source_trees
+            .machine(selected.symbol)
+            .map_or(&[][..], |machine| &machine.lifetime_parameters),
+        _ => &[],
+    };
+    let application = expression_table_mut(&mut lowerer.typed_trees).retain_cleanup_application(
+        owner,
+        selected,
+        lifetime_parameters.iter().map(lower_name),
+    );
+    if !application.is_valid() {
+        return Err(Diagnostic::error(
+            "cleanup application lifetime argument arity does not match its selected machine",
+        )
+        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument));
     }
     Ok(typed::domain::CleanupSelection {
         application,

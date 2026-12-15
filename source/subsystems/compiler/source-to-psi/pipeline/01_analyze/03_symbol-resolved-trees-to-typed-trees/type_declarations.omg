@@ -1180,13 +1180,16 @@ machine retain_cleanup_selection(
         _ ->
             match tables.expressions.static_arguments[index - 1] {
                 |exprs|::StaticMachineArgument::Name { application,.. } -> {
-                    let supplied: u32 = application.lifetime_arguments.count;
+                    let lifetimes: |rel|::PageHandleSpan = application.lifetime_arguments;
+                    let supplied: u32 = lifetimes.count;
                     let expected: u32 = match supplied > 0 {
                         true -> machine_lifetimes(resolved, resolved.static_syms[index - 1]),
                         false -> 0
                     };
                     transition {
                         subject == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, owner, 0),
+                        supplied > 0 && !valid_lifetime_arguments(@tables.expressions, lifetimes, selection.generation) ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         supplied != expected -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT, 0, 0, expected, supplied),
                         _ -> {
                             typed.cleanup_selections[(owner - 1) as u64] = |tside|::CleanupSelection { application: selection, subject: subject };
@@ -1195,6 +1198,16 @@ machine retain_cleanup_selection(
                 },
                 _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
             }
+    }
+
+    machine valid_lifetime_arguments(
+        expressions: @|exprs|::ExpressionTable,
+        arguments: |rel|::PageHandleSpan,
+        generation: u32
+    ) -> bool {
+        let first: u64 = arguments.start.arena_index as u64;
+        let limit: u64 = expressions.lifetime_count as u64;
+        first > 0 && arguments.start.generation == generation && limit <= expressions.lifetimes.length && first <= limit && (arguments.count as u64) <= limit - (first - 1)
     }
 
     machine machine_lifetimes(

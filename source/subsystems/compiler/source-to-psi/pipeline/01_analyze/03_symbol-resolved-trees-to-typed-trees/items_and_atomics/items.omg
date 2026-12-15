@@ -38,8 +38,8 @@ public machine validate_progress_profile_domain(
 
 public data CleanupMachineRow [copy] {
     machine_symbol: u32;
-    lifetime_param_start: u32;
-    lifetime_param_count: u32;
+    lifetime_parameter_start: u32;
+    lifetime_parameter_count: u32;
 }
 
 public data CleanupLifetimeBinding [copy] {
@@ -53,77 +53,68 @@ public data CleanupBindOutcome [copy] {
     looked_up_machine: bool;
 }
 
-// Fast-paths empty lifetime arguments without touching the machine table;
-// otherwise performs direct O(1) machine-index lookup and zips parameter/argument pairs.
+public const CLEANUP_BOUND: u8 = 0;
+public const CLEANUP_INVALID_LIFETIMES: u8 = 1;
+public const CLEANUP_BINDINGS_FULL: u8 = 2;
+
+// The dense machine table is indexed by one-based symbol. An omitted
+// lifetime list needs no lookup. Validate the entire span before writing.
 public machine bind_cleanup_lifetimes(
-    machine_index: u32,
-    has_machine: bool,
+    selected_symbol: u32,
     machines: @[CleanupMachineRow],
-    machine_lifetime_params: @[u32],
-    authored_lifetime_args: @[u32],
-    out_bindings: @mutable [CleanupLifetimeBinding]
+    lifetime_parameters: @[u32],
+    lifetime_arguments: @[u32],
+    bindings: @mutable [CleanupLifetimeBinding]
 ) -> CleanupBindOutcome {
-    match authored_lifetime_args.length == 0u64 {
-        true -> CleanupBindOutcome { status: 0u8, bound_count: 0u32, looked_up_machine: false },
-        false -> {
-            let m_idx: u64 = machine_index as u64;
-            let param_start: u64 = match has_machine && m_idx < machines.length {
-                true -> machines[m_idx].lifetime_param_start as u64,
-                false -> 0u64
-            };
-            let param_count: u64 = match has_machine && m_idx < machines.length {
-                true -> machines[m_idx].lifetime_param_count as u64,
-                false -> 0u64
-            };
-            let param_end: u64 = param_start + param_count;
-            match authored_lifetime_args.length == param_count && param_end <= machine_lifetime_params.length && param_count <= 4294967295u64 {
-                false -> CleanupBindOutcome { status: 1u8, bound_count: 0u32, looked_up_machine: true },
-                true ->
-                    match param_count <= out_bindings.length {
-                        false -> CleanupBindOutcome { status: 2u8, bound_count: 0u32, looked_up_machine: true },
-                        true -> write_cleanup_bindings(@machine_lifetime_params[param_start..param_end], authored_lifetime_args, out_bindings)
+    let symbol: u64 = selected_symbol as u64;
+    let invalid: CleanupBindOutcome = CleanupBindOutcome {
+        status: CLEANUP_INVALID_LIFETIMES,
+        looked_up_machine: true,
+        ..
+    };
+    transition {
+        lifetime_arguments.length == 0 -> CleanupBindOutcome { status: CLEANUP_BOUND, .. },
+        symbol == 0 || symbol > machines.length -> invalid,
+        _ -> {
+            let declaration: CleanupMachineRow = machines[symbol - 1];
+            let start: u64 = declaration.lifetime_parameter_start as u64;
+            let count: u64 = declaration.lifetime_parameter_count as u64;
+            let end: u64 = start + count;
+            transition {
+                declaration.machine_symbol != selected_symbol || lifetime_arguments.length != count || end > lifetime_parameters.length -> invalid,
+                count > bindings.length -> CleanupBindOutcome { status: CLEANUP_BINDINGS_FULL, looked_up_machine: true, .. },
+                _ -> {
+                    write_bindings(@lifetime_parameters[start..end], lifetime_arguments, bindings, 0);
+                    CleanupBindOutcome {
+                        status: CLEANUP_BOUND,
+                        bound_count: declaration.lifetime_parameter_count,
+                        looked_up_machine: true
                     }
+                }
             }
         }
     }
-}
 
-machine write_cleanup_bindings(
-    params: @[u32],
-    authored_lifetime_args: @[u32],
-    out_bindings: @mutable [CleanupLifetimeBinding]
-) -> CleanupBindOutcome
-    requires params.length == authored_lifetime_args.length
-    requires params.length <= out_bindings.length
-    requires params.length <= 4294967295u64
-{
-    walk(params, authored_lifetime_args, out_bindings, 0u64)
-
-    machine walk(
-        params: @[u32],
-        authored_lifetime_args: @[u32],
-        out_bindings: @mutable [CleanupLifetimeBinding],
-        pos: u64
-    ) -> CleanupBindOutcome
-        requires params.length == authored_lifetime_args.length
-        requires params.length <= out_bindings.length
-        requires params.length <= 4294967295u64
-        requires pos <= params.length
-        terminates by params.length - pos
+    machine write_bindings(
+        parameters: @[u32],
+        arguments: @[u32],
+        bindings: @mutable [CleanupLifetimeBinding],
+        position: u64
+    )
+        requires parameters.length == arguments.length
+        requires parameters.length <= bindings.length
+        requires position <= parameters.length
+        terminates by parameters.length - position
     {
-        transition pos < params.length {
+        transition position < parameters.length {
             true -> {
-                out_bindings[pos] = CleanupLifetimeBinding {
-                    parameter_name_id: params[pos],
-                    argument_name_id: authored_lifetime_args[pos]
+                bindings[position] = CleanupLifetimeBinding {
+                    parameter_name_id: parameters[position],
+                    argument_name_id: arguments[position]
                 };
-                walk(params, authored_lifetime_args, out_bindings, pos + 1u64)
+                write_bindings(parameters, arguments, bindings, position + 1)
             },
-            _ -> CleanupBindOutcome {
-                    status: 0u8,
-                    bound_count: params.length as u32,
-                    looked_up_machine: true
-                }
+            false -> {}
         }
     }
 }

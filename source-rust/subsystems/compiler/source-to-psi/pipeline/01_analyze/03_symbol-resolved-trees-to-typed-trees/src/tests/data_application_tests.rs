@@ -15,6 +15,11 @@ fn cleanup_subject_uses_declaration_order_independent_of_machine_arguments() {
         .static_machine_application(cleanup.application);
     assert_eq!(application.lexical_owner, lease.symbol);
     assert_eq!(
+        application.lifetime_binding_declaration,
+        application.binding_declaration
+    );
+    assert!(application.lifetime_bindings.is_empty());
+    assert_eq!(
         program.symbols.name(application.binding_declaration),
         "release"
     );
@@ -73,6 +78,36 @@ fn cleanup_subject_excludes_interleaved_package_witnesses() {
     };
     assert_eq!(types.type_symbol(*first), tag.symbol);
     assert_eq!(types.type_symbol(*second), label.symbol);
+}
+
+#[test]
+fn cleanup_binds_explicit_lifetimes_in_authored_order() {
+    let resolved = crate::resolve_fixture(
+        "data Lease<'storage, 'view> dropped by release<'view, 'storage> { mark: u32; }
+         machine release<'first, 'second>(lease: Lease<'second, 'first>) {}",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let lease = program.data_definition_by_name_str("Lease").unwrap();
+    let selection = lease.cleanup_selection.unwrap();
+    let table = &program.expression_table;
+    let application = table.static_machine_application(selection.application);
+    assert_eq!(
+        program
+            .symbols
+            .name(application.lifetime_binding_declaration),
+        "release"
+    );
+    let [first, second] = table.static_machine_application_lifetimes(selection.application) else {
+        panic!("expected two cleanup lifetime bindings");
+    };
+    assert_eq!(
+        (first.parameter.as_str(), first.argument.as_str()),
+        ("first", "view")
+    );
+    assert_eq!(
+        (second.parameter.as_str(), second.argument.as_str()),
+        ("second", "storage")
+    );
 }
 
 #[test]
