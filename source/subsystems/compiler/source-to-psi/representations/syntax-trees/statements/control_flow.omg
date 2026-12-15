@@ -20,6 +20,33 @@ public data DispatchArm [copy] {
     source_span: |rel|::SyntaxSourceSpan;
 }
 
+// DispatchPattern::proof_selectors. Tuple parsing also checks each component
+// before the arm has a published pattern span.
+public machine dispatch_pattern_proof_selectors(
+    component: DispatchPattern
+) -> |rel|::PageHandleSpan {
+    match component.pattern {
+        |values|::MatchPattern::Destructure { pattern } -> pattern.proof_selectors,
+        _ -> |rel|::PageHandleSpan { .. }
+    }
+}
+
+// DispatchArm::proof_selectors. The caller supplies the live pattern page.
+// The selector span belongs to a separate table and keeps its own generation.
+public machine dispatch_arm_proof_selectors(
+    arm: DispatchArm,
+    patterns: @[DispatchPattern],
+    generation: u32
+) -> |rel|::PageHandleSpan {
+    let start: |rel|::PageHandle = arm.patterns.start;
+    let index: u64 = start.arena_index as u64;
+    transition {
+        arm.patterns.count != 1 || start.generation != generation -> |rel|::PageHandleSpan { .. },
+        index == 0 || index > patterns.length -> |rel|::PageHandleSpan { .. },
+        _ -> dispatch_pattern_proof_selectors(patterns[index - 1])
+    }
+}
+
 // statements/control_flow.rs. A statement refers to its target by handle.
 // Keep target and statement ranges independent for continued dispatches.
 public data TransitionTargetNode [copy] {

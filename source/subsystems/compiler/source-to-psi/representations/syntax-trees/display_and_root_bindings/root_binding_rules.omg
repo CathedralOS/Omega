@@ -1,6 +1,4 @@
-// Pure Omega port of syntax-trees Build::bind root-binding validation and
-// dispatch arm proof-selector gating.
-// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/statements/{root_bindings,control_flow}.rs`
+// Build::bind root-binding validation from statements/root_bindings.rs.
 
 public data CallCandidate [copy] {
     target_is_static: bool;
@@ -81,13 +79,4 @@ public machine validate_root_binding_declaration(
                     }
             }
     }
-}
-
-// Mirrors DispatchArm::proof_selectors in control_flow.rs:
-// only a single exact destructure pattern can carry outcome proof selectors.
-public machine dispatch_arm_allows_proof_selectors(
-    pattern_count: u64,
-    single_is_destructure: bool
-) -> bool {
-    pattern_count == 1u64 && single_is_destructure
 }

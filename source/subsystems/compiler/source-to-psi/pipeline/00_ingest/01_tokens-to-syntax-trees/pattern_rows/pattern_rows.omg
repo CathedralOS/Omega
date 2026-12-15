@@ -128,12 +128,8 @@ public machine finish_dispatch_row(
         transition index < subjects && index < components.length {
             false -> false,
             true -> {
-                let component: |control_flow|::DispatchPattern = components[index];
-                let selected: bool = match component.pattern {
-                    |values|::MatchPattern::Destructure { pattern } -> pattern.proof_selectors.count != 0u32,
-                    _ -> false
-                };
-                transition selected {
+                let selectors: |relocation|::PageHandleSpan = |control_flow|::dispatch_pattern_proof_selectors(components[index]);
+                transition selectors.count != 0 {
                     true -> true,
                     false -> has_selector(components, subjects, index + 1u64)
                 }

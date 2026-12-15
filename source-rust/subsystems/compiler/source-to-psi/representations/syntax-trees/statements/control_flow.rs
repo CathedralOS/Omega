@@ -489,7 +489,7 @@ pub struct DispatchArm {
 
 impl DispatchPattern {
     pub fn proof_selectors(&self) -> HandleSpan<TableOutcomeProofSelector> {
-        match self.pattern {
+        match &self.pattern {
             crate::expression::MatchPattern::Destructure(pattern) => pattern.proof_selectors,
             _ => HandleSpan::empty(),
         }
