@@ -780,16 +780,19 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
-    /// Locate the end of the first `::<...>`. Direct calls belong to the postfix parser.
-    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
-        let cursor = self.after_static_path()?;
-        if !cursor.at_expression_arguments() {
+    /// Skip a closed `::<...>` without constructing its arguments.
+    pub(crate) fn after_expression_arguments(self) -> Option<Self> {
+        if !self.at_expression_arguments() {
             return None;
         }
-        let after = cursor
-            .take_path_separator()
+        self.take_path_separator()
             .ok()?
-            .after_static_argument_list()?;
+            .after_static_argument_list()
+    }
+
+    /// Locate the end of the first `::<...>`. Direct calls belong to the postfix parser.
+    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
+        let after = self.after_static_path()?.after_expression_arguments()?;
         (!after.at_punctuation(PunctuationKind::LeftParen)).then_some(after)
     }
 

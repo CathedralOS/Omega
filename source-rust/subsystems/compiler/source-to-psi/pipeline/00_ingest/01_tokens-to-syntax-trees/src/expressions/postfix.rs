@@ -1,4 +1,5 @@
 use crate::errors::parse_error::ParseError;
+use crate::expressions::primary::applied_requirement_member;
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::types::references::parse_cast_target_type_reference_handle;
 use arena::HandleSpan;
@@ -518,7 +519,17 @@ fn try_parse_static_argument<'tokens, 'source>(
             Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
                 return parse_name_selection(syntax_trees, input, SelectionPosition::Argument);
             }
-            Some(PunctuationKind::Less | PunctuationKind::ColonColon | PunctuationKind::Dot) => {}
+            Some(PunctuationKind::ColonColon) => {
+                // Parsing a call as a selection first would parse its nested
+                // arguments twice at every level.
+                if let Some(after) = rest.after_expression_arguments()
+                    && (after.at_punctuation(PunctuationKind::LeftParen)
+                        || applied_requirement_member(after).is_some())
+                {
+                    return Ok(try_parse_static_value_argument(syntax_trees, input));
+                }
+            }
+            Some(PunctuationKind::Less | PunctuationKind::Dot) => {}
             _ if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") => {
                 return parse_static_type_argument(syntax_trees, input).map(Some);
             }

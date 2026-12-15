@@ -825,6 +825,47 @@ public machine test_call_modifiers_require_a_call_and_rewind()
     check(|syntax|::parse_text("machine await_packet() { suspends suspends? wait() }", @mutable file) in |syntax|::ParseResult::Parse);
 }
 
+public machine test_static_operands_keep_called_members_on_their_receiver()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine prepare_buffer() { allocate::<Header, Layout::<Entry> /* gap */ ::size::<Width>(), Trailer>() }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 4 && file.roots.tables.expressions.static_count == 4);
+    check(file.roots.tables.type_references.count == 3 && file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Generic);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.target_is_static && value.receiver.arena_index == 2 && value.callee.arena_index == 0);
+            check(value.machine_arguments.start.arena_index == 1 && value.machine_arguments.count == 1);
+        },
+        _ -> check(false)
+    };
+    match file.roots.tables.type_references.nodes[2] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 3),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.static_arguments[2] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 3),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Call { value } -> check(value.machine_arguments.start.arena_index == 2 && value.machine_arguments.count == 3),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine prepare_buffer() { allocate::<Layout::<Entry>::size::<Width>>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.static_count == 4);
+    match file.roots.tables.expressions.static_arguments[3] {
+        |values|::StaticMachineArgument::Name { application,.. } -> check(application.member.arena_index == 3),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine prepare_buffer() { allocate::<encoded_size::<Layout::<Entry>::size()>()>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 2 && file.roots.tables.type_references.count == 4);
+    check(|syntax|::parse_text("machine prepare_buffer() { allocate::<Header, Layout::<Entry>::size::<Width, 'late>(), Trailer>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
+    check(file.roots.tables.type_references.count == 0);
+}
+
 public machine test_static_paths_use_the_storage_of_their_final_operand()
     satisfies CallTests::run
     crashes? Trap

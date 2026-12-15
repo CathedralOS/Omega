@@ -471,6 +471,74 @@ fn application_lookahead_leaves_qualified_names_to_the_parser() {
 }
 
 #[test]
+fn static_operands_keep_called_members_on_their_receiver() {
+    use syntax_trees::types::TypeReferenceNode;
+
+    let source = "machine prepare_buffer() { allocate::<Header, Layout::<Entry> /* gap */ ::size::<Width>(), Trailer>() }";
+    let syntax = crate::tests::parse_source(source);
+    let expressions = &syntax.expressions;
+    let mut calls = expressions
+        .iter_expressions()
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Call(call) => Some((handle, call)),
+            _ => None,
+        });
+    let (size_expression, size) = calls.next().expect("size call");
+    assert!(size.target_is_static && !size.callee.is_valid());
+    assert_eq!(size.target.as_str(&syntax), "size");
+    assert_eq!(size.machine_arguments.len(), 1);
+    assert_eq!(size.machine_arguments[0].path[0].as_str(&syntax), "Width");
+    let ExpressionNode::TypeExpression(receiver) = expressions.expression(size.receiver) else {
+        panic!("expected a type receiver");
+    };
+    assert!(matches!(
+        syntax.type_references.type_reference(*receiver),
+        TypeReferenceNode::Generic { .. }
+    ));
+    let (_, allocate) = calls.next().expect("allocate call");
+    let [header, length, trailer] = allocate.machine_arguments.as_ref() else {
+        panic!("expected three allocation arguments");
+    };
+    assert_eq!(header.path[0].as_str(&syntax), "Header");
+    assert_eq!(trailer.path[0].as_str(&syntax), "Trailer");
+    let TypeReferenceNode::ConstExpression(expression) =
+        syntax.type_references.type_reference(length.type_reference)
+    else {
+        panic!("expected a constant expression");
+    };
+    assert_eq!(*expression, size_expression);
+    assert!(calls.next().is_none());
+
+    let selection = crate::tests::parse_source(
+        "machine prepare_buffer() { allocate::<Layout::<Entry>::size::<Width>>() }",
+    );
+    assert_eq!(selection.type_references.type_reference_count(), 0);
+    let layout = selection
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => call.machine_arguments[0].application.as_ref(),
+            _ => None,
+        })
+        .expect("uninvoked layout selection");
+    let member = selection.expressions.static_member(layout.member).unwrap();
+    assert_eq!(member.path[0].as_str(&selection), "size");
+
+    let nested = crate::tests::parse_source(
+        "machine prepare_buffer() { allocate::<encoded_size::<Layout::<Entry>::size()>()>() }",
+    );
+    assert_eq!(nested.type_references.type_reference_count(), 4);
+    assert_eq!(
+        nested
+            .expressions
+            .iter_expressions()
+            .filter(|(_, node)| matches!(node, ExpressionNode::Call(_)))
+            .count(),
+        3
+    );
+}
+
+#[test]
 fn static_paths_use_the_storage_of_their_final_operand() {
     use syntax_trees::types::{TypeConstraintNode, TypeReferenceNode};
 
@@ -686,6 +754,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
         "::<Header, Buffer<Base + 1>, 4 + >()",
+        "::<Header, Layout::<Entry>::size::<Width, 'late>(), Trailer>()",
         "::<42, 0xffu0>()",
         "::<42,0xffu0 /* gap */>()",
         "::<42,0xffu0 + 1>()",
