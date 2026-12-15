@@ -11,6 +11,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/checked-program" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/typed-trees/type_system_indices" })
@@ -23,6 +24,8 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/inputs/package-selection-and-generated" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/inputs/build-execution-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/inputs/import-resolution" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/wire" }));
     _ = Build::dependency(
         builder,

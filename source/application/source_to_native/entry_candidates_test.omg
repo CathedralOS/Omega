@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use entry_candidates.omg as installed;
@@ -6,18 +7,21 @@ use {build_inputs_package_selection_and_generated}/installed_contracts.omg as em
 use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+use {build_inputs_build_execution_inputs}/installed_core.omg as core;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/blake3.omg;
+use {wire}/codec_bytes.omg as bytes;
 
 public data Storage {
     bytes: [u8; 204800];
     sources: |seed|::EntryContractSeeds;
     workspace: |frontend|::Workspace;
     calling_page: |syntax|::ParsedText;
+    storage_page: |storage_parent|::Page;
 }
 
 public trait EntryCandidateTests {
@@ -62,6 +66,55 @@ public machine physical_and_cli_slots(
 {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
+    mutable surface: |projection|::LocalSurface;
+    require_true(|installed|::project_installed_entry(
+        primary,
+        @storage.sources,
+        @storage.bytes[..],
+        6,
+        @mutable storage.workspace,
+        @mutable surface,
+        @mutable storage.calling_page,
+        @mutable storage.storage_page
+    ) in |vocabulary|::Binding::Bound);
+    require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
+    check_storage(@storage.storage_page);
+
+    let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_X86_64 as u64);
+    let parent: |projection|::ImportedParent = storage.storage_page.parent;
+    let missing: u64 = storage.workspace.page.roots.import_count;
+    require_true(missing == 3 && |storage_parent|::storage_import(source, @storage.workspace.page.roots, parent, 7) == missing);
+    // The parser must reject an actual duplicate use before a qualifier
+    // can select either occurrence on the entry page.
+    mutable duplicate: [u8; 16384];
+    let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/extent.omg as storage;\n");
+    let complete: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], added.next_pos, source);
+    match added.ok && complete.ok && complete.next_pos <= duplicate.length {
+        true ->
+            require_true(|syntax|::parse_page(@duplicate[..complete.next_pos], 37, 7, true, @mutable storage.workspace.page) in |syntax|::ParseResult::Parse),
+        false -> {
+            crash Trap;
+        }
+    };
+    // Even the same imported spelling must not accept a different core file.
+    let extent: @[u8] = |core|::source(5);
+    require_true(!|storage_parent|::project_parent(
+        |targets|::entry_slot_semantic_arrival_requirement(primary),
+        "memory/layout.omg",
+        extent,
+        40,
+        6,
+        parent,
+        2,
+        @mutable storage.storage_page
+    ));
+    require_true(!|storage_parent|::project_parent("ProgramStorageEntry::other", "memory/extent.omg", extent, 40, 6, parent, 2, @mutable storage.storage_page));
+    require_true(storage.storage_page.generation == 0);
+    let last: |driver|::EntryContractSourceFile = storage.sources.files[2];
+    storage.sources.files[2].source_id = 40;
+    refused(storage, @mutable surface, primary);
+    storage.sources.files[2] = last;
+
     let first: u64 = selected(storage, primary, 7);
     let second: u64 = selected(storage, alternate, 8);
     require_true(first == 7 && second == 8);
@@ -149,11 +202,13 @@ public machine typed_parent_requirements(
         2,
         @mutable storage.workspace,
         @mutable surface,
-        @mutable storage.calling_page
+        @mutable storage.calling_page,
+        @mutable storage.storage_page
     );
     let prior: |projection|::ImportedParent = check_binding(physical_binding, 2);
-    // The separate storage declaration still needs its own source.
-    require_true(surface.scope_count == 2 && surface.import_count == 1 && surface.imports[0].ordinal == 0);
+    require_true(surface.scope_count == 2 && surface.import_count == 0);
+    require_true(storage.storage_page.generation == 2 && storage.storage_page.source_id == 84 && storage.storage_page.parent.ordinal == 0);
+    check_storage(@storage.storage_page);
     check_policy(surface.policy, 2);
     require_true(surface.requirement_count == 1);
     require_true(parameter(@surface.types.pool, surface.requirements[0].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
@@ -165,10 +220,12 @@ public machine typed_parent_requirements(
         3,
         @mutable storage.workspace,
         @mutable surface,
-        @mutable storage.calling_page
+        @mutable storage.calling_page,
+        @mutable storage.storage_page
     );
     let current: |projection|::ImportedParent = check_binding(cli_binding, 3);
     require_true(surface.scope_count == 3 && surface.import_count == 0);
+    require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     check_policy(surface.policy, 3);
     require_true(surface.requirement_count == 2);
     let physical: |projection|::Requirement = surface.requirements[0];
@@ -230,8 +287,10 @@ machine refused(
         4,
         @mutable storage.workspace,
         surface,
-        @mutable storage.calling_page
+        @mutable storage.calling_page,
+        @mutable storage.storage_page
     ) in |vocabulary|::Binding::Refused);
+    require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
@@ -299,6 +358,39 @@ machine check_binding(
             parent
         },
         _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_storage(
+    page: @|storage_parent|::Page
+)
+    crashes? Trap
+{
+    require_true(page.import_index == 2 && page.parent.ordinal == 0);
+    require_true(page.surface.scope_count == 1 && page.surface.requirement_count == 1);
+    require_true(page.surface.types.metrics.domain_checks == 2);
+    let index: u64 = page.surface.requirements[0].signature_index;
+    match index < page.parsed.roots.signatures.items.length && index < page.parsed.roots.signatures.used as u64 {
+        true -> {
+            require_true(page.parsed.roots.signatures.items[index].span.source_id == page.source_id as u64);
+            require_true(page.parsed.roots.signatures.items[index].parameters.count == 2);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let signature: u32 = page.surface.requirements[0].machine_type;
+    require_true(|typed|::type_kind(@page.surface.types.pool, signature) == |typed|::TY_KIND_MACHINE);
+    require_true(|typed|::type_data_b(@page.surface.types.pool, signature) == 2 && |typed|::type_data_c(@page.surface.types.pool, signature) == |typed|::TYPE_UNIT);
+    let first: u64 = |typed|::type_data_a(@page.surface.types.pool, signature) as u64;
+    match first + 1 < page.surface.types.pool.args.length && first + 1 < page.surface.types.pool.args_count as u64 {
+        true -> {
+            let extent: u32 = page.surface.types.pool.args[first];
+            require_true(|typed|::type_kind(@page.surface.types.pool, extent) == |typed|::TY_KIND_DATA && extent == page.surface.types.pool.args[first + 1]);
+        },
+        false -> {
             crash Trap;
         }
     }

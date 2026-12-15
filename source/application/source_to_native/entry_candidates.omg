@@ -1,5 +1,8 @@
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
+use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
+use {build_inputs_build_execution_inputs}/installed_core.omg as core;
+use {build_inputs_import_resolution}/file_imports.omg as imports;
 use {backend_target}/target_profile.omg as targets;
 use {backend_target}/entry_contract.omg as physical;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
@@ -41,10 +44,12 @@ public machine project_installed_entry(
     generation: u32,
     workspace: @mutable |frontend|::Workspace,
     surface: @mutable |projection|::LocalSurface,
-    calling_page: @mutable |syntax|::ParsedText
+    calling_page: @mutable |syntax|::ParsedText,
+    storage: @mutable |storage_parent|::Page
 ) -> |vocabulary|::Binding
     crashes? Trap
 {
+    |storage_parent|::clear(storage);
     |vocabulary|::clear(surface, calling_page);
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
     transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
@@ -68,11 +73,14 @@ public machine project_installed_entry(
                         |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
                         _ -> |vocabulary|::Binding::Refused
                     };
-                    match binding in |vocabulary|::Binding::Refused {
-                        true -> |vocabulary|::clear(surface, calling_page),
-                        false -> {}
-                    };
-                    binding
+                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, input, generation, workspace, surface, storage) {
+                        true -> {
+                            |vocabulary|::clear(surface, calling_page);
+                            |storage_parent|::clear(storage);
+                            |vocabulary|::Binding::Refused
+                        },
+                        false -> binding
+                    }
                 }
             }
         }
@@ -100,6 +108,90 @@ machine installed_profile(
                 true -> profile,
                 false -> missing
             }
+        }
+    }
+}
+
+// The selected entry owns the use alias. Resolve its remaining direct
+// parent through Product's core import, outside the contract package.
+// The local source inventory starts with the consecutive seed file IDs.
+machine complete_parents(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    input: @[u8],
+    generation: u32,
+    workspace: @|frontend|::Workspace,
+    surface: @mutable |projection|::LocalSurface,
+    storage: @mutable |storage_parent|::Page
+) -> bool
+    crashes? Trap
+{
+    let index: u64 = workspace.file_index;
+    let count: u64 = sources.file_count;
+    let first: u64 = sources.files[0].source_id;
+    transition {
+        slot.slot_kind == |targets|::ENTRY_SLOT_KIND_ALTERNATE -> surface.import_count == 0,
+        surface.import_count != 1 || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first -> false,
+        !consecutive(@sources.files[..count], first, 0) -> false,
+        _ -> {
+            let file: |driver|::EntryContractSourceFile = sources.files[index];
+            let start: u64 = file.source.offset;
+            let size: u64 = file.source.length;
+            let parent: |projection|::ImportedParent = surface.imports[0];
+            transition {
+                start > input.length || size > input.length - start -> false,
+                _ -> {
+                    let ordinal: u64 = |storage_parent|::storage_import(@input[start..start + size], @workspace.page.roots, parent, generation);
+                    let path: @[u8] = "language/core/memory/extent.omg";
+                    let core_index: u64 = extent_index(path, 0);
+                    let relative: |imports|::CoreRelativeResult = |imports|::core_relative_strip(path);
+                    let route: |imports|::FileSelectionOutcome = |imports|::select_toolchain_import(
+                        |imports|::SCOPE_PRODUCT,
+                        path,
+                        core_index < |core|::FILE_COUNT
+                    );
+                    transition {
+                        ordinal >= workspace.page.roots.import_count || route.kind != |imports|::SELECTION_SELECTED || route.target_kind != |imports|::ROOT_TARGET_TOOLCHAIN_CORE ->
+                            false,
+                        relative.status != |imports|::CORE_STRIP_OK || relative.prefix_offset >= path.length -> false,
+                        !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @path[relative.prefix_offset..], |core|::source(core_index), (first + count) as u32, generation, parent, ordinal, storage) ->
+                            false,
+                        _ -> {
+                            surface.import_count = 0;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine consecutive(
+        files: @[|driver|::EntryContractSourceFile],
+        first: u64,
+        index: u64
+    ) -> bool
+        requires index <= files.length
+        terminates by files.length - index
+    {
+        transition {
+            index == files.length -> true,
+            files[index].source_id != first +| index -> false,
+            _ -> consecutive(files, first, index + 1)
+        }
+    }
+
+    machine extent_index(
+        path: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= |core|::FILE_COUNT
+        terminates by |core|::FILE_COUNT - index
+    {
+        transition {
+            index == |core|::FILE_COUNT -> index,
+            |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, |core|::path(index)) -> index,
+            _ -> extent_index(path, index + 1)
         }
     }
 }
