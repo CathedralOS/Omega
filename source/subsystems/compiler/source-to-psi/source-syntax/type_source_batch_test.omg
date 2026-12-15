@@ -1,3 +1,4 @@
+use {syntax_trees_text}/expressions/values.omg as expressions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use source-syntax/type_source_batch.omg as type_batch;
 use source-syntax/source_syntax.omg as syntax;
@@ -453,5 +454,78 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
             true -> check(|types|::is_ok(@typed)),
             false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
         };
+    }
+}
+
+public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    accept("machine main() { let v: [u8; 6] = \"system\"; }", 6);
+    accept("machine main() { let prefix: @[u8] = \"pre\"; let v: [u8; 4] = \"\\xFF\\0\\nA\"; }", 4);
+    accept("machine main() { let v: [u8; 0] = \"\"; }", 0);
+    accept("machine bytes() -> [u8; 6] { \"system\" } machine main() {}", 6);
+    accept("machine main() { mutable v: [u8; 2]; v = \"hi\"; }", 2);
+    accept("const NAME: [u8; 6] = \"system\"; machine main() {}", 6);
+    reject("machine main() { let v: [u8; 5] = \"system\"; }", 34, 42);
+    reject("machine main() { let v: [u8; 7] = \"system\"; }", 34, 42);
+    reject("machine main() { let v: [u16; 6] = \"system\"; }", 35, 43);
+    reject("machine main() { let v: [u8; 4] = \"\\x41\"; }", 34, 40);
+    reject("machine bytes() -> [u8; 3] { \"system\" } machine main() {}", 29, 37);
+    reject("machine bad<const N: u64>() -> [u8; N] { \"x\" } machine main() {}", 41, 44);
+    reject("machine main() { let prefix: @[u8] = \"foo\"; let v: [u8; 3] = prefix; }", 61, 67);
+
+    machine type_source(
+        source: @[u8],
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> u32
+        crashes? Trap
+    {
+        mutable parsed: |syntax|::ParsedText;
+        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+        check(|side|::is_ok(@resolved));
+        |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, typed);
+        // The width expression precedes the literal. Successful fixtures
+        // all end with the quoted value whose destination we are checking.
+        let count: u64 = parsed.roots.tables.expressions.count;
+        transition |types|::is_ok(typed) && count > 0 && count <= parsed.roots.tables.expressions.nodes.length && count <= typed.expr_types.length {
+            true -> {
+                check(parsed.roots.tables.expressions.nodes[count - 1] in |expressions|::ExpressionNode::String);
+                typed.expr_types[count - 1]
+            },
+            false -> |types|::TYPE_NONE
+        }
+    }
+
+    machine accept(
+        source: @[u8],
+        width: u64
+    )
+        crashes? Trap
+    {
+        mutable typed: |types|::TypedSyntaxSideTable;
+        let array: u32 = type_source(source, @mutable typed);
+        check(|types|::is_ok(@typed));
+        check(|types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
+        check(|types|::type_data_a(@typed.pool, array) == |types|::TYPE_U8);
+        transition |types|::array_length(@typed.pool, array) {
+            |types|::FixedArrayLength::Literal { value } -> check(value == width),
+            _ -> check(false)
+        }
+    }
+
+    machine reject(
+        source: @[u8],
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        mutable typed: |types|::TypedSyntaxSideTable;
+        _ = type_source(source, @mutable typed);
+        check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+        check(typed.refusal.span_start == start && typed.refusal.span_end == end);
     }
 }
