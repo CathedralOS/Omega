@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -327,4 +326,65 @@ machine unchanged_scalar_and_conditions_test()
         @mutable apps[..]
     );
     assert_true(app_res.error == |conds|::COND_OK && app_res.count == 1u64 && apps[0u64] == 51u64);
+
+    // Unknown cond_kind and unknown observation leaf kind fail closed without mutating out.
+    apps[0u64] = 777u64;
+    let unk_cond: |conds|::EdgeBuildResult = |conds|::collect_condition_applications(
+        @ranges[..],
+        @preds[..],
+        @comps[..],
+        @leaves[..],
+        99u8,
+        0u64,
+        @mutable apps[..]
+    );
+    assert_true(unk_cond.error == |conds|::COND_ERR_ABSENT_RANGE && unk_cond.count == 0u64 && apps[0u64] == 777u64);
+
+    let bad_leaves: [|conds|::ObservationLeaf; 2] = [
+        |conds|::ObservationLeaf { kind: |conds|::OBS_APPLICATION, application_id: 51u64 },
+        |conds|::ObservationLeaf { kind: 99u8, application_id: 52u64 }
+    ];
+    let unk_leaf: |conds|::EdgeBuildResult = |conds|::collect_condition_applications(
+        @ranges[..],
+        @preds[..],
+        @comps[..],
+        @bad_leaves[..],
+        |conds|::COND_RANGE,
+        0u64,
+        @mutable apps[..]
+    );
+    assert_true(unk_leaf.error == |conds|::COND_ERR_ABSENT_OBSERVATION && unk_leaf.count == 0u64 && apps[0u64] == 777u64);
+
+    // Duplicate callable binding is rejected without mutating out.
+    let dup_bindings: [|conds|::CallableDeclBinding; 3] = [
+        bindings[0u64],
+        bindings[1u64],
+        |conds|::CallableDeclBinding {
+            callable_kind: |conds|::CALLABLE_BOUNDARY,
+            callable_id: 10u64,
+            declaration_id: 999u64
+        }
+    ];
+    edges[0u64] = |conds|::ProofEdge { requirement_decl: 555u64, realization_decl: 666u64 };
+    let dup_edge_res: |conds|::EdgeBuildResult = |conds|::proof_provider_edges(@dup_bindings[..], @providers[..], @mutable edges[..]);
+    assert_true(dup_edge_res.error == |conds|::COND_ERR_MISSING_DECL && dup_edge_res.count == 0u64 && edges[0u64].requirement_decl == 555u64);
+
+    // Duplicate value_id in unchanged_scalar_identity fails closed.
+    let dup_nodes: [|unchanged|::ScalarOriginNode; 2] = [
+        |unchanged|::ScalarOriginNode {
+            value_id: 1u64,
+            kind: |unchanged|::ORIGIN_KNOWN,
+            identity: 42u64,
+            incoming_start: 0u64,
+            incoming_len: 0u64
+        },
+        |unchanged|::ScalarOriginNode {
+            value_id: 1u64,
+            kind: |unchanged|::ORIGIN_KNOWN,
+            identity: 99u64,
+            incoming_start: 0u64,
+            incoming_len: 0u64
+        }
+    ];
+    assert_true(!|unchanged|::unchanged_scalar_identity(@dup_nodes[..], @incoming[..], 1u64, @mutable stack[..], @mutable completed[..], 32u64).found);
 }

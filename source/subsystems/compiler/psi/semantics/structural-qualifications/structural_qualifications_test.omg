@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -549,4 +548,41 @@ machine test_operation_permissions_flat_tables()
     mutable tiny_exposed: [|op|::FlowPosition; 1] = [p10];
     mutable tiny_count: u64 = 0u64;
     assert_true(!|op|::collect_exposed_positions(@edges[..], @seeds[..], @mutable tiny_exposed[..], @mutable tiny_count, @mutable worklist[..], 16u64));
+
+    // Unsorted AnswerTable, unknown judgment state, unsorted PositionSet, unknown access/effect tags, and duplicate declared places fail closed.
+    mutable bad_table: [|op|::AnswerEntry; 2] = [
+        |op|::AnswerEntry { key: k2, state: |op|::JUDGMENT_FOUND },
+        |op|::AnswerEntry { key: k1, state: |op|::JUDGMENT_DENIED }
+    ];
+    mutable bad_count: u64 = 2u64;
+    assert_true(|op|::answer_table_get(@bad_table[..], 2u64, k1) == |op|::JUDGMENT_ABSENT);
+    assert_true(!|op|::answer_table_upsert(@mutable bad_table[..], @mutable bad_count, k3, |op|::JUDGMENT_FOUND));
+    assert_true(bad_count == 2u64);
+
+    mutable invalid_state_table: [|op|::AnswerEntry; 2] = [|op|::AnswerEntry { key: k1, state: 99u8 }, empty_entry];
+    mutable valid_count: u64 = 1u64;
+    assert_true(|op|::answer_table_get(@invalid_state_table[..], 1u64, k1) == |op|::JUDGMENT_ABSENT);
+    assert_true(!|op|::answer_table_upsert(@mutable invalid_state_table[..], @mutable valid_count, k2, 99u8));
+    assert_true(valid_count == 1u64);
+
+    mutable unsorted_pos: [|op|::FlowPosition; 3] = [p20, p10, p30];
+    mutable uns_count: u64 = 2u64;
+    assert_true(!|op|::position_set_contains(@unsorted_pos[..], 2u64, p10));
+    assert_true(!|op|::position_set_insert(@mutable unsorted_pos[..], @mutable uns_count, p21));
+    assert_true(|op|::retain_unexposed_candidates(@candidates[..], @unsorted_pos[..], 2u64, @mutable retained[..]) == 0u64);
+
+    assert_true(|sq|::writes_default_storage(99u8));
+    assert_true(|sq|::is_exclusive_borrow(99u8));
+    let empty_m2: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
+        whole_start: 0u64,
+        whole_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    let dup_declared: [|sq|::DeclaredRootRow; 2] = [
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 1u64, memberships: empty_m2 },
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 2u64, memberships: empty_m2 }
+    ];
+    assert_true(|sq|::declared_find_row(@dup_declared[..], 2u64, 10u64) == 2u64);
+    assert_true(|sq|::declared_find_row(@dup_declared[..], 5u64, 10u64) == 5u64);
 }
