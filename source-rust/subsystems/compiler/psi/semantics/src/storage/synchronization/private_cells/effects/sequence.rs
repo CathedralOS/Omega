@@ -9,8 +9,8 @@ use super::{
     Subject,
 };
 use crate::synchronization::facts::Facts;
-use crate::synchronization::selected::SelectedCall;
-use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use crate::synchronization::selected::BoundaryResolver;
+use semantic_vocabulary::MachineId;
 use terminal_psi::{
     AtomicAccessEvent, OperationKind, TargetMachineCallable, TerminalAffineCleanupAction,
     TerminalModule, Terminator,
@@ -19,7 +19,7 @@ use terminal_psi::{
 pub(super) fn effects_in_body(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     completed: &Facts<MachineId, Option<NormalEffects>>,
     program_size: usize,
 ) -> Option<NormalEffects> {
@@ -72,7 +72,7 @@ pub(super) fn effects_in_body(
 fn effects_on_path(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     completed: &Facts<MachineId, Option<NormalEffects>>,
     constructors: &mut Facts<MachineId, Option<OwnedGuardLocks>>,
     program_size: usize,

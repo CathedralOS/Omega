@@ -2,15 +2,13 @@
 //! A helper's formal keeps its caller's selection and checked provider bindings.
 
 use super::super::progress::ScalarFact;
-use super::super::selected::SelectedCall;
+use super::super::selected::{BoundaryResolver, SelectedCall};
 use super::activation::Frame;
 use crate::callable_values::{
     CallableBoundaryImplementation, ReachableCallableInvocation, ReachableCallableInvocations,
     ReachedCallableTarget, reachable_callable_invocations, terminal_callable_values,
 };
-use semantic_vocabulary::{
-    BoundaryMachineId, CallableInvocationSite, InvocationSite, MachineId, OperationId,
-};
+use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId, OperationId};
 use std::cell::OnceCell;
 use terminal_psi::{CallableInvocationInputs, TerminalModule};
 
@@ -37,7 +35,7 @@ impl Invocations {
     pub(super) fn selected_at(
         &self,
         module: &TerminalModule,
-        boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+        boundary: BoundaryResolver<'_>,
         frame: &mut Frame<'_>,
         operation: OperationId,
         call: &CallableInvocationInputs<'_>,
@@ -78,7 +76,7 @@ impl Invocations {
     pub(super) fn site(
         &self,
         module: &TerminalModule,
-        boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+        boundary: BoundaryResolver<'_>,
         machine: MachineId,
         operation: OperationId,
     ) -> Option<&ReachableCallableInvocation> {

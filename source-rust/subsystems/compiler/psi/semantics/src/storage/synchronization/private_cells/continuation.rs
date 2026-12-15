@@ -3,11 +3,11 @@
 
 use super::super::facts::Facts;
 use super::super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope};
-use super::super::selected::{SelectedCall, Summaries};
+use super::super::selected::{BoundaryResolver, SelectedCall, Summaries};
 use super::super::spin::AtomicCycleStatus;
 
 use super::activation::Frame;
-use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, PlaceId};
+use semantic_vocabulary::{BlockId, MachineId, PlaceId};
 use terminal_psi::{
     StructuralArgument, TargetMachineCallable, TerminalAffineCleanupAction, TerminalModule,
     Terminator,
@@ -41,7 +41,7 @@ fn needs_scan(
 pub(super) fn unproved(
     module: &TerminalModule,
     frames: &[std::rc::Rc<Frame<'_>>],
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     computed: &super::computed::Invocations,
     summaries: &mut Summaries,
     imported_obligations: bool,

@@ -3,7 +3,7 @@
 //! from the caller.
 
 use super::facts::Facts;
-use super::selected::SelectedCall;
+use super::selected::{BoundaryResolver, SelectedCall};
 use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId, PlaceId};
 use terminal_psi::{
     AtomicAccessEvent, OperationKind, StructuralAccess, StructuralArgument, TargetMachineCallable,
@@ -34,7 +34,7 @@ pub(super) fn async_mutating_callback_fields(
     caller_operation: OperationId,
     boundary_slot: BoundaryMachineId,
     structural_arguments: &[StructuralArgument],
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> Vec<(MachineId, Vec<AsyncMutation>)> {
     if structural_arguments.is_empty() {
         return Vec::new();
@@ -165,7 +165,7 @@ pub(super) fn async_mutating_callback_args(
     caller_operation: OperationId,
     boundary_slot: BoundaryMachineId,
     structural_arguments: &[StructuralArgument],
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> Vec<(MachineId, Vec<usize>)> {
     async_mutating_callback_fields(
         module,
@@ -324,7 +324,7 @@ fn append_path(
 fn is_in_call_cycle(
     module: &TerminalModule,
     target: MachineId,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> bool {
     let mut visited = Facts::<MachineId, ()>::default();
     let mut stack = vec![target];
@@ -364,7 +364,7 @@ fn is_in_call_cycle(
 fn op_may_block(
     module: &TerminalModule,
     op: &terminal_psi::Operation,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> bool {
     if op.kind.callable_invocation().is_some() {
         return true;
@@ -404,7 +404,7 @@ enum ReachState {
 fn block_reach_states(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     caller_state: ReachState,
 ) -> (Facts<BlockId, ()>, Facts<BlockId, ReachState>) {
     let mut reachable = Facts::<BlockId, ()>::default();
@@ -525,7 +525,7 @@ fn block_reach_states(
 fn mutated_atomic_fields(
     module: &TerminalModule,
     entry: &TerminalMachine,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> (
     Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, ReachState)>,
     Vec<ParamPath>,

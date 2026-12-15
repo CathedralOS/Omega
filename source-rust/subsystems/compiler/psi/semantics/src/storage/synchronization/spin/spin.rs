@@ -23,6 +23,7 @@ pub(super) use observations::Observation;
 pub(super) use update::{AtomicWordUpdate, CellUpdate};
 
 use super::facts::Facts;
+use super::selected::BoundaryResolver;
 use cases::CaseValue;
 use language_core::atomic::AtomicCompareExchangeOutcomeCase as Attempt;
 
@@ -904,7 +905,7 @@ fn block_reaches(machine: &TerminalMachine, start: BlockId, goal: BlockId) -> bo
 /// A local atomic retry both observes a cell and traverses a control cycle.
 pub(super) fn may_any_machine_spin(
     module: &TerminalModule,
-    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> bool {
     returned::may_any_machine_spin(module, boundary)
 }
@@ -942,7 +943,7 @@ fn callee_return_uses_scalar_param(
     module: &TerminalModule,
     callee: TargetMachineCallable,
     param_idx: usize,
-    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     visiting: &mut Vec<(semantic_vocabulary::MachineId, usize)>,
 ) -> bool {
     let id = match super::selected::SelectedCall::resolve(callee, boundary) {
@@ -1399,7 +1400,7 @@ fn cycle_deferred_to_pending_provider(
     goal: BlockId,
     branch_origin: &AtomicOrigin,
     place_roots: &Facts<PlaceId, AtomicOrigin>,
-    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> bool {
     if branch_origin.roots.is_empty() {
         return false;
@@ -1457,7 +1458,7 @@ fn cycle_deferred_to_pending_provider(
 pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> AtomicCycleStatus {
     if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
         return AtomicCycleStatus::None;

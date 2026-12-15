@@ -5,6 +5,7 @@ use super::{
     Arguments, Attempt, Comparison, Facts, ForwardedWait, Operand, Read, SpinCondition, Subjects,
     TargetMachineCallable, TerminalModule, Terminator, Trace, Word,
 };
+use crate::synchronization::selected::BoundaryResolver;
 
 /// Returns `true` for compiler-implemented boundaries that only project a
 /// structural view or installed interrupt context, or transfer vacant and
@@ -219,9 +220,7 @@ pub(in crate::storage::synchronization) fn is_non_atomic_external_boundary(
 /// along structural-argument call edges instead of running a fresh DFS per call.
 pub(super) fn may_any_machine_spin(
     module: &TerminalModule,
-    boundary: &impl Fn(
-        semantic_vocabulary::BoundaryMachineId,
-    ) -> Option<super::super::selected::SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> bool {
     let machines = &module.machines;
     let count = machines.len();

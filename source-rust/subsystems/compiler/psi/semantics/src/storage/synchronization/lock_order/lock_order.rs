@@ -36,7 +36,7 @@ use super::composition::{
 };
 use super::facts::Facts;
 use super::progress::{PrivateWaitFailure, ProgressFailure};
-use super::selected::{SelectedCall, Summaries};
+use super::selected::{BoundaryResolver, SelectedCall, Summaries};
 use super::spin::{CellUpdate, SpinCondition, SpinWait, constant};
 use crate::synchronization::Scalar;
 use language_core::inline_assembly::AsmInterruptControlKind;
@@ -65,7 +65,7 @@ pub fn check_lock_order(
     check_execution_order(
         module,
         entry,
-        boundary,
+        &boundary,
         check_entry_self_loops,
         check_entry_self_loops,
         false,
@@ -76,13 +76,13 @@ pub fn check_lock_order(
 pub(super) fn check_execution_order(
     module: &TerminalModule,
     entry: MachineId,
-    boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     check_entry_self_loops: bool,
     check_entry_protocols: bool,
     open_interface: bool,
     serial: bool,
 ) -> Option<PrivateWaitFailure> {
-    let mut analyzer = Analyzer::new(module, &boundary);
+    let mut analyzer = Analyzer::new(module, boundary);
     let Some(body) = analyzer.summarize_machine(entry, MaskState::MayUnmasked) else {
         let op = module
             .machine(entry)
@@ -194,13 +194,9 @@ pub(super) fn check_execution_order(
     check_installed_interrupts_with_analyzer(module, &mut analyzer, &concurrent_workers)
 }
 
-fn check_concurrent_workers_with_analyzer<
-    'm,
-    'b,
-    F: Fn(BoundaryMachineId) -> Option<SelectedCall>,
->(
+fn check_concurrent_workers_with_analyzer<'m>(
     module: &'m TerminalModule,
-    analyzer: &mut Analyzer<'m, 'b, F>,
+    analyzer: &mut Analyzer<'m, '_>,
     root_machine: MachineId,
     body: &analyzer::BodyAnalysis,
     serial: bool,
@@ -441,13 +437,9 @@ pub fn check_installed_interrupts(
     check_installed_interrupts_with_analyzer(module, &mut analyzer, &[])
 }
 
-fn check_installed_interrupts_with_analyzer<
-    'm,
-    'b,
-    F: Fn(BoundaryMachineId) -> Option<SelectedCall>,
->(
+fn check_installed_interrupts_with_analyzer<'m>(
     module: &'m TerminalModule,
-    analyzer: &mut Analyzer<'m, 'b, F>,
+    analyzer: &mut Analyzer<'m, '_>,
     concurrent_workers: &[(MachineId, analyzer::PreparedWorker)],
 ) -> Option<PrivateWaitFailure> {
     // 3. If the module installs static interrupt handlers, check preemption safety
