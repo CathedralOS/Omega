@@ -260,4 +260,32 @@ public machine test_queries_and_roles()
     require_true(|rc|::exact_mechanism(@ctx, 99, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
     require_true(|rc|::exact_mechanism(@ctx, 20, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
     require_true(|rc|::exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 99).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
+
+    // 4. Over-capacity counts and unknown tags fail closed
+    mutable over_b: |rc|::ReviewContextInput = make_valid_context_input();
+    over_b.boundary_count = 17;
+    require_true(|rc|::build_review_context(@over_b).status == |rc|::RC_ERR_CAPACITY);
+
+    mutable over_s: |rc|::ReviewContextInput = make_valid_context_input();
+    over_s.settlement_count = 17;
+    require_true(|rc|::build_review_context(@over_s).status == |rc|::RC_ERR_CAPACITY);
+
+    mutable bad_exec: |rc|::ReviewContextInput = make_valid_context_input();
+    bad_exec.settlements[1].exec_kind = 99;
+    require_true(|rc|::build_review_context(@bad_exec).status == |rc|::RC_ERR_INVALID_TAG);
+
+    mutable bad_real: |rc|::ReviewContextInput = make_valid_context_input();
+    bad_real.settlements[1].realization_kind = 99;
+    require_true(|rc|::build_review_context(@bad_real).status == |rc|::RC_ERR_INVALID_TAG);
+
+    mutable bad_mech: |rc|::ReviewContextInput = make_valid_context_input();
+    bad_mech.mechanisms[0].mech_kind = 99;
+    require_true(|rc|::build_review_context(@bad_mech).status == |rc|::RC_ERR_INVALID_TAG);
+
+    spec.binding_kind = 99;
+    require_true(|rc|::checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_INVALID_TAG);
+
+    mutable over_ctx: |rc|::ReviewContext = ctx;
+    over_ctx.component_count = 17;
+    require_true(|rc|::component_authority(@over_ctx, 40).status == |rc|::RC_ERR_CAPACITY);
 }
