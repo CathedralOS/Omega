@@ -81,7 +81,11 @@ public machine fragment_compatible_call_argument(
         false ->
             match is_indirect_argument {
                 true -> true,
-                false -> check_locations(shape_byte_size, locations, 0u64)
+                false ->
+                    match locations.length == 0u64 {
+                        true -> false,
+                        false -> check_locations(shape_byte_size, locations, 0u64)
+                    }
             }
     }
 
@@ -123,33 +127,41 @@ public machine return_placement_fragment_compatible(
     total_byte_size: u32,
     locations: @[FragmentLocation]
 ) -> bool {
-    match !has_placement || !is_direct_fragments || is_indirect_result || total_byte_size == 0u32 || total_byte_size > 16u32 {
+    match !has_placement || !is_direct_fragments || is_indirect_result || total_byte_size == 0u32 || total_byte_size > 16u32 || locations.length == 0u64 {
         true -> false,
-        false -> check_locations(total_byte_size, locations, 0u64)
+        false -> check_locations(total_byte_size, locations, 0u64, false, false)
     }
 
     machine check_locations(
         total_size: u32,
         locations: @[FragmentLocation],
-        location_index: u64
+        location_index: u64,
+        seen_low: bool,
+        seen_high: bool
     ) -> bool
         requires total_size > 0u32 && total_size <= 16u32
         requires location_index <= locations.length
         terminates by locations.length - location_index
     {
         transition (location_index < locations.length) {
-            false -> true,
+            false -> seen_low && (total_size <= 8u32 || seen_high),
             true -> {
                 let location: FragmentLocation = locations[location_index];
                 let first_word_size: u32 = match total_size < 8u32 {
                     true -> total_size,
                     false -> 8u32
                 };
-                let low_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == first_word_size;
-                let high_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 8u32 && total_size > 8u32 && location.byte_size == total_size - 8u32;
-                match low_ok || high_ok {
-                    false -> false,
-                    true -> check_locations(total_size, locations, location_index + 1u64)
+                let low_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == first_word_size
+                    && !seen_low;
+                let high_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 8u32 && total_size > 8u32 && location.byte_size == total_size - 8u32
+                    && !seen_high;
+                match low_ok {
+                    true -> check_locations(total_size, locations, location_index + 1u64, true, seen_high),
+                    false ->
+                        match high_ok {
+                            true -> check_locations(total_size, locations, location_index + 1u64, seen_low, true),
+                            false -> false
+                        }
                 }
             }
         }
@@ -272,7 +284,7 @@ public machine check_packed_result_local_vector_only(
             true -> {
                 let instruction_index: u64 = inst_start + inst_offset;
                 match instruction_index < instructions.length {
-                    false -> false,
+                    false -> true,
                     true -> {
                         let row: LocalVectorInst = instructions[instruction_index];
                         match !row.is_deferred_establish && row.mentions_any && row.mentions_place_id == target_place {
@@ -346,7 +358,15 @@ public machine check_packed_result_local_vector_only(
             false -> {
                 let instruction_index: u64 = inst_start + inst_offset;
                 match instruction_index < instructions.length {
-                    false -> state,
+                    false ->
+                        ChainHopScanResult {
+                            failed: true,
+                            has_next_hop: false,
+                            hop_block: 0u32,
+                            hop_inst_offset: 0u32,
+                            hop_place: 0u32,
+                            packed_consumers: 0u64
+                        },
                     true -> {
                         let row: LocalVectorInst = instructions[instruction_index];
                         let is_self: bool = block_index == current_block_index && (inst_offset as u32) == current_instruction_offset;
