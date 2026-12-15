@@ -6,6 +6,7 @@ scanners in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm) via
 */
 
 use {omega}/language/core/numeric/integer.omg as int_ops;
+use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {system}/simd/simd.omg;
 use {system}/simd/mask.omg;
@@ -347,13 +348,13 @@ machine test_nonzero_mask16(
     (|mask|::to_bitmask_u8x16(@eq0) & 65535u64) ^ 65535u64
 }
 
-// Both lookup callers supply low nibbles. On machines without SSSE3,
-// select the same sixteen table entries with bounded scalar indices.
+// Both callers supply low nibbles, so NEON TBL and SSSE3 PSHUFB
+// select the same table entries as the bounded scalar lookup.
 machine lookup_nibbles(
     table: @|simd|::Lanes<u8, 16>,
     indices: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         true -> |u8x16|::shuffle_bytes(table, indices),
         _ -> {
             mutable output: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
@@ -391,7 +392,7 @@ machine lookahead(
 ) -> |simd|::Lanes<u8, 16>
     requires offset == 1u64 || offset == 2u64
 {
-    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         true ->
             match offset == 1u64 {
                 true -> |u8x16|::ext::<1u64>(current, following),

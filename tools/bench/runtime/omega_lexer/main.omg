@@ -17,7 +17,7 @@
 
 use {bench_runtime_harness}/harness.omg as h;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as wave;
-use {compiler_source_to_psi}/representations/ingest.omg as ing;
+use {source_to_psi_representations}/ingest.omg as ing;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
