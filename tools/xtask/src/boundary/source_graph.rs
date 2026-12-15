@@ -573,17 +573,23 @@ machine helper(builder: @mutable BuildPlan) {
     #[test]
     fn subsystem_roots_can_assemble_their_own_children_only() {
         let project = Project::new("subsystem-roots");
-        for (directory, name, child) in [
-            ("interpreter", "omega_interpreter", "interpreter_helpers"),
+        for (directory, name, child_dir, child) in [
+            (
+                "interpreter",
+                "omega_interpreter",
+                "instructions/helpers",
+                "interpreter_helpers",
+            ),
             (
                 "package-manager",
                 "omega_package_manager",
+                "dependencies/helpers",
                 "package_helpers",
             ),
         ] {
-            project.package(directory, name, &["helpers"]);
-            project.package(&format!("{directory}/helpers"), child, &[]);
-            project.write(&format!("{directory}/helpers/values.omg"), "");
+            project.package(directory, name, &[child_dir]);
+            project.package(&format!("{directory}/{child_dir}"), child, &[]);
+            project.write(&format!("{directory}/{child_dir}/values.omg"), "");
             project.write(
                 &format!("{directory}/entry.omg"),
                 &format!("use {{{child}}}/values.omg;"),
@@ -593,11 +599,14 @@ machine helper(builder: @mutable BuildPlan) {
         project.package(
             "package-manager",
             "omega_package_manager",
-            &["helpers", "../interpreter/helpers"],
+            &[
+                "dependencies/helpers",
+                "../interpreter/instructions/helpers",
+            ],
         );
         assert!(project.findings().iter().any(|error| {
             error.contains("forbidden build.omg path dependency")
-                && error.contains("interpreter/helpers")
+                && error.contains("interpreter/instructions/helpers")
         }));
     }
 

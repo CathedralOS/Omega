@@ -4314,8 +4314,8 @@ mod tests {
             build_fixture(
                 "interpreter_facade",
                 &[
-                    "../activation-funding",
-                    "../vm-and-processor",
+                    "../instructions/activation-funding",
+                    "../instructions/vm-and-processor",
                     "../embedding/instance-and-program",
                 ],
             ),
