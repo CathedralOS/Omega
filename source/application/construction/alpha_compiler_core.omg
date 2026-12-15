@@ -1569,40 +1569,154 @@ machine lex_str(
     start: u64
 ) {
     st.tok_kind = TK_STR;
-    st.tok_start = start;
-    let p: u64 = ((start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
-    st.pos = p;
     let end: u64 = st.src_end;
-    match p <= end {
-        true -> lex_str_loop(st, p, end),
-        _ -> {}
-    };
-    match st.pos < st.src_end {
+    transition start < end {
         true -> {
-            st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
-            st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
+            quoted_bytes(st, start + 1, end, false, 0, end);
+            let after: u64 = st.pos;
+            match after > start {
+                true -> {
+                    st.tok_len = after - start;
+                },
+                _ -> {}
+            };
         },
-        _ -> {
-            set_err(st, ERR_LEXICAL);
-        }
-    };
-
-    machine lex_str_loop(
-        st: @mutable CompilerState,
-        p: u64,
-        end: u64
-    )
-        requires p <= end
-        terminates by end - p
-    {
-        transition p < end && pkt_at(st, p) != 34 {
-            true -> {
-                st.pos = p + 1;
-                lex_str_loop(st, p + 1, end)
-            },
-            _ -> {}
-        }
+        _ -> set_err(st, ERR_LEXICAL)
     }
+}
+
+// Keep the original token span for diagnostics and Build spellings.
+// Replay just that token when emitting its decoded bytes into the image.
+public machine emit_string(
+    st: @mutable CompilerState
+) {
+    let start: u64 = st.tok_start;
+    let end: u64 = st.pos;
+    transition start < end {
+        true -> quoted_bytes(st, start + 1, end, true, 0, end),
+        _ -> set_err(st, ERR_LEXICAL)
+    }
+}
+
+machine quoted_bytes(
+    st: @mutable CompilerState,
+    p: u64,
+    end: u64,
+    emit: bool,
+    pending: u64,
+    fuel: u64
+)
+    terminates by fuel
+{
+    let b: u8 = match p < end {
+        true -> pkt_at(st, p),
+        _ -> 0
+    };
+    transition {
+        st.err != 0 -> {},
+        fuel == 0 || b == 10 || b == 13 || pending > 3 -> set_err(st, ERR_LEXICAL),
+        pending > 0 && (b < 128 || b > 191) -> set_err(st, ERR_LEXICAL),
+        b == 34 && p < end -> {
+            st.pos = p + 1;
+        },
+        b == 92 && p < end -> {
+            let value: u8 = escape_byte(st, p + 1, end);
+            let after: u64 = st.pos;
+            match emit && st.err == 0 {
+                true -> emit_u8(st, value),
+                _ -> {}
+            };
+            transition after > p && after <= end && fuel > 0 {
+                true -> quoted_bytes(st, after, end, emit, 0, fuel - 1),
+                _ -> set_err(st, ERR_LEXICAL)
+            }
+        },
+        p < end && fuel > 0 -> {
+            let next: u64 = match pending > 0 {
+                true -> pending - 1,
+                _ -> continuations(st, b, p + 1, end)
+            };
+            match emit {
+                true -> emit_u8(st, b),
+                _ -> {}
+            };
+            quoted_bytes(st, p + 1, end, emit, next, fuel - 1)
+        },
+        _ -> set_err(st, ERR_LEXICAL)
+    }
+}
+
+// Source text is UTF-8. Escaped hex bytes, including FF, are unrestricted.
+// Four is an invalid count. Bound the first continuation to exclude
+// overlong encodings, surrogates and values above U+10FFFF.
+machine continuations(
+    st: @CompilerState,
+    b: u8,
+    next: u64,
+    end: u64
+) -> u64 {
+    transition {
+        b < 128 -> 0,
+        b < 194 || b > 244 || next >= end -> 4,
+        b < 224 -> 1,
+        b == 224 && pkt_at(st, next) < 160 -> 4,
+        b == 237 && pkt_at(st, next) >= 160 -> 4,
+        b < 240 -> 2,
+        b == 240 && pkt_at(st, next) < 144 -> 4,
+        b == 244 && pkt_at(st, next) >= 144 -> 4,
+        _ -> 3
+    }
+}
+
+machine escape_byte(
+    st: @mutable CompilerState,
+    p: u64,
+    end: u64
+) -> u8 {
+    transition p < end {
+        true -> {
+            st.pos = p + 1;
+            let code: u8 = pkt_at(st, p);
+            transition {
+                code == 34 || code == 92 -> code,
+                code == 110 -> 10,
+                code == 114 -> 13,
+                code == 116 -> 9,
+                code == 48 -> 0,
+                code == 120 -> hex_byte(st, p + 1, end),
+                _ -> invalid_escape(st)
+            }
+        },
+        _ -> invalid_escape(st)
+    }
+}
+
+machine hex_byte(
+    st: @mutable CompilerState,
+    p: u64,
+    end: u64
+) -> u8 {
+    transition p < end && p + 1 < end {
+        true -> {
+            let hi: u64 = integer_digit(pkt_at(st, p));
+            let lo: u64 = integer_digit(pkt_at(st, p + 1));
+            transition hi < 16 && lo < 16 {
+                true -> {
+                    st.pos = p + 2;
+                    (hi * 16 + lo) as u8
+                },
+                _ -> invalid_escape(st)
+            }
+        },
+        _ -> invalid_escape(st)
+    }
+}
+
+machine invalid_escape(
+    st: @mutable CompilerState
+) -> u8 {
+    set_err(st, ERR_LEXICAL);
+    0
 }
 
 machine lex_punct(
