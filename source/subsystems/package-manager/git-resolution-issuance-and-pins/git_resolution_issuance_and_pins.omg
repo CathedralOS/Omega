@@ -107,6 +107,18 @@ public machine select_rev_parse_target(
     }
 }
 
+machine is_valid_alg(
+    alg: u64
+) -> bool {
+    alg == ALG_SHA1 || alg == ALG_SHA256
+}
+
+machine is_valid_transport(
+    transport: u64
+) -> bool {
+    transport >= 1u64 && transport <= 3u64
+}
+
 public machine validate_pending_git_source_custody(
     commit_alg: u64,
     tree_alg: u64,
@@ -122,10 +134,10 @@ public machine validate_pending_git_source_custody(
     byte_count: u64,
     max_bytes: u64
 ) -> PendingCustodyCheck {
-    transition (commit_alg == ALG_INVALID) {
+    transition (!is_valid_alg(commit_alg)) {
         true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 1u64 },
         false -> {
-            transition (tree_alg == ALG_INVALID) {
+            transition (!is_valid_alg(tree_alg)) {
                 true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 2u64 },
                 false -> {
                     transition (mat_equals_tree) {
@@ -139,7 +151,7 @@ public machine validate_pending_git_source_custody(
                             }
                         },
                         false -> {
-                            transition (mat_alg == ALG_INVALID) {
+                            transition (!is_valid_alg(mat_alg)) {
                                 true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 3u64 },
                                 false -> {
                                     // When there is no workspace projection, materialized_tree MUST equal tree
@@ -168,8 +180,8 @@ public machine acquisition_pin_matches_request(
     identity_matches: bool,
     rev_matches: bool
 ) -> PinMatchResult {
-    // Cheap Copy transport_profile compare fails fast before string/lineage comparisons
-    transition (pin_transport != req_transport) {
+    // Reject unknown transport profiles and transport mismatches before string/lineage comparisons.
+    transition (!is_valid_transport(pin_transport) || !is_valid_transport(req_transport) || pin_transport != req_transport) {
         true -> PinMatchResult { matched: false, string_compares: 0u64 },
         false -> {
             let all_ok: bool = locator_matches && lineage_matches && identity_matches && rev_matches;
