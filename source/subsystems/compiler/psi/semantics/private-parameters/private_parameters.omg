@@ -134,14 +134,96 @@ machine expose_uses_loop(
     }
 }
 
+machine candidates_strictly_sorted(
+    candidates: @[CandidateSlot],
+    cand_count: u64
+) -> bool
+    requires cand_count <= candidates.length
+{
+    match cand_count <= 1u64 {
+        true -> true,
+        false -> scan(candidates, cand_count, 1u64)
+    }
+
+    machine scan(
+        xs: @[CandidateSlot],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= limit && limit <= xs.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true ->
+                match xs[idx - 1u64].place < xs[idx].place {
+                    true -> scan(xs, limit, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine expose_all_candidates(
+    candidates: @mutable [CandidateSlot],
+    cand_count: u64,
+    idx: u64
+)
+    requires cand_count <= candidates.length && idx <= cand_count
+    terminates by cand_count - idx
+{
+    transition idx == cand_count {
+        true -> {},
+        false -> {
+            let old: CandidateSlot = candidates[idx];
+            candidates[idx] = CandidateSlot { place: old.place, is_private: false };
+            expose_all_candidates(candidates, cand_count, idx + 1u64)
+        }
+    }
+}
+
+machine count_private_candidates(
+    candidates: @[CandidateSlot],
+    cand_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires cand_count <= candidates.length && idx <= cand_count && acc <= idx
+    terminates by cand_count - idx
+{
+    transition idx == cand_count {
+        true -> acc,
+        false -> {
+            transition candidates[idx].is_private && acc < cand_count {
+                true -> count_private_candidates(candidates, cand_count, idx + 1u64, acc + 1u64),
+                false -> count_private_candidates(candidates, cand_count, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
 public machine expose_private_candidates(
     candidates: @mutable [CandidateSlot],
     cand_count: u64,
     uses: @[u64]
 ) -> u64 {
-    match cand_count <= candidates.length {
-        false -> 0u64,
-        true -> expose_uses_loop(candidates, cand_count, uses, 0u64, cand_count)
+    let total_len: u64 = candidates.length;
+    match cand_count <= total_len {
+        false -> {
+            expose_all_candidates(candidates, total_len, 0u64);
+            0u64
+        },
+        true ->
+            match candidates_strictly_sorted(@candidates[..], cand_count) {
+                false -> {
+                    expose_all_candidates(candidates, cand_count, 0u64);
+                    0u64
+                },
+                true -> {
+                    let initial_private: u64 = count_private_candidates(@candidates[..], cand_count, 0u64, 0u64);
+                    expose_uses_loop(candidates, cand_count, uses, 0u64, initial_private)
+                }
+            }
     }
 }
 
@@ -184,38 +266,44 @@ public machine path_overwrites_tag(
     subj_start: u64,
     subj_len: u64
 ) -> bool {
-    let min_len: u64 = match write_len <= subj_len {
-        true -> write_len,
-        false -> subj_len
-    };
-    match !common_prefix_matches(pool, write_start, subj_start, min_len, 0u64) {
-        true -> false,
-        false ->
-            match write_len > subj_len {
-                false -> true,
-                true ->
-                    match write_start <= pool.length && subj_len < pool.length - write_start {
+    let spans_valid: bool = write_start <= pool.length && write_len <= pool.length - write_start && subj_start <= pool.length && subj_len <= pool.length - subj_start;
+    match !spans_valid {
+        true -> true,
+        false -> {
+            let min_len: u64 = match write_len <= subj_len {
+                true -> write_len,
+                false -> subj_len
+            };
+            match !common_prefix_matches(pool, write_start, subj_start, min_len, 0u64) {
+                true -> false,
+                false ->
+                    match write_len > subj_len {
                         false -> true,
-                        true -> {
-                            let first_idx: u64 = write_start + subj_len;
-                            let first: PathSegment = pool[first_idx];
-                            match first.kind == SEG_FIELD {
-                                true -> false,
-                                false ->
-                                    match first.kind == SEG_CASE && write_len > subj_len + 1u64 {
-                                        false -> true,
-                                        true -> {
-                                            let second_idx: u64 = first_idx + 1u64;
-                                            match second_idx < pool.length {
+                        true ->
+                            match write_start <= pool.length && subj_len < pool.length - write_start {
+                                false -> true,
+                                true -> {
+                                    let first_idx: u64 = write_start + subj_len;
+                                    let first: PathSegment = pool[first_idx];
+                                    match first.kind == SEG_FIELD {
+                                        true -> false,
+                                        false ->
+                                            match first.kind == SEG_CASE && write_len > subj_len + 1u64 {
                                                 false -> true,
-                                                true -> pool[second_idx].kind != SEG_FIELD
+                                                true -> {
+                                                    let second_idx: u64 = first_idx + 1u64;
+                                                    match second_idx < pool.length {
+                                                        false -> true,
+                                                        true -> pool[second_idx].kind != SEG_FIELD
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
+                                }
                             }
-                        }
                     }
             }
+        }
     }
 }
 
@@ -295,6 +383,98 @@ machine observe_tags_loop(
     }
 }
 
+machine tags_sorted_by_root(
+    tags: @[TagEntry],
+    tag_count: u64
+) -> bool
+    requires tag_count <= tags.length
+{
+    match tag_count <= 1u64 {
+        true -> true,
+        false -> scan(tags, tag_count, 1u64)
+    }
+
+    machine scan(
+        xs: @[TagEntry],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= limit && limit <= xs.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true ->
+                match xs[idx - 1u64].root <= xs[idx].root {
+                    true -> scan(xs, limit, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine expose_all_tags(
+    tags: @mutable [TagEntry],
+    idx: u64
+)
+    requires idx <= tags.length
+    terminates by tags.length - idx
+{
+    transition idx == tags.length {
+        true -> {},
+        false -> {
+            let entry: TagEntry = tags[idx];
+            tags[idx] = TagEntry {
+                root: entry.root,
+                path_start: entry.path_start,
+                path_len: entry.path_len,
+                is_private: false
+            };
+            expose_all_tags(tags, idx + 1u64)
+        }
+    }
+}
+
+machine observe_tags_linear_loop(
+    tags: @mutable [TagEntry],
+    tag_count: u64,
+    pool: @[PathSegment],
+    root: u64,
+    has_selected: bool,
+    sel_start: u64,
+    sel_len: u64,
+    idx: u64
+) -> u64
+    requires tag_count <= tags.length && idx <= tag_count
+    terminates by tag_count - idx
+{
+    match idx == tag_count {
+        true -> 0u64,
+        false -> {
+            let entry: TagEntry = tags[idx];
+            let should_expose: bool = entry.root == root && entry.is_private && (!has_selected || path_overwrites_tag(
+                pool,
+                sel_start,
+                sel_len,
+                entry.path_start,
+                entry.path_len
+            ));
+            match should_expose {
+                true -> {
+                    tags[idx] = TagEntry {
+                        root: entry.root,
+                        path_start: entry.path_start,
+                        path_len: entry.path_len,
+                        is_private: false
+                    };
+                    observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                },
+                false -> observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine observe_private_locations(
     tags: @mutable [TagEntry],
     tag_count: u64,
@@ -305,14 +485,21 @@ public machine observe_private_locations(
     sel_len: u64
 ) -> u64 {
     match tag_count <= tags.length {
-        false -> 0u64,
-        true -> {
-            let start: u64 = partition_root(@tags[..], tag_count, root, 0u64, tag_count);
-            match start <= tag_count {
-                true -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, start),
-                false -> 0u64
+        false -> {
+            expose_all_tags(tags, 0u64);
+            0u64
+        },
+        true ->
+            match tags_sorted_by_root(@tags[..], tag_count) {
+                false -> observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, 0u64),
+                true -> {
+                    let start: u64 = partition_root(@tags[..], tag_count, root, 0u64, tag_count);
+                    match start <= tag_count {
+                        true -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, start),
+                        false -> 0u64
+                    }
+                }
             }
-        }
     }
 }
 
@@ -375,6 +562,73 @@ machine upper_bound_u64(
     }
 }
 
+machine u64_strictly_sorted(
+    items: @[u64]
+) -> bool {
+    match items.length <= 1u64 {
+        true -> true,
+        false -> scan(items, 1u64)
+    }
+
+    machine scan(
+        xs: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= xs.length
+        terminates by xs.length - idx
+    {
+        transition idx < xs.length {
+            false -> true,
+            true ->
+                match xs[idx - 1u64] < xs[idx] {
+                    true -> scan(xs, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine u64_all_distinct(
+    items: @[u64]
+) -> bool {
+    outer(items, 0u64)
+
+    machine inner(
+        xs: @[u64],
+        val: u64,
+        j: u64
+    ) -> bool
+        requires j <= xs.length
+        terminates by xs.length - j
+    {
+        transition j < xs.length {
+            false -> true,
+            true ->
+                match xs[j] == val {
+                    true -> false,
+                    false -> inner(xs, val, j + 1u64)
+                }
+        }
+    }
+
+    machine outer(
+        xs: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= xs.length
+        terminates by xs.length - i
+    {
+        transition i < xs.length {
+            false -> true,
+            true ->
+                match inner(xs, xs[i], i + 1u64) {
+                    false -> false,
+                    true -> outer(xs, i + 1u64)
+                }
+        }
+    }
+}
+
 machine check_slots_covered_loop(
     slots: @[u64],
     sorted_outputs: @[u64],
@@ -401,7 +655,7 @@ public machine provider_outputs_cover_slots(
     slots: @[u64],
     sorted_outputs: @[u64]
 ) -> bool {
-    match slots.length != sorted_outputs.length {
+    match slots.length != sorted_outputs.length || !u64_strictly_sorted(sorted_outputs) || !u64_all_distinct(slots) {
         true -> false,
         false -> check_slots_covered_loop(slots, sorted_outputs, 0u64)
     }
@@ -480,12 +734,13 @@ machine call_restoration_find_inline(
 
 machine call_restoration_probe_slot(
     entries: @[CallRestorationRow],
+    entry_count: u64,
     slots: @[u16],
     position: CallRestorationPosition,
     slot_position: u64,
     remaining_probes: u64
 ) -> u64
-    requires slot_position < CALL_RESTORE_SLOT_COUNT && slots.length == CALL_RESTORE_SLOT_COUNT
+    requires entry_count <= entries.length && slot_position < CALL_RESTORE_SLOT_COUNT && slots.length == CALL_RESTORE_SLOT_COUNT
     terminates by remaining_probes
 {
     transition remaining_probes == 0u64 {
@@ -496,12 +751,36 @@ machine call_restoration_probe_slot(
                 false -> slot_position,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index < entries.length && call_restoration_pos_eq(entries[entry_index].position, position) {
+                    match entry_index < entry_count && entry_index < entries.length && call_restoration_pos_eq(entries[entry_index].position, position) {
                         true -> slot_position,
-                        false -> call_restoration_probe_slot(entries, slots, position, (slot_position + 1u64) & CALL_RESTORE_SLOT_MASK, remaining_probes - 1u64)
+                        false ->
+                            call_restoration_probe_slot(
+                                entries,
+                                entry_count,
+                                slots,
+                                position,
+                                (slot_position + 1u64) & CALL_RESTORE_SLOT_MASK,
+                                remaining_probes - 1u64
+                            )
                     }
                 }
             }
+        }
+    }
+}
+
+machine call_restoration_clear_slots(
+    slots: @mutable [u16],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx == slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0u16;
+            call_restoration_clear_slots(slots, idx + 1u64)
         }
     }
 }
@@ -554,7 +833,7 @@ public machine call_restoration_table_get(
             match !table.promoted {
                 true -> {
                     let found_index: u64 = call_restoration_find_inline(@table.entries[..], table.entry_count, position, 0u64);
-                    match found_index < CALL_RESTORE_MAX_ENTRIES {
+                    match found_index < table.entry_count && found_index < CALL_RESTORE_MAX_ENTRIES {
                         true -> CallRestorationLookup {
                                 found: true,
                                 restored_count: table.entries[found_index].restored_count
@@ -564,12 +843,19 @@ public machine call_restoration_table_get(
                 },
                 false -> {
                     let start_slot: u64 = hash_call_restoration_pos(position) & CALL_RESTORE_SLOT_MASK;
-                    let slot: u64 = call_restoration_probe_slot(@table.entries[..], @table.slots[..], position, start_slot, CALL_RESTORE_SLOT_COUNT);
+                    let slot: u64 = call_restoration_probe_slot(
+                        @table.entries[..],
+                        table.entry_count,
+                        @table.slots[..],
+                        position,
+                        start_slot,
+                        CALL_RESTORE_SLOT_COUNT
+                    );
                     match slot < CALL_RESTORE_SLOT_COUNT {
                         false -> CallRestorationLookup { found: false, restored_count: 0u64 },
                         true -> {
                             let encoded: u64 = table.slots[slot] as u64;
-                            match encoded > 0u64 && encoded - 1u64 < CALL_RESTORE_MAX_ENTRIES {
+                            match encoded > 0u64 && encoded - 1u64 < table.entry_count && encoded - 1u64 < CALL_RESTORE_MAX_ENTRIES {
                                 true -> CallRestorationLookup {
                                         found: true,
                                         restored_count: table.entries[encoded - 1u64].restored_count
@@ -580,6 +866,21 @@ public machine call_restoration_table_get(
                     }
                 }
             }
+    }
+}
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    transition (a > 18446744073709551615u64 - b) {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        false -> CheckedU64 { ok: true, value: a + b }
     }
 }
 
@@ -594,12 +895,13 @@ public machine call_restoration_table_record(
             match !table.promoted {
                 true -> {
                     let existing_index: u64 = call_restoration_find_inline(@table.entries[..], table.entry_count, position, 0u64);
-                    match existing_index < CALL_RESTORE_MAX_ENTRIES {
+                    match existing_index < table.entry_count && existing_index < CALL_RESTORE_MAX_ENTRIES {
                         true -> {
                             let existing_count: u64 = table.entries[existing_index].restored_count;
-                            match existing_count <= 4294967295u64 && added_rows <= 4294967295u64 {
+                            let updated: CheckedU64 = checked_add_u64(existing_count, added_rows);
+                            match updated.ok {
                                 true -> {
-                                    table.entries[existing_index].restored_count = existing_count + added_rows;
+                                    table.entries[existing_index].restored_count = updated.value;
                                     true
                                 },
                                 false -> false
@@ -614,6 +916,7 @@ public machine call_restoration_table_record(
                                     table.entry_count = entry_index + 1u64;
                                     match table.entry_count > CALL_RESTORE_INLINE_LIMIT {
                                         true -> {
+                                            call_restoration_clear_slots(@mutable table.slots[..], 0u64);
                                             table.promoted = true;
                                             call_restoration_promote_loop(table, 0u64);
                                         },
@@ -626,19 +929,27 @@ public machine call_restoration_table_record(
                 },
                 false -> {
                     let start_slot: u64 = hash_call_restoration_pos(position) & CALL_RESTORE_SLOT_MASK;
-                    let slot: u64 = call_restoration_probe_slot(@table.entries[..], @table.slots[..], position, start_slot, CALL_RESTORE_SLOT_COUNT);
+                    let slot: u64 = call_restoration_probe_slot(
+                        @table.entries[..],
+                        table.entry_count,
+                        @table.slots[..],
+                        position,
+                        start_slot,
+                        CALL_RESTORE_SLOT_COUNT
+                    );
                     match slot < CALL_RESTORE_SLOT_COUNT {
                         false -> false,
                         true -> {
                             let encoded: u64 = table.slots[slot] as u64;
                             match encoded > 0u64 {
                                 true ->
-                                    match encoded - 1u64 < CALL_RESTORE_MAX_ENTRIES {
+                                    match encoded - 1u64 < table.entry_count && encoded - 1u64 < CALL_RESTORE_MAX_ENTRIES {
                                         true -> {
                                             let existing_count: u64 = table.entries[encoded - 1u64].restored_count;
-                                            match existing_count <= 4294967295u64 && added_rows <= 4294967295u64 {
+                                            let updated: CheckedU64 = checked_add_u64(existing_count, added_rows);
+                                            match updated.ok {
                                                 true -> {
-                                                    table.entries[encoded - 1u64].restored_count = existing_count + added_rows;
+                                                    table.entries[encoded - 1u64].restored_count = updated.value;
                                                     true
                                                 },
                                                 false -> false

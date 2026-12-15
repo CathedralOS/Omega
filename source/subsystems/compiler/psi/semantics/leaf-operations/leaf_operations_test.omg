@@ -209,3 +209,54 @@ public machine test_leaf_operation_validation_matrix()
     };
     require_true(|lo|::validate_leaf_operation(beq_schema, beq_unk, ty_bool(), @rows[..]) == |lo|::ERR_UNKNOWN_VALUE);
 }
+
+public machine test_fail_closed_widths_tables_and_schema_tags()
+    satisfies LeafOperationsTests::run
+    crashes? Trap
+{
+    // Zero-bit integer descriptors must never widen.
+    require_true(!|lo|::integer_can_widen_to(ty_int(0u16, false, false), ty_int(32u16, false, false)));
+    require_true(!|lo|::integer_can_widen_to(ty_int(0u16, false, false), ty_int(0u16, false, false)));
+
+    // False dense flag must verify the row id instead of returning a wrong row.
+    let shifted_rows: [|lo|::ValueTypeRow; 2] = [
+        |lo|::ValueTypeRow { id: 10u64, scalar_type: ty_bool() },
+        |lo|::ValueTypeRow { id: 20u64, scalar_type: ty_int(32u16, false, false) }
+    ];
+    require_true(!|lo|::lookup_value_type(@shifted_rows[..], true, 1u64).found);
+
+    // Unsorted or duplicate sparse value tables must fail closed on lookup.
+    let unsorted_rows: [|lo|::ValueTypeRow; 2] = [
+        |lo|::ValueTypeRow { id: 20u64, scalar_type: ty_int(32u16, false, false) },
+        |lo|::ValueTypeRow { id: 10u64, scalar_type: ty_int(32u16, false, false) }
+    ];
+    require_true(!|lo|::lookup_value_type(@unsorted_rows[..], false, 20u64).found);
+    let dup_rows: [|lo|::ValueTypeRow; 2] = [
+        |lo|::ValueTypeRow { id: 10u64, scalar_type: ty_int(32u16, false, false) },
+        |lo|::ValueTypeRow { id: 10u64, scalar_type: ty_int(64u16, true, false) }
+    ];
+    require_true(!|lo|::lookup_value_type(@dup_rows[..], false, 10u64).found);
+
+    // Unknown schema result tag and unknown denotation tag must be rejected.
+    let dense_rows: [|lo|::ValueTypeRow; 2] = [
+        |lo|::ValueTypeRow { id: 1u64, scalar_type: ty_int(32u16, false, false) },
+        |lo|::ValueTypeRow { id: 2u64, scalar_type: ty_int(32u16, false, false) }
+    ];
+    let bad_result_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(99u8, |lo|::OPERANDS_BOOLEAN_LITERAL, |lo|::DENOT_BOOLEAN_CONSTANT);
+    let bool_lit: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BOOLEAN_LITERAL,
+        float_format: 0u8,
+        left_id: 0u64,
+        right_id: 0u64
+    };
+    require_true(|lo|::validate_leaf_operation(bad_result_schema, bool_lit, ty_bool(), @dense_rows[..]) == |lo|::ERR_RESULT_SHAPE_MISMATCH);
+
+    let bad_denot_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_DECLARED_INTEGER, |lo|::OPERANDS_BINARY_INTEGER, 99u8);
+    let bin_in: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 1u64,
+        right_id: 2u64
+    };
+    require_true(|lo|::validate_leaf_operation(bad_denot_schema, bin_in, ty_int(32u16, false, false), @dense_rows[..]) == |lo|::ERR_DENOTATION_SHAPE_MISMATCH);
+}

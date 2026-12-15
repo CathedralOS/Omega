@@ -133,7 +133,7 @@ public machine integer_can_widen_to(
     source: ScalarTypeDesc,
     target: ScalarTypeDesc
 ) -> bool {
-    match source.kind != SCALAR_INTEGER || target.kind != SCALAR_INTEGER {
+    match source.kind != SCALAR_INTEGER || target.kind != SCALAR_INTEGER || source.int_bits == 0u16 || target.int_bits == 0u16 {
         true -> false,
         _ ->
             match source.int_is_address || target.int_is_address {
@@ -171,6 +171,32 @@ public machine value_types_are_dense(
     }
 }
 
+machine value_types_strictly_sorted(
+    rows: @[ValueTypeRow]
+) -> bool {
+    match rows.length <= 1u64 {
+        true -> true,
+        _ -> scan(rows, 1u64)
+    }
+
+    machine scan(
+        xs: @[ValueTypeRow],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= xs.length
+        terminates by xs.length - idx
+    {
+        transition idx < xs.length {
+            false -> true,
+            true ->
+                match xs[idx - 1u64].id < xs[idx].id {
+                    true -> scan(xs, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
 /// 1:1 port of `SortedValueTypes::value_type`: O(1) direct index when dense,
 /// O(log N) binary search when sorted sparse.
 public machine lookup_value_type(
@@ -187,11 +213,15 @@ public machine lookup_value_type(
     };
     match dense {
         true ->
-            match value_id >= 1u64 && value_id - 1u64 < rows.length {
+            match value_id >= 1u64 && value_id - 1u64 < rows.length && rows[value_id - 1u64].id == value_id {
                 true -> ValueLookup { found: true, scalar_type: rows[value_id - 1u64].scalar_type },
                 _ -> ValueLookup { found: false, scalar_type: empty_ty }
             },
-        _ -> bsearch(rows, value_id, 0u64, rows.length, empty_ty)
+        _ ->
+            match value_types_strictly_sorted(rows) {
+                false -> ValueLookup { found: false, scalar_type: empty_ty },
+                true -> bsearch(rows, value_id, 0u64, rows.length, empty_ty)
+            }
     }
 
     machine bsearch(
@@ -243,7 +273,11 @@ public machine validate_leaf_operation(
         _ ->
             match schema.result == RESULT_DECLARED_FLOAT {
                 true -> result_type.kind == SCALAR_FLOAT,
-                _ -> result_type.kind == SCALAR_BOOLEAN
+                _ ->
+                    match schema.result == RESULT_BOOLEAN {
+                        true -> result_type.kind == SCALAR_BOOLEAN,
+                        _ -> false
+                    }
             }
     };
     match !result_ok {
@@ -291,7 +325,11 @@ public machine validate_leaf_operation(
                                                                             true ->
                                                                                 inputs.kind == INPUT_BINARY && result_type.kind == SCALAR_INTEGER
                                                                                     && right_type.kind == SCALAR_INTEGER,
-                                                                            _ -> inputs.kind == INPUT_BINARY && result_type.kind == SCALAR_INTEGER
+                                                                            _ ->
+                                                                                match d >= DENOT_INTEGER_BITWISE_AND && d <= DENOT_SATURATING_MULTIPLY {
+                                                                                    true -> inputs.kind == INPUT_BINARY && result_type.kind == SCALAR_INTEGER,
+                                                                                    _ -> false
+                                                                                }
                                                                         }
                                                                 }
                                                         }
