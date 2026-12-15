@@ -432,6 +432,44 @@ public machine test_invocation_lifetime_binding_and_pin_validation()
     assert_equal_u32(missing_target.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_NO_TARGET);
     assert_equal_u32(missing_target.declaration_symbol, 0);
 
+    // A validity flag cannot supply a missing operation or state owner.
+    let invalid_target: |signatures_and_lifetimes|::PinLifetimeCheck = |signatures_and_lifetimes|::validate_pinned_call_lifetimes(
+        true,
+        true,
+        0,
+        true,
+        40,
+        true,
+        2,
+        2
+    );
+    assert_equal_u32(invalid_target.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_NO_TARGET);
+    assert_equal_u32(invalid_target.declaration_symbol, 0);
+    let missing_parent: |signatures_and_lifetimes|::PinLifetimeCheck = |signatures_and_lifetimes|::validate_pinned_call_lifetimes(
+        true,
+        true,
+        42,
+        true,
+        0,
+        true,
+        2,
+        2
+    );
+    assert_equal_u32(missing_parent.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_NO_TARGET);
+    assert_equal_u32(missing_parent.declaration_symbol, 0);
+    let undeclared: |signatures_and_lifetimes|::PinLifetimeCheck = |signatures_and_lifetimes|::validate_pinned_call_lifetimes(
+        true,
+        true,
+        42,
+        false,
+        0,
+        false,
+        0,
+        1
+    );
+    assert_equal_u32(undeclared.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_NO_LIFETIMES);
+    assert_equal_u32(undeclared.declaration_symbol, 42);
+
     // Pinned call lifetimes resolve State -> parent Machine and validate written arity.
     let pin_ok: |signatures_and_lifetimes|::PinLifetimeCheck = |signatures_and_lifetimes|::validate_pinned_call_lifetimes(
         true,
@@ -457,6 +495,7 @@ public machine test_invocation_lifetime_binding_and_pin_validation()
         1u64
     );
     assert_equal_u32(pin_mismatch.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_COUNT_MISMATCH);
+    assert_equal_u32(pin_mismatch.declaration_symbol, 42);
 }
 
 public machine test_enclosing_lexical_chain_preserves_outer_to_inner_order()

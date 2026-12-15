@@ -168,33 +168,21 @@ public machine validate_pinned_call_lifetimes(
     declared_lifetime_count: u64,
     written_lifetime_count: u64
 ) -> PinLifetimeCheck {
-    let target_ok: bool = has_source && target_valid;
-    transition target_ok {
-        false -> PinLifetimeCheck {
-                status: PIN_STATUS_ERR_NO_TARGET,
-                declaration_symbol: SIG_ABSENT
+    let declaration: u32 = match target_is_state {
+        true -> target_parent_symbol,
+        false -> target_symbol
+    };
+    transition {
+        !has_source || !target_valid || target_symbol == SIG_ABSENT || declaration == SIG_ABSENT -> PinLifetimeCheck { status: PIN_STATUS_ERR_NO_TARGET, .. },
+        !has_declared_lifetimes -> PinLifetimeCheck {
+                status: PIN_STATUS_ERR_NO_LIFETIMES,
+                declaration_symbol: declaration
             },
-        true -> {
-            let declaration: u32 = match target_is_state {
-                true -> target_parent_symbol,
-                false -> target_symbol
-            };
-            transition has_declared_lifetimes {
-                false -> PinLifetimeCheck {
-                        status: PIN_STATUS_ERR_NO_LIFETIMES,
-                        declaration_symbol: declaration
-                    },
-                true -> {
-                    transition written_lifetime_count == declared_lifetime_count {
-                        true -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: declaration },
-                        false -> PinLifetimeCheck {
-                                status: PIN_STATUS_ERR_COUNT_MISMATCH,
-                                declaration_symbol: declaration
-                            }
-                    }
-                }
-            }
-        }
+        written_lifetime_count != declared_lifetime_count -> PinLifetimeCheck {
+                status: PIN_STATUS_ERR_COUNT_MISMATCH,
+                declaration_symbol: declaration
+            },
+        _ -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: declaration }
     }
 }
 

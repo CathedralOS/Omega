@@ -241,12 +241,11 @@ pub(crate) mod lexical_context {
         program: &mut typed::TypedTrees,
         owner: SymbolHandle,
         target: SymbolHandle,
-        mut application: typed::static_applications::StaticMachineApplicationHandle,
-        fallback_call: Option<(
-            typed::name::Identifier,
-            Vec<typed::expression::StaticMachineArgument>,
-        )>,
+        application: typed::static_applications::StaticMachineApplicationHandle,
         written: &[resolved::name::DiagnosticName],
+        retain_call: impl FnOnce(
+            &mut typed::expression::ExpressionTable,
+        ) -> typed::static_applications::StaticMachineApplicationHandle,
     ) -> Result<typed::static_applications::StaticMachineApplicationHandle, Diagnostic> {
         use crate::lowerer::name::lower_name;
         use typed::static_applications::StaticMachineLifetimeBinding;
@@ -258,65 +257,87 @@ pub(crate) mod lexical_context {
         };
         let source =
             source.ok_or_else(|| error("explicit call lifetimes need a declared target"))?;
-        if !source.symbols.symbols().nodes().is_valid(target) {
+        let symbols = &source.symbols;
+        if !symbols.symbols().nodes().is_valid(target) {
             return Err(error("explicit call lifetimes need a declared target"));
         }
-        let symbol = source.symbols.get(target);
+        let symbol = symbols.get(target);
         let declaration = if symbol.kind == SymbolKind::State {
+            if !symbols.symbols().nodes().is_valid(symbol.parent) {
+                return Err(error("explicit call lifetimes need a declared target"));
+            }
             symbol.parent
         } else {
             target
         };
-        let bindings: Vec<_> = if declaration.is_valid()
-            && source.symbols.get(declaration).kind == SymbolKind::Machine
+
+        // Resolve and check the complete group before retaining any call operands.
+        let retain = |table: &mut typed::expression::ExpressionTable| {
+            if application.is_valid() {
+                return Ok(application);
+            }
+            let retained = retain_call(table);
+            if !retained.is_valid() {
+                return Err(error("explicit call lifetimes need a declared target"));
+            }
+            let row = table.static_machine_application_mut(retained);
+            row.lexical_owner = owner;
+            row.binding_declaration = declaration;
+            Ok(retained)
+        };
+        let check_count = |count| {
+            if written.len() != count {
+                return Err(error(
+                    "explicit lifetime argument count differs from the selected declaration",
+                ));
+            }
+            Ok(())
+        };
+        if symbols.get(declaration).kind == SymbolKind::Machine
             && let Some(machine) = source.machine(declaration)
         {
-            if written.len() != machine.lifetime_parameters.len() {
-                return Err(error(
-                    "explicit lifetime argument count differs from the selected declaration",
-                ));
-            }
-            machine
-                .lifetime_parameters
-                .iter()
-                .zip(written)
-                .map(|(parameter, argument)| StaticMachineLifetimeBinding {
-                    parameter: lower_name(parameter),
-                    argument: lower_name(argument),
-                })
-                .collect()
+            check_count(machine.lifetime_parameters.len())?;
+            let application = retain(&mut program.expression_table)?;
+            let bindings =
+                machine
+                    .lifetime_parameters
+                    .iter()
+                    .zip(written)
+                    .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                        parameter: lower_name(parameter),
+                        argument: lower_name(argument),
+                    });
+            program
+                .expression_table
+                .set_static_machine_application_lifetimes_from(application, declaration, bindings);
+            Ok(application)
         } else {
-            let names = typed::type_identity::declaration_lifetime_parameters(program, declaration)
-                .ok_or_else(|| error("the selected call has no declared lifetime parameters"))?;
-            if written.len() != names.len() {
-                return Err(error(
-                    "explicit lifetime argument count differs from the selected declaration",
-                ));
-            }
-            names
+            // These names borrow the typed program itself. Own the group
+            // before taking the mutable borrow of its expression table.
+            let parameters =
+                typed::type_identity::declaration_lifetime_parameters(program, declaration)
+                    .ok_or_else(|| {
+                        error("the selected call has no declared lifetime parameters")
+                    })?;
+            check_count(parameters.len())?;
+            let bindings: Vec<_> = parameters
                 .iter()
                 .zip(written)
                 .map(|(parameter, argument)| StaticMachineLifetimeBinding {
                     parameter: parameter.clone(),
                     argument: lower_name(argument),
                 })
-                .collect()
-        };
-        if !application.is_valid() {
-            let (name, arguments) = fallback_call.expect("unapplied call provides name and args");
-            application = program
+                .collect();
+            let application = retain(&mut program.expression_table)?;
+            program
                 .expression_table
-                .retain_static_machine_application(target, name, &arguments);
-            let row = program
-                .expression_table
-                .static_machine_application_mut(application);
-            row.lexical_owner = owner;
-            row.binding_declaration = declaration;
+                .set_static_machine_application_lifetimes_from(
+                    application,
+                    declaration,
+                    bindings.into_iter(),
+                );
+            Ok(application)
         }
-        program
-            .expression_table
-            .set_static_machine_application_lifetimes(application, declaration, &bindings);
-        Ok(application)
     }
 
     /// Attach the written group to this occurrence's existing application.
@@ -329,23 +350,24 @@ pub(crate) mod lexical_context {
         written: &[resolved::name::DiagnosticName],
     ) -> Result<typed::static_applications::StaticMachineApplicationHandle, Diagnostic> {
         let target = call.registration_operation(program);
-        let application = call.application();
-        let fallback_call = (!application.is_valid()).then(|| {
-            let arguments = call.arguments(program).to_vec();
-            let name = match call {
-                typed::references::StaticArgumentCall::Expression(_, call) => call.target.clone(),
-                typed::references::StaticArgumentCall::Statement(call) => call.target.clone(),
-            };
-            (name, arguments)
-        });
         pin_call_lifetimes_inner(
             source,
             program,
             owner,
             target,
-            application,
-            fallback_call,
+            call.application(),
             written,
+            |table| {
+                let (name, arguments) = match call {
+                    typed::references::StaticArgumentCall::Expression(_, call) => {
+                        (&call.target, &call.machine_arguments)
+                    }
+                    typed::references::StaticArgumentCall::Statement(call) => {
+                        (&call.target, &call.machine_arguments)
+                    }
+                };
+                table.retain_static_machine_application(target, name.clone(), arguments)
+            },
         )
     }
 
@@ -356,32 +378,23 @@ pub(crate) mod lexical_context {
         expression: typed::expression::ExpressionHandle,
         written: &[resolved::name::DiagnosticName],
     ) -> Result<(), Diagnostic> {
-        let (target, application, fallback_call) = {
-            let Some(call) = program.expression_table.call_node(expression) else {
-                return Err(
-                    Diagnostic::error("explicit call lifetimes need a declared target")
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
-                        .with_source_span(written[0].source_span()),
-                );
-            };
-            let static_call = typed::references::StaticArgumentCall::Expression(expression, call);
-            let target = static_call.registration_operation(program);
-            let application = static_call.application();
-            let fallback_call = (!application.is_valid())
-                .then(|| (call.target.clone(), static_call.arguments(program).to_vec()));
-            (target, application, fallback_call)
+        let Some(call) = program.expression_table.call_node(expression) else {
+            return Err(
+                Diagnostic::error("explicit call lifetimes need a declared target")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
+                    .with_source_span(written[0].source_span()),
+            );
         };
-        let application = pin_call_lifetimes_inner(
-            source,
-            program,
-            owner,
-            target,
-            application,
-            fallback_call,
-            written,
-        )?;
-        if let typed::expression::ExpressionNode::Call(call) =
-            program.expression_table.expression_mut(expression)
+        let static_call = typed::references::StaticArgumentCall::Expression(expression, call);
+        let target = static_call.registration_operation(program);
+        let previous = static_call.application();
+        let application =
+            pin_call_lifetimes_inner(source, program, owner, target, previous, written, |table| {
+                table.retain_call_expression_application(expression)
+            })?;
+        if !previous.is_valid()
+            && let typed::expression::ExpressionNode::Call(call) =
+                program.expression_table.expression_mut(expression)
         {
             call.authored_machine_application = application;
         }
