@@ -19,8 +19,9 @@ public const DEST_EXPR_NEEDS_DIRECT: u32 = 3u32;
 public const DEST_EXPR_BLOCK: u32 = 4u32;
 public const DEST_EXPR_CAST_DOMAIN_ENTRY: u32 = 5u32;
 
-public const BINDER_KIND_LEVEL_OR_VALUE: u32 = 0u32;
 public const BINDER_KIND_TYPE: u32 = 1u32;
+public const BINDER_KIND_LEVEL: u32 = 2u32;
+public const BINDER_KIND_VALUE: u32 = 3u32;
 
 public const CTOR_LAND_SKIP_KNOWN_CONTEXT: u32 = 0u32;
 public const CTOR_LAND_SKIP_UNRESOLVED_GENERIC: u32 = 1u32;
@@ -137,8 +138,8 @@ public machine resolve_array_literal_destination(
     }
 }
 
-// Mirrors `binder_destination` elision check: leading universe-level binders may
-// be elided at a mathematical call site, but leading `Type` binders cannot.
+// As in MathematicalBindings::collect_call, written arguments match the
+// trailing binders. Only a prefix of known universe levels may be omitted.
 public machine check_mathematical_binder_elision(
     binder_kinds: @[u32],
     written_argument_count: u64
@@ -147,28 +148,25 @@ public machine check_mathematical_binder_elision(
         true -> BinderElisionResult { valid: false, elided_count: 0u64 },
         false -> {
             let elided: u64 = binder_kinds.length - written_argument_count;
-            match has_type_binder_in_prefix(binder_kinds, elided, 0u64) {
-                true -> BinderElisionResult { valid: false, elided_count: 0u64 },
-                false -> BinderElisionResult { valid: true, elided_count: elided }
-            }
+            check_leading_levels(binder_kinds, elided, 0u64)
         }
     }
 
-    machine has_type_binder_in_prefix(
+    machine check_leading_levels(
         kinds: @[u32],
-        limit: u64,
+        elided: u64,
         cursor: u64
-    ) -> bool
-        requires limit <= kinds.length
-        requires cursor <= limit
-        terminates by limit - cursor
+    ) -> BinderElisionResult
+        requires elided <= kinds.length
+        requires cursor <= elided
+        terminates by elided - cursor
     {
-        transition cursor >= limit {
-            true -> false,
+        transition cursor >= elided {
+            true -> BinderElisionResult { valid: true, elided_count: elided },
             false ->
-                match kinds[cursor] == BINDER_KIND_TYPE {
-                    true -> true,
-                    false -> has_type_binder_in_prefix(kinds, limit, cursor + 1u64)
+                match kinds[cursor] == BINDER_KIND_LEVEL {
+                    true -> check_leading_levels(kinds, elided, cursor + 1u64),
+                    false -> BinderElisionResult { valid: false, elided_count: 0u64 }
                 }
         }
     }

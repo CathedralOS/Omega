@@ -291,10 +291,7 @@ public machine validate_constructor_and_overload_selection(
             0u32
         },
         false -> {
-            let elision: |ctor_dest|::BinderElisionResult = match binder_kinds.length > 0u64 {
-                true -> |ctor_dest|::check_mathematical_binder_elision(binder_kinds, written_argument_count),
-                false -> |ctor_dest|::BinderElisionResult { valid: true, elided_count: 0u64 }
-            };
+            let elision: |ctor_dest|::BinderElisionResult = |ctor_dest|::check_mathematical_binder_elision(binder_kinds, written_argument_count);
             transition !elision.valid {
                 true -> {
                     |tside|::record_refusal(
