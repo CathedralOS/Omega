@@ -229,7 +229,7 @@ public machine test_requirement_contract_eligibility_and_boundary_view()
         |runtime_callables|::REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP
     );
 
-    let nodes: [|runtime_callables|::CallableCarrierNode; 3] = [
+    let nodes: [|runtime_callables|::CallableCarrierNode; 5] = [
         |runtime_callables|::CallableCarrierNode {
             valid: true,
             node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
@@ -247,12 +247,25 @@ public machine test_requirement_contract_eligibility_and_boundary_view()
             node_kind: |runtime_callables|::CALLABLE_NODE_OTHER,
             inner_type_index: 0u32,
             contract_id: 0u32
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 4u32,
+            ..
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_STATIC_RECORD_SCHEMA,
+            ..
         }
     ];
-    // Runtime destination with boundary-slot view -> REJECT; const initializer -> ALLOW.
+    // Boundary slots may initialize constants but cannot supply runtime views.
     assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(false, true, @nodes[..], 0u32), |runtime_callables|::BOUNDARY_VIEW_REJECT);
     assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(true, true, @nodes[..], 0u32), |runtime_callables|::BOUNDARY_VIEW_ALLOW);
     assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(false, true, @nodes[..], 2u32), |runtime_callables|::BOUNDARY_VIEW_ALLOW);
+    assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(false, true, @nodes[..], 3u32), |runtime_callables|::BOUNDARY_VIEW_REJECT);
+    assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(false, false, @nodes[..], 3u32), |runtime_callables|::BOUNDARY_VIEW_ALLOW);
 }
 
 // 6. Finite-family callable parameter checking enforces arity, const-only restriction, and carrier match.
@@ -347,10 +360,10 @@ public machine test_callee_contract_peel_and_operator_modes()
             contract_id: 0u32
         }
     ];
-    let ok: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..], 0u32);
-    assert_equal_u32(ok.status, |runtime_callables|::CALLEE_PEEL_OK);
-    assert_equal_u32(ok.carrier_index, 1u32);
-    assert_equal_u32(ok.contract_id, 77u32);
+    let resolved: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..2], 0u32);
+    assert_equal_u32(resolved.status, |runtime_callables|::CALLEE_PEEL_OK);
+    assert_equal_u32(resolved.carrier_index, 1u32);
+    assert_equal_u32(resolved.contract_id, 77u32);
 
     let cyclic: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..], 2u32);
     assert_equal_u32(cyclic.status, |runtime_callables|::CALLEE_PEEL_STALE_OR_CYCLIC);
@@ -358,20 +371,76 @@ public machine test_callee_contract_peel_and_operator_modes()
     let non_callable: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..], 3u32);
     assert_equal_u32(non_callable.status, |runtime_callables|::CALLEE_PEEL_NOT_CALLABLE);
 
-    let m_a: [|runtime_callables|::OperatorParamModeRow; 2] = [
+    let invalid_destinations: [|runtime_callables|::CallableCarrierNode; 6] = [
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CALLABLE,
+            ..
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 0u32,
+            ..
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 3u32,
+            ..
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 2u32,
+            ..
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: false,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CALLABLE,
+            contract_id: 77u32,
+            ..
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 6u32,
+            ..
+        }
+    ];
+    let missing: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@invalid_destinations[..], 1u32);
+    assert_equal_u32(missing.status, |runtime_callables|::CALLEE_PEEL_MISSING_CONTRACT);
+    assert_equal_u32(missing.carrier_index, 0u32);
+    assert_equal_u32(missing.contract_id, 0u32);
+    let cycle: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@invalid_destinations[..], 2u32);
+    let stale: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@invalid_destinations[..], 4u32);
+    let outside: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@invalid_destinations[..], 5u32);
+    assert_equal_u32(cycle.status, |runtime_callables|::CALLEE_PEEL_STALE_OR_CYCLIC);
+    assert_equal_u32(stale.status, |runtime_callables|::CALLEE_PEEL_STALE_OR_CYCLIC);
+    assert_equal_u32(outside.status, |runtime_callables|::CALLEE_PEEL_STALE_OR_CYCLIC);
+    assert_equal_u32(
+        |runtime_callables|::classify_runtime_boundary_slot_view(false, true, @invalid_destinations[..], 2u32),
+        |runtime_callables|::BOUNDARY_VIEW_REJECT
+    );
+    assert_equal_u32(
+        |runtime_callables|::classify_runtime_boundary_slot_view(false, true, @invalid_destinations[..], 1u32),
+        |runtime_callables|::BOUNDARY_VIEW_REJECT
+    );
+
+    let earlier_modes: [|runtime_callables|::OperatorParamModeRow; 2] = [
         |runtime_callables|::OperatorParamModeRow { is_mutable: false, is_const: true },
         |runtime_callables|::OperatorParamModeRow { is_mutable: true, is_const: false }
     ];
-    let m_b: [|runtime_callables|::OperatorParamModeRow; 2] = [
+    let matching_modes: [|runtime_callables|::OperatorParamModeRow; 2] = [
         |runtime_callables|::OperatorParamModeRow { is_mutable: false, is_const: true },
         |runtime_callables|::OperatorParamModeRow { is_mutable: true, is_const: false }
     ];
-    let m_c: [|runtime_callables|::OperatorParamModeRow; 2] = [
+    let different_modes: [|runtime_callables|::OperatorParamModeRow; 2] = [
         |runtime_callables|::OperatorParamModeRow { is_mutable: false, is_const: false },
         |runtime_callables|::OperatorParamModeRow { is_mutable: true, is_const: false }
     ];
-    assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@m_a[..], @m_b[..]), true);
-    assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@m_a[..], @m_c[..]), false);
+    assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@earlier_modes[..], @matching_modes[..]), true);
+    assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@earlier_modes[..], @different_modes[..]), false);
 }
 
 // 8. Invocation lifetime binding preserves outer bound slots and shadows unbound slots matching own binders.
