@@ -977,3 +977,84 @@ public machine test_frame_layout_and_storage_fail_closed_guards()
         |fl|::LAYOUT_ERR_NON_CANONICAL
     );
 }
+
+public machine test_local_alignment_padding_reuse()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+{
+    // SysV AMD64 (stack_align=16):
+    // local 0: size 4, align 4 -> offset 0, extent 4
+    // local 1: size 16, align 16 -> aligned to 16, extent 32, records padding gap [4, 16)
+    // local 2: size 4, align 4 -> reuses high end of [4, 16) -> offset 12, gap shrinks to [4, 12), extent stays 32
+    // local 3: size 8, align 8 -> 12 - 8 = 4 (not 8-aligned) -> skips gap, placed at 32, extent 40
+    // local 4: size 4, align 4 -> reuses high end of remaining [4, 12) -> offset 8, gap shrinks to [4, 8), extent stays 40
+    let sysv: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_SYSV_AMD64,
+        continuation_kind: |fl|::CUSTODY_CALLER_STACK,
+        preservation_placement: |fl|::PRESERVE_ABOVE_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 8u64,
+        red_zone_bytes: 128u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let locals: [|fl|::LocalSlotIn; 5] = [
+        |fl|::LocalSlotIn {
+            slot_id: 1u64,
+            is_spill: true,
+            byte_size: 4u32,
+            alignment: 4u32
+        },
+        |fl|::LocalSlotIn {
+            slot_id: 2u64,
+            is_spill: true,
+            byte_size: 16u32,
+            alignment: 16u32
+        },
+        |fl|::LocalSlotIn {
+            slot_id: 3u64,
+            is_spill: true,
+            byte_size: 4u32,
+            alignment: 4u32
+        },
+        |fl|::LocalSlotIn {
+            slot_id: 4u64,
+            is_spill: true,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |fl|::LocalSlotIn {
+            slot_id: 5u64,
+            is_spill: true,
+            byte_size: 4u32,
+            alignment: 4u32
+        }
+    ];
+    let empty_out: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 0u64, invocation_site: 0u64, is_value_copy: false, abi_stack_byte_offset: 0u32, byte_size: 0u32, alignment: 1u32 }];
+    let empty_loans: [u64; 1] = [0u64];
+    mutable cs: [|fl|::CalleeSaveFrameSlot; 1] = [|fl|::CalleeSaveFrameSlot { abstract_slot: 0u16, storage_view: 0u16, frame_offset_bytes: 0u64, size_bytes: 0u64, alignment_bytes: 1u64 }];
+    mutable placed: [|fl|::PlacedLocalSlot; 5];
+    let res: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        sysv,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @locals[..],
+        5u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(res.status, |fl|::LAYOUT_OK);
+    assert_eq_u64(placed[0u64].frame_offset_bytes, 0u64);
+    assert_eq_u64(placed[1u64].frame_offset_bytes, 16u64);
+    assert_eq_u64(placed[2u64].frame_offset_bytes, 12u64);
+    assert_eq_u64(placed[3u64].frame_offset_bytes, 32u64);
+    assert_eq_u64(placed[4u64].frame_offset_bytes, 8u64);
+    assert_eq_u64(res.frame_size_bytes, 40u64);
+}

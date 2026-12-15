@@ -268,3 +268,88 @@ public machine test_frame_address_displacements_and_loans(
     require_ok(|fa|::check_address_loan(@loans[..], 8u32, true));
     require_ok(!|fa|::check_address_loan(@loans[..], 7u32, true));
 }
+
+public machine test_frame_address_padding_reuse(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.tramps.count;
+    // Mirrors `encoding-admission/src/frame_address.rs::padding_requires_an_exact_aligned_reservation` (#17143).
+    let skip_align: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, 16u64, 32u64, 4u64, 8u64);
+    require_ok(skip_align.status == |fa|::FRAME_OK && !skip_align.used && skip_align.next_gap_end == 16u64);
+
+    let bad_low: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, 16u64, 8u64, 4u64, 4u64);
+    require_ok(bad_low.status == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
+
+    let bad_skip: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, 16u64, 32u64, 4u64, 4u64);
+    require_ok(bad_skip.status == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
+
+    let first: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, 16u64, 12u64, 4u64, 4u64);
+    require_ok(first.status == |fa|::FRAME_OK && first.used && first.next_gap_end == 12u64);
+
+    let dup_claim: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, first.next_gap_end, 12u64, 4u64, 4u64);
+    require_ok(dup_claim.status == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
+
+    let second: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, first.next_gap_end, 8u64, 4u64, 4u64);
+    require_ok(second.status == |fa|::FRAME_OK && second.used && second.next_gap_end == 8u64);
+
+    let exhausted: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, second.next_gap_end, 32u64, 4u64, 4u64);
+    require_ok(exhausted.status == |fa|::FRAME_OK && !exhausted.used);
+
+    // End-to-end validate_frame_layout accepts valid gap reuse and rejects wrong gap offset.
+    let spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {
+        frame_size_bytes: 48u64,
+        red_zone_resident_bytes: 0u64,
+        outgoing_byte_size: 0u64,
+        outgoing_shadow_bytes: 0u32,
+        abi_stack_alignment_bytes: 16u16,
+        low_preservation: false,
+        saved_link_end: 0u64
+    };
+    let ok_locals: [|fa|::LocalSlotSpec; 3] = [
+        |fa|::LocalSlotSpec {
+            id: 1u32,
+            frame_offset_bytes: 0u64,
+            size_bytes: 4u32,
+            alignment_bytes: 4u16
+        },
+        |fa|::LocalSlotSpec {
+            id: 2u32,
+            frame_offset_bytes: 16u64,
+            size_bytes: 16u32,
+            alignment_bytes: 16u16
+        },
+        |fa|::LocalSlotSpec {
+            id: 3u32,
+            frame_offset_bytes: 12u64,
+            size_bytes: 4u32,
+            alignment_bytes: 4u16
+        }
+    ];
+    let bad_locals: [|fa|::LocalSlotSpec; 3] = [
+        |fa|::LocalSlotSpec {
+            id: 1u32,
+            frame_offset_bytes: 0u64,
+            size_bytes: 4u32,
+            alignment_bytes: 4u16
+        },
+        |fa|::LocalSlotSpec {
+            id: 2u32,
+            frame_offset_bytes: 16u64,
+            size_bytes: 16u32,
+            alignment_bytes: 16u16
+        },
+        |fa|::LocalSlotSpec {
+            id: 3u32,
+            frame_offset_bytes: 32u64,
+            size_bytes: 4u32,
+            alignment_bytes: 4u16
+        }
+    ];
+    let empty_loans: [u32; 1] = [0u32];
+    let empty_saves: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 0u64, size_bytes: 0u64 }];
+    require_ok(|fa|::validate_frame_layout(spec, @ok_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64]) == |fa|::FRAME_OK);
+    require_ok(|fa|::validate_frame_layout(spec, @bad_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64]) == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
+}

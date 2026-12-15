@@ -173,7 +173,7 @@ public machine validate_frame_layout(
                                 _ -> spec.outgoing_byte_size
                             };
                             mutable sorted_ids: [u32; 32];
-                            let loc_res: LocalWalkRes = walk_locals(spec, locals, @mutable sorted_ids, 0u64, initial_local_end);
+                            let loc_res: LocalWalkRes = walk_locals(spec, locals, @mutable sorted_ids, 0u64, initial_local_end, 0u64, 0u64);
                             match loc_res.status != FRAME_OK {
                                 true -> loc_res.status,
                                 _ -> {
@@ -256,8 +256,7 @@ public machine validate_frame_layout(
                 ids[pos] = ids[pos - 1u64];
                 shift_ids(ids, slot, pos - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -266,9 +265,11 @@ public machine validate_frame_layout(
         locals: @[LocalSlotSpec],
         sorted_ids: @mutable [u32; 32],
         i: u64,
-        local_end: u64
+        local_end: u64,
+        gap_start: u64,
+        gap_end: u64
     ) -> LocalWalkRes
-        requires locals.length <= MAX_LOCAL_SLOTS && i <= locals.length && spec.abi_stack_alignment_bytes > 0u16
+        requires locals.length <= MAX_LOCAL_SLOTS && i <= locals.length && spec.abi_stack_alignment_bytes > 0u16 && gap_start <= gap_end
         terminates by locals.length - i
     {
         transition i < locals.length {
@@ -277,45 +278,64 @@ public machine validate_frame_layout(
                 match loc.size_bytes == 0u32 || loc.alignment_bytes == 0u16 || !is_pow2_u16(loc.alignment_bytes) {
                     true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
                     _ -> {
-                        let eff_align: u64 = match loc.alignment_bytes < spec.abi_stack_alignment_bytes {
-                            true -> loc.alignment_bytes as u64,
-                            _ -> spec.abi_stack_alignment_bytes as u64
-                        };
-                        match (loc.frame_offset_bytes & (eff_align - 1u64)) != 0u64 || loc.frame_offset_bytes < local_end || (loc.frame_offset_bytes - local_end) >= eff_align {
-                            true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
+                        let dup: bool = match i == 0u64 || sorted_ids[i - 1u64] < loc.id {
+                            true -> {
+                                sorted_ids[i] = loc.id;
+                                false
+                            },
                             _ -> {
-                                let dup: bool = match i == 0u64 || sorted_ids[i - 1u64] < loc.id {
-                                    true -> {
-                                        sorted_ids[i] = loc.id;
+                                let slot: u64 = find_id_slot(sorted_ids, 0u64, i, loc.id);
+                                match slot < i && sorted_ids[slot] == loc.id {
+                                    true -> true,
+                                    _ -> {
+                                        shift_ids(sorted_ids, slot, i);
+                                        sorted_ids[slot] = loc.id;
                                         false
-                                    },
-                                    _ -> {
-                                        let slot: u64 = find_id_slot(sorted_ids, 0u64, i, loc.id);
-                                        match slot < i && sorted_ids[slot] == loc.id {
-                                            true -> true,
-                                            _ -> {
-                                                shift_ids(sorted_ids, slot, i);
-                                                sorted_ids[slot] = loc.id;
-                                                false
-                                            }
-                                        }
                                     }
+                                }
+                            }
+                        };
+                        match dup {
+                            true -> LocalWalkRes { status: FRAME_ERR_DUPLICATE_LOCAL, local_end: 0u64 },
+                            _ -> {
+                                let eff_align: u64 = match loc.alignment_bytes < spec.abi_stack_alignment_bytes {
+                                    true -> loc.alignment_bytes as u64,
+                                    _ -> spec.abi_stack_alignment_bytes as u64
                                 };
-                                match dup {
-                                    true -> LocalWalkRes { status: FRAME_ERR_DUPLICATE_LOCAL, local_end: 0u64 },
-                                    _ -> {
-                                        let res_sz: u64 = reserved_size_bytes(loc.size_bytes, loc.alignment_bytes, spec.abi_stack_alignment_bytes);
-                                        match res_sz > 18446744073709551615u64 - loc.frame_offset_bytes {
-                                            true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
-                                            _ -> {
-                                                let next_end: u64 = loc.frame_offset_bytes + res_sz;
-                                                match next_end > spec.frame_size_bytes {
-                                                    true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
-                                                    _ -> walk_locals(spec, locals, sorted_ids, i + 1u64, next_end)
+                                let res_sz: u64 = reserved_size_bytes(loc.size_bytes, loc.alignment_bytes, spec.abi_stack_alignment_bytes);
+                                let pad_check: PaddingUseResult = check_padding_use(gap_start, gap_end, loc.frame_offset_bytes, res_sz, eff_align);
+                                match pad_check.status != FRAME_OK {
+                                    true -> LocalWalkRes { status: pad_check.status, local_end: 0u64 },
+                                    _ ->
+                                        match pad_check.used {
+                                            true -> walk_locals(spec, locals, sorted_ids, i + 1u64, local_end, gap_start, pad_check.next_gap_end),
+                                            _ ->
+                                                match (loc.frame_offset_bytes & (eff_align - 1u64)) != 0u64 || loc.frame_offset_bytes < local_end
+                                                        || (loc.frame_offset_bytes - local_end) >= eff_align {
+                                                    true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
+                                                    _ ->
+                                                        match res_sz > 18446744073709551615u64 - loc.frame_offset_bytes {
+                                                            true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
+                                                            _ -> {
+                                                                let next_end: u64 = loc.frame_offset_bytes + res_sz;
+                                                                match next_end > spec.frame_size_bytes {
+                                                                    true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
+                                                                    _ -> {
+                                                                        let next_gap_start: u64 = match loc.frame_offset_bytes > local_end {
+                                                                            true -> local_end,
+                                                                            _ -> gap_start
+                                                                        };
+                                                                        let next_gap_end: u64 = match loc.frame_offset_bytes > local_end {
+                                                                            true -> loc.frame_offset_bytes,
+                                                                            _ -> gap_end
+                                                                        };
+                                                                        walk_locals(spec, locals, sorted_ids, i + 1u64, next_end, next_gap_start, next_gap_end)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                 }
-                                            }
                                         }
-                                    }
                                 }
                             }
                         }
@@ -425,4 +445,39 @@ data SavedEndRes [copy] {
 data LocalWalkRes [copy] {
     status: u8;
     local_end: u64;
+}
+
+public data PaddingUseResult [copy] {
+    status: u8;
+    used: bool;
+    next_gap_end: u64;
+}
+
+// Mirrors `encoding-admission/src/frame_address.rs::check_padding_use` (#17143):
+// independently checks a submitted reservation against the unconsumed high suffix
+// boundary of the latest alignment gap.
+public machine check_padding_use(
+    gap_start: u64,
+    gap_end: u64,
+    offset: u64,
+    size: u64,
+    alignment: u64
+) -> PaddingUseResult
+    requires gap_start <= gap_end
+    requires alignment > 0u64
+    ensures gap_start <= result.next_gap_end && result.next_gap_end <= gap_end
+{
+    let gap_len: u64 = gap_end - gap_start;
+    match size > gap_len || ((gap_end - size) % alignment) != 0u64 {
+        true -> PaddingUseResult { status: FRAME_OK, used: false, next_gap_end: gap_end },
+        _ ->
+            match offset < gap_start || size > 18446744073709551615u64 - offset || (offset + size) != gap_end {
+                true -> PaddingUseResult {
+                        status: FRAME_ERR_LOCAL_ALIGNMENT,
+                        used: false,
+                        next_gap_end: gap_end
+                    },
+                _ -> PaddingUseResult { status: FRAME_OK, used: true, next_gap_end: offset }
+            }
+    }
 }
