@@ -878,6 +878,27 @@ machine plan_worklist_step(
     }
 }
 
+machine positions_strictly_sorted_loop(
+    positions: @[FunctionPosRow],
+    cursor: u64
+) -> bool
+    requires cursor <= positions.length
+    terminates by positions.length - cursor
+{
+    match cursor < positions.length {
+        false -> true,
+        true ->
+            match cursor == 0u64 {
+                true -> positions_strictly_sorted_loop(positions, cursor + 1u64),
+                false ->
+                    match positions[cursor - 1u64].machine_id < positions[cursor].machine_id {
+                        false -> false,
+                        true -> positions_strictly_sorted_loop(positions, cursor + 1u64)
+                    }
+            }
+    }
+}
+
 // Plans the closed CPU-state footprint across all reachable machines from entry
 // and callable invocation roots using sorted position lookup and stack-inline bitset.
 public machine plan_body_cpu(
@@ -894,7 +915,7 @@ public machine plan_body_cpu(
     worklist: @mutable [u64],
     step_budget: u64
 ) -> PlanBodyCpuResult {
-    match arch <= ARCH_WASM64 && preemption <= PREEMPTION_MASKED {
+    match arch <= ARCH_WASM64 && preemption <= PREEMPTION_MASKED && positions_strictly_sorted_loop(positions, 0u64) {
         false -> PlanBodyCpuResult {
                 status: CPU_STATUS_INVALID_INPUT,
                 state: empty_planned_state(),
