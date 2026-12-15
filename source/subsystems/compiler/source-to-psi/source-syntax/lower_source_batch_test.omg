@@ -49,8 +49,8 @@ public machine test_lower_calls_across_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 { 9u64 }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 47), file(1, 47, 75)];
+    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 terminates by 1u64 { 9u64 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 47), file(1, 47, 94)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -168,6 +168,12 @@ public machine test_lower_selected_rankings()
         3,
         false
     );
+    expect("machine count(xs: @[u8]) terminates by xs in 0..=xs.length {}", 1, false);
+    expect("machine low(n: i32) terminates by n in false..=true {}", 0, true);
+    expect("machine low(n: i32) terminates by n in n..=1u64 {}", 0, true);
+    expect("machine count(xs: @[u8]) terminates by xs in 0u32..=4u32 {}", 0, true);
+    expect("machine low(n: u8) terminates by n in 0..=256 {}", 0, true);
+    expect("machine low(n: @u64) terminates by n in n..=n {}", 0, true);
     expect("machine missing(n: u64) terminates by n -> Unknown in 0..=n {}", 0, true);
     expect("machine signed(n: i32) terminates by n {}", 0, true);
     expect("machine bounded(n: bool) terminates by n in 0..=1 {}", 0, true);

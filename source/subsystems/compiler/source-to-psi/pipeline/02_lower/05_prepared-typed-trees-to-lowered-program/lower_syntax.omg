@@ -15,6 +15,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 //   or IR table capacity overflow.
 
 use {syntax_trees_text}/declarations.omg as decl;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/bit_ranges.omg as bits;
@@ -2235,9 +2236,9 @@ machine ranking_refusal(
     declaration: @|machines|::Machine,
     owner: u64
 ) -> u8 {
-    transition {
-        owner == 0 || owner > typed.ranking_expression_custody.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-        _ -> {
+    transition owner > 0 && owner <= typed.ranking_expression_custody.length {
+        false -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        true -> {
             let rank: |tside|::RankingExpressionCustody = typed.ranking_expression_custody[owner - 1];
             let first: u64 = rank.subjects.start.arena_index as u64;
             let generation: u32 = tables.text.sources[0].generation;
@@ -2248,13 +2249,11 @@ machine ranking_refusal(
             transition {
                 !same_shape || !same_page || !range_ok || rank.subjects.start.arena_index != declaration.ranking_subjects.start.arena_index ->
                     |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                first == 0 || first >(tables.expressions.handle_count as u64) || first > tables.expressions.expression_handles.length ->
-                    |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                 // The supported builtins and bounded ranges all take one
                 // subject and no arguments. Declared views require their
                 // own measure body or a sealed catalog declaration.
                 rank.subjects.count != 1 || rank.view_arguments.count != 0 -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                _ -> {
+                first > 0 && first <= (tables.expressions.handle_count as u64) && first <= tables.expressions.expression_handles.length -> {
                     let subject: |rel|::PageHandle = tables.expressions.expression_handles[first - 1];
                     let raw: u32 = get_expr_type(typed, subject);
                     let ty: u32 = |tside|::reference_carrier(@typed.pool, raw);
@@ -2262,12 +2261,86 @@ machine ranking_refusal(
                     transition {
                         subject.generation != generation || subject.arena_index == 0 || subject.arena_index > tables.expressions.count || kind == 0 || kind == |tside|::TY_KIND_REFERENCE ->
                             |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                        admits(@typed.pool, ty, kind, rank.view, declaration.ranking_view.count != 0, rank.rank_range.arena_index != 0) ->
-                            |lpir|::LOWER_REFUSAL_NONE,
-                        _ -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                        !admits(@typed.pool, ty, kind, rank.view, declaration.ranking_view.count != 0, rank.rank_range.arena_index != 0) ->
+                            |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        _ -> range_refusal(tables, typed, rank.rank_range, ty, kind)
                     }
-                }
+                },
+                _ -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE
             }
+        }
+    }
+
+    // A length view yields u64 regardless of the element type. A scalar
+    // view keeps its own integer type. Do not insert a conversion or an
+    // implicit dereference on either authored endpoint.
+    machine range_refusal(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        bounds: |rel|::PageHandle,
+        ty: u32,
+        kind: u8
+    ) -> u8 {
+        let index: u64 = bounds.arena_index as u64;
+        let result: u32 = match kind == |tside|::TY_KIND_INT {
+            true -> ty,
+            false -> |tside|::TYPE_U64
+        };
+        transition {
+            index == 0 -> |lpir|::LOWER_REFUSAL_NONE,
+            index > tables.expressions.count || index > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+            _ ->
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Range { expression } -> {
+                        let lower: u8 = endpoint(tables, typed, expression.start, result);
+                        transition lower == |lpir|::LOWER_REFUSAL_NONE {
+                            true -> endpoint(tables, typed, expression.end, result),
+                            false -> lower
+                        }
+                    },
+                    _ -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                }
+        }
+    }
+
+    machine endpoint(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        expected: u32
+    ) -> u8 {
+        let index: u64 = handle.arena_index as u64;
+        let actual: u32 = get_expr_type(typed, handle);
+        transition {
+            index == 0 -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+            index > tables.expressions.count || index > tables.expressions.nodes.length || handle.generation != tables.text.sources[0].generation || actual == |tside|::TYPE_NONE ->
+                |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+            actual != expected && actual != |tside|::TYPE_UNTYPED_INT -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+            _ ->
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Integer { value,.. } -> {
+                        let width: u64 = |tside|::type_data_b(@typed.pool, expected) as u64;
+                        let sign: u8 = match |tside|::type_data_a(@typed.pool, expected) == 1 {
+                            true -> |carrier|::SIGN_SIGNED,
+                            false -> |carrier|::SIGN_UNSIGNED
+                        };
+                        let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
+                        let fits: bool = match {
+                            value.is_large -> false,
+                            width == 0 -> !value.negative || sign == |carrier|::SIGN_SIGNED,
+                            !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
+                            _ -> {
+                                let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+                                signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
+                            }
+                        };
+                        match fits {
+                            true -> |lpir|::LOWER_REFUSAL_NONE,
+                            false -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                        }
+                    },
+                    _ -> |lpir|::LOWER_REFUSAL_NONE
+                }
         }
     }
 
