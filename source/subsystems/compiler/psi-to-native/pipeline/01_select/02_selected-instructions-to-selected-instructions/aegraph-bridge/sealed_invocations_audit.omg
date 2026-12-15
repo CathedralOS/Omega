@@ -71,6 +71,55 @@ public data SealedExecutionHeader [copy] {
     pointer_alignment: u8;
 }
 
+// Typed bridge tags follow the visit audit (machine 1, callable 2).
+// Callers must convert wire tags before passing rows to this interface.
+public const RETAINED_MACHINE: u8 = 1u8;
+public const RETAINED_OPAQUE: u8 = 3u8;
+
+// Zero means absent for machine and boundary IDs. Provider fields come
+// from the installed declaration, independently of the selected target.
+public data RetainedCall [copy] {
+    caller: u64;
+    site_kind: u8;
+    site: u64;
+    target: u64;
+    boundary: u64;
+    provider_boundary: u64;
+    provider_candidate: u64;
+    foreign_boundary: u64;
+}
+
+public machine check_retained_call(
+    expected: SealedInvocationRow,
+    scalar_pool: @[u64],
+    selected_pool: @[u64],
+    call: RetainedCall,
+    actual_values: @[u64]
+) -> bool {
+    let same_site: bool = call.caller != 0u64 && expected.caller_machine_id == call.caller && expected.site_kind == call.site_kind && expected.site_id == call.site
+        && expected.has_boundary == (call.boundary != 0u64) && expected.boundary_id == call.boundary;
+    let no_provider: bool = call.provider_boundary == 0u64 && call.provider_candidate == 0u64;
+    let installed: bool = call.boundary != 0u64 && call.provider_boundary == call.boundary && call.provider_candidate == call.target && call.target != 0u64;
+    let direct: bool = call.foreign_boundary == 0u64 && call.target != 0u64 && (installed || (no_provider && call.boundary == 0u64));
+    let foreign: bool = no_provider && call.target == 0u64 && call.boundary != 0u64 && call.foreign_boundary == call.boundary;
+    match same_site && slices_equal_u64(scalar_pool, expected.scalar_args_start, expected.scalar_args_count, actual_values) {
+        false -> false,
+        true ->
+            match expected.invocation_target_kind == RETAINED_MACHINE && expected.reached_target_kind == RETAINED_MACHINE {
+                true ->
+                    match direct && expected.targets_are_resolved && expected.selected_count == 1u64 && expected.selected_start < selected_pool.length {
+                        false -> false,
+                        true ->
+                            expected.invocation_target_id == call.target && expected.reached_target_id == call.target && selected_pool[expected.selected_start] == call.target
+                    },
+                false ->
+                    expected.invocation_target_kind == RETAINED_OPAQUE && expected.reached_target_kind == RETAINED_OPAQUE && expected.invocation_target_id == 0u64
+                        && expected.reached_target_id == 0u64 && !expected.targets_are_resolved && expected.selected_count == 0u64 && expected.selected_start <= selected_pool.length
+                        && (foreign || installed)
+            }
+    }
+}
+
 public data SealedInvocationRow [copy] {
     caller_machine_id: u64;
     site_kind: u8;

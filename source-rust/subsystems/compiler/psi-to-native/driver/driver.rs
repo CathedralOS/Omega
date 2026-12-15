@@ -538,6 +538,21 @@ fn produce_inner(
             &request.image_request,
         );
     }
+    // Keep the canonical declarations available to the independent call
+    // verifier, including definitions eliminated before selection.
+    #[cfg(feature = "dag-bytes")]
+    if std::env::var_os("OMEGA_DAG_PSI").is_some_and(|value| value == "1") {
+        use std::fmt::Write;
+        let bytes = artifact.semantic_bytes();
+        eprintln!("DAGPSI1 {}", bytes.len());
+        for (index, chunk) in bytes.chunks(4096).enumerate() {
+            let mut hex = String::with_capacity(chunk.len() * 2);
+            for byte in chunk {
+                write!(hex, "{byte:02x}").unwrap();
+            }
+            eprintln!("DAGPSICHUNK1 {index} {hex}");
+        }
+    }
     let planning = image::plan_callables::NativeProgramPlanningRequest {
         clock,
         proposal,

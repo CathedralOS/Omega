@@ -9,6 +9,8 @@ pub(super) struct Visits {
     bound: usize,
     bypassed: usize,
     bypassed_calls: usize,
+    pub(super) strict: bool,
+    x86_inputs: ArmInputs,
     arm_inputs: ArmInputs,
 }
 
@@ -45,7 +47,7 @@ pub(super) enum ScalarOrigin {
 impl ScalarOrigin {
     // A reused writer may be a transport or scratch register.
     // Neither can supply an authored source ID.
-    fn read(origin: &str, expected: u64) -> (u32, Self) {
+    pub(super) fn read(origin: &str, expected: u64) -> (u32, Self) {
         let (instruction, identity) = if let Some(result) =
             origin.strip_prefix("InstructionResult{instruction:SelectedInstructionId(")
         {
@@ -135,11 +137,11 @@ fn elements(mut text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn list(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn list(text: &str) -> impl Iterator<Item = &str> {
     elements(text.strip_prefix('[').unwrap().strip_suffix(']').unwrap())
 }
 
-fn field<'a>(record: &'a str, name: &str) -> &'a str {
+pub(super) fn field<'a>(record: &'a str, name: &str) -> &'a str {
     let (_, fields) = record.split_once(" { ").unwrap();
     let mut values =
         elements(fields.strip_suffix(" }").unwrap()).filter_map(|item| item.strip_prefix(name));
@@ -149,6 +151,76 @@ fn field<'a>(record: &'a str, name: &str) -> &'a str {
 }
 
 impl ArmInputs {
+    // SysV integer argument views in ABI order. A different convention,
+    // split scalar or stack input needs its own evidence before admission.
+    fn check_x86(
+        &mut self,
+        call: &Call,
+        contract: &Contract,
+        registers: &[&str],
+        position: usize,
+        scalars: &mut Vec<ScalarInput>,
+    ) {
+        let mut inputs = call.input_views.iter();
+        let mut placements = list(&contract.placements);
+        let mut views = [
+            ("X86Rdi", 24),
+            ("X86Rsi", 20),
+            ("X86Rdx", 15),
+            ("X86Rcx", 10),
+            ("X86R8", 36),
+            ("X86R9", 40),
+        ]
+        .into_iter();
+        self.calls += 1;
+        for argument in list(&contract.arguments) {
+            let placement = placements.next().expect("missing x86 placement");
+            let scalar = argument.starts_with("Scalar { ");
+            let destination = if scalar {
+                field(argument, "placement: ")
+            } else {
+                assert!(argument.starts_with("Structural { "));
+                field(field(argument, "target: "), "destination: ")
+            };
+            assert_eq!(destination, placement, "wrong x86 placement");
+            let locations = field(placement, "locations: ");
+            if scalar {
+                assert_eq!(list(locations).count(), 1, "split x86 scalar");
+            }
+            for location in list(locations) {
+                let register = if location.starts_with("Register { ") {
+                    field(location, "register: ")
+                } else {
+                    assert!(
+                        !scalar && location.starts_with("Indirect { "),
+                        "unsupported x86 location"
+                    );
+                    field(location, "pointer: ")
+                        .strip_prefix("Register(")
+                        .unwrap()
+                        .strip_suffix(')')
+                        .unwrap()
+                };
+                let (name, view) = views.next().expect("too many x86 inputs");
+                assert_eq!(register, name, "wrong x86 ABI register");
+                let input = inputs.next().expect("missing x86 input");
+                assert_eq!(input.fixed, Some((0, view)), "wrong x86 argument view");
+                self.check_scalar(
+                    scalar.then(|| field(argument, "source: ")),
+                    input,
+                    registers,
+                    position,
+                    scalars,
+                );
+                self.checked += 1;
+            }
+        }
+        assert!(
+            placements.next().is_none() && inputs.next().is_none(),
+            "extra x86 inputs"
+        );
+    }
+
     fn check(
         &mut self,
         call: &Call,
@@ -286,16 +358,12 @@ impl ArmInputs {
         assert_eq!(
             scalar,
             field(source, "scalar_type: ").replace(' ', ""),
-            "wrong ARM64 scalar type"
+            "wrong call scalar type"
         );
         let origin = declaration.next().unwrap();
         let (producer, origin) = ScalarOrigin::read(origin, expected);
         if !self.final_snapshot {
-            assert_eq!(
-                origin,
-                ScalarOrigin::Matching,
-                "wrong ARM64 scalar identity"
-            );
+            assert_eq!(origin, ScalarOrigin::Matching, "wrong call scalar identity");
         }
         scalars.push(ScalarInput {
             origin,
@@ -495,6 +563,7 @@ impl Visits {
     pub(super) fn output() -> Self {
         let mut result = Self::default();
         result.arm_inputs.final_snapshot = true;
+        result.x86_inputs.final_snapshot = true;
         result
     }
 
@@ -602,6 +671,9 @@ impl Visits {
         );
         self.complete += 1;
         let bypass = bindings == "!!";
+        if self.strict {
+            assert!(!bypass || visit.calls.is_empty(), "unobserved call inputs");
+        }
         let mut sections = bindings.split('!');
         let registers = sections
             .next()
@@ -661,13 +733,40 @@ impl Visits {
                         "wrong call values or obligations"
                     );
                     call.check(opcode, reads, writes, &registers);
-                    if architecture == "Aarch64" {
+                    if architecture == "Aarch64" || self.strict {
                         let index = visit
                             .contracts
                             .binary_search_by_key(&call.instruction, |row| row.instruction)
                             .unwrap();
                         let contract = &visit.contracts[index];
-                        if contract.target.starts_with("Machine(") {
+                        if self.strict {
+                            assert!(
+                                contract.target.starts_with("Machine("),
+                                "indirect call inputs"
+                            );
+                            for argument in list(&contract.arguments)
+                                .filter(|item| item.starts_with("Scalar { "))
+                            {
+                                let mut locations =
+                                    list(field(field(argument, "placement: "), "locations: "));
+                                assert!(
+                                    locations
+                                        .next()
+                                        .is_some_and(|item| item.starts_with("Register { "))
+                                        && locations.next().is_none(),
+                                    "unsupported scalar placement"
+                                );
+                            }
+                        }
+                        if architecture == "X86_64" {
+                            self.x86_inputs.check_x86(
+                                call,
+                                contract,
+                                &registers,
+                                position,
+                                &mut scalars,
+                            );
+                        } else if contract.target.starts_with("Machine(") {
                             self.arm_inputs.check(
                                 call,
                                 contract,
@@ -717,6 +816,12 @@ impl Visits {
     pub(super) fn finish(self) {
         assert!(self.complete != 0, "missing visit inventory");
         assert!(self.pending.is_empty(), "orphan visit evidence");
+        if self.x86_inputs.calls != 0 {
+            eprintln!(
+                "DAG x86 direct inputs calls={} integer_views={} scalar_registers={}",
+                self.x86_inputs.calls, self.x86_inputs.checked, self.x86_inputs.scalar_registers
+            );
+        }
         if self.arm_inputs.calls != 0 {
             let ArmInputs {
                 calls,
@@ -773,6 +878,26 @@ mod tests {
             visits.arm_inputs.checked
         };
         assert_eq!(read(&call, &contract), 1);
+        let x86 = |view, register: &str, value| {
+            let mut visits = Visits {
+                strict: true,
+                ..Default::default()
+            };
+            visits.record(&call.replace("RegisterViewId(0)", &format!("RegisterViewId({view})")));
+            visits.record(
+                &contract
+                    .replace("Aarch64X(0)", register)
+                    .replace("ValueId(8)", &format!("ValueId({value})")),
+            );
+            visits.record(SUMMARY);
+            let input = input.replace("!CallUnit", "!CopyI64~1,~0,~v8,;CallUnit");
+            let scalars = visits.bind(7, 5, "X86_64", "p47,b88.7,t92,", &input);
+            assert_eq!(scalars.len(), 1);
+        };
+        x86(24, "X86Rdi", 8);
+        for (view, register, value) in [(20, "X86Rdi", 8), (20, "X86Rsi", 8), (24, "X86Rdi", 9)] {
+            assert!(std::panic::catch_unwind(|| x86(view, register, value)).is_err());
+        }
         let check = |sites, rows: &str, call| {
             let input = input.replace("!CallUnit", &format!("!{rows}CallUnit"));
             let bindings = super::super::bindings::Input::new(7, 1, sites, &input);

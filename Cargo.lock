@@ -2484,6 +2484,7 @@ dependencies = [
  "target",
  "target-vocabulary",
  "terminal-psi",
+ "terminal-wire",
  "wire",
  "worker-budget",
 ]

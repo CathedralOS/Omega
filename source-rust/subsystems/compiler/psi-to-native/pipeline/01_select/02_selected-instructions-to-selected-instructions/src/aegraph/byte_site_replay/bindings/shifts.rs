@@ -371,16 +371,19 @@ mod tests {
 
     #[test]
     fn signed_immediate_and_shift_size_boundaries() {
-        for (shift, factor, bytes, cost) in [
-            (1, 2, 4, 6),
-            (6, 64, 4, 7),
-            (7, 128, 7, 7),
-            (30, 1073741824, 7, 7),
-        ] {
+        for shift in 1..=30 {
+            let factor = 1_u64 << shift;
+            let bytes = if factor <= 127 { 4 } else { 7 };
+            let cost = if shift == 1 { 6 } else { 7 };
             let key =
                 format!("1 input~0@0|ShlImm(_,{shift})~1@{cost},0;MulImm(_,{factor})~3@{bytes},0");
             assert_eq!(check(&graph(&key), "81,", 81, shift), Some(true));
             assert_eq!(check(&graph(&key), "81,", 82, shift), None);
+            let changed = key.replace(
+                &format!("MulImm(_,{factor})"),
+                &format!("MulImm(_,{})", factor + 1),
+            );
+            assert_eq!(check(&graph(&changed), "81,", 81, shift), Some(false));
         }
         assert!(integer(
             "Integer(IntegerType{kind:Fixed(Bits(8)),sign:Unsigned})"

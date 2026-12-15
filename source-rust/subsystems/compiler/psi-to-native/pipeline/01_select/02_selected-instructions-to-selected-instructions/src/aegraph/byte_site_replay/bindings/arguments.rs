@@ -266,6 +266,31 @@ impl Arguments {
         }
     }
 
+    pub(in super::super) fn check_totals(&self, slots: usize, forwarded: usize) {
+        assert_eq!(self.total, slots, "wrong scalar census");
+        assert_eq!(self.slots.len(), forwarded, "wrong forwarded census");
+        assert_eq!(self.unresolved, 0, "ambiguous forwarded copies");
+    }
+
+    pub(in super::super) fn check_forward(&self, key: Key, expected: (u64, u64, usize, u64, &str)) {
+        let index = self
+            .slots
+            .binary_search_by_key(&key, |item| item.key)
+            .expect("missing forwarded argument");
+        let item = &self.slots[index];
+        assert_eq!(
+            (
+                item.target,
+                item.formal,
+                item.parameter,
+                item.actual,
+                item.scalar.as_str()
+            ),
+            expected,
+            "wrong forwarded argument"
+        );
+    }
+
     pub(in super::super) fn report(&self, serial: usize) {
         let checked = self
             .slots
@@ -278,7 +303,7 @@ impl Arguments {
             .map(|item| item.observations)
             .sum::<usize>();
         eprintln!(
-            "DAG arguments stage={serial} scalar={} forwarded={} observed_slots={checked} copies={observations} unobserved={} unresolved_copies={} unresolved_differences={} disagreements={}",
+            "DAG inline arguments stage={serial} scalar={} forwarded={} observed_slots={checked} copies={observations} without_inline_copy={} unresolved_copies={} unresolved_differences={} disagreements={}",
             self.total,
             self.slots.len(),
             self.total - checked,

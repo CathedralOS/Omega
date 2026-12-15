@@ -3,6 +3,7 @@
 mod bindings;
 mod origins;
 mod outputs;
+mod retained;
 mod sealed;
 mod visits;
 
@@ -60,6 +61,7 @@ pub(super) struct Coverage {
     outputs: Option<outputs::Audit>,
     origins: Option<origins::Audit>,
     sealed: sealed::Audit,
+    retained: Option<retained::Audit>,
     pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
@@ -242,6 +244,15 @@ fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u
 }
 
 impl Coverage {
+    pub(super) fn require_retained_calls(&mut self) {
+        self.require_sealed_invocations();
+        self.require_call_rosters();
+        self.require_final_operands();
+        self.calls.as_mut().unwrap().strict = true;
+        self.outputs.as_mut().unwrap().strict = true;
+        self.origins.as_mut().unwrap().require_retained = true;
+        self.retained = Some(Default::default());
+    }
     pub(super) fn require_sealed_invocations(&mut self) {
         self.sealed.enable();
     }
@@ -341,6 +352,9 @@ impl Coverage {
         {
             self.sealed.record(line);
             return None;
+        }
+        if let Some(retained) = &mut self.retained {
+            retained.record(line);
         }
         if let Some(outputs) = &mut self.outputs
             && ["DAGCALL", "DAGCONTRACT", "DAGFINAL", "DAGABI"]
@@ -718,8 +732,11 @@ impl Coverage {
         );
         assert!(self.pending.is_empty(), "missing witnessed region");
         self.reconcile_plans();
-        std::mem::take(&mut self.sealed).finish();
         self.compare_operations();
+        if let Some(retained) = self.retained.take() {
+            retained.finish(&self.plans, &self.sealed, &self.passes);
+        }
+        std::mem::take(&mut self.sealed).finish();
         if let Some(origins) = self.origins.take() {
             origins.finish(&self.plans, &self.functions, &self.passes);
         }

@@ -99,6 +99,41 @@ pub(super) fn visit(serial: usize, function: &SelectedFunction) {
 
 pub(super) fn selected(plan: &SelectedInstructionPlan, serial: usize, function: &SelectedFunction) {
     let machine = function.machine.get();
+    // Keep the provider's own declaration separate from the selected
+    // target. Opaque execution edges have no selected machine to compare.
+    for contract in &function.calls {
+        if let target_vocabulary::NativeCallOrigin::InstalledProvider { provider, .. } =
+            &contract.call.source
+        {
+            eprintln!(
+                "DAGPROVIDER1 {serial} {machine} {} {} {}",
+                contract.instruction.0,
+                provider.boundary.get(),
+                provider.candidate.get()
+            );
+        }
+    }
+    for (ordinal, record) in function.normalized_foreign_calls.iter().enumerate() {
+        let mut arguments = String::new();
+        for argument in &record.call.scalar_arguments {
+            write!(
+                arguments,
+                "{}:{}:{:?};",
+                argument.parameter_index,
+                argument.source_value().get(),
+                argument.scalar_type()
+            )
+            .unwrap();
+        }
+        eprintln!(
+            "DAGFOREIGN1 {serial} {machine} {} {ordinal} {} {:?} {:?} {}",
+            record.instruction.0,
+            record.call.boundary.get(),
+            record.invocation_site,
+            record.call.suspension_crossing,
+            arguments.replace(' ', "")
+        );
+    }
     let instructions = calls("DAG", serial, function);
     let formals = plan.contracts.function_abi(function.machine);
     eprintln!(

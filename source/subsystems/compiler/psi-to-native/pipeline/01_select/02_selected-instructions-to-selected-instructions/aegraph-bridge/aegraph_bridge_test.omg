@@ -4936,6 +4936,43 @@ machine test_sealed_invocations_audit(
     let empty_u64s: [u64; 0] = [];
     let independent_entries: [u64; 1] = [2u64];
 
+    mutable retained: |sa|::RetainedCall = |sa|::RetainedCall {
+        caller: 1u64,
+        site_kind: 1u8,
+        site: 3u64,
+        target: 2u64,
+        boundary: 0u64,
+        provider_boundary: 0u64,
+        provider_candidate: 0u64,
+        foreign_boundary: 0u64
+    };
+    let exchanged: [u64; 3] = [7u64, 5u64, 5u64];
+    require_true(|sa|::check_retained_call(main_call, @main_scalar_args[..], @main_selected[..], retained, @main_scalar_args[..]));
+    require_true(!|sa|::check_retained_call(main_call, @main_scalar_args[..], @main_selected[..], retained, @exchanged[..]));
+    require_true(!|sa|::check_retained_call(main_call, @main_scalar_args[..], @empty_u64s[..], retained, @main_scalar_args[..]));
+    mutable opaque: |sa|::SealedInvocationRow = main_call;
+    opaque.invocation_target_kind = |sa|::RETAINED_OPAQUE;
+    opaque.reached_target_kind = |sa|::RETAINED_OPAQUE;
+    opaque.invocation_target_id = 0u64;
+    opaque.reached_target_id = 0u64;
+    opaque.targets_are_resolved = false;
+    opaque.selected_count = 0u64;
+    opaque.has_boundary = true;
+    opaque.boundary_id = 8u64;
+    retained.boundary = 8u64;
+    retained.provider_boundary = 8u64;
+    retained.provider_candidate = 2u64;
+    require_true(|sa|::check_retained_call(opaque, @main_scalar_args[..], @empty_u64s[..], retained, @main_scalar_args[..]));
+    retained.provider_candidate = 3u64;
+    require_true(!|sa|::check_retained_call(opaque, @main_scalar_args[..], @empty_u64s[..], retained, @main_scalar_args[..]));
+    retained.target = 0u64;
+    retained.provider_boundary = 0u64;
+    retained.provider_candidate = 0u64;
+    retained.foreign_boundary = 8u64;
+    require_true(|sa|::check_retained_call(opaque, @main_scalar_args[..], @empty_u64s[..], retained, @main_scalar_args[..]));
+    retained.foreign_boundary = 9u64;
+    require_true(!|sa|::check_retained_call(opaque, @main_scalar_args[..], @empty_u64s[..], retained, @main_scalar_args[..]));
+
     // 1. Happy path: DAGEXEC1 -> DAGSEALED1 -> unpack & push scopes -> DAGREACH1(main) ->
     //    DAGINVOKE1(main, 0) -> DAGREACH1(2) -> finish.
     |sa|::reset_sealed_workspace(|sa|::SEALED_TARGET_ARCH_AARCH64, @mutable bufs.sealed_ws);

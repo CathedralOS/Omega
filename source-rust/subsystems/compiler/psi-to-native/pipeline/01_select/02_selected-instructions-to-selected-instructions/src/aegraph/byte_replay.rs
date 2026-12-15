@@ -728,6 +728,10 @@ impl Corpus {
         report.finish(&format!("proposal {arch}"), self.uncaptured, enforce);
         regions.finish(&format!("relaxed {arch}"), self.uncaptured, false);
         certified.finish(&format!("region {arch}"), self.uncaptured, enforce);
+        if std::env::var_os("OMEGA_DAG_REQUIRE_MINIMA").is_some_and(|value| value == "1") {
+            report.require_minima(&format!("proposal {arch}"), self.uncaptured);
+            certified.require_minima(&format!("region {arch}"), self.uncaptured);
+        }
         nontrivial
     }
 }
@@ -753,8 +757,10 @@ fn compare_production_traces() {
     let mut changed_origins = 0usize;
     let mut missing_literals = 0usize;
     let report_evidence = std::env::var_os("OMEGA_DAG_EVIDENCE").as_deref() == Some("1".as_ref());
-    let audit_shifts =
-        std::env::var_os("OMEGA_DAG_SHIFT_CATALOG").is_some_and(|value| value == "1");
+    let require_shifts =
+        std::env::var_os("OMEGA_DAG_REQUIRE_SHIFTS").is_some_and(|value| value == "1");
+    let audit_shifts = require_shifts
+        || std::env::var_os("OMEGA_DAG_SHIFT_CATALOG").is_some_and(|value| value == "1");
     let mut shifts = super::byte_site_replay::ShiftCatalog::default();
     for (file_index, path) in std::env::split_paths(&traces).enumerate() {
         let mut count = 0;
@@ -767,6 +773,9 @@ fn compare_production_traces() {
         }
         if std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS").is_some_and(|value| value == "1") {
             coverage.require_final_operands();
+        }
+        if std::env::var_os("OMEGA_DAG_REQUIRE_CALLS").is_some_and(|value| value == "1") {
+            coverage.require_retained_calls();
         }
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
@@ -877,6 +886,13 @@ fn compare_production_traces() {
             shifts.failed
         );
         assert_eq!(shifts.failed, 0, "incorrect x86 shift alternatives");
+        if require_shifts {
+            assert!(shifts.observed > 0, "empty x86 shift population");
+            assert_eq!(
+                shifts.observed, shifts.examined,
+                "incomplete x86 shift catalog"
+            );
+        }
     }
     assert_eq!(rejected, 0, "invalid instruction correspondence");
     assert_eq!(missing_literals, 0, "missing final scalar constant");

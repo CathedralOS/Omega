@@ -9,6 +9,7 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct Audit {
+    pub(super) strict: bool,
     pending: Vec<Frame>,
     visits: Vec<Observation>,
     outputs: Vec<Observation>,
@@ -60,12 +61,14 @@ fn plan(plans: &[Plan], serial: usize) -> &Plan {
 impl Audit {
     pub(super) fn start(&mut self, serial: usize, machine: u64, sites: &str, plans: &[Plan]) {
         if plan(plans, serial).owner != serial {
+            let mut calls = Visits::output();
+            calls.strict = self.strict;
             self.pending.push(Frame {
                 serial,
                 machine,
                 sites: sites.to_owned(),
                 operands: None,
-                calls: Visits::output(),
+                calls,
             });
         }
     }
