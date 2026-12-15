@@ -1,0 +1,465 @@
+// Canonical Stage 02 (`02_selected-instructions-to-selected-instructions`) rewrite
+// pipeline composing `strength-reduce-and-cleanup`, `scalar-immediates`,
+// `address-mode-fold`, `address-fold-and-state`, `ccmp`, `cleanup-passes`, and
+// `dead-compare-admission` to transform `representations/selected-instructions` in place.
+
+use {address_mode_fold}/address_mode_fold.omg as addr_mode;
+use {cleanup_passes}/cleanup_passes.omg as clean_pass;
+use {dead_compare_admission}/dead_compare_admission.omg as dead_cmp;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
+use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
+use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
+use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
+use {strength_reduce_and_cleanup}/strength_reduce.omg as strength_red;
+
+const MAX_REWRITE_VREGS: u64 = 64u64;
+
+data ConstantTrackTable {
+    known: [bool; 64];
+    values: [u64; 64];
+    clean_bits: [u8; 64];
+}
+
+machine record_rewrite_refusal(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    refusal_code: u32,
+    refusal_site: u64
+) -> u32 {
+    program.admitted = false;
+    program.refusal_code = refusal_code;
+    program.refusal_site = refusal_site;
+    refusal_code
+}
+
+machine to_addr_arch(
+    target_arch: u8
+) -> u8 {
+    match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+        true -> |addr_mode|::ARCH_AARCH64,
+        false -> |addr_mode|::ARCH_X86_64
+    }
+}
+
+machine to_ccmp_cond(
+    branch_cond: u64
+) -> u8 {
+    match branch_cond {
+        2u64 -> |ccmp_mod|::COND_NE,
+        3u64 -> |ccmp_mod|::COND_EQ,
+        4u64 -> |ccmp_mod|::COND_ULT,
+        5u64 -> |ccmp_mod|::COND_ILT,
+        6u64 -> |ccmp_mod|::COND_UGE,
+        7u64 -> |ccmp_mod|::COND_IGE,
+        8u64 -> |ccmp_mod|::COND_ULE,
+        9u64 -> |ccmp_mod|::COND_UGT,
+        _ -> |ccmp_mod|::COND_NE
+    }
+}
+
+machine clear_constant_track(
+    constants: @mutable ConstantTrackTable
+) {
+    clear_loop(constants, 0u64);
+
+    machine clear_loop(
+        table: @mutable ConstantTrackTable,
+        vreg_index: u64
+    )
+        requires vreg_index <= MAX_REWRITE_VREGS
+        terminates by MAX_REWRITE_VREGS - vreg_index
+    {
+        transition vreg_index < MAX_REWRITE_VREGS {
+            true -> {
+                table.known[vreg_index] = false;
+                table.values[vreg_index] = 0u64;
+                table.clean_bits[vreg_index] = 64u8;
+                clear_loop(table, vreg_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine rewrite_block_instructions_loop(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    addr_arch: u8,
+    cursor: u64,
+    block_end: u64,
+    constants: @mutable ConstantTrackTable,
+    flag_defs: @mutable [u64; 64],
+    flag_def_count: u64,
+    flag_clobbers: @mutable [u64; 64],
+    flag_clobber_count: u64
+) -> u32
+    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && flag_def_count <= 64u64 && flag_clobber_count <= 64u64
+    terminates by block_end - cursor
+{
+    transition cursor < block_end {
+        false -> {
+            let published: u64 = |dead_cmp|::count_published_flag_units(@flag_defs[0u64..flag_def_count], @flag_clobbers[0u64..flag_clobber_count]);
+            program.published_flag_units = program.published_flag_units +% published;
+            |selected_ir|::REWRITE_OK
+        },
+        true -> {
+            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            match inst.register_class > |selected_ir|::SEL_REG_CLASS_VEC128 {
+                true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
+                false -> {
+                    let next_flag_def_count: u64 = match inst.writes_flags && flag_def_count < 64u64 {
+                        true -> {
+                            flag_defs[flag_def_count] = 1u64;
+                            flag_def_count + 1u64
+                        },
+                        false -> flag_def_count
+                    };
+                    let next_flag_clobber_count: u64 = match (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
+                            && flag_clobber_count < 64u64 {
+                        true -> {
+                            flag_clobbers[flag_clobber_count] = 2u64;
+                            flag_clobber_count + 1u64
+                        },
+                        false -> flag_clobber_count
+                    };
+                    // 1. Track materialized integer constants and their unsigned bit widths.
+                    match inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
+                        true -> {
+                            match inst.destination_vreg < MAX_REWRITE_VREGS {
+                                true -> {
+                                    constants.known[inst.destination_vreg] = true;
+                                    constants.values[inst.destination_vreg] = inst.immediate_value;
+                                    constants.clean_bits[inst.destination_vreg] = |clean_pass|::unsigned_bits_of_u64(inst.immediate_value);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    // 2. Strength-reduce constant multiplications (`decompose_mul_constant`).
+                    match inst.opcode == |selected_ir|::SEL_OP_MUL_RR {
+                        true -> {
+                            mutable has_mul_const: bool = false;
+                            mutable mul_const_val: u64 = 0u64;
+                            mutable mul_var_vreg: u64 = 0u64;
+                            match inst.source_right_vreg < MAX_REWRITE_VREGS {
+                                true ->
+                                    match constants.known[inst.source_right_vreg] {
+                                        true -> {
+                                            has_mul_const = true;
+                                            mul_const_val = constants.values[inst.source_right_vreg];
+                                            mul_var_vreg = inst.source_left_vreg;
+                                        },
+                                        false -> {}
+                                    },
+                                false -> {}
+                            };
+                            match !has_mul_const && inst.source_left_vreg < MAX_REWRITE_VREGS {
+                                true ->
+                                    match constants.known[inst.source_left_vreg] {
+                                        true -> {
+                                            has_mul_const = true;
+                                            mul_const_val = constants.values[inst.source_left_vreg];
+                                            mul_var_vreg = inst.source_right_vreg;
+                                        },
+                                        false -> {}
+                                    },
+                                false -> {}
+                            };
+                            match has_mul_const {
+                                true -> {
+                                    let const_val: u64 = mul_const_val;
+                                    let var_vreg: u64 = mul_var_vreg;
+                                    let max_add_shift: u8 = match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                        true -> 63u8,
+                                        false -> 3u8
+                                    };
+                                    let decomp: |strength_red|::MulDecomp = |strength_red|::decompose_mul_constant(const_val, max_add_shift, 63u8);
+                                    match decomp.kind == 1u8 {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = program.strength_reductions +% 1u64;
+                                        },
+                                        false ->
+                                            match decomp.kind == 2u8 {
+                                                true -> {
+                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                                    program.instructions[cursor].source_left_vreg = var_vreg;
+                                                    program.strength_reductions = program.strength_reductions +% 1u64;
+                                                },
+                                                false ->
+                                                    match decomp.kind == 3u8 {
+                                                        true -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHL_RI;
+                                                            program.instructions[cursor].source_left_vreg = var_vreg;
+                                                            program.instructions[cursor].immediate_value = decomp.b as u64;
+                                                            program.instructions[cursor].shift_amount = decomp.b;
+                                                            program.strength_reductions = program.strength_reductions +% 1u64;
+                                                        },
+                                                        false ->
+                                                            match decomp.kind == 4u8 {
+                                                                true -> {
+                                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MUL_ADD_SHIFTED;
+                                                                    program.instructions[cursor].source_left_vreg = var_vreg;
+                                                                    program.instructions[cursor].auxiliary_kind = decomp.a;
+                                                                    program.instructions[cursor].shift_amount = decomp.b;
+                                                                    program.strength_reductions = program.strength_reductions +% 1u64;
+                                                                },
+                                                                false -> {}
+                                                            }
+                                                    }
+                                            }
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    // 3. Fold bitwise-AND with constant mask into zero-extend / logical immediate (`fold_bitwise_and_with_constant`).
+                    match inst.opcode == |selected_ir|::SEL_OP_AND_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK {
+                        true -> {
+                            let use_imm_field: bool = inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK;
+                            mutable has_mask_val: bool = use_imm_field;
+                            mutable mask_val: u64 = inst.immediate_value;
+                            match !use_imm_field && inst.source_right_vreg < MAX_REWRITE_VREGS {
+                                true ->
+                                    match constants.known[inst.source_right_vreg] {
+                                        true -> {
+                                            has_mask_val = true;
+                                            mask_val = constants.values[inst.source_right_vreg];
+                                        },
+                                        false -> {}
+                                    },
+                                false -> {}
+                            };
+                            match has_mask_val {
+                                true -> {
+                                    let can_logical_imm: bool = match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                        true -> |a64_imm|::aarch64_logical_immediate_encoding(mask_val).present,
+                                        false -> mask_val <= 2147483647u64
+                                    };
+                                    let decision: |scalar_imm|::RewriteDecision = |scalar_imm|::fold_bitwise_and_with_constant(
+                                        (inst.source_left_vreg & 4294967295u64) as u32,
+                                        mask_val,
+                                        false,
+                                        64u8,
+                                        can_logical_imm
+                                    );
+                                    match decision.rewritten {
+                                        true -> {
+                                            match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U8 {
+                                                true -> {
+                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U8;
+                                                    program.immediate_folds = program.immediate_folds +% 1u64;
+                                                },
+                                                false ->
+                                                    match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U16 {
+                                                        true -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U16;
+                                                            program.immediate_folds = program.immediate_folds +% 1u64;
+                                                        },
+                                                        false ->
+                                                            match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U32 {
+                                                                true -> {
+                                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U32;
+                                                                    program.immediate_folds = program.immediate_folds +% 1u64;
+                                                                },
+                                                                false ->
+                                                                    match decision.target_op == |scalar_imm|::BIT_OP_MAT_I64 {
+                                                                        true -> {
+                                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                                                                            program.instructions[cursor].immediate_value = decision.constant_result;
+                                                                            program.immediate_folds = program.immediate_folds +% 1u64;
+                                                                        },
+                                                                        false ->
+                                                                            match decision.target_op == |scalar_imm|::BIT_OP_AND_IMM {
+                                                                                true -> {
+                                                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                                                    program.instructions[cursor].immediate_value = mask_val;
+                                                                                    program.immediate_folds = program.immediate_folds +% 1u64;
+                                                                                },
+                                                                                false -> {}
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    // 4. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
+                    mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
+                    match inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM {
+                        true -> {
+                            let scale: u32 = match inst.memory_width_bytes >= 1u8 {
+                                true -> inst.memory_width_bytes as u32,
+                                false -> 1u32
+                            };
+                            let mode_admitted: bool = |addr_mode|::offset_admitted(addr_arch, inst.memory_offset, scale, true);
+                            let fold_admitted: bool = |addr_fold|::admitted_offset(inst.memory_offset, scale, addr_arch);
+                            match mode_admitted && fold_admitted {
+                                true -> {
+                                    program.instructions[cursor].memory_offset_folded = true;
+                                    program.address_mode_folds = program.address_mode_folds +% 1u64;
+                                },
+                                false -> {
+                                    program.instructions[cursor].memory_offset_folded = false;
+                                    match inst.memory_direct_offset_required {
+                                        true -> {
+                                            mem_status = |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET;
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    match mem_status != |selected_ir|::REWRITE_OK {
+                        true -> record_rewrite_refusal(program, mem_status, cursor),
+                        false -> {
+                            // 5. Mark trivial self-copies (`COPY_I64 dst == src`) as NOPs for compaction.
+                            let updated: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            match updated.opcode == |selected_ir|::SEL_OP_COPY_I64 && updated.destination_vreg == updated.source_left_vreg {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                    program.redundant_copies_removed = program.redundant_copies_removed +% 1u64;
+                                },
+                                false -> {}
+                            };
+                            rewrite_block_instructions_loop(
+                                program,
+                                addr_arch,
+                                cursor + 1u64,
+                                block_end,
+                                constants,
+                                flag_defs,
+                                next_flag_def_count,
+                                flag_clobbers,
+                                next_flag_clobber_count
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compact_block_nops(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    read_cursor: u64,
+    write_cursor: u64,
+    block_end: u64
+) -> u64
+    requires write_cursor <= read_cursor && read_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by block_end - read_cursor
+{
+    transition read_cursor < block_end {
+        false -> write_cursor,
+        true -> {
+            let entry: |selected_ir|::SelectedInstructionEntry = program.instructions[read_cursor];
+            match entry.opcode == |selected_ir|::SEL_OP_NOP {
+                true -> compact_block_nops(program, read_cursor + 1u64, write_cursor, block_end),
+                false -> {
+                    program.instructions[write_cursor] = entry;
+                    compact_block_nops(program, read_cursor + 1u64, write_cursor + 1u64, block_end)
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_blocks_loop(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    addr_arch: u8,
+    block_cursor: u64,
+    block_limit: u64,
+    constants: @mutable ConstantTrackTable
+) -> u32
+    requires block_cursor <= block_limit && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by block_limit - block_cursor
+{
+    transition block_cursor < block_limit {
+        false -> |selected_ir|::REWRITE_OK,
+        true -> {
+            let block_entry: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
+            let start_pos: u64 = block_entry.instructions_start;
+            let inst_len: u64 = block_entry.instructions_len;
+            transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+                false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_cursor),
+                true -> {
+                    clear_constant_track(constants);
+                    mutable flag_defs: [u64; 64];
+                    mutable flag_clobbers: [u64; 64];
+                    let block_status: u32 = rewrite_block_instructions_loop(
+                        program,
+                        addr_arch,
+                        start_pos,
+                        start_pos + inst_len,
+                        constants,
+                        @mutable flag_defs,
+                        0u64,
+                        @mutable flag_clobbers,
+                        0u64
+                    );
+                    match block_status != |selected_ir|::REWRITE_OK {
+                        true -> block_status,
+                        false -> {
+                            let new_end: u64 = compact_block_nops(program, start_pos, start_pos, start_pos + inst_len);
+                            match new_end >= start_pos {
+                                true -> {
+                                    program.blocks[block_cursor].instructions_len = new_end - start_pos;
+                                },
+                                false -> {}
+                            };
+                            // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`.
+                            let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+                            match term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                                true -> {
+                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
+                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                },
+                                false -> {}
+                            };
+                            rewrite_blocks_loop(program, addr_arch, block_cursor + 1u64, block_limit, constants)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rewrite_selected_instructions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    match program.admitted {
+        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0u64),
+        true -> {
+            let target_arch: u8 = program.target_arch;
+            let valid_arch: bool = target_arch == |selected_ir|::SEL_ARCH_X86_64 || target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+            match valid_arch {
+                false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
+                true -> {
+                    let block_limit: u64 = program.block_count;
+                    transition block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
+                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_limit),
+                        true -> {
+                            let addr_arch: u8 = to_addr_arch(target_arch);
+                            mutable constants: ConstantTrackTable;
+                            rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

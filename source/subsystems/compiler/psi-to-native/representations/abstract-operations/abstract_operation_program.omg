@@ -1,0 +1,357 @@
+// Canonical flat handoff contract between Stage 00 (`00_admit`) and Stage 01 (`01_select`).
+// Stage 00 validates admitted native inputs and writes `AbstractOperationProgram`;
+// Stage 01 reads `AbstractOperationProgram` by immutable reference with zero cross-stage imports.
+
+use calls.omg as call_defs;
+use control_flow.omg as control_defs;
+
+// Target architectures matching `backend_target/target_profile.omg` and `calling_policies.omg`.
+public const TARGET_ARCH_X86_64: u8 = 0u8;
+public const TARGET_ARCH_AARCH64: u8 = 1u8;
+public const TARGET_ARCH_WASM: u8 = 2u8;
+
+// Assembly target requirement codes matching `execution_scope.omg::scope_target_accepts`.
+public const TARGET_REQ_ANY: u8 = 0u8;
+public const TARGET_REQ_X86_64: u8 = 1u8;
+public const TARGET_REQ_AARCH64: u8 = 2u8;
+
+// Scalar type tags for abstract values and results.
+public const SCALAR_TYPE_UNIT: u8 = 0u8;
+public const SCALAR_TYPE_BOOL: u8 = 1u8;
+public const SCALAR_TYPE_U64: u8 = 2u8;
+public const SCALAR_TYPE_I64: u8 = 3u8;
+public const SCALAR_TYPE_U32: u8 = 4u8;
+public const SCALAR_TYPE_I32: u8 = 5u8;
+
+// Register classes carried across abstract-to-selected lowering.
+public const REG_CLASS_GPR64: u8 = 0u8;
+public const REG_CLASS_GPR32: u8 = 1u8;
+public const REG_CLASS_FLAGS: u8 = 2u8;
+public const REG_CLASS_VEC128: u8 = 3u8;
+
+// Admitted native operation kinds.
+public const ADMIT_OP_CONST_INT: u8 = 1u8;
+public const ADMIT_OP_ADD: u8 = 2u8;
+public const ADMIT_OP_SUB: u8 = 3u8;
+public const ADMIT_OP_MUL: u8 = 4u8;
+public const ADMIT_OP_DIV: u8 = 5u8;
+public const ADMIT_OP_REM: u8 = 6u8;
+public const ADMIT_OP_BIT_AND: u8 = 7u8;
+public const ADMIT_OP_BIT_OR: u8 = 8u8;
+public const ADMIT_OP_BIT_XOR: u8 = 9u8;
+public const ADMIT_OP_SHL: u8 = 10u8;
+public const ADMIT_OP_SHR_U: u8 = 11u8;
+public const ADMIT_OP_SHR_S: u8 = 12u8;
+public const ADMIT_OP_CMP_EQ: u8 = 13u8;
+public const ADMIT_OP_CMP_LT: u8 = 14u8;
+public const ADMIT_OP_CMP_LE: u8 = 15u8;
+public const ADMIT_OP_CALL_MACHINE: u8 = 16u8;
+public const ADMIT_OP_CALL_EXTERNAL: u8 = 17u8;
+public const ADMIT_OP_LOAD_FIELD: u8 = 18u8;
+public const ADMIT_OP_STORE_FIELD: u8 = 19u8;
+public const ADMIT_OP_COPY_VALUE: u8 = 20u8;
+
+// Block terminator kinds.
+public const ADMIT_TERM_RETURN_VALUE: u8 = 1u8;
+public const ADMIT_TERM_RETURN_UNIT: u8 = 2u8;
+public const ADMIT_TERM_JUMP: u8 = 3u8;
+public const ADMIT_TERM_BRANCH: u8 = 4u8;
+
+// Stage 00 admission refusal codes (0 = admitted).
+public const ADMIT_OK: u32 = 0u32;
+public const ADMIT_REFUSAL_MISSING_ENTRY: u32 = 1u32;
+public const ADMIT_REFUSAL_TARGET_MISMATCH: u32 = 2u32;
+public const ADMIT_REFUSAL_ENTRY_SCHEMA: u32 = 3u32;
+public const ADMIT_REFUSAL_CALLING_POLICY: u32 = 4u32;
+public const ADMIT_REFUSAL_UNSUPPORTED_OP: u32 = 5u32;
+public const ADMIT_REFUSAL_INTEGER_ARITHMETIC: u32 = 6u32;
+public const ADMIT_REFUSAL_INTEGER_SHIFT: u32 = 7u32;
+public const ADMIT_REFUSAL_SCALAR_MATERIALIZE: u32 = 8u32;
+public const ADMIT_REFUSAL_STORAGE_ACCESS: u32 = 9u32;
+public const ADMIT_REFUSAL_STORAGE_ALIAS: u32 = 10u32;
+public const ADMIT_REFUSAL_TERMINATOR: u32 = 11u32;
+public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
+public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
+
+public const MAX_ABSTRACT_FUNCTIONS: u64 = 8u64;
+public const MAX_ABSTRACT_BLOCKS: u64 = 16u64;
+public const MAX_ABSTRACT_OPERATIONS: u64 = 64u64;
+public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
+
+public data AdmittedCallingPolicyInput [copy] {
+    has_declaration: bool;
+    declaration_identifier: u64;
+    instance_count: u64;
+    declared_default_eligible: bool;
+    abi_identifier: u64;
+    declaring_application_identifier: u64;
+    owner_application_identifier: u64;
+    has_owner_filter: bool;
+    binding_kind: u8;
+    entry_control: u8;
+    syscall_immediate: u32;
+    settled_count: u64;
+    settled_abi_0: u64;
+    settled_target_0: u64;
+    settled_owner_0: u64;
+    settled_app_0: u64;
+    settled_abi_1: u64;
+    settled_target_1: u64;
+    settled_owner_1: u64;
+    settled_app_1: u64;
+    policy_instance_count: u64;
+    policy_declaring_app_0: u64;
+}
+
+public data AdmittedEntryCustodyInput [copy] {
+    custody_kind: u32;
+    custody_package_id: u32;
+    trait_has_package: bool;
+    trait_package_id: u32;
+    slot_has_boundary_schema: bool;
+    slot_boundary_schema_id: u32;
+    trait_name_id: u32;
+    boundary_kind: u64;
+    execution_kind: u64;
+    semantic_declaration_hash: u64;
+    machine_identity_hash: u64;
+    callable_identity_hash: u64;
+}
+
+public data AdmittedFunctionInput [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    assembly_target_req: u8;
+    parameter_count: u64;
+    result_kind: u8;
+    result_scalar_type: u8;
+    blocks_start: u64;
+    blocks_len: u64;
+}
+
+public data AdmittedBlockInput [copy] {
+    block_id: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+    operations_start: u64;
+    operations_len: u64;
+    terminator_kind: u8;
+    terminator_value_id: u64;
+    terminator_return_kind: u8;
+    true_target_block: u64;
+    false_target_block: u64;
+    edge_scalar_arg_count: u64;
+    edge_structural_arg_count: u64;
+}
+
+public data AdmittedOpInput [copy] {
+    operation_kind: u8;
+    result_value_id: u64;
+    result_scalar_type: u8;
+    register_class: u8;
+    left_value_id: u64;
+    right_value_id: u64;
+    has_immediate: bool;
+    immediate_negative: bool;
+    immediate_magnitude: u64;
+    overflow_policy: u8;
+    has_obligation: bool;
+    scalar_application_kind: u8;
+    carrier_matches_result: bool;
+    call_target_id: u64;
+    call_arg_count: u64;
+    call_arg_0: u64;
+    call_arg_1: u64;
+    call_arg_2: u64;
+    call_arg_3: u64;
+    storage_required_access: u8;
+    storage_actual_access: u8;
+    storage_multiplicity: u8;
+    storage_place_kind: u8;
+    storage_has_unique_decl: bool;
+    storage_byte_offset: u32;
+    storage_access_bytes: u8;
+    storage_direct_offset_required: bool;
+    storage_path_len: u8;
+    storage_path_0: u32;
+    storage_path_1: u32;
+    alias_check_active: bool;
+    alias_other_path_len: u8;
+    alias_other_path_0: u32;
+    alias_other_path_1: u32;
+}
+
+public data AdmittedNativeInputProgram {
+    target_arch: u8;
+    entry_machine_id: u64;
+    entry_custody: AdmittedEntryCustodyInput;
+    calling_policy: AdmittedCallingPolicyInput;
+    function_count: u64;
+    block_count: u64;
+    operation_count: u64;
+    functions: [AdmittedFunctionInput; 8];
+    blocks: [AdmittedBlockInput; 16];
+    operations: [AdmittedOpInput; 64];
+}
+
+public data AbstractFunctionEntry [copy] {
+    row: |control_defs|::AbstractFunctionRow;
+    signature: |call_defs|::AbstractCallSignatureSpan;
+    assembly_target_req: u8;
+    parameter_count: u64;
+    result_kind: u8;
+    result_scalar_type: u8;
+}
+
+public data AbstractBlockEntry [copy] {
+    row: |control_defs|::AbstractBlockRow;
+    operations_start: u64;
+    operations_len: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+}
+
+public data AbstractOperationEntry [copy] {
+    operation_kind: u8;
+    result_value_id: u64;
+    result_scalar_type: u8;
+    register_class: u8;
+    left_value_id: u64;
+    right_value_id: u64;
+    has_immediate: bool;
+    immediate_negative: bool;
+    immediate_magnitude: u64;
+    overflow_policy: u8;
+    has_obligation: bool;
+    call_target_id: u64;
+    call_arg_count: u64;
+    call_arg_0: u64;
+    call_arg_1: u64;
+    call_arg_2: u64;
+    call_arg_3: u64;
+    storage_byte_offset: u32;
+    storage_access_bytes: u8;
+    storage_direct_offset_required: bool;
+    storage_window_root_kind: u8;
+}
+
+public data AbstractTerminatorEntry [copy] {
+    terminator_kind: u8;
+    value_id: u64;
+    return_kind: u8;
+    true_target_block: u64;
+    false_target_block: u64;
+    edge_scalar_arg_count: u64;
+    edge_structural_arg_count: u64;
+}
+
+public data AbstractOperationProgram {
+    admitted: bool;
+    refusal_code: u32;
+    refusal_site: u64;
+    target_arch: u8;
+    entry_machine_id: u64;
+    calling_policy_verdict: u64;
+    selected_application_id: u64;
+    leaf_key_declaration_hash: u64;
+    leaf_key_callable_hash: u64;
+    function_count: u64;
+    block_count: u64;
+    operation_count: u64;
+    functions: [AbstractFunctionEntry; 8];
+    blocks: [AbstractBlockEntry; 16];
+    operations: [AbstractOperationEntry; 64];
+    terminators: [AbstractTerminatorEntry; 16];
+}
+
+public machine abstract_program_total_operations(
+    program: @AbstractOperationProgram
+) -> u64 {
+    mutable block_rows: [|control_defs|::AbstractBlockRow; 16];
+    let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
+        true -> program.block_count,
+        false -> MAX_ABSTRACT_BLOCKS
+    };
+    copy_block_rows(program, @mutable block_rows, 0u64, bounded_blocks);
+    |control_defs|::plan_operation_count(@block_rows[0u64..bounded_blocks])
+
+    machine copy_block_rows(
+        source_program: @AbstractOperationProgram,
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow; 16],
+        block_index: u64,
+        limit: u64
+    )
+        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
+        terminates by limit - block_index
+    {
+        transition block_index < limit {
+            true -> {
+                destination_rows[block_index] = source_program.blocks[block_index].row;
+                copy_block_rows(source_program, destination_rows, block_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine abstract_program_find_function(
+    program: @AbstractOperationProgram,
+    machine_id: u64
+) -> |control_defs|::OptIndex {
+    mutable function_rows: [|control_defs|::AbstractFunctionRow; 8];
+    let bounded_functions: u64 = match program.function_count <= MAX_ABSTRACT_FUNCTIONS {
+        true -> program.function_count,
+        false -> MAX_ABSTRACT_FUNCTIONS
+    };
+    copy_function_rows(program, @mutable function_rows, 0u64, bounded_functions);
+    |control_defs|::find_function_dense(@function_rows[0u64..bounded_functions], machine_id)
+
+    machine copy_function_rows(
+        source_program: @AbstractOperationProgram,
+        destination_rows: @mutable [|control_defs|::AbstractFunctionRow; 8],
+        function_index: u64,
+        limit: u64
+    )
+        requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS
+        terminates by limit - function_index
+    {
+        transition function_index < limit {
+            true -> {
+                destination_rows[function_index] = source_program.functions[function_index].row;
+                copy_function_rows(source_program, destination_rows, function_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine abstract_program_find_block(
+    program: @AbstractOperationProgram,
+    block_id: u64
+) -> |control_defs|::OptIndex {
+    mutable block_rows: [|control_defs|::AbstractBlockRow; 16];
+    let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
+        true -> program.block_count,
+        false -> MAX_ABSTRACT_BLOCKS
+    };
+    copy_block_rows(program, @mutable block_rows, 0u64, bounded_blocks);
+    |control_defs|::find_block_dense(@block_rows[0u64..bounded_blocks], block_id)
+
+    machine copy_block_rows(
+        source_program: @AbstractOperationProgram,
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow; 16],
+        block_index: u64,
+        limit: u64
+    )
+        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
+        terminates by limit - block_index
+    {
+        transition block_index < limit {
+            true -> {
+                destination_rows[block_index] = source_program.blocks[block_index].row;
+                copy_block_rows(source_program, destination_rows, block_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}

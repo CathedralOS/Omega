@@ -1,0 +1,220 @@
+// Canonical flat handoff contract produced by Stage 01 (`01_abstract-operations-to-selected-instructions`)
+// and transformed in place by Stage 02 (`02_selected-instructions-to-selected-instructions`).
+// Zero cross-stage dependencies: representations never import `pipeline/` or `driver/`.
+// Target architecture tags for selected instructions.
+public const SEL_ARCH_X86_64: u8 = 0u8;
+public const SEL_ARCH_AARCH64: u8 = 1u8;
+
+// Register class tags.
+public const SEL_REG_CLASS_GPR64: u8 = 0u8;
+public const SEL_REG_CLASS_GPR32: u8 = 1u8;
+public const SEL_REG_CLASS_FLAGS: u8 = 2u8;
+public const SEL_REG_CLASS_VEC128: u8 = 3u8;
+
+// Selected instruction opcodes.
+public const SEL_OP_NOP: u8 = 0u8;
+public const SEL_OP_MOV_IMM64: u8 = 1u8;
+public const SEL_OP_COPY_I64: u8 = 2u8;
+public const SEL_OP_ADD_RR: u8 = 3u8;
+public const SEL_OP_ADD_RI: u8 = 4u8;
+public const SEL_OP_SUB_RR: u8 = 5u8;
+public const SEL_OP_SUB_RI: u8 = 6u8;
+public const SEL_OP_MUL_RR: u8 = 7u8;
+public const SEL_OP_DIV_RR: u8 = 8u8;
+public const SEL_OP_REM_RR: u8 = 9u8;
+public const SEL_OP_AND_RR: u8 = 10u8;
+public const SEL_OP_AND_RI: u8 = 11u8;
+public const SEL_OP_AND_MASK: u8 = 12u8;
+public const SEL_OP_OR_RR: u8 = 13u8;
+public const SEL_OP_OR_RI: u8 = 14u8;
+public const SEL_OP_XOR_RR: u8 = 15u8;
+public const SEL_OP_XOR_RI: u8 = 16u8;
+public const SEL_OP_SHL_RR: u8 = 17u8;
+public const SEL_OP_SHL_RI: u8 = 18u8;
+public const SEL_OP_SHR_U_RR: u8 = 19u8;
+public const SEL_OP_SHR_U_RI: u8 = 20u8;
+public const SEL_OP_SHR_S_RR: u8 = 21u8;
+public const SEL_OP_SHR_S_RI: u8 = 22u8;
+public const SEL_OP_SHIFTED_ALU_RR: u8 = 23u8;
+public const SEL_OP_CMP_RR: u8 = 24u8;
+public const SEL_OP_CMP_RI: u8 = 25u8;
+public const SEL_OP_CMP_ZERO: u8 = 26u8;
+public const SEL_OP_MAT_BOOL: u8 = 27u8;
+public const SEL_OP_CALL_DIRECT: u8 = 28u8;
+public const SEL_OP_CALL_EXTERNAL: u8 = 29u8;
+public const SEL_OP_LOAD_MEM: u8 = 30u8;
+public const SEL_OP_STORE_MEM: u8 = 31u8;
+public const SEL_OP_ZEXT_U8: u8 = 32u8;
+public const SEL_OP_ZEXT_U16: u8 = 33u8;
+public const SEL_OP_ZEXT_U32: u8 = 34u8;
+public const SEL_OP_MUL_ADD_SHIFTED: u8 = 35u8;
+
+// Selected terminator kinds.
+public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
+public const SEL_TERM_RETURN_UNIT: u8 = 2u8;
+public const SEL_TERM_JUMP: u8 = 3u8;
+public const SEL_TERM_COND_BRANCH: u8 = 4u8;
+public const SEL_TERM_FUSED_CMP_BRANCH: u8 = 5u8;
+
+// Stage 01 selection refusal codes (0 = admitted).
+public const SELECT_OK: u32 = 0u32;
+public const SELECT_REFUSAL_NOT_ADMITTED: u32 = 100u32;
+public const SELECT_REFUSAL_UNSUPPORTED_TARGET: u32 = 101u32;
+public const SELECT_REFUSAL_EMPTY_PROGRAM: u32 = 102u32;
+public const SELECT_REFUSAL_INVALID_OPERAND: u32 = 103u32;
+public const SELECT_REFUSAL_INVALID_REG_CLASS: u32 = 104u32;
+public const SELECT_REFUSAL_INVALID_SHIFT: u32 = 105u32;
+public const SELECT_REFUSAL_INVALID_COMPARE: u32 = 106u32;
+public const SELECT_REFUSAL_INVALID_CALL_MARSHAL: u32 = 107u32;
+public const SELECT_REFUSAL_UNSUPPORTED_OP: u32 = 108u32;
+public const SELECT_REFUSAL_CAPACITY: u32 = 109u32;
+public const SELECT_REFUSAL_INVALID_FUNCTION_TABLE: u32 = 110u32;
+
+// Stage 02 rewrite refusal codes (0 = admitted).
+public const REWRITE_OK: u32 = 0u32;
+public const REWRITE_REFUSAL_NOT_ADMITTED: u32 = 200u32;
+public const REWRITE_REFUSAL_UNSUPPORTED_TARGET: u32 = 201u32;
+public const REWRITE_REFUSAL_INVALID_REG_CLASS: u32 = 202u32;
+public const REWRITE_REFUSAL_ADDRESS_OFFSET: u32 = 203u32;
+public const REWRITE_REFUSAL_INVALID_SPAN: u32 = 204u32;
+
+public const MAX_SELECTED_FUNCTIONS: u64 = 8u64;
+public const MAX_SELECTED_BLOCKS: u64 = 16u64;
+public const MAX_SELECTED_INSTRUCTIONS: u64 = 64u64;
+
+public data SelectedFunctionEntry [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    parameter_count: u64;
+    blocks_start: u64;
+    blocks_len: u64;
+    storage_id: u64;
+}
+
+public data SelectedBlockEntry [copy] {
+    block_id: u64;
+    instructions_start: u64;
+    instructions_len: u64;
+    branch_clone_plan: u8;
+    conditional_bool_source: u8;
+}
+
+public data SelectedInstructionEntry [copy] {
+    opcode: u8;
+    register_class: u8;
+    destination_vreg: u64;
+    source_left_vreg: u64;
+    source_right_vreg: u64;
+    immediate_value: u64;
+    auxiliary_kind: u8;
+    shift_amount: u8;
+    memory_offset: u32;
+    memory_width_bytes: u8;
+    memory_direct_offset_required: bool;
+    memory_offset_folded: bool;
+    logical_imm_encoded: bool;
+    logical_imm_bits: u32;
+    call_target_id: u64;
+    call_arg_count: u64;
+    call_slot_kind: u64;
+    call_abi_order_digest: u64;
+    reads_flags: bool;
+    writes_flags: bool;
+}
+
+public data SelectedTerminatorEntry [copy] {
+    terminator_kind: u8;
+    condition_vreg: u64;
+    branch_condition_kind: u64;
+    taken_target_block: u64;
+    fallthrough_target_block: u64;
+    inverted_condition_code: u8;
+}
+
+public data SelectedInstructionProgram {
+    admitted: bool;
+    refusal_code: u32;
+    refusal_site: u64;
+    target_arch: u8;
+    entry_machine_id: u64;
+    function_count: u64;
+    block_count: u64;
+    instruction_count: u64;
+    vreg_count: u64;
+    shifted_alu_fusions: u64;
+    branch_fusions: u64;
+    immediate_folds: u64;
+    strength_reductions: u64;
+    address_mode_folds: u64;
+    redundant_copies_removed: u64;
+    slp_lane_matches: u64;
+    published_flag_units: u64;
+    body_facts_digest: u64;
+    functions: [SelectedFunctionEntry; 8];
+    blocks: [SelectedBlockEntry; 16];
+    instructions: [SelectedInstructionEntry; 64];
+    terminators: [SelectedTerminatorEntry; 16];
+}
+
+public machine selected_program_has_opcode(
+    program: @SelectedInstructionProgram,
+    opcode: u8
+) -> bool {
+    let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS {
+        true -> program.instruction_count,
+        false -> MAX_SELECTED_INSTRUCTIONS
+    };
+    scan_instructions(program, opcode, 0u64, bounded_len)
+
+    machine scan_instructions(
+        source_program: @SelectedInstructionProgram,
+        target_opcode: u8,
+        instruction_index: u64,
+        limit: u64
+    ) -> bool
+        requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS
+        terminates by limit - instruction_index
+    {
+        transition instruction_index < limit {
+            true ->
+                match source_program.instructions[instruction_index].opcode == target_opcode {
+                    true -> true,
+                    false -> scan_instructions(source_program, target_opcode, instruction_index + 1u64, limit)
+                },
+            false -> false
+        }
+    }
+}
+
+public machine selected_program_count_opcode(
+    program: @SelectedInstructionProgram,
+    opcode: u8
+) -> u64 {
+    let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS {
+        true -> program.instruction_count,
+        false -> MAX_SELECTED_INSTRUCTIONS
+    };
+    count_instructions(program, opcode, 0u64, bounded_len, 0u64)
+
+    machine count_instructions(
+        source_program: @SelectedInstructionProgram,
+        target_opcode: u8,
+        instruction_index: u64,
+        limit: u64,
+        accumulated: u64
+    ) -> u64
+        requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS && accumulated <= instruction_index
+        terminates by limit - instruction_index
+    {
+        transition instruction_index < limit {
+            true -> {
+                let next_count: u64 = match source_program.instructions[instruction_index].opcode == target_opcode {
+                    true -> accumulated + 1u64,
+                    false -> accumulated
+                };
+                count_instructions(source_program, target_opcode, instruction_index + 1u64, limit, next_count)
+            },
+            false -> accumulated
+        }
+    }
+}

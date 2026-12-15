@@ -1,0 +1,141 @@
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use rewrite_pipeline.omg as stage02;
+
+public data RewriteTestBufs {
+    selected_program: |selected_ir|::SelectedInstructionProgram;
+}
+
+public data RewriteTestFn = machine(bufs: @mutable RewriteTestBufs) crashes? Trap;
+
+public machine with_rewrite_bufs<const Test: RewriteTestFn>()
+    crashes? Trap
+{
+    mutable bufs: RewriteTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait RewritePipelineTests {
+    machine run(
+        bufs: @mutable RewriteTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_selected_for_rewrite(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    target_arch: u8
+) {
+    program.admitted = true;
+    program.refusal_code = |selected_ir|::SELECT_OK;
+    program.target_arch = target_arch;
+    program.entry_machine_id = 1u64;
+    program.function_count = 1u64;
+    program.block_count = 1u64;
+    program.instruction_count = 4u64;
+    program.vreg_count = 4u64;
+    program.strength_reductions = 0u64;
+    program.immediate_folds = 0u64;
+    program.address_mode_folds = 0u64;
+    program.redundant_copies_removed = 0u64;
+    program.published_flag_units = 0u64;
+    program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 4u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        immediate_value: 8u64,
+        ..
+    };
+    program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        immediate_value: 255u64,
+        ..
+    };
+    program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 3u64,
+        ..
+    };
+    program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+}
+
+public machine test_strength_reduces_mul_folds_mask_and_removes_self_copy(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.strength_reductions == 1u64);
+    require_ok(bufs.selected_program.immediate_folds == 1u64);
+    require_ok(bufs.selected_program.redundant_copies_removed == 1u64);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
+    require_ok(bufs.selected_program.instructions[1u64].shift_amount == 3u8);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
+}
+
+public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.admitted = false;
+    let unadmitted: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(unadmitted == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
+
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 0u64,
+        memory_offset: 300u32,
+        memory_width_bytes: 8u8,
+        memory_direct_offset_required: true,
+        ..
+    };
+    let bad_off: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(bad_off == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+    require_ok(!bufs.selected_program.admitted);
+}

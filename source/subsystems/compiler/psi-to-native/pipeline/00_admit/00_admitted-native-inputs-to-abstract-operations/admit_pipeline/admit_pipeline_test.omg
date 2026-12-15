@@ -1,0 +1,200 @@
+use {admit_calling_policy_plans}/calling_policies.omg as call_plans;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as scalar_lower;
+use {admit_program_entry}/program_entry.omg as entry_admit;
+use {admit_storage_lowering}/storage_lowering.omg as storage_lower;
+use {admit_target_supply}/target_supply_rules.omg as target_supply;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use admit_pipeline.omg as stage00;
+
+public data AdmitTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    abstract_program: |abstract_ir|::AbstractOperationProgram;
+}
+
+public data AdmitTestFn = machine(bufs: @mutable AdmitTestBufs) crashes? Trap;
+
+public machine with_admit_bufs<const Test: AdmitTestFn>()
+    crashes? Trap
+{
+    mutable bufs: AdmitTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait AdmitPipelineTests {
+    machine run(
+        bufs: @mutable AdmitTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_valid_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry_custody = |abstract_ir|::AdmittedEntryCustodyInput {
+        custody_kind: |entry_admit|::CUSTODY_TOOLCHAIN,
+        custody_package_id: 0u32,
+        trait_has_package: false,
+        trait_package_id: 0u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 10u32,
+        trait_name_id: 10u32,
+        boundary_kind: |target_supply|::BOUNDARY_KIND_MACHINE,
+        execution_kind: |target_supply|::EXECUTION_KIND_PROVIDER,
+        semantic_declaration_hash: 111u64,
+        machine_identity_hash: 222u64,
+        callable_identity_hash: 333u64
+    };
+    input.calling_policy = |abstract_ir|::AdmittedCallingPolicyInput {
+        has_declaration: true,
+        declaration_identifier: 42u64,
+        instance_count: 1u64,
+        declared_default_eligible: true,
+        abi_identifier: 7u64,
+        declaring_application_identifier: 100u64,
+        owner_application_identifier: 100u64,
+        has_owner_filter: false,
+        binding_kind: |call_plans|::BINDING_IMPORT,
+        entry_control: |call_plans|::CTRL_CALL_RETURN,
+        syscall_immediate: 0u32,
+        settled_count: 1u64,
+        settled_abi_0: 7u64,
+        settled_target_0: (target_arch as u64) + 1u64,
+        settled_owner_0: 100u64,
+        settled_app_0: 501u64,
+        settled_abi_1: 0u64,
+        settled_target_1: 0u64,
+        settled_owner_1: 0u64,
+        settled_app_1: 0u64,
+        policy_instance_count: 0u64,
+        policy_declaring_app_0: 0u64
+    };
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 2u64;
+    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 1u64,
+        result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64
+    };
+    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 1u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 2u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 2u64,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        true_target_block: 0u64,
+        false_target_block: 0u64,
+        edge_scalar_arg_count: 0u64,
+        edge_structural_arg_count: 0u64
+    };
+    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 8u64,
+        scalar_application_kind: |scalar_lower|::SCALAR_APP_INTEGER,
+        carrier_matches_result: true,
+        ..
+    };
+    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        overflow_policy: |scalar_lower|::OVERFLOW_WRAPPING,
+        has_obligation: false,
+        ..
+    };
+}
+
+public machine test_admits_valid_x86_64_and_aarch64_inputs(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let x64_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(x64_status == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.selected_application_id == 501u64);
+    require_ok(bufs.abstract_program.leaf_key_declaration_hash == 222u64);
+    require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program) == 2u64);
+
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    let arm_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(arm_status == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64);
+}
+
+public machine test_refuses_target_mismatch_and_invalid_arithmetic(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    bufs.input_program.functions[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
+    let mismatch_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(mismatch_status == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
+    require_ok(!bufs.abstract_program.admitted);
+
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1u64].overflow_policy = |scalar_lower|::OVERFLOW_EXACT;
+    bufs.input_program.operations[1u64].has_obligation = false;
+    let arith_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(arith_status == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
+    require_ok(!bufs.abstract_program.admitted);
+}
+
+public machine test_refuses_storage_access_and_unsupported_op(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
+    bufs.input_program.operations[1u64].storage_required_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
+    bufs.input_program.operations[1u64].storage_actual_access = |storage_lower|::ACCESS_SHARED_BORROW;
+    bufs.input_program.operations[1u64].storage_place_kind = |storage_lower|::PLACE_KIND_ENTRY_PARAMETER;
+    bufs.input_program.operations[1u64].storage_has_unique_decl = true;
+    let access_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(access_status == |abstract_ir|::ADMIT_REFUSAL_STORAGE_ACCESS);
+    require_ok(!bufs.abstract_program.admitted);
+
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1u64].operation_kind = 99u8;
+    let op_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(op_status == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(!bufs.abstract_program.admitted);
+}
