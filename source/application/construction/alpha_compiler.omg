@@ -2929,22 +2929,50 @@ machine unsigned_initializer(
 ) -> u64 {
     let left: u64 = unsigned_operand(st, kind);
     let typed: bool = st.last_expr_kind != 0;
-    let rest: bool = st.tok_kind == |acor|::TK_PCT;
-    transition rest || st.tok_kind == |acor|::TK_SLASH {
+    let op: u64 = st.tok_kind;
+    let rest: bool = op == |acor|::TK_PCT;
+    let division: bool = rest || op == |acor|::TK_SLASH;
+    transition division || op == |acor|::TK_PLUS || op == |acor|::TK_MINUS || op == |acor|::TK_STAR {
         true -> {
             |acor|::next_tok(st);
             let right: u64 = unsigned_operand(st, kind);
             let exact: bool = !typed && st.last_expr_kind == 0;
             transition {
                 st.err != 0 -> 0,
-                right == 0 || (exact && rest) -> {
+                op == |acor|::TK_PLUS && left <= 18446744073709551615 - right -> left + right,
+                op == |acor|::TK_MINUS && left >= right -> left - right,
+                op == |acor|::TK_STAR -> constant_product(st, left, right, 0, 127),
+                division && right != 0 && (!exact || !rest) -> scale_divisor(st, left, right, 1, rest, exact, 63),
+                _ -> {
                     |acor|::set_err(st, |acor|::ERR_TYPING);
                     0
-                },
-                _ -> scale_divisor(st, left, right, 1, rest, exact, 63)
+                }
             }
         },
         _ -> left
+    }
+}
+
+// Keep total + factor * count unchanged. A 64-bit count needs
+// at most 64 additions and 63 doublings. Check each operation
+// before it runs. The declaration checks narrower result widths.
+machine constant_product(
+    st: @mutable |acor|::CompilerState,
+    factor: u64,
+    count: u64,
+    total: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition {
+        count == 0 -> total,
+        fuel > 0 && count > 0 && count % 2 == 1 && total <= 18446744073709551615 - factor -> constant_product(st, factor, count - 1, total + factor, fuel - 1),
+        fuel > 0 && count % 2 == 0 && factor <= 9223372036854775807 -> constant_product(st, factor * 2, count / 2, total, fuel - 1),
+        _ -> {
+            |acor|::set_err(st, |acor|::ERR_TYPING);
+            0
+        }
     }
 }
 

@@ -304,10 +304,10 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     )
 
 
-def verify_constant_division(binary: Path, gen2: Path) -> None:
+def verify_constant_arithmetic(binary: Path, gen2: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     cases = []
-    # The constant folder handles one division or remainder of literals
+    # The constant folder handles one binary operation on literals
     # and preceding same-file constants. Two bare literals must divide exactly.
     division = {
         "byte", "word", "wide", "carry", "smaller", "equal", "thirds", "identity", "zero",
@@ -319,8 +319,35 @@ def verify_constant_division(binary: Path, gen2: Path) -> None:
                  for row in fixture_rows(directory / "unsigned_constant_division")
                  if row[0] in supported or row[0] in failures)
     cases.extend((249, row) for row in fixture_rows(directory / "unsigned_constant_words")
-                 if row[0] in {"exact-div", "typed-div", "typed-rem", "anon-rem", "anon-frac"})
+                 if row[0] in {
+                     "exact-div", "typed-div", "typed-rem", "anon-rem", "anon-frac",
+                     "lowcarry", "borrow", "order", "wide-product", "zero-product",
+                     "over", "under", "under-high", "mul-over", "narrow-sum", "narrow-mul",
+                 })
+    # Consume every bit of the multiplier and check the full result,
+    # including the high half that would disappear from an exit status.
+    for bits in (8, 32, 64):
+        maximum = (1 << bits) - 1
+        source = f"""
+const M:u{bits} = {maximum};
+const P:u{bits} = 1 * M;
+const Q:u{bits} = M - 1;
+const R:u{bits} = Q + 1;
+machine main()->u8 {{
+    transition P == {maximum} && R == {maximum} {{ true -> 42, _ -> 1 }}
+}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, 0, 42, f"u{bits} maximum")
     for declarations, status in (
+        ("const N:u8=6; const V:u8=N * 7;", 0),
+        ("const V:u8=43 - 1;", 0),
+        ("const V:u8=41 + 1u8;", 0),
+        ("const V:u8=255 + 1;", 249),
+        ("const V:u8=128 * 2;", 249),
+        ("const V:u8=0 - 1;", 249),
+        ("const V:u8=256 - 214;", 249),
+        ("const V:u8=6 * 7u32;", 249),
         ("const V:u8=85u8 / 2;", 0),
         ("const V:u8=85 / 2u8;", 0),
         ("const V:u8=84 / 2;", 0),
@@ -341,7 +368,7 @@ def verify_constant_division(binary: Path, gen2: Path) -> None:
 
 
 def verify_division(binary: Path, gen2: Path) -> None:
-    verify_constant_division(binary, gen2)
+    verify_constant_arithmetic(binary, gen2)
 
     def accepted(carrier, left, right, quotient, remainder, prefix=""):
         source = f"""
