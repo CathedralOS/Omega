@@ -269,4 +269,12 @@ machine test_utf8_validation_and_write_escaped_bytes(
     require_true(bytes_equal(@bufs.out[..], 10u64, @expected[..]));
     require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..9], 1u64).ok);
     require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..4], 5u64).ok);
+
+    // Capacity overflow in write_escaped_bytes and display_literal_bytes leaves output untouched.
+    mutable guard_buf: [u8; 5] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8];
+    let esc_ovf: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@payload[..], @mutable guard_buf[..], 1u64);
+    require_true(!esc_ovf.ok && esc_ovf.out_len == 1u64 && guard_buf[1u64] == 0xBBu8 && guard_buf[2u64] == 0xCCu8);
+
+    let lit_ovf: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@payload[..], @mutable guard_buf[..]);
+    require_true(!lit_ovf.ok && lit_ovf.out_len == 0u64 && guard_buf[0u64] == 0xAAu8 && guard_buf[1u64] == 0xBBu8);
 }

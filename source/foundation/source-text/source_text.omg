@@ -325,6 +325,26 @@ public machine display_literal_bytes_len(
     }
 }
 
+machine escaped_bytes_fit(
+    source_bytes: @[u8],
+    byte_index: u64,
+    remaining: u64
+) -> bool
+    requires byte_index <= source_bytes.length
+    terminates by source_bytes.length - byte_index
+{
+    transition byte_index < source_bytes.length {
+        true -> {
+            let width: u64 = escaped_byte_width(source_bytes[byte_index]);
+            match width <= remaining {
+                true -> escaped_bytes_fit(source_bytes, byte_index + 1u64, remaining - width),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
 // Format `bytes` as escaped literal bytes without outer quotes into `output`
 // starting at `write_offset`, matching `source_text::display_literal_bytes`
 // and `diagnostics::text::write_escaped_literal_bytes` byte for byte.
@@ -336,9 +356,13 @@ public machine write_escaped_bytes(
     transition write_offset <= output.length {
         false -> DisplayLiteralResult { ok: false, out_len: write_offset },
         true ->
-            match bytes.length == 0u64 {
-                true -> DisplayLiteralResult { ok: true, out_len: write_offset },
-                _ -> emit_loop(bytes, 0u64, output, write_offset)
+            match escaped_bytes_fit(bytes, 0u64, output.length - write_offset) {
+                false -> DisplayLiteralResult { ok: false, out_len: write_offset },
+                true ->
+                    match bytes.length == 0u64 {
+                        true -> DisplayLiteralResult { ok: true, out_len: write_offset },
+                        _ -> emit_loop(bytes, 0u64, output, write_offset)
+                    }
             }
     }
 
@@ -443,17 +467,21 @@ public machine display_literal_bytes(
     output: @mutable [u8]
 ) -> DisplayLiteralResult {
     transition output.length >= 2u64 {
-        true -> {
-            output[0u64] = 34u8;
-            let body: DisplayLiteralResult = write_escaped_bytes(bytes, output, 1u64);
-            transition body.ok && body.out_len < output.length {
+        true ->
+            match escaped_bytes_fit(bytes, 0u64, output.length - 2u64) {
+                false -> DisplayLiteralResult { ok: false, out_len: 0u64 },
                 true -> {
-                    output[body.out_len] = 34u8;
-                    DisplayLiteralResult { ok: true, out_len: body.out_len + 1u64 }
-                },
-                _ -> DisplayLiteralResult { ok: false, out_len: body.out_len }
-            }
-        },
+                    output[0u64] = 34u8;
+                    let body: DisplayLiteralResult = write_escaped_bytes(bytes, output, 1u64);
+                    transition body.ok && body.out_len < output.length {
+                        true -> {
+                            output[body.out_len] = 34u8;
+                            DisplayLiteralResult { ok: true, out_len: body.out_len + 1u64 }
+                        },
+                        _ -> DisplayLiteralResult { ok: false, out_len: 0u64 }
+                    }
+                }
+            },
         _ -> DisplayLiteralResult { ok: false, out_len: 0u64 }
     }
 }
