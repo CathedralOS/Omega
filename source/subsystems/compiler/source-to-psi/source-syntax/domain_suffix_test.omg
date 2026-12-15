@@ -1,3 +1,6 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/domains.omg;
+use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -149,14 +152,25 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "domain [[u8; 31]]::Live requires self[0][0] > 0; domain<T> [T]::View;";
+    let source: @[u8] = "domain [[[[u8; 31]]; 3]]::Live requires self[0][0][0][0] > 0; domain<Element> [Element]::View;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2);
     match file.roots.items[0] {
         |parser|::Root::Domain { declaration } -> {
-            check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.target_type.arena_index == 3u32);
-            check(declaration.requires_facts.count == 1u32 && declaration.name.owned_len == 15);
-            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..15], "[[u8; N]]::Live"));
+            check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.target_type.arena_index == 5u32);
+            check(declaration.requires_facts.count == 1u32 && declaration.name.owned_len == 22);
+            check(declaration.name.source_span.span.start == 26 && declaration.name.source_span.span.end == 30);
+            check(file.roots.tables.type_references.generated_names.owned_len == 22);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..22], "[[[[u8; N]]; N]]::Live"));
+        },
+        _ -> check(false)
+    };
+    match file.roots.tables.type_references.nodes[3] {
+        |types|::TypeReferenceNode::FixedArray { length,.. } -> {
+            match length {
+                |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                _ -> check(false)
+            };
         },
         _ -> check(false)
     };
@@ -175,15 +189,35 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
     };
 }
 
+public machine test_domain_target_label_commits_only_when_the_member_fits()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "[[u8; 31]]::Live;";
+    let expected: @[u8] = "[[u8; N]]::Live";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    let base: u64 = |ids|::IDENT_TEXT_CAP - expected.length;
+    file.roots.tables.type_references.generated_names.owned_len = base + 1;
+    check(|domains|::parse_domain_definition(source, @file.tokens, start, 1u32, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |domains|::Result::Incomplete);
+    check(file.roots.tables.type_references.generated_names.owned_len == base + 1);
+    file.roots.tables.type_references.generated_names.owned_len = base;
+    check(|domains|::parse_domain_definition(source, @file.tokens, start, 1u32, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |domains|::Result::Parsed);
+    check(file.roots.tables.type_references.generated_names.owned_len == |ids|::IDENT_TEXT_CAP);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[base..], expected));
+}
+
 public machine test_array_domain_paths_and_failed_target_cleanup()
     satisfies DomainSuffixTests::run
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("domain [T /* gap */ :: X]::D;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..9], "[T::X]::D"));
-    check(|syntax|::parse_text("domain [|t|::Byte]::D; use t.omg;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..14], "[|t|::Byte]::D"));
+    check(|syntax|::parse_text("domain [Packet /* gap */ :: Header]::Valid;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "[Packet::Header]::Valid"));
+    check(|syntax|::parse_text("domain [|wire|::Byte]::Valid; use wire.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..21], "[|wire|::Byte]::Valid"));
     check(|syntax|::parse_text("domain [u8; 8];", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
 }
@@ -223,11 +257,11 @@ public machine test_invalid_policy_rewinds_cleanup_and_facts()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("domain T::D dropped by f requires self > 0 access P<X, g::<T>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain Buffer::Ready dropped by release requires self > 0 access Policy<Key, acquire::<Buffer>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text("domain T::D dropped by f access P<X, g::<T>(), (42)>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("domain Buffer::Ready dropped by release access Policy<Key, acquire::<Buffer>(), (42)>;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 6);
 }
 
