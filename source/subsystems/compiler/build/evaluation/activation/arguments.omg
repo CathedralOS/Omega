@@ -40,6 +40,65 @@ public machine initial_values(
     }
 }
 
+// A hosted command already owns the argument bytes. Validate its two live
+// prefixes before lending them to Psi. Never infer boundaries from content.
+public machine retained_values(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver_type: u64,
+    spans: @[|views|::FieldSpan],
+    backing: @[u8]
+) -> InitialValues {
+    transition {
+        spans.length == 0 && backing.length == 0 -> InitialValues::Absent,
+        spans.length == 0 -> InitialValues::InvalidArgument { index: 0 },
+        _ ->
+            match |catalog|::find_field(semantic, identities, records, receiver_type, "arguments") {
+                |catalog|::NamedField::Absent -> InitialValues::MissingField,
+                |catalog|::NamedField::Found { value } -> validate(value.header.field_id, spans, backing, 0, 0),
+                _ -> InitialValues::InvalidReceiver
+            }
+    }
+
+    machine validate(
+        field_id: u64,
+        spans: @[|views|::FieldSpan],
+        backing: @[u8],
+        index: u64,
+        used: u64
+    ) -> InitialValues
+        requires index <= spans.length
+        requires used <= backing.length
+        terminates by spans.length - index
+    {
+        transition {
+            index == spans.length && used == backing.length ->
+                InitialValues::Elements {
+                    argument_index: 0,
+                    field_id: field_id,
+                    length: index,
+                    byte_count: used
+                },
+            index == spans.length -> InitialValues::InvalidArgument { index: index },
+            spans[index].offset != used || spans[index].length > backing.length - used -> InitialValues::InvalidArgument { index: index },
+            _ -> {
+                let end: u64 = used + spans[index].length;
+                transition valid(@backing[used..end]) {
+                    true -> validate(field_id, spans, backing, index + 1, end),
+                    false -> InitialValues::InvalidArgument { index: index }
+                }
+            }
+        }
+    }
+}
+
+machine valid(
+    token: @[u8]
+) -> bool {
+    |bytes|::no_nul(token) && |bytes|::valid_utf8(token)
+}
+
 machine retain(
     field_id: u64,
     arguments: @[@[u8]],
@@ -61,7 +120,7 @@ machine retain(
         index >= values.length -> InitialValues::Capacity,
         _ -> {
             let value: @[u8] = arguments[index];
-            transition |bytes|::no_nul(value) && |bytes|::valid_utf8(value) {
+            transition valid(value) {
                 false -> InitialValues::InvalidArgument { index: index },
                 true -> {
                     let written: |storage|::WriteResult = |storage|::write_bytes(backing, used, value);
