@@ -1,0 +1,9 @@
+machine main() -> u8 {
+    walk(4)
+    machine walk(n: u32) -> u8 terminates by n {
+        transition { _ -> step(n) }
+    }
+    machine step(k: u32) -> u8 {
+        transition k > 0 { true -> step(k - 1), _ -> 42 }
+    }
+}

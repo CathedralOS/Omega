@@ -264,7 +264,16 @@ public data CompilerState {
     // part of the word is still the tape offset to patch.
     fx_pos: [u64; 5120];
     incoming: [u64; 512];
-    block_queue: [u64; 512];
+    // Reuse the blocking queue for the subsequent depth-first walk.
+    worklist: [u64; 512];
+    walk_depth: u64;
+    active: [u64; 512];
+    active_count: u64;
+    discovery: [u64; 512];
+    low: [u64; 512];
+    self_call: [u8; 512];
+    // 0 requires termination, 1 opts out, 2 has a possible rank.
+    termination: [u8; 512];
     block_count: u64;
     may_block: [u8; 512];
     must_not_block: [u8; 512];
@@ -2272,7 +2281,7 @@ machine enqueue_blocking(
         st.may_block[index] != 0 -> {},
         count < MAX_MACHINES -> {
             st.may_block[index] = 1;
-            st.block_queue[count] = index;
+            st.worklist[count] = index;
             st.block_count = count + 1;
         },
         _ -> set_err(st, ERR_CAPACITY)
@@ -2290,7 +2299,7 @@ public machine check_blocking(
 {
     transition cursor < st.block_count && cursor < MAX_MACHINES && st.err == ERR_OK {
         true -> {
-            let target: u64 = st.block_queue[cursor];
+            let target: u64 = st.worklist[cursor];
             match target < MAX_MACHINES {
                 true -> {
                     match st.must_not_block[target] != 0 {
@@ -2323,6 +2332,260 @@ machine mark_callers(
             mark_blocking(st, link % MAX_MACHINES);
             transition prior < head {
                 true -> mark_callers(st, prior),
+                _ -> set_err(st, ERR_CAPACITY)
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// The bootstrap subset checks unranked components. Keep ranked components
+// separate, including nested helpers that can inherit a caller's measure.
+public machine termination_clause(
+    st: @mutable CompilerState
+) {
+    let index: u64 = st.cur_fn;
+    transition index < MAX_MACHINES {
+        true -> {
+            transition {
+                st.termination[index] != 0 -> set_err(st, ERR_CHECKING),
+                st.tok_kind == TK_QUEST -> {
+                    st.termination[index] = 1;
+                },
+                tok_is2(st, 98, 121) -> {
+                    st.termination[index] = 2;
+                },
+                _ -> set_err(st, ERR_PARSING)
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// Propagate possible ranks only along transfers into a nested helper of
+// the same owner. An unrelated ranked sibling cannot excuse a cycle.
+// This does not attempt to prove decreases on ranked edges.
+machine helper_ranks(
+    st: @mutable CompilerState,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition {
+        fuel == 0 -> set_err(st, ERR_CAPACITY),
+        pass(st, 0, false) -> helper_ranks(st, fuel - 1),
+        _ -> {}
+    }
+
+    machine pass(
+        st: @mutable CompilerState,
+        i: u64,
+        changed: bool
+    ) -> bool
+        requires i <= MAX_FIXUPS
+        terminates by MAX_FIXUPS - i
+    {
+        transition i < st.fx_count && i < MAX_FIXUPS {
+            true -> {
+                let target: u64 = st.fx_fn[i] % MAX_MACHINES;
+                let caller: u64 = st.fx_pos[i] / OUT_CAP % MAX_MACHINES;
+                let pos: u64 = st.fx_pos[i] % OUT_CAP;
+                mutable again: bool = changed;
+                match target < MAX_MACHINES && caller < MAX_MACHINES && pos > 0 && pos < OUT_CAP {
+                    true -> {
+                        let owner: u64 = st.m_parent[target];
+                        match st.termination[caller] == 2 && st.termination[target] == 0 && owner != TOP_SCOPE && (caller == owner || st.m_parent[caller] == owner)
+                                && st.m_nparams[target] > 0 && st.out[pos - 1] == OP_JMP {
+                            true -> {
+                                st.termination[target] = 2;
+                                again = true;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                pass(st, i + 1, again)
+            },
+            _ -> changed
+        }
+    }
+}
+
+// Tarjan's algorithm on incoming calls. Blocking analysis has finished,
+// so the incoming heads can now serve as destructive edge cursors.
+// Live discovery numbers are one-based positions in the active stack.
+// A popped component gets a sentinel greater than every live number.
+public machine check_cycles(
+    st: @mutable CompilerState
+) {
+    helper_ranks(st, MAX_MACHINES + 1);
+    roots(st, 0);
+
+    machine roots(
+        st: @mutable CompilerState,
+        index: u64
+    )
+        requires index <= MAX_MACHINES
+        terminates by MAX_MACHINES - index
+    {
+        transition index < st.m_count && index < MAX_MACHINES && st.err == ERR_OK {
+            true -> {
+                match st.discovery[index] == 0 {
+                    true -> {
+                        enter_vertex(st, index);
+                        walk_calls(st, MAX_MACHINES + MAX_FIXUPS);
+                    },
+                    _ -> {}
+                };
+                roots(st, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine enter_vertex(
+    st: @mutable CompilerState,
+    vertex: u64
+) {
+    let depth: u64 = st.walk_depth;
+    let count: u64 = st.active_count;
+    transition depth < MAX_MACHINES && count < MAX_MACHINES && vertex < MAX_MACHINES {
+        true -> {
+            st.worklist[depth] = vertex;
+            st.walk_depth = depth + 1;
+            st.active[count] = vertex;
+            st.active_count = count + 1;
+            st.discovery[vertex] = count + 1;
+            st.low[vertex] = count + 1;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// Each step consumes an edge or finishes a vertex.
+machine walk_calls(
+    st: @mutable CompilerState,
+    fuel: u64
+)
+    terminates by fuel
+{
+    let depth: u64 = st.walk_depth;
+    transition {
+        depth == 0 || st.err != ERR_OK -> {},
+        fuel > 0 && depth <= MAX_MACHINES -> {
+            let vertex: u64 = st.worklist[depth - 1];
+            visit_vertex(st, vertex, depth - 1);
+            walk_calls(st, fuel - 1)
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine visit_vertex(
+    st: @mutable CompilerState,
+    vertex: u64,
+    depth: u64
+)
+    requires depth < MAX_MACHINES
+{
+    transition vertex < MAX_MACHINES {
+        true -> {
+            let head: u64 = st.incoming[vertex];
+            transition {
+                head == 0 -> finish_vertex(st, vertex, depth),
+                head <= MAX_FIXUPS -> {
+                    let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
+                    st.incoming[vertex] = link / MAX_MACHINES;
+                    follow_call(st, vertex, link % MAX_MACHINES)
+                },
+                _ -> set_err(st, ERR_CAPACITY)
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine follow_call(
+    st: @mutable CompilerState,
+    vertex: u64,
+    caller: u64
+)
+    requires vertex < MAX_MACHINES
+{
+    transition caller < MAX_MACHINES {
+        true -> {
+            let order: u64 = st.discovery[caller];
+            transition {
+                order == 0 -> enter_vertex(st, caller),
+                order < st.low[vertex] -> {
+                    st.low[vertex] = order;
+                },
+                _ -> {}
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine finish_vertex(
+    st: @mutable CompilerState,
+    vertex: u64,
+    depth: u64
+)
+    requires vertex < MAX_MACHINES, depth < MAX_MACHINES
+{
+    st.walk_depth = depth;
+    let low: u64 = st.low[vertex];
+    match depth > 0 {
+        true -> {
+            let parent: u64 = st.worklist[depth - 1];
+            match parent < MAX_MACHINES && low < st.low[parent] {
+                true -> {
+                    st.low[parent] = low;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    match low == st.discovery[vertex] && low > 0 {
+        true -> {
+            let cyclic: bool = low < st.active_count || st.self_call[vertex] != 0;
+            let count: u64 = st.active_count;
+            close_component(st, count, low - 1, cyclic, false, false);
+        },
+        _ -> {}
+    };
+}
+
+machine close_component(
+    st: @mutable CompilerState,
+    count: u64,
+    start: u64,
+    cyclic: bool,
+    total: bool,
+    ranked: bool
+)
+    terminates by count
+{
+    transition {
+        count == start -> {
+            st.active_count = start;
+            match cyclic && total && !ranked {
+                true -> set_err(st, ERR_CHECKING),
+                _ -> {}
+            };
+        },
+        count > 0 && count <= MAX_MACHINES -> {
+            let vertex: u64 = st.active[count - 1];
+            transition vertex < MAX_MACHINES {
+                true -> {
+                    st.discovery[vertex] = MAX_MACHINES + 1;
+                    let clause: u8 = st.termination[vertex];
+                    close_component(st, count - 1, start, cyclic, total || clause == 0, ranked || clause == 2)
+                },
                 _ -> set_err(st, ERR_CAPACITY)
             }
         },
@@ -3581,6 +3844,13 @@ public machine emit_finished_call(
     is_tail: u64
 ) {
     check_arity(st, fn_idx, argc);
+    // An optimized tail call to self jumps directly without a fixup.
+    match fn_idx == st.cur_fn && fn_idx < MAX_MACHINES {
+        true -> {
+            st.self_call[fn_idx] = 1;
+        },
+        _ -> {}
+    };
     transition st.err == ERR_OK {
         true -> emit_checked_call(st, fn_idx, argc, is_tail),
         _ -> {}

@@ -3311,8 +3311,13 @@ machine skip_clause_tok(
         },
         _ -> {}
     };
+    let terminating: bool = |acor|::tok_is10(st, 116, 101, 114, 109, 105, 110, 97, 116, 101, 115);
     let blocking: bool = |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115);
     |acor|::next_tok(st);
+    match terminating {
+        true -> |acor|::termination_clause(st),
+        _ -> {}
+    };
     match blocking {
         true -> {
             let index: u64 = st.cur_fn;
@@ -3372,6 +3377,10 @@ machine finish_unit(
             |acor|::patch_entry(st, entry_patch, addr);
             apply_fixups(st, 0);
             |acor|::check_blocking(st, 0);
+            match st.err == 0 {
+                true -> |acor|::check_cycles(st),
+                _ -> {}
+            };
         },
         _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
     }

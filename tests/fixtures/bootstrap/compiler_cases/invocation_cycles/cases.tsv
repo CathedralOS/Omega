@@ -15,3 +15,5 @@ reentry-through-global-transfer	refuse	2
 global-tail-cycle-without-progress	refuse	2
 unranked-tail-pair	refuse	2
 marked-tail-pair	exit	42
+inherited-rank	exit	42
+unrelated-rank	refuse	2
