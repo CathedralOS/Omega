@@ -930,3 +930,38 @@ public machine test_selected_record_layout_and_projected_carrier()
     bytes[88] = 3;
     require_true(!|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals));
 }
+
+// Rust represents a Boolean field directly, without an inline carrier.
+// The field identity still names the projection, independently of its ID.
+public machine test_boolean_field_projection_without_inline_carrier()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 81];
+    single_header(@mutable bytes[..], 1);
+    bytes[5] = 2;
+    bytes[17] = 3;
+    bytes[23] = 1;
+    bytes[28] = 1;
+    bytes[32] = 3;
+    bytes[40] = 4;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[50] = 1;
+    bytes[51] = 1;
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.next == 52);
+    bytes[52] = 1;
+    bytes[56] = 1;
+    bytes[64] = 6;
+    bytes[65] = 1;
+    bytes[73] = 2;
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 52 };
+    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals) && pos.offset == bytes.length);
+    locals.slots[0].live = true;
+    require_true(|homes|::field_position(@locals, 1, 4, true) == 0);
+    require_true(|homes|::field_position(@locals, 1, 3, true) == locals.ids.length);
+}

@@ -1974,31 +1974,28 @@ machine branch_fact(
     }
 }
 
-// Normalize (x == literal) == expected to a fact on x. Definition
-// identities are unique and both uses are checked against their dominators.
+// A crash guard may compare a branch condition with false even when the
+// branch is itself a Boolean comparison. Follow only earlier definitions
+// and preserve the polarity at each literal. Both uses must dominate.
 machine normalize_guard(
     ops: @[ScalarOperation],
     count: u64,
     fact: BooleanGuard
-) -> BooleanGuard {
+) -> BooleanGuard
+    terminates by count
+{
     let index: u64 = producer(ops, count, fact.value);
     transition {
-        index >= ops.length || ops[index].kind != BOOLEAN_EQUAL -> fact,
+        index >= count || index >= ops.length || ops[index].kind != BOOLEAN_EQUAL -> fact,
         _ -> {
             let op: ScalarOperation = ops[index];
-            let right: u64 = producer(ops, count, op.right);
-            let left: u64 = producer(ops, count, op.left);
-            match {
+            let right: u64 = producer(ops, index, op.right);
+            let left: u64 = producer(ops, index, op.left);
+            transition {
                 right < ops.length && ops[right].kind == BOOLEAN_CONSTANT ->
-                    BooleanGuard {
-                        value: op.left,
-                        expected: fact.expected == (ops[right].constant == 1)
-                    },
+                    normalize_guard(ops, index, BooleanGuard { value: op.left, expected: fact.expected == (ops[right].constant == 1) }),
                 left < ops.length && ops[left].kind == BOOLEAN_CONSTANT ->
-                    BooleanGuard {
-                        value: op.right,
-                        expected: fact.expected == (ops[left].constant == 1)
-                    },
+                    normalize_guard(ops, index, BooleanGuard { value: op.right, expected: fact.expected == (ops[left].constant == 1) }),
                 _ -> fact
             }
         }

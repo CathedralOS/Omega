@@ -342,7 +342,9 @@ machine read_fields(
             };
             locals.scalars[index] = scalar;
             locals.ids[index] = field.header.field_id;
-            locals.identities[index] = match field.header.has_inline_carrier {
+            // Rust projects Boolean fields by identity without a separate
+            // inline integer carrier. Check any supplied carrier below.
+            locals.identities[index] = match field.header.has_inline_carrier || scalar.tag == |places|::SCALAR_BOOLEAN {
                 true -> field.header.identity as u64,
                 false -> 0
             };
