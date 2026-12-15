@@ -735,46 +735,34 @@ pub(super) fn select_requirements(
     if selections.is_empty() {
         return;
     }
-    let selected_index = |target: SymbolHandle| {
+    let selected_dispatch = |target: SymbolHandle| {
         if !target.is_valid() {
             return None;
         }
-        if selections.len() == 1 {
-            return (selections[0].placeholder == target).then_some(0);
-        }
         selections
             .iter()
-            .position(|selection| selection.placeholder == target)
+            .find(|selection| selection.placeholder == target)
+            .map(|selection| &selection.dispatch)
     };
-    let calls = program
-        .expression_table
-        .iter_expressions_from(body.first_expression)
-        .take(body.expression_count)
-        .filter_map(|(handle, node)| match node {
-            ExpressionNode::Call(call) => {
-                selected_index(call.target_symbol).map(|index| (handle, index))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for (handle, selection_index) in calls {
-        if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle) {
-            let dispatch = selections[selection_index].dispatch.clone();
+    program.expression_table.update_selected_calls_in_range(
+        body.first_expression,
+        body.expression_count,
+        selected_dispatch,
+        |call, dispatch| {
             call.target_symbol = dispatch.realization_state;
             call.receiver = ExpressionHandle::invalid();
-            call.static_requirement_dispatch = Some(dispatch);
-        }
-    }
+            call.static_requirement_dispatch = Some(dispatch.clone());
+        },
+    );
     for &handle in &body.statements {
         if let Some(call) = program.statement_table.call_mut(handle)
-            && let Some(selection_index) = selected_index(call.target_symbol)
+            && let Some(dispatch) = selected_dispatch(call.target_symbol)
         {
-            let dispatch = selections[selection_index].dispatch.clone();
             call.target_symbol = dispatch.realization_state;
             call.receiver_root_symbol = SymbolHandle::invalid();
             call.receiver_symbol = SymbolHandle::invalid();
             call.receiver = HandleSpan::empty();
-            call.static_requirement_dispatch = Some(dispatch);
+            call.static_requirement_dispatch = Some(dispatch.clone());
         }
     }
 }
@@ -862,8 +850,7 @@ pub(super) fn copied_record_receivers<'a>(
         receivers.extend(
             program
                 .expression_table
-                .iter_expressions_from(body.first_expression)
-                .take(body.expression_count)
+                .iter_expressions_in_range(body.first_expression, body.expression_count)
                 .filter_map(|(handle, node)| match node {
                     ExpressionNode::Call(call) if !call.build_selection.is_valid() => program
                         .expression_table
@@ -1366,8 +1353,7 @@ pub(super) fn substitute_arguments(
     };
     let calls = program
         .expression_table
-        .iter_expressions_from(body.first_expression)
-        .take(body.expression_count)
+        .iter_expressions_in_range(body.first_expression, body.expression_count)
         .filter_map(|(handle, node)| match node {
             ExpressionNode::Call(call) if !call.build_selection.is_valid() => {
                 Some(Site::Expression(handle))

@@ -614,8 +614,7 @@ impl TypedTrees {
             if body.expression_count > 0 {
                 let rows = self
                     .expression_table
-                    .iter_expressions_from(body.first_expression)
-                    .take(body.expression_count)
+                    .iter_expressions_in_range(body.first_expression, body.expression_count)
                     .map(|(handle, _)| handle)
                     .collect::<Vec<_>>();
                 let call_targets = application.expression_call_targets(self, &rows)?;

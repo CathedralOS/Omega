@@ -554,6 +554,26 @@ public machine test_bound_arguments_positional_and_reordered_matching()
     assert_equal_u32(r_dup.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
 }
 
+public machine test_requirement_dispatch_skips_default_targets_and_uses_the_first_selection()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let selections: [|argument_and_overload_substitution|::RequirementSelectionSpec; 3] = [
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10, realization_state: 100 },
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10, realization_state: 101 },
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 0, realization_state: 102 }
+    ];
+    let calls: [|argument_and_overload_substitution|::BodyCallTarget; 2] = [
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 1, target_symbol: 0 },
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 2, target_symbol: 10 }
+    ];
+    mutable matches: [|argument_and_overload_substitution|::RequirementDispatchMatch; 2];
+    let matched: u64 = |argument_and_overload_substitution|::plan_requirement_dispatch_selections(@calls[..], @selections[..], @mutable matches[..]);
+    assert_equal_u64(matched, 1);
+    assert_equal_u32(matches[0].call_handle, 2);
+    assert_equal_u32(matches[0].selection_index, 0);
+}
+
 // 9. Requirement selection indexing avoids payload clones, and forwarded machine-binder
 //    collection short-circuits when no machine operands exist.
 public machine test_requirement_selection_indexing_and_forwarded_machine_binders()
@@ -569,7 +589,12 @@ public machine test_requirement_selection_indexing_and_forwarded_machine_binders
         |argument_and_overload_substitution|::BodyCallTarget { call_handle: 2u32, target_symbol: 20u32 },
         |argument_and_overload_substitution|::BodyCallTarget { call_handle: 3u32, target_symbol: 10u32 }
     ];
-    mutable matches: [|argument_and_overload_substitution|::RequirementDispatchMatch; 4];
+    mutable matches: [|argument_and_overload_substitution|::RequirementDispatchMatch; 2];
+    let needed: u64 = |argument_and_overload_substitution|::plan_requirement_dispatch_selections(@calls[..], @selections[..], @mutable matches[..0]);
+    assert_equal_u64(needed, 2);
+    let required: u64 = |argument_and_overload_substitution|::plan_requirement_dispatch_selections(@calls[..], @selections[..], @mutable matches[..1]);
+    assert_equal_u64(required, 2);
+    assert_equal_u32(matches[0].call_handle, 2);
     let matched: u64 = |argument_and_overload_substitution|::plan_requirement_dispatch_selections(@calls[..], @selections[..], @mutable matches[..]);
     assert_equal_u64(matched, 2u64);
     assert_equal_u32(matches[0u64].call_handle, 2u32);
@@ -577,17 +602,25 @@ public machine test_requirement_selection_indexing_and_forwarded_machine_binders
     assert_equal_u32(matches[1u64].call_handle, 3u32);
     assert_equal_u32(matches[1u64].selection_index, 0u32);
 
-    let arg_syms: [u32; 3] = [50u32, 60u32, 70u32];
-    let no_mach: [u32; 0] = [];
-    mutable fwd: [|argument_and_overload_substitution|::ForwardedMachineBinder; 4];
-    let none_cnt: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@arg_syms[..], @no_mach[..], @mutable fwd[..]);
-    assert_equal_u64(none_cnt, 0u64);
+    let argument_symbols: [u32; 3] = [50u32, 60u32, 70u32];
+    let no_machine_parameters: [u32; 0] = [];
+    mutable forwarded_binders: [|argument_and_overload_substitution|::ForwardedMachineBinder; 4];
+    let empty_count: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(
+        @argument_symbols[..],
+        @no_machine_parameters[..],
+        @mutable forwarded_binders[..]
+    );
+    assert_equal_u64(empty_count, 0u64);
 
-    let mach_params: [u32; 1] = [60u32];
-    let one_cnt: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@arg_syms[..], @mach_params[..], @mutable fwd[..]);
-    assert_equal_u64(one_cnt, 1u64);
-    assert_equal_u32(fwd[0u64].position, 1u32);
-    assert_equal_u32(fwd[0u64].parameter_symbol, 60u32);
+    let machine_parameters: [u32; 1] = [60u32];
+    let forwarded_count: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(
+        @argument_symbols[..],
+        @machine_parameters[..],
+        @mutable forwarded_binders[..]
+    );
+    assert_equal_u64(forwarded_count, 1u64);
+    assert_equal_u32(forwarded_binders[0u64].position, 1u32);
+    assert_equal_u32(forwarded_binders[0u64].parameter_symbol, 60u32);
 }
 
 // 10. Closed overload selection matches exact formal/result type identities, ignores

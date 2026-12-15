@@ -3299,6 +3299,90 @@ fn static_parameter_lookup_preserves_binding_order_and_generation() {
 }
 
 #[test]
+fn requirement_dispatch_respects_the_copied_range_and_first_valid_selection() {
+    use super::requirements::Selection;
+    use crate::source_state::{CopiedCallableBody, StaticRequirementDispatch};
+
+    let mut program = TypedTrees::default();
+    let placeholder = SymbolHandle::from_parts(10, 1);
+    let realization = SymbolHandle::from_parts(20, 1);
+    let selection = |placeholder, realization_state| Selection {
+        placeholder,
+        dispatch: StaticRequirementDispatch {
+            realization_state,
+            requirement: SymbolHandle::from_parts(30, 1),
+            ..Default::default()
+        },
+    };
+    let selections = [
+        selection(placeholder, realization),
+        selection(placeholder, SymbolHandle::from_parts(21, 1)),
+        selection(SymbolHandle::invalid(), realization),
+    ];
+    let table = &mut program.expression_table;
+    let receiver = table.insert(ExpressionNode::Boolean(true));
+    let call = |target_symbol| {
+        ExpressionNode::Call(Box::new(TableCallExpression {
+            target_symbol,
+            receiver,
+            ..Default::default()
+        }))
+    };
+    let first_expression = table.expression_count() + 1;
+    let hidden = table.insert(call(placeholder));
+    let selected = table.insert(call(placeholder));
+    let unresolved = table.insert(call(SymbolHandle::invalid()));
+    let expression_count = table.expression_count() + 1 - first_expression;
+    let next_body = table.insert(call(placeholder));
+    table.retain_expression_roots(|_, handle| handle != hidden);
+    assert!(
+        table
+            .iter_expressions_in_range(first_expression, expression_count)
+            .map(|(handle, _)| handle)
+            .eq([selected, unresolved])
+    );
+    let statement = program
+        .statement_table
+        .insert(StatementNode::Call(Box::new(TableCall {
+            target_symbol: placeholder,
+            receiver_root_symbol: placeholder,
+            receiver_symbol: placeholder,
+            ..Default::default()
+        })));
+    let body = CopiedCallableBody {
+        first_expression,
+        expression_count,
+        statements: vec![statement],
+    };
+    super::substitution::select_requirements(&mut program, &body, &selections);
+
+    let table = &program.expression_table;
+    let expression = table.call_node(selected).unwrap();
+    assert_eq!(expression.target_symbol, realization);
+    assert!(!expression.receiver.is_valid());
+    assert_eq!(
+        expression.static_requirement_dispatch.as_ref(),
+        Some(&selections[0].dispatch)
+    );
+    let statement = program
+        .statement_table
+        .statement(statement)
+        .as_call()
+        .unwrap();
+    assert_eq!(statement.target_symbol, realization);
+    assert!(!statement.receiver_root_symbol.is_valid() && !statement.receiver_symbol.is_valid());
+    assert_eq!(
+        statement.static_requirement_dispatch,
+        expression.static_requirement_dispatch
+    );
+    for handle in [hidden, unresolved, next_body] {
+        let untouched = table.call_node(handle).unwrap();
+        assert_eq!(untouched.receiver, receiver);
+        assert!(untouched.static_requirement_dispatch.is_none());
+    }
+}
+
+#[test]
 fn width_substitution_rejects_the_batch_before_installing_any_carrier() {
     use super::substitution::substitute_widths;
     use numeric_literals::IntegerLiteral;
