@@ -422,8 +422,6 @@ pub(super) fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: 
     });
 }
 
-/// The machine a call target enters, and whether the call named the
-/// machine's state (as an authored call does) rather than the machine.
 fn contract_is_finite_family(
     program: &TypedTrees,
     contract: crate::source_state::callable_values::RuntimeCallableContractHandle,
@@ -438,64 +436,12 @@ fn contract_is_finite_family(
         && matches!(program.finite_callable_family(contract), Ok(Some(_)))
 }
 
-fn is_finite_family_machine_value(program: &TypedTrees, mut carrier: TypeReferenceHandle) -> bool {
-    if !program
-        .type_reference_table
-        .contains_type_reference(carrier)
-    {
-        return false;
-    }
-    match program.type_reference_table.type_reference(carrier) {
-        crate::source_state::types::TypeReferenceNode::Callable { contract } => {
-            contract_is_finite_family(program, *contract)
-        }
-        crate::source_state::types::TypeReferenceNode::Constrained { base_type, .. } => {
-            let first = carrier;
-            carrier = *base_type;
-            let mut seen_inline = [first; 8];
-            let mut seen_inline_len = 1usize;
-            let mut seen_overflow: Option<Vec<TypeReferenceHandle>> = None;
-            while program
-                .type_reference_table
-                .contains_type_reference(carrier)
-            {
-                let already_seen = match &seen_overflow {
-                    Some(vec) => vec.contains(&carrier),
-                    None => seen_inline[..seen_inline_len].contains(&carrier),
-                };
-                if already_seen {
-                    return false;
-                }
-                if let Some(vec) = &mut seen_overflow {
-                    vec.push(carrier);
-                } else if seen_inline_len < seen_inline.len() {
-                    seen_inline[seen_inline_len] = carrier;
-                    seen_inline_len += 1;
-                } else {
-                    let mut vec = Vec::with_capacity(16);
-                    vec.extend_from_slice(&seen_inline);
-                    vec.push(carrier);
-                    seen_overflow = Some(vec);
-                }
-                match program.type_reference_table.type_reference(carrier) {
-                    crate::source_state::types::TypeReferenceNode::Constrained {
-                        base_type,
-                        ..
-                    } => {
-                        carrier = *base_type;
-                    }
-                    crate::source_state::types::TypeReferenceNode::Callable { contract } => {
-                        return contract_is_finite_family(program, *contract);
-                    }
-                    _ => return false,
-                }
-            }
-            false
-        }
-        _ => false,
-    }
+fn is_finite_family_machine_value(program: &TypedTrees, carrier: TypeReferenceHandle) -> bool {
+    super::finite_families::callable_contract_of(&program.type_reference_table, carrier)
+        .is_some_and(|contract| contract_is_finite_family(program, contract))
 }
 
+/// Resolve the owning machine and whether the call named its state.
 pub(super) fn entered_machine(
     program: &TypedTrees,
     target: SymbolHandle,

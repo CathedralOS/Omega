@@ -129,78 +129,43 @@ public machine contract_table_insert(
     }
 }
 
-machine seen_contains(
-    seen: @[u32],
-    seen_len: u64,
-    target: u32,
-    i: u64
-) -> bool
-    requires i <= seen_len, seen_len <= seen.length
-    terminates by seen_len - i
-{
-    transition i < seen_len {
-        true -> {
-            transition seen[i] == target {
-                true -> true,
-                _ -> seen_contains(seen, seen_len, target, i + 1u64)
-            }
-        },
-        _ -> false
-    }
-}
-
+// A chain cannot visit more distinct types than the table holds.
+// Keep one checkpoint at power-of-two depths to catch short cycles early.
 machine peel_callable_loop(
-    type_refs: @[TypeRefEntry],
-    seen: @mutable [u32],
-    seen_len: u64,
+    nodes: @[TypeRefEntry],
     carrier: u32,
-    rem: u64
+    checkpoint: u32,
+    depth: u64
 ) -> CallableContractResult
-    requires seen_len <= seen.length
-    terminates by rem
+    requires depth <= nodes.length
+    terminates by nodes.length - depth
 {
-    transition rem == 0u64 {
-        true -> CallableContractResult { found: false, contract: 0u32 },
-        _ -> {
-            let idx: u64 = carrier as u64;
-            transition idx < type_refs.length {
-                true -> {
-                    transition seen_contains(@seen[..], seen_len, carrier, 0u64) {
-                        true -> CallableContractResult { found: false, contract: 0u32 },
-                        _ -> {
-                            let next_len: u64 = match seen_len < seen.length {
-                                true -> {
-                                    seen[seen_len] = carrier;
-                                    seen_len + 1u64
-                                },
-                                _ -> seen_len
-                            };
-                            let node: TypeRefEntry = type_refs[idx];
-                            transition {
-                                node.kind == TY_NODE_CONSTRAINED -> peel_callable_loop(type_refs, seen, next_len, node.payload, rem - 1u64),
-                                node.kind == TY_NODE_CALLABLE -> CallableContractResult { found: true, contract: node.payload },
-                                _ -> CallableContractResult { found: false, contract: 0u32 }
-                            }
-                        }
-                    }
+    let position: u64 = carrier as u64;
+    transition depth < nodes.length && position < nodes.length {
+        false -> CallableContractResult { .. },
+        true -> {
+            let node: TypeRefEntry = nodes[position];
+            match {
+                node.kind == TY_NODE_CALLABLE -> CallableContractResult { found: true, contract: node.payload },
+                node.kind == TY_NODE_CONSTRAINED && node.payload != checkpoint -> {
+                    let next_depth: u64 = depth + 1u64;
+                    let next_checkpoint: u32 = match (next_depth & depth) == 0u64 {
+                        true -> node.payload,
+                        false -> checkpoint
+                    };
+                    peel_callable_loop(nodes, node.payload, next_checkpoint, next_depth)
                 },
-                _ -> CallableContractResult { found: false, contract: 0u32 }
+                _ -> CallableContractResult { .. }
             }
         }
     }
 }
 
-// 1:1 port of `callable_contract_of` with stack-allocated cycle guard.
 public machine callable_contract_of(
-    type_refs: @[TypeRefEntry],
+    type_references: @[TypeRefEntry],
     carrier: u32
 ) -> CallableContractResult {
-    mutable seen: [u32; 16];
-    let limit: u64 = match type_refs.length < 16u64 {
-        true -> type_refs.length,
-        _ -> 16u64
-    };
-    peel_callable_loop(type_refs, @mutable seen[..], 0u64, carrier, limit)
+    peel_callable_loop(type_references, carrier, carrier, 0u64)
 }
 
 machine slice_contains_u32(

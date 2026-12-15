@@ -53,6 +53,44 @@ public machine test_contract_table_and_identity_deduplication()
     assert_true(hit_second.found && hit_second.record_id == 20u64);
 }
 
+machine fill_constrained_chain(
+    nodes: @mutable [|families|::TypeReferenceNodeRow; 41],
+    position: u64
+)
+    requires position <= 40u64
+    terminates by 40u64 - position
+{
+    transition position < 40u64 {
+        true -> {
+            nodes[position] = |families|::TypeReferenceNodeRow {
+                kind: |families|::TYPE_REF_CONSTRAINED,
+                base_type_index: position + 1u64,
+                ..
+            };
+            fill_constrained_chain(nodes, position + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_deep_callable_contract_with_live_node_count()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable nodes: [|families|::TypeReferenceNodeRow; 41];
+    fill_constrained_chain(@mutable nodes, 0u64);
+    nodes[40] = |families|::TypeReferenceNodeRow { kind: |families|::TYPE_REF_CALLABLE, contract_id: 77u64, .. };
+    let resolved: |families|::CallableContractLookup = |families|::unwrap_callable_contract(@nodes[..], 41u64, 0u64);
+    assert_true(resolved.found && resolved.contract_id == 77u64);
+    assert_true(!|families|::unwrap_callable_contract(@nodes[..], 40u64, 0u64).found);
+    nodes[40] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_CONSTRAINED,
+        base_type_index: 35u64,
+        ..
+    };
+    assert_true(!|families|::unwrap_callable_contract(@nodes[..], 41u64, 0u64).found);
+}
+
 public machine test_unwrap_callable_contract_chains_and_cycles()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap

@@ -1244,27 +1244,27 @@ fn ensure_dispatch_machine(
     Ok((machine_symbol, machine_name))
 }
 
-fn callable_contract_of(
+/// Each constrained type has one successor. A repeated handle proves a cycle.
+/// Checkpoints at powers of two catch short cycles even in a large table.
+pub(super) fn callable_contract_of(
     type_references: &crate::source_state::types::TypeReferenceTable,
     mut carrier: TypeReferenceHandle,
 ) -> Option<RuntimeCallableContractHandle> {
-    let mut inline = [TypeReferenceHandle::invalid(); 8];
-    let mut inline_len = 0usize;
-    let mut spill: Vec<TypeReferenceHandle> = Vec::new();
-    while type_references.contains_type_reference(carrier) {
-        if inline[..inline_len].contains(&carrier) || spill.contains(&carrier) {
+    let mut checkpoint = carrier;
+    for step in 1..=type_references.type_reference_count() {
+        if !type_references.contains_type_reference(carrier) {
             return None;
-        }
-        if inline_len < inline.len() {
-            inline[inline_len] = carrier;
-            inline_len += 1;
-        } else {
-            spill.push(carrier);
         }
         match type_references.type_reference(carrier) {
             TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
             TypeReferenceNode::Callable { contract } => return Some(*contract),
             _ => return None,
+        }
+        if carrier == checkpoint {
+            return None;
+        }
+        if step.is_power_of_two() {
+            checkpoint = carrier;
         }
     }
     None
@@ -1303,13 +1303,29 @@ mod tests {
             contract: target_contract,
         });
         let mut current = leaf;
-        for _ in 0..10 {
+        for _ in 0..40 {
             current = table.insert(TypeReferenceNode::Constrained {
                 base_type: current,
                 constraints: Default::default(),
             });
         }
         assert_eq!(callable_contract_of(&table, current), Some(target_contract));
+        table.replace_type_reference(
+            leaf,
+            TypeReferenceNode::Constrained {
+                base_type: Default::default(),
+                constraints: Default::default(),
+            },
+        );
+        assert_eq!(callable_contract_of(&table, current), None);
+        table.replace_type_reference(
+            leaf,
+            TypeReferenceNode::Constrained {
+                base_type: current,
+                constraints: Default::default(),
+            },
+        );
+        assert_eq!(callable_contract_of(&table, current), None);
 
         let cycle_head = table.insert(TypeReferenceNode::Constrained {
             base_type: Default::default(),

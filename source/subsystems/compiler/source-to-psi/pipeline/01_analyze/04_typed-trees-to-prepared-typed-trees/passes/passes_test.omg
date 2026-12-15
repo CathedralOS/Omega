@@ -838,6 +838,43 @@ public machine test_specialization_preserves_proof_and_runtime_precedence()
     require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_LEAVE_OPEN);
 }
 
+machine fill_constrained_chain(
+    nodes: @mutable [|ifam|::TypeRefNode; 41],
+    position: u64
+)
+    requires position <= 40u64
+    terminates by 40u64 - position
+{
+    transition position < 40u64 {
+        true -> {
+            nodes[position] = |ifam|::TypeRefNode {
+                tag: |ifam|::TY_CONSTRAINED,
+                inner_ref: (position + 1u64) as u32,
+                ..
+            };
+            fill_constrained_chain(nodes, position + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_deep_callable_carrier_at_discovery_and_specialization()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    mutable nodes: [|ifam|::TypeRefNode; 41];
+    fill_constrained_chain(@mutable nodes, 0u64);
+    nodes[40] = |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 7u32, .. };
+    let finite_mask: u64 = 1u64 << 7u64;
+    let resolved: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@nodes[..], 0u32);
+    require_true(resolved.found && resolved.contract_handle == 7u32);
+    require_true(|hsrf|::is_finite_family_machine_value(@nodes[..], finite_mask, 0u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], 0u64, 0u32));
+    require_true(!|qp|::resolve_callable_contract(@nodes[..40], 0u32).found);
+    nodes[40] = |ifam|::TypeRefNode { tag: |ifam|::TY_CONSTRAINED, inner_ref: 35u32, .. };
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], finite_mask, 0u32));
+}
+
 public machine test_headers_call_sites_application_classification_and_reflected_fields()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
@@ -963,7 +1000,7 @@ public machine test_headers_call_sites_application_classification_and_reflected_
     require_true(hplan.root_count == 3u64);
     require_true(root_out[0] == 30u32 && root_out[1] == 31u32 && root_out[2] == 40u32);
 
-    // 2. Call-site discovery, stack-checked finite-family peel, and runtime-arg prefix fast path.
+    // 2. Call-site discovery, finite-family lookup, and runtime argument promotion.
     let type_refs: [|ifam|::TypeRefNode; 4] = [
         // 0: Callable contract 7 (finite)
         |ifam|::TypeRefNode {
