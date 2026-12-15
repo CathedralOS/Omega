@@ -2488,6 +2488,7 @@ machine destination_type(
         true -> {
             let slot: u64 = index - 1;
             match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::ArrayLiteral { elements } -> array_destination_type(@tables.expressions, elements, slot, expected, typed),
                 |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
                     let start: u64 = expr_span_start(tables, handle);
                     let end: u64 = expr_span_end(tables, handle);
@@ -2520,6 +2521,127 @@ machine destination_type(
                     }
                 },
                 _ -> actual
+            }
+        }
+    }
+}
+
+// construction_destinations.rs::land_destination gives each array element
+// the receiving element type. Validate the whole range before publishing any
+// inferred integer types. A suffix or a typed value keeps its own carrier.
+machine array_destination_type(
+    expressions: @|exprs|::ExpressionTable,
+    elements: |rel|::PageHandleSpan,
+    slot: u64,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < typed.expr_types.length
+{
+    let element: u32 = |tside|::type_data_a(@typed.pool, expected);
+    let width: u64 = |tside|::type_data_b(@typed.pool, element) as u64;
+    let count: u64 = elements.count as u64;
+    let first: u64 = elements.start.arena_index as u64;
+    let exact: bool = match |tside|::array_length(@typed.pool, expected) {
+        |tside|::FixedArrayLength::Literal { value } -> value == count,
+        _ -> false
+    };
+    transition {
+        !exact || count == 0 || width == 0 || |tside|::type_kind(@typed.pool, element) != |tside|::TY_KIND_INT -> typed.expr_types[slot],
+        first == 0 || first > expressions.expression_handles.length || count > expressions.expression_handles.length - (first - 1) || (first - 1) + count >(expressions.handle_count as u64) -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let integer: |carrier|::FixedInteger = |carrier|::FixedInteger {
+                sign: match |tside|::type_data_a(@typed.pool, element) == 0 {
+                    true -> |carrier|::SIGN_UNSIGNED,
+                    false -> |carrier|::SIGN_SIGNED
+                },
+                width: width
+            };
+            let base: u64 = first - 1;
+            walk(expressions, base, count, 0, element, integer, false, typed);
+            match |tside|::is_ok(typed) {
+                true -> {
+                    walk(expressions, base, count, 0, element, integer, true, typed);
+                    typed.expr_types[slot] = expected;
+                    expected
+                },
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+
+    machine walk(
+        expressions: @|exprs|::ExpressionTable,
+        base: u64,
+        count: u64,
+        offset: u64,
+        element: u32,
+        integer: |carrier|::FixedInteger,
+        publish: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= expressions.expression_handles.length && count <= expressions.expression_handles.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let index: u64 = expressions.expression_handles[base + offset].arena_index as u64;
+                let row: u64 = match index > 0 {
+                    true -> index - 1,
+                    false -> typed.expr_types.length
+                };
+                match row < expressions.count && row < expressions.nodes.length && row < expressions.spans.length && row < typed.expr_types.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    true -> {
+                        match publish {
+                            true -> {
+                                typed.expr_types[row] = element;
+                            },
+                            false -> {
+                                let actual: u32 = typed.expr_types[row];
+                                let node: |exprs|::ExpressionNode = expressions.nodes[row];
+                                let valid: bool = match node {
+                                    |exprs|::ExpressionNode::Integer { value,.. } -> {
+                                        let literal: |numbers|::IntegerLiteral = value;
+                                        (actual == element || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && fits(literal, integer)
+                                    },
+                                    _ -> actual == element
+                                };
+                                match !valid {
+                                    true ->
+                                        |tside|::record_refusal(
+                                            typed,
+                                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                            expressions.spans[row].span.start,
+                                            expressions.spans[row].span.end,
+                                            element,
+                                            actual
+                                        ),
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                walk(expressions, base, count, offset + 1, element, integer, publish, typed)
+            }
+        }
+    }
+
+    machine fits(
+        value: |numbers|::IntegerLiteral,
+        integer: |carrier|::FixedInteger
+    ) -> bool {
+        transition {
+            value.is_large -> false,
+            !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
+            _ -> {
+                let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+                signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
             }
         }
     }

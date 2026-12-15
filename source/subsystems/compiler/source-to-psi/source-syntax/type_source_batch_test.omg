@@ -529,3 +529,86 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         check(typed.refusal.span_start == start && typed.refusal.span_end == end);
     }
 }
+
+public machine test_integer_array_literals_check_each_receiving_element()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    expect("machine main() { mutable local: [u8; 1] = [0]; }\n", 8, false);
+    expect("machine main() { mutable local: [u8; 1] = [0u8]; }\n", 8, false);
+    expect("machine main() { let xs: [u8; 2] = [0, 255]; }", 8, false);
+    expect("machine main() { let xs: [u8; 2] = [0u8, 255]; }", 8, false);
+    expect("machine main() { let xs: [i8; 2] = [-128, 127]; }", 8, true);
+    expect("machine main() { let xs: [u3; 1] = [7]; }", 3, false);
+    expect("machine main() { mutable v: [u8; 1]; v = [8]; }", 8, false);
+    expect("machine bytes() -> [u8; 1] { [9] } machine main() {}", 8, false);
+    expect("machine main() { mutable local: [u8; 1] = [0u16]; }\n", 0, false);
+    expect("machine main() { let xs: [u8; 2] = [0, 256]; }", 0, false);
+    expect("machine main() { let xs: [u8; 2] = [0u8, 256]; }", 0, false);
+    expect("machine main() { let xs: [u8; 1] = [-1]; }", 0, false);
+    expect("machine main() { let xs: [i8; 1] = [-129]; }", 0, false);
+    expect("machine main() { let xs: [i8; 1] = [128]; }", 0, false);
+    expect("machine main() { let xs: [u3; 1] = [8]; }", 0, false);
+    expect("machine main() { let xs: [u8; 2] = [0]; }", 0, false);
+    expect("machine main() { let xs: [bool; 1] = [0]; }", 0, false);
+
+    machine expect(
+        source: @[u8],
+        width: u32,
+        signed: bool
+    )
+        crashes? Trap
+    {
+        mutable parsed: |syntax|::ParsedText;
+        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+        check(|side|::is_ok(@resolved));
+        |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+        transition width == 0 {
+            true -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
+            false -> {
+                check(|types|::is_ok(@typed));
+                let count: u64 = parsed.roots.tables.expressions.count;
+                check(count > 0 && count <= typed.expr_types.length && count <= parsed.roots.tables.expressions.nodes.length);
+                let array: u32 = typed.expr_types[count - 1];
+                check(|types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
+                let element: u32 = |types|::type_data_a(@typed.pool, array);
+                check(|types|::type_kind(@typed.pool, element) == |types|::TY_KIND_INT);
+                check((|types|::type_data_a(@typed.pool, element) == 1) == signed);
+                check(|types|::type_data_b(@typed.pool, element) == width);
+                transition parsed.roots.tables.expressions.nodes[count - 1] {
+                    |expressions|::ExpressionNode::ArrayLiteral { elements } -> {
+                        let start: u64 = elements.start.arena_index as u64;
+                        check(start > 0 && elements.count > 0 && elements.count <= 2);
+                        let base: u64 = start - 1;
+                        check_element(@parsed.roots.tables.expressions, base, @typed, element);
+                        match elements.count == 2 {
+                            true -> check_element(@parsed.roots.tables.expressions, start, @typed, element),
+                            false -> {}
+                        };
+                    },
+                    _ -> check(false)
+                }
+            }
+        }
+    }
+
+    machine check_element(
+        expressions: @|expressions|::ExpressionTable,
+        at: u64,
+        typed: @|types|::TypedSyntaxSideTable,
+        element: u32
+    )
+        crashes? Trap
+    {
+        transition at < expressions.expression_handles.length {
+            false -> check(false),
+            true -> {
+                let id: u64 = expressions.expression_handles[at].arena_index as u64;
+                check(id > 0 && id <= typed.expr_types.length && typed.expr_types[id - 1] == element);
+            }
+        }
+    }
+}
