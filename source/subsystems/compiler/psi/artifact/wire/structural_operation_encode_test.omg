@@ -688,7 +688,7 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     mutable buf: [u8; 4096];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 13u64, 1u64, 33u32);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 13u64, 1u64, 34u32);
 
     mutable canon_path: [|fields|::CanonicalStructuralSegment; 4];
     canon_path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 31u64 };
@@ -940,8 +940,14 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     require_delta_and_tag(@buf[..], mv_proj_start, writer.offset, 36u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
+    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 34u64, 234u64, bool_scalar_type());
+    let membership_start: u64 = writer.offset;
+    require_ok(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 51u64, @proj_path, 31u64));
+    require_delta_and_tag(@buf[..], membership_start, writer.offset, 43u64, |enc|::OP_STRUCTURAL_CASE_MEMBERSHIP);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
     let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 102u64);
-    verify_decoded_machine_body(@buf[..], body_end, 13u64, 1u64, 33u64);
+    verify_decoded_machine_body(@buf[..], body_end, 13u64, 1u64, 34u64);
 }
 
 // ============================================================================
@@ -1117,6 +1123,8 @@ public machine test_encoder_refusals_zero_partial_writes()
     require_true(|enc|::encode_establish_scalar_case(@mutable writer, @mutable buf[..], 1u64, @bad_case[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
 
     require_true(|enc|::encode_move_structural_field(@mutable writer, @mutable buf[..], 1u64, @retired_seg_path, 0u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 1u64, @empty_path, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 1u64, @zero_runtime_idx_path, 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buf[..], 1u64, @zero_runtime_idx_path) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_structural_case_leaf_copy(@mutable writer, @mutable buf[..], 1u64, @bad_canon_tag[..]) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|enc|::encode_establish_byte_sequence_literal(@mutable writer, @mutable buf[..], 1u64, "hi", @zero_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);

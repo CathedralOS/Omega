@@ -3,6 +3,7 @@
 // fields emitted by storage_types, including the selected case's slice.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use field_projection.omg as projection;
+use storage_types.omg as storage;
 use {psi_artifact_codec}/canonical_publish.omg as codec;
 use {psi_artifact_wire}/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
@@ -36,7 +37,7 @@ machine roster(
         |ir|::SourceRecord::Cases { first, count } -> {
             let start: u64 = first as u64;
             let length: u64 = count as u64;
-            transition inst.op == |ir|::OP_CASE_INIT && inst.imm_u64 > 0 && spec.case_count == length && start + length <= program.case_count
+            transition (inst.op == |ir|::OP_CASE_INIT || inst.op == |ir|::OP_CASE_TEST) && inst.imm_u64 > 0 && spec.case_count == length && start + length <= program.case_count
                     && start + length <= program.cases.length {
                 true -> select_case(program, input, inst.imm_u64, start, spec.first_case, length),
                 false -> Roster { .. }
@@ -67,6 +68,44 @@ machine roster(
                     source: source.first as u64,
                     published: selected.first_field,
                     count: selected.field_count
+                }
+            }
+        }
+    }
+}
+
+// A test names a source symbol. Select through exactly the same
+// declaration and case slice as construction, even for empty cases.
+public machine case_identity(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput,
+    inst: |ir|::LoweredInst
+) -> u64 {
+    let subject: u64 = (inst.arg_a as u64) -| 1;
+    transition {
+        inst.arg_a == 0 || subject >= program.insts.length || program.insts[subject].op == |ir|::OP_FIELD_WRITE -> 0,
+        _ -> {
+            let ty: u32 = |types|::reference_carrier(@typed.pool, program.insts[subject].type_id);
+            let key: u64 = (ty as u64) -| 1;
+            transition {
+                !|projection|::nominal(@typed.pool, ty) || key >= map.ids.length -> 0,
+                _ -> {
+                    let id: u64 = map.ids[key];
+                    let at: u64 = id -| 1;
+                    transition {
+                        id == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
+                        input.structural_types[at].id != id -> 0,
+                        _ -> {
+                            let owner: u32 = |types|::type_data_a(@typed.pool, ty);
+                            let selected: Roster = roster(program, input, owner, inst, input.structural_types[at]);
+                            match selected.valid {
+                                true -> selected.variant,
+                                false -> 0
+                            }
+                        }
+                    }
                 }
             }
         }
