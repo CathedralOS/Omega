@@ -344,16 +344,14 @@ machine extract_u64_heap(
 machine sort_u64_heapsort(
     buf: @mutable [u64],
     value_count: u64
-) {
-    let clamped_count: u64 = match value_count <= buf.length {
-        true -> value_count,
-        false -> buf.length
-    };
-    match clamped_count <= 1u64 {
+)
+    requires value_count <= buf.length
+{
+    match value_count <= 1u64 {
         true -> {},
         false -> {
-            build_u64_heap(buf, clamped_count, clamped_count / 2u64);
-            extract_u64_heap(buf, clamped_count);
+            build_u64_heap(buf, value_count, value_count / 2u64);
+            extract_u64_heap(buf, value_count);
         }
     }
 }
@@ -363,19 +361,15 @@ machine has_dup_sorted_u64_loop(
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= len
+    requires idx <= len && len <= buf.length
     terminates by len - idx
 {
     match len > 1u64 && idx < len - 1u64 {
         false -> false,
         true ->
-            match idx + 1u64 < buf.length {
-                false -> false,
-                true ->
-                    match buf[idx] == buf[idx + 1u64] {
-                        true -> true,
-                        false -> has_dup_sorted_u64_loop(buf, len, idx + 1u64)
-                    }
+            match buf[idx] == buf[idx + 1u64] {
+                true -> true,
+                false -> has_dup_sorted_u64_loop(buf, len, idx + 1u64)
             }
     }
 }
@@ -413,8 +407,7 @@ machine clear_seen_loop(
     terminates by seen.length - idx
 {
     match idx < seen.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             seen[idx] = false;
             clear_seen_loop(seen, idx + 1u64)
@@ -502,8 +495,7 @@ machine demand_dfs_loop(
                                                             match s_calls == DEMAND_OK {
                                                                 false -> s_calls,
                                                                 true ->
-                                                                    match m.crossing_start <= crossings.length && m.crossing_len <= crossings.length
-                                                                        - m.crossing_start {
+                                                                    match m.crossing_start <= crossings.length && m.crossing_len <= crossings.length - m.crossing_start {
                                                                         false -> DEMAND_ERR_MISSING_PLAN,
                                                                         true -> {
                                                                             let s_cr: u64 = collect_frame_crossings_loop(
@@ -530,9 +522,8 @@ machine demand_dfs_loop(
                                                                                                 queue_len
                                                                                             );
                                                                                             let next_q_len: u64 = queue_len[0u64];
-                                                                                            match s_push == DEMAND_OK && next_q_len <= queue.length && 4097u64
-                                                                                                * (rem_unseen - 1u64) + next_q_len < 4097u64 * rem_unseen
-                                                                                                + q_len {
+                                                                                            match s_push == DEMAND_OK && next_q_len <= queue.length
+                                                                                                    && 4097u64 * (rem_unseen - 1u64) + next_q_len < 4097u64 * rem_unseen + q_len {
                                                                                                 false ->
                                                                                                     match s_push == DEMAND_OK {
                                                                                                         true -> DEMAND_ERR_CAPACITY,
@@ -624,33 +615,42 @@ public machine project_caller_demand(
                 false -> DemandResult { status: st, frame_count: 0u64, crossing_count: 0u64 },
                 true -> {
                     let nf: u64 = flen[0u64];
-                    match nf > 1u64 {
-                        true -> {
-                            sort_u64_heapsort(out_frames, nf);
-                        },
-                        false -> {}
-                    };
-                    match has_dup_sorted_u64_loop(@out_frames[..], nf, 0u64) {
-                        true -> DemandResult {
-                                status: DEMAND_ERR_DUP_FRAME,
+                    let nc: u64 = crlen[0u64];
+                    match nf <= out_frames.length && nc <= out_crossings.length {
+                        false -> DemandResult {
+                                status: DEMAND_ERR_CAPACITY,
                                 frame_count: 0u64,
                                 crossing_count: 0u64
                             },
-                        false -> {
-                            let nc: u64 = crlen[0u64];
-                            match nc > 1u64 {
+                        true -> {
+                            match nf > 1u64 {
                                 true -> {
-                                    sort_u64_heapsort(out_crossings, nc);
+                                    sort_u64_heapsort(out_frames, nf);
                                 },
                                 false -> {}
                             };
-                            match has_dup_sorted_u64_loop(@out_crossings[..], nc, 0u64) {
+                            match has_dup_sorted_u64_loop(@out_frames[..], nf, 0u64) {
                                 true -> DemandResult {
-                                        status: DEMAND_ERR_DUP_CROSSING,
+                                        status: DEMAND_ERR_DUP_FRAME,
                                         frame_count: 0u64,
                                         crossing_count: 0u64
                                     },
-                                false -> DemandResult { status: DEMAND_OK, frame_count: nf, crossing_count: nc }
+                                false -> {
+                                    match nc > 1u64 {
+                                        true -> {
+                                            sort_u64_heapsort(out_crossings, nc);
+                                        },
+                                        false -> {}
+                                    };
+                                    match has_dup_sorted_u64_loop(@out_crossings[..], nc, 0u64) {
+                                        true -> DemandResult {
+                                                status: DEMAND_ERR_DUP_CROSSING,
+                                                frame_count: 0u64,
+                                                crossing_count: 0u64
+                                            },
+                                        false -> DemandResult { status: DEMAND_OK, frame_count: nf, crossing_count: nc }
+                                    }
+                                }
                             }
                         }
                     }

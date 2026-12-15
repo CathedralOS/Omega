@@ -272,4 +272,50 @@ public machine test_fixed_array_bitmask_coverage_and_multi_element_fallback()
 
     // Skipping uncovered outer pos 0 falls through to inner pos 1 and succeeds!
     require_true(|ro|::reference_origin_is_covered(@types[..], @fields[..], 3u64, @mutable steps[..], actual_nested, @allowed_inner_split[..]));
+
+    // Negative twins: unknown ProjStep.kind, unknown OriginSource extent/access, and wrapping/OOB spans fail closed.
+    let bad_kind_steps: [|ro|::ProjStep; 1] = [|ro|::ProjStep { kind: 99u8, id: 0u64 }];
+    let r_bad_kind: |ro|::LookupU64 = |ro|::reference_origin_type(@types[..], @fields[..], 2u64, @bad_kind_steps[..], 0u64, 1u64);
+    require_true(!r_bad_kind.found);
+
+    let r_wrap_span: |ro|::LookupU64 = |ro|::reference_origin_type(@types[..], @fields[..], 2u64, @steps[..], 18446744073709551615u64, 2u64);
+    require_true(!r_wrap_span.found);
+
+    let bad_extent_src: |ro|::OriginSource = |ro|::OriginSource {
+        place: 1u64,
+        access: |ro|::ACCESS_SHARED,
+        extent: 9u8,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    require_true(!|ro|::reference_origin_refines(@types[..], @fields[..], 2u64, @steps[..], bad_extent_src, bad_extent_src));
+
+    let bad_access_src: |ro|::OriginSource = |ro|::OriginSource {
+        place: 1u64,
+        access: 9u8,
+        extent: |ro|::EXTENT_PROJECTED,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    require_true(!|ro|::reference_origin_refines(@types[..], @fields[..], 2u64, @steps[..], bad_access_src, bad_access_src));
+
+    let wrap_actual: |ro|::OriginSource = |ro|::OriginSource {
+        place: 1u64,
+        access: |ro|::ACCESS_SHARED,
+        extent: |ro|::EXTENT_PROJECTED,
+        path_start: 18446744073709551615u64,
+        path_len: 2u64
+    };
+    require_true(!|ro|::reference_origin_is_covered(@types[..], @fields[..], 3u64, @mutable steps[..], wrap_actual, @allowed_inner_split[..]));
+    require_true(!|ro|::transfers_existing(
+        @types[..],
+        @fields[..],
+        2u64,
+        |ro|::ACCESS_SHARED,
+        |ro|::EXTENT_PROJECTED,
+        0u64,
+        @steps[..],
+        18446744073709551615u64,
+        2u64
+    ));
 }
