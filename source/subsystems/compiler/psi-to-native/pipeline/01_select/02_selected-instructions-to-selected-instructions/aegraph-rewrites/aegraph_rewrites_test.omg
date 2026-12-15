@@ -594,3 +594,147 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
     );
     require_true(c_fold.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 35u64);
 }
+
+public machine test_aegraph_rewrites_parity_and_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+
+    // 1. known_flags_eval rejects !has and invalid condition tags; rewrite_select refuses unknown cond.
+    let no_flags: |cap|::KnownFlagOutcome = |cap|::known_flags_none();
+    let some_flags: |cap|::KnownFlagOutcome = |cap|::known_flags_some(10u64, 5u64);
+    require_true(!|cap|::known_flags_eval(no_flags, |cap|::COND_EQ));
+    require_true(|cap|::known_flags_eval(some_flags, |cap|::COND_IGT));
+    require_true(!|cap|::known_flags_eval(some_flags, 10u8));
+    require_true(!|cap|::known_flags_eval(some_flags, 255u8));
+    let caps_flags: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(some_flags);
+    let bad_select: |cap|::ENode = |cap|::ENode {
+        a: 1u64,
+        b: 2u64,
+        c: 0u64,
+        imm: 0u64,
+        kind: |cap|::ENODE_SELECT,
+        aux: 99u8,
+        aux2: 0u8
+    };
+    let c_bad_sel: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        bad_select,
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_bad_sel.union_len == 0u64);
+
+    // 2. Inverted ValueRange (min_v > max_v) fails closed across all range helpers and ShrSImm.
+    let inverted: |cap|::ValueRange = |cap|::ValueRange { has: true, min_v: 100i64, max_v: 0i64 };
+    require_true(!|cap|::fits_in_i16(inverted));
+    require_true(|cap|::range_unsigned_bit_width(inverted) == 255u8);
+    require_true(!|cap|::range_fits_signed_bits(inverted, 8u8));
+    bufs.ranges[0u64] = inverted;
+    let c_inv_shrs: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        1u64,
+        |cap|::enode_unary(|cap|::ENODE_SHR_S_IMM, 0u64, 4u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_inv_shrs.equiv_len == 0u64);
+
+    // 3. Sext constant folding matches Rust two's complement sign extension.
+    bufs.const_has[2u64] = true;
+    bufs.const_val[2u64] = 128u64;
+    let c_sext_neg: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        |cap|::enode_unary(|cap|::ENODE_SEXT, 2u64, 8u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_sext_neg.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 18446744073709551488u64);
+
+    // 4. bypass_inner_extension: Zext(Sext(x, 16), 8) -> Zext(x, 8), while Zext(Sext(x, 8), 16) does NOT bypass.
+    bufs.nodes[4u64] = |cap|::enode_unary(|cap|::ENODE_SEXT, 0u64, 16u64);
+    bufs.class_head[4u64] = 4u64;
+    let c_bypass_ok: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5u64,
+        |cap|::enode_unary(|cap|::ENODE_ZEXT, 4u64, 8u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_bypass_ok.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.imm == 8u64);
+
+    bufs.nodes[6u64] = |cap|::enode_unary(|cap|::ENODE_SEXT, 0u64, 8u64);
+    bufs.class_head[6u64] = 6u64;
+    let c_bypass_no: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        7u64,
+        |cap|::enode_unary(|cap|::ENODE_ZEXT, 6u64, 16u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_bypass_no.equiv_len == 0u64);
+
+    // 5. Mismatched parallel table lengths (const_has vs const_val) fail closed without fabricating 0.
+    let c_mismatch: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        8u64,
+        |cap|::enode_unary(|cap|::ENODE_SEXT, 2u64, 8u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[0u64..1u64],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_mismatch.equiv_len == 0u64 && c_mismatch.union_len == 0u64);
+}

@@ -109,42 +109,54 @@ machine signed_key(
     x ^ 9223372036854775808u64
 }
 
+public machine is_valid_cond(
+    cond: u8
+) -> bool {
+    cond <= COND_IGT
+}
+
 public machine known_flags_eval(
     f: KnownFlagOutcome,
     cond: u8
 ) -> bool {
-    let sl: u64 = signed_key(f.lhs);
-    let sr: u64 = signed_key(f.rhs);
-    transition cond {
-        0u8 -> {
-            f.lhs == f.rhs
-        },
-        1u8 -> {
-            f.lhs != f.rhs
-        },
-        2u8 -> {
-            f.lhs < f.rhs
-        },
-        3u8 -> {
-            sl < sr
-        },
-        4u8 -> {
-            f.lhs >= f.rhs
-        },
-        5u8 -> {
-            sl >= sr
-        },
-        6u8 -> {
-            f.lhs <= f.rhs
-        },
-        7u8 -> {
-            sl <= sr
-        },
-        8u8 -> {
-            f.lhs > f.rhs
-        },
-        _ -> {
-            sl > sr
+    transition !f.has {
+        true -> false,
+        false -> {
+            let sl: u64 = signed_key(f.lhs);
+            let sr: u64 = signed_key(f.rhs);
+            transition cond {
+                0u8 -> {
+                    f.lhs == f.rhs
+                },
+                1u8 -> {
+                    f.lhs != f.rhs
+                },
+                2u8 -> {
+                    f.lhs < f.rhs
+                },
+                3u8 -> {
+                    sl < sr
+                },
+                4u8 -> {
+                    f.lhs >= f.rhs
+                },
+                5u8 -> {
+                    sl >= sr
+                },
+                6u8 -> {
+                    f.lhs <= f.rhs
+                },
+                7u8 -> {
+                    sl <= sr
+                },
+                8u8 -> {
+                    f.lhs > f.rhs
+                },
+                9u8 -> {
+                    sl > sr
+                },
+                _ -> false
+            }
         }
     }
 }
@@ -526,10 +538,40 @@ public machine fits_i32_bits(
     x <= 2147483647u64 || x >= 18446744071562067968u64
 }
 
+public machine sign_extend_bits(
+    value: u64,
+    bits: u64
+) -> u64 {
+    transition bits {
+        8u64 -> {
+            let low: u64 = value & 255u64;
+            match (low & 128u64) != 0u64 {
+                true -> low | 18446744073709551360u64,
+                false -> low
+            }
+        },
+        16u64 -> {
+            let low: u64 = value & 65535u64;
+            match (low & 32768u64) != 0u64 {
+                true -> low | 18446744073709486080u64,
+                false -> low
+            }
+        },
+        32u64 -> {
+            let low: u64 = value & 4294967295u64;
+            match (low & 2147483648u64) != 0u64 {
+                true -> low | 18446744069414584320u64,
+                false -> low
+            }
+        },
+        _ -> value
+    }
+}
+
 public machine fits_in_i16(
     r: ValueRange
 ) -> bool {
-    r.has && r.min_v >= -32768i64 && r.max_v <= 32767i64
+    r.has && r.min_v <= r.max_v && r.min_v >= -32768i64 && r.max_v <= 32767i64
 }
 
 // Minimum unsigned bit width `w` (1..=63) such that `0 <= r.min_v <= r.max_v < 2^w`, or 255 if none.
@@ -537,7 +579,7 @@ public machine range_unsigned_bit_width(
     r: ValueRange
 ) -> u8 {
     let mv: i64 = r.max_v;
-    transition !r.has || r.min_v < 0i64 || mv < 0i64 {
+    transition !r.has || r.min_v > mv || r.min_v < 0i64 || mv < 0i64 {
         true -> 255u8,
         false -> {
             let hi: u64 = mv as u64;
@@ -564,7 +606,7 @@ public machine range_fits_signed_bits(
     r: ValueRange,
     bits: u8
 ) -> bool {
-    transition !r.has {
+    transition !r.has || r.min_v > r.max_v {
         true -> false,
         false -> {
             transition bits {
