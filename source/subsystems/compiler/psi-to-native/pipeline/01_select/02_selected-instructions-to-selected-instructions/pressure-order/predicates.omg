@@ -339,7 +339,46 @@ machine replay_plan_steps_loop(
                                                     )
                                             },
                                         _ ->
-                                            // EVENT_BARRIER
+                                            match ev_kind == EVENT_BARRIER {
+                                                false -> invalid,
+                                                true ->
+                                                    replay_plan_steps_loop(
+                                                        events,
+                                                        event_count,
+                                                        tests,
+                                                        test_count,
+                                                        identities,
+                                                        steps,
+                                                        step_count,
+                                                        step_index + 1u64,
+                                                        next_event + 1u64,
+                                                        consumed,
+                                                        ready_mask,
+                                                        before_cost,
+                                                        after_cost,
+                                                        minimum_cost
+                                                    )
+                                            }
+                                    }
+                            }
+                        }
+                    },
+                _ ->
+                    match step.step_kind == STEP_CONSUME {
+                        false -> invalid,
+                        true ->
+                            match consumed >= test_count || consumed >= tests.length || step.event_pos >= next_event {
+                                true -> invalid,
+                                _ -> {
+                                    let expected: PredicateTest = tests[consumed];
+                                    let actual: PredicateTest = PredicateTest {
+                                        event_pos: step.event_pos,
+                                        has_equals: step.has_equals,
+                                        equals_value: step.equals_value
+                                    };
+                                    match !pred_test_eq(expected, actual) {
+                                        true -> invalid,
+                                        _ ->
                                             replay_plan_steps_loop(
                                                 events,
                                                 event_count,
@@ -349,49 +388,16 @@ machine replay_plan_steps_loop(
                                                 steps,
                                                 step_count,
                                                 step_index + 1u64,
-                                                next_event + 1u64,
-                                                consumed,
+                                                next_event,
+                                                consumed + 1u64,
                                                 ready_mask,
                                                 before_cost,
                                                 after_cost,
                                                 minimum_cost
                                             )
                                     }
+                                }
                             }
-                        }
-                    },
-                _ ->
-                    // STEP_CONSUME
-                    match consumed >= test_count || consumed >= tests.length || step.event_pos >= next_event {
-                        true -> invalid,
-                        _ -> {
-                            let expected: PredicateTest = tests[consumed];
-                            let actual: PredicateTest = PredicateTest {
-                                event_pos: step.event_pos,
-                                has_equals: step.has_equals,
-                                equals_value: step.equals_value
-                            };
-                            match !pred_test_eq(expected, actual) {
-                                true -> invalid,
-                                _ ->
-                                    replay_plan_steps_loop(
-                                        events,
-                                        event_count,
-                                        tests,
-                                        test_count,
-                                        identities,
-                                        steps,
-                                        step_count,
-                                        step_index + 1u64,
-                                        next_event,
-                                        consumed + 1u64,
-                                        ready_mask,
-                                        before_cost,
-                                        after_cost,
-                                        minimum_cost
-                                    )
-                            }
-                        }
                     }
             }
         },
@@ -430,7 +436,8 @@ public machine check_predicate_plan(
         after_cost: 0u64,
         minimum_cost: 0u64
     };
-    match event_count > events.length || event_count > MAX_PRED_EVENTS || test_count < 2u64 || test_count > tests.length || test_count > MAX_PRED_TERMS
+    let operator_valid: bool = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
+    match !operator_valid || event_count > events.length || event_count > MAX_PRED_EVENTS || test_count < 2u64 || test_count > tests.length || test_count > MAX_PRED_TERMS
             || trace_lazy_count > trace_lazy.length || trace_lazy_count > MAX_PRED_TERMS || plan_lazy_count > plan_lazy.length || plan_step_count > plan_steps.length {
         true -> invalid,
         _ ->
