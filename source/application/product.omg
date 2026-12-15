@@ -77,7 +77,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution_policy" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cli_argument_policies" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cli_subcommand_arguments" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_manifest_extraction" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_entry" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 13] = [
         Build::service::<|process_authority|::StandardInput>(builder),

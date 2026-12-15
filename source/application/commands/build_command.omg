@@ -8,7 +8,7 @@ use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
 // Parse once and retain the checked workspace for every requested target.
 use commands/read_file.omg as input;
 use commands/source_diagnostics.omg as diagnostics;
-use {build_manifest_extraction}/build_manifest_extraction.omg as extract;
+use {build_entry}/build_entry.omg as entry;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
@@ -37,7 +37,7 @@ public data Project {
     emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
     image: [u8; 65536];
-    manifest: |planner|::ParsedBuildManifest;
+    roots: |planner|::EntryDeclarations;
 }
 
 machine report_fs_error(
@@ -107,31 +107,26 @@ machine report_source_error(
     source_error(command, "", path, @position[..length], ": ", reason);
 }
 
-machine extract_all_root_machines(
+machine read_entries(
     source_bytes: @[u8],
-    parsed: @|syntax|::ParsedText,
-    manifest: @mutable |planner|::ParsedBuildManifest
-) {
-    |planner|::manifest_init(manifest);
-    mutable context: |extract|::AstExtractContext;
-    |extract|::extract_context_init(@mutable context);
-    let root_count: u64 = parsed.roots.count;
-    let decoded_len: u64 = parsed.tokens.decoded_byte_len;
-    transition root_count <= parsed.roots.items.length && decoded_len <= parsed.tokens.decoded_bytes.length {
+    parsed: @|syntax|::ParsedText
+) -> |planner|::EntryDeclarations {
+    mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
+    let count: u64 = parsed.roots.count;
+    match count <= parsed.roots.items.length {
         false -> {
-            manifest.has_capacity_overflow = true;
+            roots.malformed = true;
         },
-        true -> walk_parsed_roots(source_bytes, @parsed.tokens.decoded_bytes[0u64..decoded_len], parsed, @mutable context, root_count, 0u64, manifest)
-    }
+        true -> walk_parsed_roots(source_bytes, parsed, count, 0u64, @mutable roots)
+    };
+    roots
 
     machine walk_parsed_roots(
         bytes: @[u8],
-        decoded_bytes: @[u8],
         parsed_file: @|syntax|::ParsedText,
-        extract_context: @mutable |extract|::AstExtractContext,
         root_count: u64,
         root_index: u64,
-        out_manifest: @mutable |planner|::ParsedBuildManifest
+        entries: @mutable |planner|::EntryDeclarations
     )
         requires root_count <= parsed_file.roots.items.length && root_index <= root_count
         terminates by root_count - root_index
@@ -144,26 +139,17 @@ machine extract_all_root_machines(
                     |parser|::Root::Data { item } -> {
                         match item {
                             |records|::DataItem::Definition { definition } -> {
-                                |extract|::extract_root_data_into_manifest(bytes, @parsed_file.roots.tables, definition.name, out_manifest);
+                                |entry|::record_data(bytes, @parsed_file.roots.tables, definition.name, entries);
                             },
                             |records|::DataItem::Alias { .. } -> {}
                         };
                     },
                     |parser|::Root::Machine { declaration } -> {
-                        |extract|::extract_root_machine_into_manifest(
-                            bytes,
-                            decoded_bytes,
-                            @parsed_file.roots.tables,
-                            @parsed_file.roots.members[..],
-                            @parsed_file.roots.parameters,
-                            declaration,
-                            extract_context,
-                            out_manifest
-                        );
+                        |entry|::record_machine(bytes, @parsed_file.roots.tables, @parsed_file.roots.members[..], declaration, entries);
                     },
                     _ -> {}
                 };
-                walk_parsed_roots(bytes, decoded_bytes, parsed_file, extract_context, root_count, root_index + 1u64, out_manifest)
+                walk_parsed_roots(bytes, parsed_file, root_count, root_index + 1u64, entries)
             }
         }
     }
@@ -174,7 +160,7 @@ public machine parse_source(
     display_path: @[u8],
     source_bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText,
-    manifest: @mutable |planner|::ParsedBuildManifest
+    roots: @mutable |planner|::EntryDeclarations
 ) -> bool
     reaches |process|::StandardError
     crashes? Trap
@@ -207,13 +193,22 @@ public machine parse_source(
                     false
                 },
                 |syntax|::ParseResult::Complete -> {
-                    extract_all_root_machines(source_bytes, parsed, manifest);
-                    transition manifest.free_build_machine_count == 0 && manifest.free_main_machine_count > 1 {
-                        true -> {
+                    let entries: |planner|::EntryDeclarations = read_entries(source_bytes, parsed);
+                    roots.free_build_machine_count = entries.free_build_machine_count;
+                    roots.free_main_machine_count = entries.free_main_machine_count;
+                    roots.declares_build_plan = entries.declares_build_plan;
+                    roots.authored_entry = entries.authored_entry;
+                    roots.malformed = entries.malformed;
+                    transition {
+                        roots.free_build_machine_count > 1 -> {
+                            source_error(command, "multiple free build machines in ", display_path, "", "", "");
+                            false
+                        },
+                        roots.free_build_machine_count == 0 && roots.free_main_machine_count > 1 -> {
                             source_error(command, "multiple free main machines in ", display_path, "", "", "");
                             false
                         },
-                        false -> true
+                        _ -> true
                     }
                 }
             }
@@ -254,15 +249,15 @@ public machine load(
                         manifest_path,
                         source,
                         @mutable project.workspace.parsed,
-                        @mutable project.manifest
+                        @mutable project.roots
                     );
-                    match parsed && project.manifest.free_build_machine_count == 0 && project.manifest.free_main_machine_count <= 1 {
+                    match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
                         true -> {
                             project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete;
                         },
                         false -> {}
                     };
-                    match parsed && project.manifest.free_build_machine_count > 0 {
+                    match parsed && project.roots.free_build_machine_count > 0 {
                         true -> |build_sources|::retain(source, @mutable project.build_inputs) || failure("omega: build source exceeds hosted storage"),
                         false -> parsed
                     }
@@ -287,18 +282,6 @@ machine failure(
     false
 }
 
-// Both commands plan the named file using its staged logical name. A Build
-// declaration takes precedence over any application machine in that file.
-public machine select_target(
-    manifest: @|planner|::ParsedBuildManifest,
-    logical_path: @[u8],
-    target: u8,
-    request: |planner|::BuildPlanRequest,
-    plan: @mutable |planner|::ValidatedBuildPlan
-) {
-    |planner|::plan_build_manifest(manifest, logical_path, |targets|::profile_target_name(target), request, plan);
-}
-
 public data BuildInputResult [copy] {
     case InvalidSelection;
     case Capacity;
@@ -309,7 +292,7 @@ public data BuildInputResult [copy] {
 }
 
 public machine prepare_build(
-    plan: @|planner|::ValidatedBuildPlan,
+    plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -486,8 +469,7 @@ public machine plan_target(
     plan_request.offline = request.offline;
     plan_request.run_tests = request.tests;
     plan_request.compare_tests = request.compare_tests;
-    mutable plan: |planner|::ValidatedBuildPlan;
-    select_target(@project.manifest, logical_path, directory.target, plan_request, @mutable plan);
+    let plan: |planner|::SelectedStage = |planner|::select_stage(project.roots, logical_path, |targets|::profile_target_name(directory.target), plan_request);
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
     transition {
         plan.status != |planner|::PLAN_OK -> {
@@ -502,7 +484,7 @@ public machine plan_target(
         },
         request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
-        !slot.exists && (!plan_request.check_only || project.manifest.free_main_machine_count != 0) -> failure("omega: missing program entry"),
+        !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         !project.checked -> failure("omega: could not check the selected source"),
         plan_request.check_only -> {
             transition {

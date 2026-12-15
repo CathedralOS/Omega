@@ -117,6 +117,25 @@ public data AuthoredBinding [copy] {
     implementation_generation: u32;
 }
 
+// The source-entry decision precedes execution of the Build machine.
+// Its statements do not declare a Product, dependencies or bindings yet.
+public data EntryDeclarations [copy] {
+    free_build_machine_count: u64;
+    declares_build_plan: bool;
+    authored_entry: |build_source|::BuildSourceSelection;
+    free_main_machine_count: u64;
+    malformed: bool;
+}
+
+public data SelectedStage [copy] {
+    status: u8;
+    stage_selection: |build_decls|::StageSelectionOutcome;
+    build_prelude: |build_library|::BuildPreludeDecision;
+    authored_entry: |build_source|::BuildSourceSelection;
+    selected_target_profile: u8;
+    default_main_slot: |target_prof|::EntrySlotInfo;
+}
+
 public data ParsedBuildManifest {
     text_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     text_len: u64;
@@ -1687,14 +1706,85 @@ public machine plan_package_graph(
     }
 }
 
-// The hosted loader has one selected file. Source joins must use the whole
-// root inventory so a product-local BuildPlan receives a scoped alias.
-machine selected_file_prelude(
+public machine manifest_entries(
     manifest: @ParsedBuildManifest
-) -> |build_library|::BuildPreludeDecision {
-    let entry: |build_source|::BuildSourceSelection = manifest.authored_entry;
-    let roots: [|build_library|::SourceRootSummary; 1] = [|build_library|::SourceRootSummary { source_id: entry.source_id, has_build_machine: manifest.free_build_machine_count == 1, declares_build_data: manifest.declares_build_plan }];
-    |build_library|::prepare_build_prelude(@roots[..], entry.span_start < entry.span_end, entry.source_id)
+) -> EntryDeclarations {
+    EntryDeclarations {
+        free_build_machine_count: manifest.free_build_machine_count,
+        free_main_machine_count: manifest.free_main_machine_count,
+        authored_entry: manifest.authored_entry,
+        declares_build_plan: manifest.declares_build_plan,
+        malformed: manifest.has_malformed_statement
+    }
+}
+
+// StageRoots::prepare and the default target slot. This is the same root
+// choice for source checking, running and final Product validation.
+public machine select_stage(
+    roots: EntryDeclarations,
+    path: @[u8],
+    requested_target_name: @[u8],
+    request: BuildPlanRequest
+) -> SelectedStage {
+    let stage_input: |build_decls|::StageSelectionInput = |build_decls|::StageSelectionInput {
+        is_successor: request.is_successor,
+        root_is_dir: request.root_is_dir,
+        dir_has_build_omg: request.dir_has_build_omg,
+        same_canonical_spelling: true,
+        selected_is_regular_file: true,
+        free_build_machine_count: roots.free_build_machine_count,
+        has_free_main_machine: roots.free_main_machine_count > 0u64,
+        candidate_main_differs_from_entry: true,
+        candidate_main_is_file: true
+    };
+    let stage_outcome: |build_decls|::StageSelectionOutcome = |build_decls|::select_stage_roots(stage_input);
+    let chosen_profile: u8 = match requested_target_name.length > 0u64 {
+        true -> |target_prof|::profile_from_target_name(requested_target_name),
+        false -> |target_prof|::PROFILE_LINUX_X64
+    };
+    let bind_main: bool = !stage_outcome.has_build_root && roots.free_main_machine_count == 1;
+    let default_slot: |target_prof|::EntrySlotInfo = match !bind_main {
+        true -> |target_prof|::entry_slot_none(),
+        false -> |target_prof|::profile_program_entry_slot(chosen_profile)
+    };
+    let status: u8 = match {
+        roots.malformed -> PLAN_ERR_SYNTAX_OR_MALFORMED,
+        !|build_decls|::build_entry_is_valid(path) || |portable_paths|::validate_canonical_relative_path(path) != |portable_paths|::PATH_OK ->
+            PLAN_ERR_INVALID_MANIFEST_PATH,
+        stage_outcome.status == |build_decls|::STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES -> PLAN_ERR_MULTIPLE_BUILD_MACHINES,
+        stage_outcome.status != |build_decls|::STAGE_STATUS_OK -> PLAN_ERR_MISSING_BUILD_MACHINE,
+        !stage_outcome.has_build_root && roots.free_main_machine_count == 0 && !request.check_only -> PLAN_ERR_MISSING_MAIN,
+        !stage_outcome.has_build_root && roots.free_main_machine_count > 1 -> PLAN_ERR_MULTIPLE_MAIN,
+        chosen_profile == |target_prof|::PROFILE_NONE -> PLAN_ERR_INVALID_TARGET,
+        !|target_prof|::profile_has_native_realization(chosen_profile) || (bind_main && !default_slot.exists) -> PLAN_ERR_TARGET_NOT_REALIZABLE,
+        _ -> PLAN_OK
+    };
+    transition status != PLAN_OK {
+        true -> SelectedStage {
+                status: status,
+                default_main_slot: |target_prof|::entry_slot_none(),
+                ..
+            },
+        false -> {
+            mutable selected: SelectedStage = SelectedStage {
+                status: PLAN_OK,
+                stage_selection: stage_outcome,
+                selected_target_profile: chosen_profile,
+                default_main_slot: default_slot,
+                ..
+            };
+            match stage_outcome.has_build_root {
+                true -> {
+                    let entry: |build_source|::BuildSourceSelection = roots.authored_entry;
+                    let files: [|build_library|::SourceRootSummary; 1] = [|build_library|::SourceRootSummary { source_id: entry.source_id, has_build_machine: true, declares_build_data: roots.declares_build_plan }];
+                    selected.authored_entry = entry;
+                    selected.build_prelude = |build_library|::prepare_build_prelude(@files[..], entry.span_start < entry.span_end, entry.source_id);
+                },
+                false -> {}
+            };
+            selected
+        }
+    }
 }
 
 machine fail_plan(
@@ -1702,6 +1792,8 @@ machine fail_plan(
     status: u8
 ) {
     out_plan.status = status;
+    out_plan.authored_entry = |build_source|::BuildSourceSelection { .. };
+    out_plan.build_prelude = |build_library|::BuildPreludeDecision { .. };
     out_plan.entry_contracts = |contracts|::EntryContractSelection { .. };
     out_plan.binding_count = 0;
 }
@@ -1745,8 +1837,6 @@ public machine plan_build_manifest(
         manifest.has_invalid_root_slot -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
         manifest.has_invalid_optimization -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
         manifest.text_len > MAX_MANIFEST_TEXT_BYTES || manifest.dependency_count > MAX_MANIFEST_DEPS -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
-        !|build_decls|::build_entry_is_valid(manifest_relative_path) || |portable_paths|::validate_canonical_relative_path(manifest_relative_path) != |portable_paths|::PATH_OK ->
-            fail_plan(out_plan, PLAN_ERR_INVALID_MANIFEST_PATH),
         _ -> continue_stage_selection(manifest, manifest_relative_path, requested_target_name, request, out_plan)
     }
 
@@ -1759,30 +1849,16 @@ public machine plan_build_manifest(
     )
         requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
     {
-        // 2. Canonical stage-root selection (`build_declarations.omg::select_stage_roots`).
-        let stage_input: |build_decls|::StageSelectionInput = |build_decls|::StageSelectionInput {
-            is_successor: request.is_successor,
-            root_is_dir: request.root_is_dir,
-            dir_has_build_omg: request.dir_has_build_omg,
-            same_canonical_spelling: true,
-            selected_is_regular_file: true,
-            free_build_machine_count: manifest.free_build_machine_count,
-            has_free_main_machine: manifest.free_main_machine_count > 0u64,
-            candidate_main_differs_from_entry: true,
-            candidate_main_is_file: true
-        };
-        let stage_outcome: |build_decls|::StageSelectionOutcome = |build_decls|::select_stage_roots(stage_input);
-        out_plan.stage_selection = stage_outcome;
+        let stage: SelectedStage = select_stage(manifest_entries(manifest), manifest_relative_path, requested_target_name, request);
+        out_plan.stage_selection = stage.stage_selection;
+        out_plan.selected_target_profile = stage.selected_target_profile;
+        out_plan.default_main_slot = stage.default_main_slot;
+        out_plan.authored_entry = stage.authored_entry;
+        out_plan.build_prelude = stage.build_prelude;
         transition {
-            stage_outcome.status == |build_decls|::STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES -> fail_plan(out_plan, PLAN_ERR_MULTIPLE_BUILD_MACHINES),
-            stage_outcome.status != |build_decls|::STAGE_STATUS_OK -> fail_plan(out_plan, PLAN_ERR_MISSING_BUILD_MACHINE),
-            !stage_outcome.has_build_root -> {
-                // Core's default Build leaves the selected file as the Product root.
-                // Source checks may leave the entry unbound. A present main
-                // must still satisfy the selected target contract.
+            stage.status != PLAN_OK -> fail_plan(out_plan, stage.status),
+            !stage.stage_selection.has_build_root -> {
                 transition {
-                    manifest.free_main_machine_count == 0u64 && !request.check_only -> fail_plan(out_plan, PLAN_ERR_MISSING_MAIN),
-                    manifest.free_main_machine_count > 1u64 -> fail_plan(out_plan, PLAN_ERR_MULTIPLE_MAIN),
                     manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 ->
                         fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
                     _ -> {
@@ -1793,7 +1869,7 @@ public machine plan_build_manifest(
                                 out_plan.product_kind = PRODUCT_KIND_APPLICATION;
                                 out_plan.declaration_kind = |build_decls|::BUILD_DECL_APPLICATION;
                                 out_plan.entry_path = stored_entry.span;
-                                continue_targets_and_settings(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+                                continue_targets_and_settings(manifest, manifest_relative_path, request, out_plan)
                             }
                         }
                     }
@@ -1804,14 +1880,13 @@ public machine plan_build_manifest(
             manifest.product_kind == PRODUCT_KIND_WORKSPACE -> fail_plan(out_plan, PLAN_ERR_WORKSPACE_NO_PRODUCT),
             manifest.product_kind == PRODUCT_KIND_NONE || manifest.product_kind > PRODUCT_KIND_INTERPRETED_BUILD ->
                 fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
-            _ -> continue_product_and_root(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+            _ -> continue_product_and_root(manifest, manifest_relative_path, request, out_plan)
         }
     }
 
     machine continue_product_and_root(
         manifest: @ParsedBuildManifest,
         manifest_relative_path: @[u8],
-        requested_target_name: @[u8],
         request: BuildPlanRequest,
         out_plan: @mutable ValidatedBuildPlan
     )
@@ -1897,7 +1972,7 @@ public machine plan_build_manifest(
                 };
                 transition package_root_status != PLAN_OK {
                     true -> fail_plan(out_plan, package_root_status),
-                    false -> continue_targets_and_settings(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+                    false -> continue_targets_and_settings(manifest, manifest_relative_path, request, out_plan)
                 }
             }
         }
@@ -1906,30 +1981,18 @@ public machine plan_build_manifest(
     machine continue_targets_and_settings(
         manifest: @ParsedBuildManifest,
         manifest_relative_path: @[u8],
-        requested_target_name: @[u8],
         request: BuildPlanRequest,
         out_plan: @mutable ValidatedBuildPlan
     )
         requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
     {
         // 4. Target profile validation & CheckedProduct target partitioning.
-        let chosen_profile: u8 = match requested_target_name.length > 0u64 {
-            true -> |target_prof|::profile_from_target_name(requested_target_name),
-            false -> |target_prof|::PROFILE_LINUX_X64
-        };
-        let bind_main: bool = !out_plan.stage_selection.has_build_root && manifest.free_main_machine_count == 1;
-        let default_slot: |target_prof|::EntrySlotInfo = match !bind_main {
-            true -> |target_prof|::entry_slot_none(),
-            false -> |target_prof|::profile_program_entry_slot(chosen_profile)
-        };
+        let chosen_profile: u8 = out_plan.selected_target_profile;
+        let default_slot: |target_prof|::EntrySlotInfo = out_plan.default_main_slot;
+        let bind_main: bool = default_slot.exists;
         transition {
-            chosen_profile == |target_prof|::PROFILE_NONE -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
-            !|target_prof|::profile_has_native_realization(chosen_profile) -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
-            bind_main && !default_slot.exists -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
             !select_product_entries(manifest, out_plan, chosen_profile, bind_main) -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
             _ -> {
-                out_plan.selected_target_profile = chosen_profile;
-                out_plan.default_main_slot = default_slot;
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
                 let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
                 let stage_deployments_mask: u16 = bound_mask | requested_mask;
@@ -2096,13 +2159,6 @@ public machine plan_build_manifest(
                                 transition !measurement_ok || scalar_status != |build_scalars|::SCALAR_OK {
                                     true -> fail_plan(out_plan, PLAN_ERR_MEASUREMENT_MISMATCH),
                                     false -> {
-                                        match out_plan.stage_selection.has_build_root {
-                                            true -> {
-                                                out_plan.authored_entry = manifest.authored_entry;
-                                                out_plan.build_prelude = selected_file_prelude(manifest);
-                                            },
-                                            false -> {}
-                                        };
                                         out_plan.status = PLAN_OK;
                                     }
                                 }
