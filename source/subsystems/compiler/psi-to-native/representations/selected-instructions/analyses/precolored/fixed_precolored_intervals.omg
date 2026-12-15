@@ -183,15 +183,24 @@ public machine resolve_point(
     frags: @[LiveFragmentRow],
     frag_len: u64
 ) -> ResolvedPoint {
-    transition (c.site_tag == SITE_ENTRY) {
-        true -> {
-            let first: ResolvedPoint = first_fragment_start_for_vreg(frags, frag_len, 0u64, c.virtual_register);
-            transition (first.status != INTERVAL_OK) {
-                true -> first,
-                false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, first.point, 0u64, 0u32)
+    transition (frag_len > frags.length || c.access > ACCESS_USE_DEF || (c.site_tag != SITE_ENTRY && c.site_tag != SITE_OPERAND)) {
+        true -> ResolvedPoint {
+                status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+                block: 0u32,
+                point: c.point
+            },
+        false -> {
+            transition (c.site_tag == SITE_ENTRY) {
+                true -> {
+                    let first: ResolvedPoint = first_fragment_start_for_vreg(frags, frag_len, 0u64, c.virtual_register);
+                    transition (first.status != INTERVAL_OK) {
+                        true -> first,
+                        false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, first.point, 0u64, 0u32)
+                    }
+                },
+                false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, c.point, 0u64, 0u32)
             }
-        },
-        false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, c.point, 0u64, 0u32)
+        }
     }
 }
 
@@ -247,7 +256,10 @@ public machine require_view(
     point: u32,
     view: u16
 ) -> u8 {
-    require_view_loop(spans, span_len, cand_pool, 0u64, vreg, block, point, view, 0u64, 0u64)
+    transition (span_len > spans.length) {
+        true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+        false -> require_view_loop(spans, span_len, cand_pool, 0u64, vreg, block, point, view, 0u64, 0u64)
+    }
 }
 
 machine interval_less(
@@ -558,5 +570,14 @@ public machine derive_fixed_precolored_intervals(
     early_len: u64,
     out: @mutable [FixedPrecoloredInterval]
 ) -> DeriveIntervalsResult {
-    derive_intervals_loop(constraints, c_len, 0u64, frags, frag_len, spans, span_len, cand_pool, early, early_len, out, 0u64)
+    transition (c_len > constraints.length || frag_len > frags.length || span_len > spans.length || early_len > early.length) {
+        true -> DeriveIntervalsResult {
+                status: INTERVAL_ERR_CAPACITY,
+                count: 0u64,
+                error_register: 0u32,
+                error_point: 0u32,
+                error_view: 0u16
+            },
+        false -> derive_intervals_loop(constraints, c_len, 0u64, frags, frag_len, spans, span_len, cand_pool, early, early_len, out, 0u64)
+    }
 }
