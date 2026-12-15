@@ -1033,3 +1033,164 @@ public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
     let short_incoming: [u32; 1] = [0u32];
     require_true(!|sbp|::can_skip_wide_chunk_liveness(true, @blocks[..], @inherits[..], @short_incoming[..], 0u32));
 }
+
+public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // 1. analyze_vec256_slots_with_scratch tracks pointer escapes through vregs >= 64
+    //    even out of order and with dirty edge_counts scratch.
+    let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec {
+        slot_id: 0u32,
+        size_bytes: 64u32,
+        is_foreign_result_home: false,
+        is_dedicated_local: false
+    }];
+    let empty_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan {
+        inst_start: 0u32,
+        inst_count: 3u32,
+        succ0: 0u32,
+        succ1: 0u32,
+        succ_count: 0u32,
+        edge_read_mask: 0u64,
+        escape_mask: 0u32
+    }];
+    let wide_insts: [|vp|::InstOp; 3] = [
+        // Out-of-order copy: v70 -> v68 before v70 is defined!
+        |vp|::InstOp {
+            kind: |vp|::OP_COPY,
+            dst: 68u32,
+            src0: 70u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 70u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ESCAPE_USE,
+            dst: 0u32,
+            src0: 68u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        }
+    ];
+    mutable vreg_slot: [u32; 72];
+    mutable vreg_off: [u32; 72];
+    mutable worklist: [u64; 72];
+    mutable edge_counts: [u64; 72];
+    mutable edge_offsets: [u64; 73];
+    mutable write_cursors: [u64; 72];
+    mutable edge_dsts: [u64; 8];
+    mutable edge_deltas: [u32; 8];
+    edge_counts[70u64] = 99u64;
+    let esc_wide: |vp|::EscapeResult = |vp|::analyze_vec256_slots_with_scratch(
+        @slots[..],
+        @empty_blocks[..],
+        @wide_insts[..],
+        @mutable vreg_slot[..],
+        @mutable vreg_off[..],
+        @mutable worklist[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    );
+    require_true(esc_wide.escaped_mask == 1u32 && esc_wide.promotable_mask == 0u32);
+
+    // Undersized CSR scratch fails closed (escapes all eligible slots).
+    mutable tiny_wl: [u64; 4];
+    let esc_ovf: |vp|::EscapeResult = |vp|::analyze_vec256_slots_with_scratch(
+        @slots[..],
+        @empty_blocks[..],
+        @wide_insts[..],
+        @mutable vreg_slot[..],
+        @mutable vreg_off[..],
+        @mutable tiny_wl[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    );
+    require_true(esc_ovf.escaped_mask == 1u32 && esc_ovf.promotable_mask == 0u32);
+
+    // 2. solve_vec256_chunk_liveness_worklist_with_scratch solves 40-block chain (> 32) with dirty scratch.
+    mutable chain_blocks: [|vp|::BlockSpan; 40];
+    fill_liveness_chain(@mutable chain_blocks[..], 0u64);
+    mutable use_masks: [u64; 40];
+    mutable kill_masks: [u64; 40];
+    mutable live_in: [u64; 40];
+    use_masks[39u64] = 1u64;
+    mutable pred_counts: [u64; 40];
+    mutable pred_offsets: [u64; 41];
+    mutable liveness_cursors: [u64; 40];
+    mutable pred_targets: [u64; 80];
+    mutable liveness_wl: [u64; 40];
+    mutable in_wl: [bool; 40];
+    pred_counts[0u64] = 99u64;
+    require_true(|vp|::solve_vec256_chunk_liveness_worklist_with_scratch(
+        @chain_blocks[..],
+        @use_masks[..],
+        @kill_masks[..],
+        @mutable live_in[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable liveness_cursors[..],
+        @mutable pred_targets[..],
+        @mutable liveness_wl[..],
+        @mutable in_wl[..]
+    ));
+    require_true(live_in[0u64] == 1u64 && live_in[39u64] == 1u64);
+
+    // 3. 32-block wrapper fails closed (fills live_in with u64::MAX) when blocks.length > 32.
+    mutable fc_live: [u64; 40];
+    |vp|::solve_vec256_chunk_liveness_worklist(@chain_blocks[..], @use_masks[..], @kill_masks[..], @mutable fc_live[..]);
+    require_true(fc_live[0u64] == 18446744073709551615u64 && fc_live[39u64] == 18446744073709551615u64);
+
+    machine fill_liveness_chain(
+        bs: @mutable [|vp|::BlockSpan],
+        i: u64
+    )
+        requires i <= bs.length && bs.length == 40u64
+        terminates by bs.length - i
+    {
+        transition i < bs.length {
+            false -> {},
+            true -> {
+                bs[i] = match i + 1u64 < bs.length {
+                    true -> |vp|::BlockSpan {
+                        inst_start: 0u32,
+                        inst_count: 0u32,
+                        succ0: (i + 1u64) as u32,
+                        succ1: 0u32,
+                        succ_count: 1u32,
+                        edge_read_mask: 0u64,
+                        escape_mask: 0u32
+                    },
+                    false -> |vp|::BlockSpan {
+                        inst_start: 0u32,
+                        inst_count: 0u32,
+                        succ0: 0u32,
+                        succ1: 0u32,
+                        succ_count: 0u32,
+                        edge_read_mask: 0u64,
+                        escape_mask: 0u32
+                    }
+                };
+                fill_liveness_chain(bs, i + 1u64)
+            }
+        }
+    }
+}

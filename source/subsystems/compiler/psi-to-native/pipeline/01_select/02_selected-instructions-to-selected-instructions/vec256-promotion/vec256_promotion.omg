@@ -185,7 +185,7 @@ machine escape_vreg_slot(
     vreg_slot: @[u32],
     escaped_mask: u32
 ) -> u32 {
-    match vreg < MAX_VEC256_VREGS && (vreg as u64) < vreg_slot.length {
+    match (vreg as u64) < vreg_slot.length {
         true -> {
             let s: u32 = vreg_slot[vreg as u64];
             match s < MAX_VEC256_SLOTS {
@@ -219,7 +219,7 @@ machine propagate_inst_origins(
             mutable next_escaped: u32 = escaped_mask;
             match op.kind == OP_LOCAL_ADDR {
                 true -> {
-                    match op.dst < MAX_VEC256_VREGS && (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
+                    match (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
                         true -> {
                             vreg_slot[op.dst as u64] = op.slot_id;
                             vreg_offset[op.dst as u64] = op.offset;
@@ -230,7 +230,7 @@ machine propagate_inst_origins(
                 false -> {
                     match op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET {
                         true -> {
-                            match op.src0 < MAX_VEC256_VREGS && op.dst < MAX_VEC256_VREGS && (op.src0 as u64) < vreg_slot.length && (op.src0 as u64) < vreg_offset.length
+                            match (op.src0 as u64) < vreg_slot.length && (op.src0 as u64) < vreg_offset.length
                                     && (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
                                 true -> {
                                     let s: u32 = vreg_slot[op.src0 as u64];
@@ -387,43 +387,81 @@ machine collect_escape_uses(
     }
 }
 
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a && result <= b
+{
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine clear_u64_prefix(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_prefix(buf, idx + 1u64, count)
+        }
+    }
+}
+
 // 1:1 CSR BFS worklist propagation of `OP_LOCAL_ADDR -> OP_COPY / OP_ADDR_OFFSET` chains,
 // mirroring `vec256_promotion.rs::propagate_wide_ptr_copies_worklist`.
-machine propagate_wide_ptr_origins_bfs(
+machine propagate_wide_ptr_origins_bfs_with_scratch(
     insts: @[InstOp],
     vreg_slot: @mutable [u32],
-    vreg_offset: @mutable [u32]
-) -> u32
-    requires insts.length <= 64u64
-{
-    mutable worklist: [u64; 64];
-    let root_count: u64 = seed_wide_roots(insts, 0u64, vreg_slot, vreg_offset, @mutable worklist, 0u64);
-    let overflow_escapes: u32 = match root_count > 0u64 {
-        false -> 0u32,
+    vreg_offset: @mutable [u32],
+    worklist: @mutable [u64],
+    edge_counts: @mutable [u64],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    edge_dsts: @mutable [u64],
+    edge_deltas: @mutable [u32]
+) -> u32 {
+    let vreg_limit: u64 = min_u64(vreg_slot.length, vreg_offset.length);
+    let edge_cap: u64 = min_u64(edge_dsts.length, edge_deltas.length);
+    let scratch_ok: bool = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length
+        && vreg_limit <= write_cursors.length && insts.length <= edge_cap;
+    match scratch_ok {
+        false -> 4294967295u32,
         true -> {
-            mutable edge_counts: [u64; 64];
-            count_wide_edges(insts, 0u64, @mutable edge_counts);
-            mutable edge_offsets: [u64; 65];
-            mutable write_cursors: [u64; 64];
-            prefix_sum_wide_edges(@edge_counts, 0u64, 0u64, @mutable edge_offsets, @mutable write_cursors);
-            mutable edge_dsts: [u64; 64];
-            mutable edge_deltas: [u32; 64];
-            fill_wide_edges(insts, 0u64, @mutable write_cursors, @mutable edge_dsts, @mutable edge_deltas);
-            bfs_wide_edges(@edge_offsets, @edge_dsts, @edge_deltas, vreg_slot, vreg_offset, @mutable worklist, 0u64, root_count, 64u64, 0u32)
+            let root_count: u64 = seed_wide_roots(insts, 0u64, vreg_limit, vreg_slot, vreg_offset, worklist, 0u64);
+            let overflow_escapes: u32 = match root_count > 0u64 {
+                false -> 0u32,
+                true -> {
+                    clear_u64_prefix(edge_counts, 0u64, vreg_limit);
+                    count_wide_edges(insts, 0u64, vreg_limit, edge_cap, edge_counts);
+                    prefix_sum_wide_edges(edge_counts, vreg_limit, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
+                    fill_wide_edges(insts, 0u64, vreg_limit, edge_cap, write_cursors, edge_dsts, edge_deltas);
+                    bfs_wide_edges(edge_offsets, edge_dsts, edge_deltas, vreg_limit, edge_cap, vreg_slot, vreg_offset, worklist, 0u64, root_count, vreg_limit, 0u32)
+                }
+            };
+            overflow_escapes | collect_escape_uses(insts, 0u64, @vreg_slot[..], 0u32)
         }
-    };
-    overflow_escapes | collect_escape_uses(insts, 0u64, @vreg_slot[..], 0u32)
+    }
 
     machine seed_wide_roots(
         rows: @[InstOp],
         idx: u64,
+        vreg_limit: u64,
         slots: @mutable [u32],
         offs: @mutable [u32],
-        worklist: @mutable [u64; 64],
+        wl: @mutable [u64],
         root_count: u64
     ) -> u64
-        requires idx <= rows.length && root_count <= 64u64
-        ensures result <= 64u64
+        requires idx <= rows.length && vreg_limit <= slots.length && vreg_limit <= offs.length && vreg_limit <= wl.length && root_count <= wl.length
+        ensures result <= wl.length
         terminates by rows.length - idx
     {
         transition idx < rows.length {
@@ -431,20 +469,20 @@ machine propagate_wide_ptr_origins_bfs(
             true -> {
                 let op: InstOp = rows[idx];
                 let dst_idx: u64 = op.dst as u64;
-                let next_roots: u64 = match op.kind == OP_LOCAL_ADDR && dst_idx < 64u64 && dst_idx < slots.length && dst_idx < offs.length {
+                let next_roots: u64 = match op.kind == OP_LOCAL_ADDR && dst_idx < vreg_limit {
                     false -> root_count,
                     true ->
-                        match slots[dst_idx] == NO_SLOT && root_count < 64u64 {
+                        match slots[dst_idx] == NO_SLOT && root_count < wl.length {
                             true -> {
                                 slots[dst_idx] = op.slot_id;
                                 offs[dst_idx] = op.offset;
-                                worklist[root_count] = dst_idx;
+                                wl[root_count] = dst_idx;
                                 root_count + 1u64
                             },
                             false -> root_count
                         }
                 };
-                seed_wide_roots(rows, idx + 1u64, slots, offs, worklist, next_roots)
+                seed_wide_roots(rows, idx + 1u64, vreg_limit, slots, offs, wl, next_roots)
             }
         }
     }
@@ -452,9 +490,11 @@ machine propagate_wide_ptr_origins_bfs(
     machine count_wide_edges(
         rows: @[InstOp],
         idx: u64,
-        edge_counts: @mutable [u64; 64]
+        vreg_limit: u64,
+        edge_cap: u64,
+        ec: @mutable [u64]
     )
-        requires idx <= rows.length
+        requires idx <= rows.length && vreg_limit <= ec.length
         terminates by rows.length - idx
     {
         transition idx < rows.length {
@@ -463,46 +503,49 @@ machine propagate_wide_ptr_origins_bfs(
                 let op: InstOp = rows[idx];
                 let src_idx: u64 = op.src0 as u64;
                 let dst_idx: u64 = op.dst as u64;
-                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < 64u64 && dst_idx < 64u64 {
+                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < vreg_limit && dst_idx < vreg_limit {
                     true -> {
-                        let cur_count: u64 = edge_counts[src_idx];
-                        match cur_count < 64u64 {
+                        let cur_count: u64 = ec[src_idx];
+                        match cur_count < edge_cap {
                             true -> {
-                                edge_counts[src_idx] = cur_count + 1u64;
+                                ec[src_idx] = cur_count + 1u64;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                count_wide_edges(rows, idx + 1u64, edge_counts)
+                count_wide_edges(rows, idx + 1u64, vreg_limit, edge_cap, ec)
             }
         }
     }
 
     machine prefix_sum_wide_edges(
-        edge_counts: @[u64; 64],
+        ec: @[u64],
+        vreg_limit: u64,
+        edge_cap: u64,
         vreg_index: u64,
         running_offset: u64,
-        edge_offsets: @mutable [u64; 65],
-        write_cursors: @mutable [u64; 64]
+        eo: @mutable [u64],
+        wc: @mutable [u64]
     )
-        requires vreg_index <= 64u64 && running_offset <= 64u64
-        terminates by 64u64 - vreg_index
+        requires vreg_limit <= ec.length && vreg_limit < eo.length && vreg_limit <= wc.length
+        requires vreg_index <= vreg_limit && running_offset <= edge_cap
+        terminates by vreg_limit - vreg_index
     {
-        transition vreg_index < 64u64 {
+        transition vreg_index < vreg_limit {
             false -> {
-                edge_offsets[vreg_index] = running_offset;
+                eo[vreg_index] = running_offset;
             },
             true -> {
-                edge_offsets[vreg_index] = running_offset;
-                write_cursors[vreg_index] = running_offset;
-                let count: u64 = edge_counts[vreg_index];
-                let next_offset: u64 = match count <= 64u64 - running_offset {
+                eo[vreg_index] = running_offset;
+                wc[vreg_index] = running_offset;
+                let count: u64 = ec[vreg_index];
+                let next_offset: u64 = match count <= edge_cap - running_offset {
                     true -> running_offset + count,
-                    false -> 64u64
+                    false -> edge_cap
                 };
-                prefix_sum_wide_edges(edge_counts, vreg_index + 1u64, next_offset, edge_offsets, write_cursors)
+                prefix_sum_wide_edges(ec, vreg_limit, edge_cap, vreg_index + 1u64, next_offset, eo, wc)
             }
         }
     }
@@ -510,11 +553,13 @@ machine propagate_wide_ptr_origins_bfs(
     machine fill_wide_edges(
         rows: @[InstOp],
         idx: u64,
-        write_cursors: @mutable [u64; 64],
-        edge_dsts: @mutable [u64; 64],
-        edge_deltas: @mutable [u32; 64]
+        vreg_limit: u64,
+        edge_cap: u64,
+        wc: @mutable [u64],
+        dsts: @mutable [u64],
+        deltas: @mutable [u32]
     )
-        requires idx <= rows.length
+        requires idx <= rows.length && vreg_limit <= wc.length && edge_cap <= dsts.length && edge_cap <= deltas.length
         terminates by rows.length - idx
     {
         transition idx < rows.length {
@@ -523,52 +568,52 @@ machine propagate_wide_ptr_origins_bfs(
                 let op: InstOp = rows[idx];
                 let src_idx: u64 = op.src0 as u64;
                 let dst_idx: u64 = op.dst as u64;
-                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < 64u64 && dst_idx < 64u64 {
+                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < vreg_limit && dst_idx < vreg_limit {
                     true -> {
-                        let cursor: u64 = write_cursors[src_idx];
-                        match cursor < 64u64 {
+                        let cursor: u64 = wc[src_idx];
+                        match cursor < edge_cap {
                             true -> {
-                                edge_dsts[cursor] = dst_idx;
-                                edge_deltas[cursor] = match op.kind == OP_ADDR_OFFSET {
+                                dsts[cursor] = dst_idx;
+                                deltas[cursor] = match op.kind == OP_ADDR_OFFSET {
                                     true -> op.offset,
                                     false -> 0u32
                                 };
-                                write_cursors[src_idx] = cursor + 1u64;
+                                wc[src_idx] = cursor + 1u64;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                fill_wide_edges(rows, idx + 1u64, write_cursors, edge_dsts, edge_deltas)
+                fill_wide_edges(rows, idx + 1u64, vreg_limit, edge_cap, wc, dsts, deltas)
             }
         }
     }
 
     machine relax_wide_edges(
-        edge_dsts: @[u64; 64],
-        edge_deltas: @[u32; 64],
+        dsts: @[u64],
+        deltas: @[u32],
         edge_index: u64,
         edge_end: u64,
         base_slot: u32,
         base_off: u32,
         slots: @mutable [u32],
         offs: @mutable [u32],
-        worklist: @mutable [u64; 64],
+        wl: @mutable [u64],
         tail_index: u64,
         escaped_mask: u32
     ) -> WideRelaxResult
-        requires edge_end <= 64u64 && edge_index <= edge_end && tail_index <= 64u64
-        ensures result.tail <= 64u64
+        requires edge_end <= dsts.length && edge_end <= deltas.length && edge_index <= edge_end && tail_index <= wl.length
+        ensures result.tail <= wl.length
         terminates by edge_end - edge_index
     {
         transition edge_index < edge_end {
             false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
             true -> {
-                let dst_idx: u64 = edge_dsts[edge_index];
-                let delta: u32 = edge_deltas[edge_index];
+                let dst_idx: u64 = dsts[edge_index];
+                let delta: u32 = deltas[edge_index];
                 let sum64: u64 = (base_off as u64) + (delta as u64);
-                let step: WideRelaxResult = match dst_idx < slots.length && dst_idx < offs.length && tail_index < 64u64 {
+                let step: WideRelaxResult = match dst_idx < slots.length && dst_idx < offs.length && tail_index < wl.length {
                     false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
                     true ->
                         match slots[dst_idx] == NO_SLOT {
@@ -578,7 +623,7 @@ machine propagate_wide_ptr_origins_bfs(
                                     true -> {
                                         slots[dst_idx] = base_slot;
                                         offs[dst_idx] = sum64 as u32;
-                                        worklist[tail_index] = dst_idx;
+                                        wl[tail_index] = dst_idx;
                                         WideRelaxResult { tail: tail_index + 1u64, escaped: escaped_mask }
                                     },
                                     false -> {
@@ -591,48 +636,52 @@ machine propagate_wide_ptr_origins_bfs(
                                 }
                         }
                 };
-                relax_wide_edges(edge_dsts, edge_deltas, edge_index + 1u64, edge_end, base_slot, base_off, slots, offs, worklist, step.tail, step.escaped)
+                relax_wide_edges(dsts, deltas, edge_index + 1u64, edge_end, base_slot, base_off, slots, offs, wl, step.tail, step.escaped)
             }
         }
     }
 
     machine bfs_wide_edges(
-        edge_offsets: @[u64; 65],
-        edge_dsts: @[u64; 64],
-        edge_deltas: @[u32; 64],
+        eo: @[u64],
+        dsts: @[u64],
+        deltas: @[u32],
+        vreg_limit: u64,
+        edge_cap: u64,
         slots: @mutable [u32],
         offs: @mutable [u32],
-        worklist: @mutable [u64; 64],
+        wl: @mutable [u64],
         head_index: u64,
         tail_index: u64,
         remaining_steps: u64,
         escaped_mask: u32
     ) -> u32
-        requires head_index <= 64u64 && tail_index <= 64u64
+        requires vreg_limit < eo.length && vreg_limit <= slots.length && vreg_limit <= offs.length
+        requires edge_cap <= dsts.length && edge_cap <= deltas.length
+        requires head_index <= wl.length && tail_index <= wl.length
         terminates by remaining_steps
     {
-        transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
+        transition remaining_steps > 0u64 && head_index < tail_index && head_index < wl.length {
             false -> escaped_mask,
             true -> {
-                let src_idx: u64 = worklist[head_index];
-                let step: WideRelaxResult = match src_idx < slots.length && src_idx < offs.length && src_idx < 64u64 {
+                let src_idx: u64 = wl[head_index];
+                let step: WideRelaxResult = match src_idx < vreg_limit {
                     false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
                     true -> {
                         let base_slot: u32 = slots[src_idx];
-                        let edge_start: u64 = edge_offsets[src_idx];
-                        let edge_end: u64 = edge_offsets[src_idx + 1u64];
-                        match base_slot != NO_SLOT && edge_start <= edge_end && edge_end <= 64u64 {
+                        let edge_start: u64 = eo[src_idx];
+                        let edge_end: u64 = eo[src_idx + 1u64];
+                        match base_slot != NO_SLOT && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= dsts.length && edge_end <= deltas.length {
                             true ->
                                 relax_wide_edges(
-                                    edge_dsts,
-                                    edge_deltas,
+                                    dsts,
+                                    deltas,
                                     edge_start,
                                     edge_end,
                                     base_slot,
                                     offs[src_idx],
                                     slots,
                                     offs,
-                                    worklist,
+                                    wl,
                                     tail_index,
                                     escaped_mask
                                 ),
@@ -640,9 +689,46 @@ machine propagate_wide_ptr_origins_bfs(
                         }
                     }
                 };
-                bfs_wide_edges(edge_offsets, edge_dsts, edge_deltas, slots, offs, worklist, head_index + 1u64, step.tail, remaining_steps - 1u64, step.escaped)
+                bfs_wide_edges(eo, dsts, deltas, vreg_limit, edge_cap, slots, offs, wl, head_index + 1u64, step.tail, remaining_steps - 1u64, step.escaped)
             }
         }
+    }
+}
+
+public machine analyze_vec256_slots_with_scratch(
+    slots: @[SlotSpec],
+    blocks: @[BlockSpan],
+    insts: @[InstOp],
+    vreg_slot_scratch: @mutable [u32],
+    vreg_offset_scratch: @mutable [u32],
+    worklist: @mutable [u64],
+    edge_counts: @mutable [u64],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    edge_dsts: @mutable [u64],
+    edge_deltas: @mutable [u32]
+) -> EscapeResult {
+    let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
+    init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
+    init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
+    let inst_escapes: u32 = propagate_wide_ptr_origins_bfs_with_scratch(
+        insts,
+        vreg_slot_scratch,
+        vreg_offset_scratch,
+        worklist,
+        edge_counts,
+        edge_offsets,
+        write_cursors,
+        edge_dsts,
+        edge_deltas
+    );
+    let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
+    let escaped: u32 = block_escapes & eligible;
+    let promotable: u32 = eligible & (4294967295u32 ^ escaped);
+    EscapeResult {
+        eligible_mask: eligible,
+        escaped_mask: escaped,
+        promotable_mask: promotable
     }
 }
 
@@ -656,8 +742,27 @@ public machine analyze_vec256_slots(
     let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
     init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
     init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
-    let inst_escapes: u32 = match insts.length <= 64u64 {
-        true -> propagate_wide_ptr_origins_bfs(insts, vreg_slot_scratch, vreg_offset_scratch),
+    let vreg_limit: u64 = min_u64(vreg_slot_scratch.length, vreg_offset_scratch.length);
+    let inst_escapes: u32 = match insts.length <= 64u64 && vreg_limit <= 64u64 {
+        true -> {
+            mutable worklist: [u64; 64];
+            mutable edge_counts: [u64; 64];
+            mutable edge_offsets: [u64; 65];
+            mutable write_cursors: [u64; 64];
+            mutable edge_dsts: [u64; 64];
+            mutable edge_deltas: [u32; 64];
+            propagate_wide_ptr_origins_bfs_with_scratch(
+                insts,
+                vreg_slot_scratch,
+                vreg_offset_scratch,
+                @mutable worklist[..],
+                @mutable edge_counts[..],
+                @mutable edge_offsets[..],
+                @mutable write_cursors[..],
+                @mutable edge_dsts[..],
+                @mutable edge_deltas[..]
+            )
+        },
         false -> propagate_inst_origins(insts, 0u64, vreg_slot_scratch, vreg_offset_scratch, 0u32)
     };
     let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
@@ -819,11 +924,11 @@ machine compute_block_summaries(
 machine count_predecessor_in_degrees(
     blocks: @[BlockSpan],
     block_count: u64,
+    edge_cap: u64,
     block_index: u64,
-    pred_counts: @mutable [u64; 32]
+    pred_counts: @mutable [u64]
 )
-    requires block_count <= 32u64 && block_count <=
-    blocks.length && block_index <= block_count
+    requires block_count <= blocks.length && block_count <= pred_counts.length && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -833,9 +938,14 @@ machine count_predecessor_in_degrees(
             match block.succ_count >= 1u32 {
                 true -> {
                     let s0: u64 = block.succ0 as u64;
-                    match s0 < block_count && pred_counts[s0] < 64u64 {
+                    match s0 < block_count && s0 < pred_counts.length {
                         true -> {
-                            pred_counts[s0] = pred_counts[s0] + 1u64;
+                            match pred_counts[s0] < edge_cap {
+                                true -> {
+                                    pred_counts[s0] = pred_counts[s0] + 1u64;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -845,29 +955,36 @@ machine count_predecessor_in_degrees(
             match block.succ_count >= 2u32 {
                 true -> {
                     let s1: u64 = block.succ1 as u64;
-                    match s1 < block_count && pred_counts[s1] < 64u64 {
+                    match s1 < block_count && s1 < pred_counts.length {
                         true -> {
-                            pred_counts[s1] = pred_counts[s1] + 1u64;
+                            match pred_counts[s1] < edge_cap {
+                                true -> {
+                                    pred_counts[s1] = pred_counts[s1] + 1u64;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            count_predecessor_in_degrees(blocks, block_count, block_index + 1u64, pred_counts)
+            count_predecessor_in_degrees(blocks, block_count, edge_cap, block_index + 1u64, pred_counts)
         }
     }
 }
 
 machine prefix_sum_pred_offsets(
-    pred_counts: @[u64; 32],
+    pred_counts: @[u64],
     block_count: u64,
+    edge_cap: u64,
     block_index: u64,
     running_offset: u64,
-    pred_offsets: @mutable [u64; 33],
-    write_cursors: @mutable [u64; 32]
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64]
 )
-    requires block_count <= 32u64 && block_index <= block_count && running_offset <= 64u64
+    requires block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= write_cursors.length
+    requires block_index <= block_count && running_offset <= edge_cap
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -878,11 +995,11 @@ machine prefix_sum_pred_offsets(
             pred_offsets[block_index] = running_offset;
             write_cursors[block_index] = running_offset;
             let count: u64 = pred_counts[block_index];
-            let next_offset: u64 = match count <= 64u64 - running_offset {
+            let next_offset: u64 = match count <= edge_cap - running_offset {
                 true -> running_offset + count,
-                false -> 64u64
+                false -> edge_cap
             };
-            prefix_sum_pred_offsets(pred_counts, block_count, block_index + 1u64, next_offset, pred_offsets, write_cursors)
+            prefix_sum_pred_offsets(pred_counts, block_count, edge_cap, block_index + 1u64, next_offset, pred_offsets, write_cursors)
         }
     }
 }
@@ -890,12 +1007,12 @@ machine prefix_sum_pred_offsets(
 machine fill_predecessor_targets(
     blocks: @[BlockSpan],
     block_count: u64,
+    edge_cap: u64,
     block_index: u64,
-    write_cursors: @mutable [u64; 32],
-    pred_targets: @mutable [u64; 64]
+    write_cursors: @mutable [u64],
+    pred_targets: @mutable [u64]
 )
-    requires block_count <= 32u64 && block_count <=
-    blocks.length && block_index <= block_count
+    requires block_count <= blocks.length && block_count <= write_cursors.length && edge_cap <= pred_targets.length && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -905,10 +1022,10 @@ machine fill_predecessor_targets(
             match block.succ_count >= 1u32 {
                 true -> {
                     let s0: u64 = block.succ0 as u64;
-                    match s0 < block_count {
+                    match s0 < block_count && s0 < write_cursors.length {
                         true -> {
                             let cursor: u64 = write_cursors[s0];
-                            match cursor < 64u64 {
+                            match cursor < edge_cap && cursor < pred_targets.length {
                                 true -> {
                                     pred_targets[cursor] = block_index;
                                     write_cursors[s0] = cursor + 1u64;
@@ -924,10 +1041,10 @@ machine fill_predecessor_targets(
             match block.succ_count >= 2u32 {
                 true -> {
                     let s1: u64 = block.succ1 as u64;
-                    match s1 < block_count {
+                    match s1 < block_count && s1 < write_cursors.length {
                         true -> {
                             let cursor: u64 = write_cursors[s1];
-                            match cursor < 64u64 {
+                            match cursor < edge_cap && cursor < pred_targets.length {
                                 true -> {
                                     pred_targets[cursor] = block_index;
                                     write_cursors[s1] = cursor + 1u64;
@@ -940,7 +1057,7 @@ machine fill_predecessor_targets(
                 },
                 false -> {}
             };
-            fill_predecessor_targets(blocks, block_count, block_index + 1u64, write_cursors, pred_targets)
+            fill_predecessor_targets(blocks, block_count, edge_cap, block_index + 1u64, write_cursors, pred_targets)
         }
     }
 }
@@ -948,10 +1065,10 @@ machine fill_predecessor_targets(
 machine seed_vec256_worklist(
     block_count: u64,
     block_index: u64,
-    worklist: @mutable [u64; 32],
-    in_worklist: @mutable [bool; 32]
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
 )
-    requires block_count <= 32u64 && block_index <= block_count
+    requires block_count <= worklist.length && block_count <= in_worklist.length && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -965,28 +1082,32 @@ machine seed_vec256_worklist(
 }
 
 machine enqueue_csr_predecessors(
-    pred_targets: @[u64; 64],
+    pred_targets: @[u64],
     edge_index: u64,
     edge_end: u64,
     block_count: u64,
-    worklist: @mutable [u64; 32],
-    in_worklist: @mutable [bool; 32],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
     worklist_len: u64
 ) -> u64
-    requires block_count <= 32u64 && edge_end <= 64u64 && edge_index <= edge_end && worklist_len <= 32u64
-    ensures result <= 32u64
+    requires block_count <= in_worklist.length && edge_end <= pred_targets.length && edge_index <= edge_end && worklist_len <= worklist.length
+    ensures result <= worklist.length
     terminates by edge_end - edge_index
 {
     transition edge_index < edge_end {
         false -> worklist_len,
         true -> {
             let pred_block: u64 = pred_targets[edge_index];
-            let next_len: u64 = match pred_block < block_count && !in_worklist[pred_block] && worklist_len < 32u64 {
-                true -> {
-                    in_worklist[pred_block] = true;
-                    worklist[worklist_len] = pred_block;
-                    worklist_len + 1u64
-                },
+            let next_len: u64 = match pred_block < block_count && pred_block < in_worklist.length && worklist_len < worklist.length {
+                true ->
+                    match !in_worklist[pred_block] {
+                        true -> {
+                            in_worklist[pred_block] = true;
+                            worklist[worklist_len] = pred_block;
+                            worklist_len + 1u64
+                        },
+                        false -> worklist_len
+                    },
                 false -> worklist_len
             };
             enqueue_csr_predecessors(pred_targets, edge_index + 1u64, edge_end, block_count, worklist, in_worklist, next_len)
@@ -998,17 +1119,17 @@ machine drain_vec256_liveness_worklist(
     blocks: @[BlockSpan],
     use_masks: @[u64],
     kill_masks: @[u64],
-    pred_offsets: @[u64; 33],
-    pred_targets: @[u64; 64],
+    pred_offsets: @[u64],
+    pred_targets: @[u64],
     block_count: u64,
-    worklist: @mutable [u64; 32],
-    in_worklist: @mutable [bool; 32],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
     worklist_len: u64,
     remaining_steps: u64,
     live_in: @mutable [u64]
 )
-    requires block_count <= 32u64 && block_count <=
-    blocks.length && worklist_len <= 32u64
+    requires block_count <= blocks.length && block_count < pred_offsets.length
+    requires block_count <= in_worklist.length && worklist_len <= worklist.length
     terminates by remaining_steps
 {
     transition remaining_steps > 0u64 && worklist_len > 0u64 {
@@ -1016,7 +1137,7 @@ machine drain_vec256_liveness_worklist(
         true -> {
             let popped_len: u64 = worklist_len - 1u64;
             let block_index: u64 = worklist[popped_len];
-            let next_len: u64 = match block_index < block_count {
+            let next_len: u64 = match block_index < block_count && block_index < in_worklist.length && block_index < blocks.length {
                 false -> popped_len,
                 true -> {
                     in_worklist[block_index] = false;
@@ -1034,7 +1155,7 @@ machine drain_vec256_liveness_worklist(
                         },
                         false -> {}
                     };
-                    match block_index < use_masks.length && block_index < kill_masks.length && block_index < live_in.length {
+                    match block_index < use_masks.length && block_index < kill_masks.length && block_index < live_in.length && block_index + 1u64 < pred_offsets.length {
                         false -> popped_len,
                         true -> {
                             let use_mask: u64 = use_masks[block_index];
@@ -1046,7 +1167,7 @@ machine drain_vec256_liveness_worklist(
                                     live_in[block_index] = new_in;
                                     let edge_start: u64 = pred_offsets[block_index];
                                     let edge_end: u64 = pred_offsets[block_index + 1u64];
-                                    match edge_start <= edge_end && edge_end <= 64u64 {
+                                    match edge_start <= edge_end && edge_end <= pred_targets.length {
                                         true -> enqueue_csr_predecessors(pred_targets, edge_start, edge_end, block_count, worklist, in_worklist, popped_len),
                                         false -> popped_len
                                     }
@@ -1073,6 +1194,59 @@ machine drain_vec256_liveness_worklist(
     }
 }
 
+// 1:1 port of `vec256_promotion.rs::solve_wide_chunk_liveness_worklist` over caller scratch slices.
+// Fails closed (marks all chunks live-in with `u64::MAX` and returns `false`) if scratch slices are undersized.
+public machine solve_vec256_chunk_liveness_worklist_with_scratch(
+    blocks: @[BlockSpan],
+    use_masks: @[u64],
+    kill_masks: @[u64],
+    live_in: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> bool {
+    let block_count: u64 = blocks.length;
+    let edges_needed_ok: bool = block_count <= 9223372036854775807u64 && block_count * 2u64 <= pred_targets.length;
+    let scratch_ok: bool = block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= write_cursors.length
+        && block_count <= worklist.length && block_count <= in_worklist.length && edges_needed_ok;
+    match scratch_ok {
+        false -> {
+            init_u64_slice(live_in, 0u64, 18446744073709551615u64);
+            false
+        },
+        true -> {
+            init_u64_slice(live_in, 0u64, 0u64);
+            let edge_cap: u64 = pred_targets.length;
+            clear_u64_prefix(pred_counts, 0u64, block_count);
+            count_predecessor_in_degrees(blocks, block_count, edge_cap, 0u64, pred_counts);
+            prefix_sum_pred_offsets(pred_counts, block_count, edge_cap, 0u64, 0u64, pred_offsets, write_cursors);
+            fill_predecessor_targets(blocks, block_count, edge_cap, 0u64, write_cursors, pred_targets);
+            seed_vec256_worklist(block_count, 0u64, worklist, in_worklist);
+            let step_budget: u64 = match block_count <= 283796062672454640u64 {
+                true -> block_count * 65u64,
+                false -> 18446744073709551615u64
+            };
+            drain_vec256_liveness_worklist(
+                blocks,
+                use_masks,
+                kill_masks,
+                pred_offsets,
+                pred_targets,
+                block_count,
+                worklist,
+                in_worklist,
+                block_count,
+                step_budget,
+                live_in
+            );
+            true
+        }
+    }
+}
+
 // 1:1 port of `vec256_promotion.rs::solve_wide_chunk_liveness_worklist`.
 public machine solve_vec256_chunk_liveness_worklist(
     blocks: @[BlockSpan],
@@ -1080,33 +1254,23 @@ public machine solve_vec256_chunk_liveness_worklist(
     kill_masks: @[u64],
     live_in: @mutable [u64]
 ) {
-    let block_count: u64 = match blocks.length <= 32u64 {
-        true -> blocks.length,
-        false -> 32u64
-    };
     mutable pred_counts: [u64; 32];
-    count_predecessor_in_degrees(blocks, block_count, 0u64, @mutable pred_counts);
     mutable pred_offsets: [u64; 33];
     mutable write_cursors: [u64; 32];
-    prefix_sum_pred_offsets(@pred_counts, block_count, 0u64, 0u64, @mutable pred_offsets, @mutable write_cursors);
     mutable pred_targets: [u64; 64];
-    fill_predecessor_targets(blocks, block_count, 0u64, @mutable write_cursors, @mutable pred_targets);
     mutable worklist: [u64; 32];
     mutable in_worklist: [bool; 32];
-    seed_vec256_worklist(block_count, 0u64, @mutable worklist, @mutable in_worklist);
-    let step_budget: u64 = block_count * 65u64;
-    drain_vec256_liveness_worklist(
+    _ = solve_vec256_chunk_liveness_worklist_with_scratch(
         blocks,
         use_masks,
         kill_masks,
-        @pred_offsets,
-        @pred_targets,
-        block_count,
-        @mutable worklist,
-        @mutable in_worklist,
-        block_count,
-        step_budget,
-        live_in
+        live_in,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable write_cursors[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
     );
 }
 
