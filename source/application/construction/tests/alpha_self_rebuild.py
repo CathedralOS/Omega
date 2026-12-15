@@ -725,6 +725,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
 
         verify_entry_units(binary, gen2_exe)
         verify_file_calls(binary, gen2_exe)
+        verify_file_constants(binary, gen2_exe)
         verify_expression_types(binary, gen2_exe)
 
         bad_type_pkt = encode_packet(
@@ -984,6 +985,37 @@ def check_resolution(
         assert tapes[0] == tapes[1], case
 
 
+def verify_file_constants(native: Path, rebuilt: Path) -> None:
+    """Keep private and public constants attached to their declaring files."""
+    private = b"const N: u8 = 42;"
+    for declaration, value, status in (
+        ("use api.omg; const N: u8 = 7;", "|api|::N", 0),
+        ("use api.omg as lib; const N: u8 = 7;", "|lib|::N", 0),
+        ("use api.omg; const N: u8 = 7;", "N + 35", 0),
+        ("use api.omg;", "N", 248),
+        ("const N: u8 = 7;", "|missing|::N", 248),
+        ("use api.omg; const M: u8 = 7;", "|api|::M", 248),
+        ("const M: u8 = 7; const M: u8 = 42;", "42", 248),
+    ):
+        source = f"{declaration} machine main() -> u8 {{ {value} }}"
+        files = [(0, "main.omg", source.encode()), (0, "api.omg", private)]
+        for entry, ordered in enumerate((files, files[::-1])):
+            packet = encode_packet([("app", 0)], [], ordered, entry, "main")
+            check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+    for provider, expression, status in (
+        (private, "|lib|::N", 248),
+        (b"public " + private, "|lib|::N", 0),
+        (b"public const FLAG: bool = true;", "match |lib|::FLAG { true -> 42, _ -> 7 }", 0),
+        (b"public const OFFSET: i32 = -1;", "match |lib|::OFFSET == -1 { true -> 42, _ -> 7 }", 0),
+    ):
+        source = f"use {{vendor}}/api.omg as lib; const N: u8 = 7; machine main() -> u8 {{ {expression} }}"
+        packet = encode_packet([("app", 0), ("dep", 0)], [(0, 1, "vendor")], [
+            (0, "main.omg", source.encode()), (1, "api.omg", provider)
+        ], 0, "main")
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+
 def verify_file_calls(native: Path, rebuilt: Path) -> None:
     """Bind qualified calls to the named file in the caller's package scope."""
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
@@ -1228,7 +1260,7 @@ def verify_constant_limits(native: Path, rebuilt: Path) -> None:
     declarations = "".join(f"const C{i}: u8 = 7;\n" for i in range(222)).encode()
     declarations = declarations.ljust(1 << 17)
     last = f"const {prefix}A: u64 = 256;\nconst {prefix}B: u8 = 42;\n".encode()
-    main = f"machine main() -> u8 {{ {prefix}B }}\n".encode()
+    main = f"use last.omg; machine main() -> u8 {{ |last|::{prefix}B }}\n".encode()
     for extra, expected in ((b"", 0), (b"const EXTRA: u8 = 0;\n", 252)):
         packet = encode_packet([("app", 0)], [], [
             (0, "first.omg", declarations), (0, "last.omg", last + extra), (0, "main.omg", main)
@@ -1403,6 +1435,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
 
         verify_entry_units(binary, g2_exe)
         verify_file_calls(binary, g2_exe)
+        verify_file_constants(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)

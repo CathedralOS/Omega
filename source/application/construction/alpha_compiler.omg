@@ -595,7 +595,7 @@ machine expr_qual_member(
 {
     transition st.tok_kind == |acor|::TK_LPAREN {
         true -> expr_start_call(st, base, s, l, unit, fuel),
-        _ -> expr_const_access(st, base, s, l, fuel)
+        _ -> expr_const_access(st, base, s, l, unit, fuel)
     }
 }
 
@@ -804,7 +804,7 @@ machine expr_var_or_const(
     let vi: u64 = |acor|::find_var(st, s, l);
     transition vi < |acor|::MAX_VARS {
         true -> expr_var_access(st, base, vi, fuel),
-        _ -> expr_const_access(st, base, s, l, fuel)
+        _ -> expr_const_access(st, base, s, l, 0, fuel)
     }
 }
 
@@ -813,12 +813,13 @@ machine expr_const_access(
     base: u64,
     s: u64,
     l: u64,
+    unit: u64,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 8
 {
-    let ci: u64 = |acor|::find_const(st, s, l);
+    let ci: u64 = |acor|::find_const(st, s, l, unit);
     match ci < |acor|::MAX_CONSTS {
         true -> {
             emit_const_val(st, ci);
@@ -2610,7 +2611,7 @@ machine compile_decl_item(
         _ -> {
             match |acor|::tok_is5(st, 99, 111, 110, 115, 116) {
                 true -> {
-                    parse_const_decl(st);
+                    parse_const_decl(st, exported);
                 },
                 _ -> {
                     match |acor|::tok_is4(st, 100, 97, 116, 97) {
@@ -2837,7 +2838,8 @@ machine skip_to_semi_adv(
 }
 
 machine parse_const_decl(
-    st: @mutable |acor|::CompilerState
+    st: @mutable |acor|::CompilerState,
+    exported: bool
 ) {
     |acor|::next_tok(st);
     let s: u64 = st.tok_start;
@@ -2862,9 +2864,9 @@ machine parse_const_decl(
         scalar_read_kind(kind) == 0 -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
         !logical && !integer -> |acor|::set_err(st, |acor|::ERR_PARSING),
         logical != boolean || (logical && negative) -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        truth -> |acor|::add_const(st, s, l, 1, |acor|::SCALAR_BOOL as u8),
-        logical -> |acor|::add_const(st, s, l, 0, |acor|::SCALAR_BOOL as u8),
-        _ -> add_integer_const(st, s, l, kind, negative, magnitude)
+        truth -> |acor|::add_const(st, s, l, exported, 1, |acor|::SCALAR_BOOL as u8),
+        logical -> |acor|::add_const(st, s, l, exported, 0, |acor|::SCALAR_BOOL as u8),
+        _ -> add_integer_const(st, s, l, exported, kind, negative, magnitude)
     }
 }
 
@@ -2874,6 +2876,7 @@ machine add_integer_const(
     st: @mutable |acor|::CompilerState,
     s: u64,
     l: u64,
+    exported: bool,
     kind: u64,
     negative: bool,
     magnitude: u64
@@ -2888,12 +2891,12 @@ machine add_integer_const(
             let value: u64 = ((zero as + |numeric_policy|::Wrapping) - magnitude) as - |numeric_policy|::Wrapping;
             let tag: u64 = |acor|::negated_kind(|acor|::integer_kind(magnitude));
             match tag > 0 && tag <= 255 {
-                true -> |acor|::add_const(st, s, l, value, tag as u8),
+                true -> |acor|::add_const(st, s, l, exported, value, tag as u8),
                 _ -> |acor|::set_err(st, |acor|::ERR_TYPING)
             };
         },
         positive == 0 -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        _ -> |acor|::add_const(st, s, l, magnitude, positive)
+        _ -> |acor|::add_const(st, s, l, exported, magnitude, positive)
     }
 }
 
