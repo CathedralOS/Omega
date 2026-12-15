@@ -1,3 +1,4 @@
+use mathematical_predicates.omg as predicates;
 // Stage 03 body pass. Check expressions, predicates and statements against
 // the signatures in the module's shared typed side table.
 
@@ -3759,36 +3760,131 @@ machine type_predicates(
     }
 }
 
-// Rust lowers a sealed Identity call in fact position. Its two subjects
-// have the written carrier as their destination. The claim itself has a
-// proof sort and still needs a proof at each use.
-machine identity_fact(
+// Check proof applications before sending ordinary conditions through
+// the Boolean expression reader. Formation alone discharges no obligation.
+machine proof_application(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle,
+    machine_contract: bool,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool {
     let index: u64 = handle.arena_index as u64;
-    let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
     transition {
-        resolved.first_fixed_core == 0 || !identity.found || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+        resolved.first_fixed_core == 0 || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
         _ -> {
             let slot: u64 = index - 1;
             let symbol: u32 = resolved.expr_syms[slot];
-            transition {
-                (symbol as u64) != (resolved.first_fixed_core as u64) +| identity.ordinal || |type_declarations|::lookup_symbol_kind(resolved, symbol) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
-                    false,
-                _ ->
-                    match tables.expressions.nodes[slot] {
-                        |exprs|::ExpressionNode::Call { value } -> {
-                            check_call(tables, resolved, handle, value, symbol, stack, typed);
+            transition tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Call { value } -> {
+                    let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+                    transition {
+                        |type_declarations|::lookup_symbol_kind(resolved, symbol) != |rside|::KIND_MATHEMATICAL_DEFINITION -> false,
+                        machine_contract && identity.found && (symbol as u64) == (resolved.first_fixed_core as u64) +| identity.ordinal -> {
+                            check_identity(tables, resolved, handle, value, symbol, stack, typed);
+                            true
+                        },
+                        |predicates|::is_strict_predicate(resolved, typed, symbol) -> {
+                            check_premise(tables, resolved, handle, value, symbol, stack, typed);
                             true
                         },
                         _ -> false
                     }
+                },
+                _ -> false
             }
+        }
+    }
+
+    // read/clauses/mathematics.rs pairs ordinary inputs in declaration
+    // order. The symbol owns the formal types even across source pages.
+    machine check_premise(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        call: |exprs|::TableCallExpression,
+        symbol: u32,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let index: u64 = handle.arena_index as u64;
+        let start: u64 = expr_span_start(tables, handle);
+        let end: u64 = expr_span_end(tables, handle);
+        transition {
+            !plain_declaration(resolved, symbol) || call.machine_arguments.count != 0 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
+            index == 0 || index > typed.expr_types.length || index > typed.call_targets.length || (call.arguments.count > 0 && call.arguments.start.generation != handle.generation) ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+            _ -> {
+                check_inputs(tables, resolved, symbol, call.arguments, start, end, 0, stack, typed);
+                match |tside|::is_ok(typed) {
+                    false -> {},
+                    true -> {
+                        let sort: u32 = |type_declarations|::get_sym_type(typed, symbol);
+                        typed.expr_types[index - 1] = sort;
+                        typed.call_targets[index - 1] = symbol;
+                        push_expr_handle_span(tables, call.arguments, stack, typed);
+                    }
+                };
+            }
+        }
+    }
+
+    machine check_inputs(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        args: |rel|::PageHandleSpan,
+        start: u64,
+        end: u64,
+        offset: u32,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= args.count
+        terminates by args.count - offset
+    {
+        let formal: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, offset, |rside|::KIND_PARAMETER);
+        let at: u64 = (args.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = match at > 0 {
+            true -> at - 1,
+            false -> 0
+        };
+        transition {
+            !|tside|::is_ok(typed) -> {},
+            offset == args.count && formal == 0 -> {},
+            offset == args.count ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, input_count(resolved, symbol, offset), args.count),
+            formal == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, offset, args.count),
+            at == 0 || at >(tables.expressions.handle_count as u64) || slot >= tables.expressions.expression_handles.length ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+            _ -> {
+                let expected: u32 = |type_declarations|::get_sym_type(typed, formal);
+                let value: |rel|::PageHandle = tables.expressions.expression_handles[slot];
+                transition expected == |tside|::TYPE_NONE || value.arena_index == 0 || value.generation != args.start.generation {
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+                    false -> {
+                        push_expr_work(stack, WORK_CHECK_RETURN, value, expected, 0, typed);
+                        check_inputs(tables, resolved, symbol, args, start, end, offset + 1, stack, typed)
+                    }
+                }
+            }
+        }
+    }
+
+    // Only a short argument list leaves more formals to count.
+    machine input_count(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        offset: u32
+    ) -> u32
+        terminates by 4294967295u32 - offset
+    {
+        transition offset < resolved.symbol_count && |rside|::find_child_by_decl_and_kind(resolved, symbol, offset, |rside|::KIND_PARAMETER) != 0 {
+            true -> input_count(resolved, symbol, offset + 1),
+            false -> offset
         }
     }
 
@@ -3803,7 +3899,7 @@ machine identity_fact(
         }
     }
 
-    machine check_call(
+    machine check_identity(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         handle: |rel|::PageHandle,
@@ -3902,7 +3998,7 @@ machine type_predicate_facts(
                         }
                     };
                     typed.fact_values[slot] = value;
-                    let proof: bool = machine_contract && fact in |machines|::ProofFact::Expression && identity_fact(tables, resolved, value, stack, typed);
+                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, machine_contract, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
