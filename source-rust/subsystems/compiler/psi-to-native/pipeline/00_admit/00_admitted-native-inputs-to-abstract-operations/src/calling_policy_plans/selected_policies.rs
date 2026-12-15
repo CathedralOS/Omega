@@ -164,8 +164,12 @@ fn admit_calling_policy_providers(
                 }
             }
         }
-        selections.sort_unstable();
-        selections.dedup();
+        if selections.len() > 1 {
+            if !selections.is_sorted() {
+                selections.sort_unstable();
+            }
+            selections.dedup();
+        }
     }
     let has_selected_providers = !selections.is_empty();
     let providers = if !has_selected_providers {
@@ -349,11 +353,15 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             );
         }
         if requirements.len() > 1 {
-            requirements.sort_unstable();
+            if !requirements.is_sorted() {
+                requirements.sort_unstable();
+            }
             requirements.dedup();
         }
         if schemas.len() > 1 {
-            schemas.sort_unstable();
+            if !schemas.is_sorted() {
+                schemas.sort_unstable();
+            }
             schemas.dedup();
         }
         let requests_by_application = if self.requests.is_empty() {
@@ -365,7 +373,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 .enumerate()
                 .map(|(index, &(_, instance))| (instance.declaring_application, index))
                 .collect();
-            if indexed.len() > 1 {
+            if indexed.len() > 1 && !indexed.is_sorted_by_key(|&(application, _)| application) {
                 indexed.sort_unstable_by_key(|&(application, _)| application);
             }
             indexed
