@@ -9,6 +9,8 @@ path = "src/resolve_layout.rs"
 
 [features]
 recovery-trace = []
+# Opt-in x86-64 post-allocation elimination of register-only CMOVcc identities.
+elide-self-cmov = []
 test-support = []
 
 [dependencies]
