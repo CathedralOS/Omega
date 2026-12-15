@@ -1738,3 +1738,65 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RI);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && bufs.selected_program.terminators[0u64].branch_condition_kind == 11u64);
 }
+
+public machine test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // v2 = v0 >>u 4 (LSR)
+    // v3 = v1 + v2  -> SEL_OP_SHIFTED_ALU_RR(v1, v0, aux=1 ADD, shift_amount=0x40|4 = 68)
+    // v4 = v0 >>s 8 (ASR)
+    // v5 = v4 & v3  -> commutative swap -> SEL_OP_SHIFTED_ALU_RR(v3, v0, aux=3 AND, shift_amount=0x80|8 = 136)
+    // Both dead shifts are swept by DCE -> 2 instructions remain!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 4u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 4u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        shift_amount: 4u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 0u64,
+        shift_amount: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u64,
+        source_left_vreg: 4u64,
+        source_right_vreg: 3u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 5u64,
+        ..
+    };
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
+    let inst0: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0u64];
+    require_ok(inst0.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst0.auxiliary_kind == 1u8 && inst0.shift_amount == 68u8 && inst0.source_left_vreg == 1u64
+        && inst0.source_right_vreg == 0u64);
+    let inst1: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1u64];
+    require_ok(inst1.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst1.auxiliary_kind == 3u8 && inst1.shift_amount == 136u8 && inst1.source_left_vreg == 3u64
+        && inst1.source_right_vreg == 0u64);
+}
