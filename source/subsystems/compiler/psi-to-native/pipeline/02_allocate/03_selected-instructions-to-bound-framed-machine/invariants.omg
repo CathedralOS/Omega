@@ -230,7 +230,7 @@ public machine verify_function_register_homes(
                             _ -> check_interference(vreg_count, masks, edges, buf, edge_index + 1u64)
                         }
                     },
-                    _ -> check_interference(vreg_count, masks, edges, buf, edge_index + 1u64)
+                    _ -> InvariantResult { error: INV_ERR_CAPACITY, primary: lo, secondary: hi }
                 }
             },
             _ -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
@@ -238,14 +238,15 @@ public machine verify_function_register_homes(
     }
 }
 
-// Mirrors `verify_spill_slot_disjointness` with O(1) early exit when < 2 spills or no interference.
+// Mirrors `verify_spill_slot_disjointness` while still validating spill-slot bounds,
+// duplicates, and interference edge bounds fail-closed.
 public machine verify_spill_slot_disjointness(
     vreg_count: u64,
     spill_slots: @[SpillSlotAssignment],
     interference: @[InterferenceEdge],
     slot_buf: @mutable [SpillSlotCell]
 ) -> InvariantResult {
-    transition spill_slots.length < 2u64 || interference.length == 0u64 {
+    transition spill_slots.length == 0u64 && interference.length == 0u64 {
         true -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 },
         _ -> {
             transition vreg_count > slot_buf.length {

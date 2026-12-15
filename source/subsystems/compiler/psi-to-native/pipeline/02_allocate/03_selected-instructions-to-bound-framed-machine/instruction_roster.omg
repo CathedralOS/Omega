@@ -102,8 +102,7 @@ machine stable_sort_rows_loop(
             insert_row_stable(rows, idx, key);
             stable_sort_rows_loop(rows, len, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -220,6 +219,24 @@ machine count_equal_ids(
     }
 }
 
+machine rows_sorted_nondecreasing(
+    rows: @[RosterRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx >= 1u64 && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match rows[idx - 1u64].instruction_id <= rows[idx].instruction_id {
+                false -> false,
+                true -> rows_sorted_nondecreasing(rows, len, idx + 1u64)
+            }
+    }
+}
+
 // Mirrors `SelectedInstructionRoster::rows(id)`: O(1) dense lookup, O(log N)
 // unique binary search, or lower-bound range scan for duplicate ids.
 public machine roster_rows_range(
@@ -227,38 +244,49 @@ public machine roster_rows_range(
     meta: RosterMeta,
     id: u32
 ) -> RosterRange {
-    let eff_len: u64 = match meta.len <= rows.length {
-        true -> meta.len,
-        _ -> rows.length
-    };
-    match meta.has_dense_base {
-        true ->
-            match id >= meta.dense_base {
-                true -> {
-                    let offset: u64 = (id - meta.dense_base) as u64;
-                    transition offset < eff_len {
-                        true -> RosterRange { start: offset, end: offset + 1u64 },
-                        _ -> RosterRange { start: 0u64, end: 0u64 }
-                    }
-                },
-                _ -> RosterRange { start: 0u64, end: 0u64 }
-            },
+    transition meta.len > rows.length {
+        true -> RosterRange { start: 0u64, end: 0u64 },
         _ -> {
-            let start: u64 = partition_point_rows(rows, eff_len, id, 0u64, eff_len);
-            transition start < eff_len {
+            let eff_len: u64 = meta.len;
+            match meta.has_dense_base {
                 true ->
-                    match rows[start].instruction_id == id {
-                        true ->
-                            match meta.unique_ids {
-                                true -> RosterRange { start: start, end: start + 1u64 },
-                                _ -> RosterRange {
-                                        start: start,
-                                        end: count_equal_ids(rows, eff_len, id, start + 1u64)
-                                    }
-                            },
-                        _ -> RosterRange { start: start, end: start }
+                    match id >= meta.dense_base {
+                        true -> {
+                            let offset: u64 = (id - meta.dense_base) as u64;
+                            transition offset < eff_len && offset < rows.length {
+                                true ->
+                                    match rows[offset].instruction_id == id {
+                                        true -> RosterRange { start: offset, end: offset + 1u64 },
+                                        _ -> RosterRange { start: 0u64, end: 0u64 }
+                                    },
+                                _ -> RosterRange { start: 0u64, end: 0u64 }
+                            }
+                        },
+                        _ -> RosterRange { start: 0u64, end: 0u64 }
                     },
-                _ -> RosterRange { start: start, end: start }
+                _ -> {
+                    let sorted_ok: bool = match eff_len <= 1u64 {
+                        true -> true,
+                        false -> rows_sorted_nondecreasing(rows, eff_len, 1u64)
+                    };
+                    match sorted_ok {
+                        false -> RosterRange { start: 0u64, end: 0u64 },
+                        true -> {
+                            let start: u64 = partition_point_rows(rows, eff_len, id, 0u64, eff_len);
+                            transition start < eff_len {
+                                true ->
+                                    match rows[start].instruction_id == id {
+                                        true -> RosterRange {
+                                                start: start,
+                                                end: count_equal_ids(rows, eff_len, id, start + 1u64)
+                                            },
+                                        _ -> RosterRange { start: start, end: start }
+                                    },
+                                _ -> RosterRange { start: start, end: start }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
