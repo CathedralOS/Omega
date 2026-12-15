@@ -76,16 +76,17 @@ public machine validate_checked_call_relocation(
     relocation: RelocationRecord
 ) -> bool {
     let kind_ok: bool = match architecture == ARCH_AARCH64 {
-        true -> relocation.kind == RELOC_AARCH64_BRANCH26,
+        true -> relocation.kind == RELOC_AARCH64_BRANCH26 && (relocation.offset & 3u64) == 0u64,
         false ->
             match architecture == ARCH_X86_64 {
                 true -> relocation.kind == RELOC_X86_64_REL32,
                 false -> false
             }
     };
-    kind_ok && emitted_callee == expected_callee && byte_count > 0u64 && relocation.origin_kind == ORIGIN_SEMANTIC_OPERATION && relocation.origin_function_symbol == caller_symbol
-        && relocation.origin_operation_id == operation_id && relocation.section == SECTION_TEXT && relocation.symbol_handle == callee_symbol && relocation.addend == 0i64
-        && relocation.byte_width == 4u64 && relocation.offset >= object_offset && relocation.offset <= object_end && relocation.byte_width <= object_end - relocation.offset
+    kind_ok && emitted_callee == expected_callee && byte_count > 0u64 && object_end >= object_offset && object_end - object_offset == byte_count
+        && relocation.origin_kind == ORIGIN_SEMANTIC_OPERATION && relocation.origin_function_symbol == caller_symbol && relocation.origin_operation_id == operation_id
+        && relocation.section == SECTION_TEXT && relocation.symbol_handle == callee_symbol && relocation.addend == 0i64 && relocation.byte_width == 4u64
+        && relocation.offset >= object_offset && relocation.offset <= object_end && relocation.byte_width <= object_end - relocation.offset
 }
 
 machine read_u32_le(
@@ -348,7 +349,7 @@ machine validate_windows_loop(
         true -> true,
         false -> {
             let win: RelocationWindow = windows[index];
-            match win.offset >= object_offset {
+            match win.width > 0u64 && win.offset >= object_offset {
                 false -> false,
                 true -> {
                     let rel_start: u64 = win.offset - object_offset;
@@ -422,7 +423,8 @@ public machine verify_span_bytes(
     final_image_bytes: @[u8],
     windows: @[RelocationWindow]
 ) -> bool {
-    match machine_bytes.length == byte_count && object_bytes.length == byte_count && final_image_bytes.length == byte_count {
+    match byte_count > 0u64 && object_offset <= MAX_U64 - byte_count && machine_bytes.length == byte_count && object_bytes.length == byte_count
+            && final_image_bytes.length == byte_count {
         false -> false,
         true ->
             match bytes_equal_loop(machine_bytes, object_bytes, 0u64) {
