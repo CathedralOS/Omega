@@ -15,7 +15,7 @@ use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments.omg as argv;
 use {system}/console.omg as out;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {wire}/codec_bytes.omg as wire;
+use commands/source_diagnostics.omg as diagnostics;
 
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
@@ -346,7 +346,7 @@ machine compile_in_slots(
             let loaded: bool = match result {
                 |staged|::Preparation::Ready { root_end as _, name_start as _, end } ->
                     match end <= path.length {
-                        true -> blocks? |build|::load(@path[..end], entry, @mutable slots[0]),
+                        true -> blocks? |build|::load(@path[..end], entry, request.verbose, @mutable slots[0]),
                         false -> false
                     },
                 _ -> false
@@ -479,7 +479,7 @@ machine report_preparation(
     match row.destination {
         |output|::Destination::Refused { length } -> {
             match length > 0 && length <= row.storage.length {
-                true -> report_error(@row.storage[..length], verbose),
+                true -> |diagnostics|::report_error(@row.storage[..length], verbose),
                 false -> unavailable()
             };
         },
@@ -487,24 +487,10 @@ machine report_preparation(
             mutable message: [u8; 12288];
             let length: u64 = preparation_message(result, entry, path, @mutable message[..]);
             match length > 0 && length <= message.length {
-                true -> report_error(@message[..length], verbose),
+                true -> |diagnostics|::report_error(@message[..length], verbose),
                 false -> unavailable()
             };
         }
-    }
-}
-
-machine report_error(
-    message: @[u8],
-    verbose: bool
-)
-    reaches |process|::StandardError
-{
-    mutable rendered: [u8; 68608];
-    let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
-    transition size > 0 && size <= rendered.length {
-        true -> |err|::ErrorConsole::write_line(@rendered[..size]),
-        false -> unavailable()
     }
 }
 
@@ -517,13 +503,13 @@ machine preparation_message(
     match failure {
         |staged|::Preparation::Outside { root_end } ->
             match root_end <= path.length {
-                true -> join_message(output, "entry source ", entry, " is outside its selected project root ", @path[..root_end], ""),
+                true -> |diagnostics|::join_message(output, "entry source ", entry, " is outside its selected project root ", @path[..root_end], ""),
                 false -> 0u64
             },
         |staged|::Preparation::MissingParent { parent_end } ->
             match parent_end <= entry.length {
                 true ->
-                    join_message(
+                    |diagnostics|::join_message(
                         output,
                         "cannot open private source resolver storage: ",
                         @entry[..parent_end],
@@ -535,38 +521,20 @@ machine preparation_message(
             },
         |staged|::Preparation::NotDirectory { root_end } ->
             match root_end <= path.length {
-                true -> join_message(output, "source root `", @path[..root_end], "` is not a directory", "", ""),
+                true -> |diagnostics|::join_message(output, "source root `", @path[..root_end], "` is not a directory", "", ""),
                 false -> 0u64
             },
         |staged|::Preparation::Absent { root_end, name_start, end } ->
             match root_end <= name_start && name_start <= end && end <= path.length {
-                true -> join_message(output, "", @path[..root_end], ": required source capture entry `", @path[name_start..end], "` is absent"),
+                true -> |diagnostics|::join_message(output, "", @path[..root_end], ": required source capture entry `", @path[name_start..end], "` is absent"),
                 false -> 0u64
             },
         |staged|::Preparation::NotFile { end } ->
             match end <= path.length {
-                true -> join_message(output, "", @path[..end], ": required compilation source is absent from the caller-selected inventory", "", ""),
+                true ->
+                    |diagnostics|::join_message(output, "", @path[..end], ": required compilation source is absent from the caller-selected inventory", "", ""),
                 false -> 0u64
             },
         _ -> 0u64
-    }
-}
-
-machine join_message(
-    output: @mutable [u8],
-    prefix: @[u8],
-    first: @[u8],
-    separator: @[u8],
-    second: @[u8],
-    suffix: @[u8]
-) -> u64 {
-    let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, prefix);
-    let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, first);
-    let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, separator);
-    let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, second);
-    let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, suffix);
-    match a.ok && b.ok && c.ok && d.ok && e.ok {
-        true -> e.next_pos,
-        false -> 0u64
     }
 }

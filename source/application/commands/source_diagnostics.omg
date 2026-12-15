@@ -1,0 +1,39 @@
+// Render each complete diagnostic once so the path and reason share the same
+// literal escaping and byte limit as other project errors.
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/stderr.omg as err;
+use {wire}/codec_bytes.omg as wire;
+
+public machine report_error(
+    message: @[u8],
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    mutable rendered: [u8; 68608];
+    let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
+    transition size > 0 && size <= rendered.length {
+        true -> |err|::ErrorConsole::write_line(@rendered[..size]),
+        false -> |err|::ErrorConsole::write_line("omega: could not render source diagnostic")
+    }
+}
+
+public machine join_message(
+    output: @mutable [u8],
+    prefix: @[u8],
+    first: @[u8],
+    separator: @[u8],
+    second: @[u8],
+    suffix: @[u8]
+) -> u64 {
+    let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, prefix);
+    let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, first);
+    let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, separator);
+    let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, second);
+    let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, suffix);
+    match a.ok && b.ok && c.ok && d.ok && e.ok {
+        true -> e.next_pos,
+        false -> 0u64
+    }
+}

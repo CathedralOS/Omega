@@ -1,5 +1,6 @@
 // Parse once and retain the checked workspace for every requested target.
 use commands/read_file.omg as input;
+use commands/source_diagnostics.omg as diagnostics;
 use {build_manifest_extraction}/build_manifest_extraction.omg as extract;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
@@ -55,20 +56,33 @@ machine report_fs_error(
 }
 
 public data SourceCommand [copy] {
-    case Build;
+    case Build(verbose: bool);
     case Run;
 }
 
-machine begin_source_error(
-    command: SourceCommand
+machine source_error(
+    command: SourceCommand,
+    prefix: @[u8],
+    path: @[u8],
+    position: @[u8],
+    separator: @[u8],
+    reason: @[u8]
 )
     reaches |process|::StandardError
 {
-    match command {
-        SourceCommand::Run -> |err|::ErrorConsole::write_line("Psi compile FAILED:"),
-        SourceCommand::Build -> |err|::ErrorConsole::write_line("")
+    mutable message: [u8; 10240];
+    let length: u64 = |diagnostics|::join_message(@mutable message[..], prefix, path, position, separator, reason);
+    let verbose: bool = match command {
+        SourceCommand::Run -> {
+            |err|::ErrorConsole::write("Psi compile FAILED:");
+            false
+        },
+        SourceCommand::Build { verbose as full } -> full
     };
-    |err|::ErrorConsole::write("  error: ");
+    transition length > 0 && length <= message.length {
+        true -> |diagnostics|::report_error(@message[..length], verbose),
+        false -> |err|::ErrorConsole::write_line("omega: could not assemble source diagnostic")
+    }
 }
 
 machine report_source_error(
@@ -82,11 +96,7 @@ machine report_source_error(
 {
     mutable position: [u8; 42];
     let length: u64 = |src|::format_source_position(source_bytes, start_pos, @mutable position[..]);
-    begin_source_error(command);
-    |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write(@position[..length]);
-    |err|::ErrorConsole::write(": ");
-    |err|::ErrorConsole::write_line(reason);
+    source_error(command, "", path, @position[..length], ": ", reason);
 }
 
 machine extract_all_root_machines(
@@ -163,10 +173,7 @@ public machine parse_source(
 {
     transition |src|::validate_source_encoding(source_bytes) {
         |src|::SourceEncoding::Invalid { .. } -> {
-            begin_source_error(command);
-            |err|::ErrorConsole::write("cannot read selected source ");
-            |err|::ErrorConsole::write(display_path);
-            |err|::ErrorConsole::write_line(": stream did not contain valid UTF-8");
+            source_error(command, "cannot read selected source ", display_path, "", ": ", "stream did not contain valid UTF-8");
             false
         },
         |src|::SourceEncoding::Valid -> {
@@ -195,9 +202,7 @@ public machine parse_source(
                     extract_all_root_machines(source_bytes, parsed, manifest);
                     transition manifest.free_build_machine_count == 0 && manifest.free_main_machine_count > 1 {
                         true -> {
-                            begin_source_error(command);
-                            |err|::ErrorConsole::write("multiple free main machines in ");
-                            |err|::ErrorConsole::write_line(display_path);
+                            source_error(command, "multiple free main machines in ", display_path, "", "", "");
                             false
                         },
                         false -> true
@@ -211,6 +216,7 @@ public machine parse_source(
 public machine load(
     manifest_path: @[u8],
     display_path: @[u8],
+    verbose: bool,
     project: @mutable Project
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -235,7 +241,13 @@ public machine load(
             let ok: bool = match length <= storage.length {
                 true -> {
                     let source: @[u8] = @storage[..length];
-                    let parsed: bool = parse_source(SourceCommand::Build, manifest_path, source, @mutable project.workspace.parsed, @mutable project.manifest);
+                    let parsed: bool = parse_source(
+                        SourceCommand::Build { verbose: verbose },
+                        manifest_path,
+                        source,
+                        @mutable project.workspace.parsed,
+                        @mutable project.manifest
+                    );
                     match parsed && project.manifest.free_build_machine_count == 0 && project.manifest.free_main_machine_count <= 1 {
                         true -> {
                             project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete;
