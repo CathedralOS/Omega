@@ -649,3 +649,38 @@ machine test_global_local_ptr_worklist_deep_chain(
     require_true(bufs.global_kind[6u64] == |pm|::SLOT_NONE);
     require_true(bufs.global_kind[7u64] == |pm|::SLOT_NONE);
 }
+
+public machine test_pair_memory_aliasing_and_bounds_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies PairMemoryTests::run
+    crashes? Trap
+{
+    // 1. intervals_disjoint rejects zero-width (unknown-width) accesses even at equal/adjacent offsets.
+    require_true(!|pm|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
+    require_true(!|pm|::intervals_disjoint(8u32, 8u32, 16u32, 0u32));
+    require_true(|pm|::intervals_disjoint(8u32, 8u32, 16u32, 8u32));
+
+    // 2. origins_disjoint rejects SLOT_OTHER and unknown slot kinds instead of assuming disjointness.
+    let s_other: |pm|::SlotOrigin = |pm|::SlotOrigin { kind: |pm|::SLOT_OTHER, slot_id: 0u32, offset: 0u32 };
+    let s_none: |pm|::SlotOrigin = |pm|::empty_slot_origin();
+    let s_local: |pm|::SlotOrigin = |pm|::SlotOrigin { kind: |pm|::SLOT_LOCAL, slot_id: 1u32, offset: 0u32 };
+    let s_bad: |pm|::SlotOrigin = |pm|::SlotOrigin { kind: 99u8, slot_id: 1u32, offset: 0u32 };
+    require_true(!|pm|::origins_disjoint(s_other, 8u32, s_other, 8u32));
+    require_true(!|pm|::origins_disjoint(s_other, 8u32, s_none, 8u32));
+    require_true(!|pm|::origins_disjoint(s_other, 8u32, s_local, 8u32));
+    require_true(!|pm|::origins_disjoint(s_bad, 8u32, s_local, 8u32));
+    // Positive twin: non-escaping SLOT_LOCAL is disjoint from SLOT_NONE.
+    require_true(|pm|::origins_disjoint(s_local, 8u32, s_none, 8u32));
+
+    // 3. pair_kind_is_enabled rejects unknown pair kind tags even when all capabilities are enabled.
+    let all_caps: |pm|::PairCapabilities = |pm|::PairCapabilities {
+        has_load64_pair: 1u8,
+        has_store64_pair: 1u8,
+        has_vec_load_pair: 1u8,
+        has_vec_store_pair: 1u8
+    };
+    require_true(!|pm|::pair_kind_is_enabled(0u8, all_caps));
+    require_true(!|pm|::pair_kind_is_enabled(99u8, all_caps));
+    require_true(|pm|::pair_kind_is_enabled(|pm|::PAIR_PACKED_STORE128, all_caps));
+}
