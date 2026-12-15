@@ -76,6 +76,12 @@ consumer. Its checked source supplies the body and the codec fixture supplies
 only test interfaces. Check the verified prefix through retention and saved
 emission, plus a wrong fingerprint, truncated bytes and an absent target.
 Report this separately from publication using installed declarations.
+The target test now takes both names and digests from installed source
+selection. The service surface and calling policy remain fixtures. On an
+interrupted comparison, confirm the compiler PID has exited before moving
+its stale .omega-occupant. Use the exact test group with --timings. If
+the group is still too broad, keep the changed test body byte-identical
+in a scoped copy, verify that with diff and report the smaller count.
 
 ## Scope and evidence
 
