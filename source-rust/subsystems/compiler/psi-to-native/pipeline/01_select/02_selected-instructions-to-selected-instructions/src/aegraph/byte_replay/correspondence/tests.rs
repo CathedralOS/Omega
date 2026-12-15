@@ -8,6 +8,37 @@ const SUBTRACT: &str =
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
+fn right_shift_equivalence_needs_a_clear_carrier_sign_bit() {
+    let limit = i128::from(i64::MAX);
+    for (bounds, equivalent) in [
+        (None, false),
+        (Some((0, limit)), true),
+        (Some((0, limit + 1)), false),
+        (Some((-1, limit)), false),
+        (Some((0, (1 << 31) - 1)), true),
+    ] {
+        for count in 1..64 {
+            let mut algebra = super::Algebra::default();
+            let input = algebra.input(138);
+            if let Some((low, high)) = bounds {
+                algebra.range(138, low, high);
+            }
+            let arguments = std::slice::from_ref(&input);
+            let signed = algebra
+                .apply(
+                    &format!("ShiftRightI64Immediate{{shift:{count}}}"),
+                    arguments,
+                )
+                .unwrap();
+            let logical = algebra
+                .apply(&format!("ShrUImm(_,{count})"), arguments)
+                .unwrap();
+            assert_eq!(signed == logical, equivalent, "{bounds:?} >> {count}");
+        }
+    }
+}
+
+#[test]
 fn extension_proofs_respect_both_endpoints_and_opaque_carriers() {
     let mut algebra = super::Algebra::default();
     let input = algebra.input(1);
