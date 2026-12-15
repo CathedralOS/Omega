@@ -46,10 +46,11 @@ public data SatisfiesClause [copy] {
 // All declarations in a file share these arenas. One clause can own
 // several facts, and each fact indexes its own source span.
 // Core numeric policy uses 575 clauses and 555 facts in one file.
+// resolve_pipeline_test.omg already needs 132 requirement realizations.
 public const CONTRACT_ROW_CAPACITY: u64 = 640u64;
 
 public data ClausePage {
-    realizations: [SatisfiesClause; 128];
+    realizations: [SatisfiesClause; CONTRACT_ROW_CAPACITY];
     realization_count: u32;
     items: [OperationalClause; CONTRACT_ROW_CAPACITY];
     facts: [ProofFact; CONTRACT_ROW_CAPACITY];
