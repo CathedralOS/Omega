@@ -9,8 +9,8 @@ public const MAX_UNITS: u32 = 512;
 public const MAX_BUILD_UNITS: u32 = 512;
 public const MAX_ROW_WORDS: u64 = 6464;
 // The packet header uses u32 lengths and array accesses use u64 indices.
-public const MAX_BUFFER_LENGTH: u32 = 352256;
-public const MAX_BUFFER_BYTES: u64 = 352256;
+public const MAX_BUFFER_LENGTH: u32 = 393216;
+public const MAX_BUFFER_BYTES: u64 = 393216;
 public const MAX_STREAM_BYTES: u32 = 8388608;
 
 public const STATUS_UNSUPPORTED_EXECUTION: i32 = 246;
@@ -30,7 +30,7 @@ public data ConstructionInput {
     // Three Product tables (64*3 + 256*4 + 512*5 = 3776), up to 64 two-word
     // Build entry selections (128), and up to 512 five-word Build file rows (2560).
     rows: [u32; 6464];
-    bytes: [u8; 352256];
+    bytes: [u8; 393216];
 }
 
 public machine malformed()
