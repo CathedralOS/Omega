@@ -13,6 +13,8 @@
 
 use {syntax_trees_text}/declarations.omg as decl;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {stage05_typing_types}/literals.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -944,6 +946,45 @@ machine emit_literal(
     }
 }
 
+// Anonymous arithmetic lands at its destination. Checking its intermediate
+// operands against the same width would reject 256 - 1 at a u8 destination.
+machine check_integer_destination(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    expression: |rel|::PageHandle,
+    destination: u32,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let index: u64 = expression.arena_index as u64;
+    transition |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT && index > 0 && index <= tables.expressions.count && index <= prepared.expr_const.length
+            && index <= tables.expressions.spans.length {
+        false -> {},
+        true -> {
+            let value: |pside|::ConstValue = prepared.expr_const[index - 1];
+            let width: u64 = |tside|::type_data_b(@typed.pool, destination) as u64;
+            let sign: u8 = match |tside|::type_data_a(@typed.pool, destination) == 1 {
+                true -> |carrier|::SIGN_SIGNED,
+                false -> |carrier|::SIGN_UNSIGNED
+            };
+            let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
+            let outside: bool = match {
+                width == 0 -> false,
+                value.kind == |pside|::CONST_UINT -> !|carrier|::fixed_int_admits_u64(integer, value.u64_val),
+                value.kind == |pside|::CONST_INT -> !|carrier|::fixed_int_admits_i64(integer, value.i64_val),
+                _ -> false
+            };
+            match outside {
+                true -> {
+                    let span: |rel|::SyntaxSpan = tables.expressions.spans[index - 1].span;
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, |literals|::LAND_OUT_OF_RANGE as u32);
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
 machine emit_const_value(
     program: @mutable |lpir|::LoweredProgram,
     block_id: u32,
@@ -986,6 +1027,9 @@ machine finish_lower_expr(
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
+                    // An explicit suffix or named constant has its own destination,
+                    // even when used under a wrapping or saturating operator.
+                    check_integer_destination(tables, typed, prepared, handle, expr_ty, program);
                     let emitted: u32 = match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_BOOL {
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
@@ -1573,6 +1617,7 @@ machine drain_lower_worklist(
                                                     let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
                                                     match value.initial_value.arena_index != 0u32 {
                                                         true -> {
+                                                            check_integer_destination(tables, typed, prepared, value.initial_value, local_ty, program);
                                                             push_work(stack, WORK_STORE_LOCAL, value.initial_value, local_id, program);
                                                             push_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, program);
                                                         },
@@ -1640,6 +1685,8 @@ machine drain_lower_worklist(
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let rhs_val: u32 = get_expr_val(val_map, value.value);
                                                     let rhs_ty: u32 = get_expr_type(typed, value.value);
+                                                    let destination: u32 = get_expr_type(typed, value.target);
+                                                    check_integer_destination(tables, typed, prepared, value.value, destination, program);
                                                     emit_assign_store(
                                                         source,
                                                         tables,
@@ -1669,7 +1716,10 @@ machine drain_lower_worklist(
                             // A block-valued arm may already have terminated in a crash.
                             match block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_CRASH {
                                 true -> {},
-                                false -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, get_expr_val(val_map, work.handle), 0, 0, 0)
+                                false -> {
+                                    check_integer_destination(tables, typed, prepared, work.handle, stack.machine_result, program);
+                                    |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, get_expr_val(val_map, work.handle), 0, 0, 0);
+                                }
                             };
                             block_id
                         },
