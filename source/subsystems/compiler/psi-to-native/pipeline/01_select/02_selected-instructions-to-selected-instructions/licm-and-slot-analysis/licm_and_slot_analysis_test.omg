@@ -197,6 +197,30 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     require_true(in_loop[2u64]);
     require_true(!in_loop[3u64]);
 
+    // Reusing a dirty `in_loop` buffer must clear stale flags for both cyclic and acyclic headers.
+    mutable dirty_loop: [bool; 4] = [true, true, true, true];
+    let clean_loop_size: u64 = |lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @preds[..], @mutable dirty_loop[..]);
+    require_true(clean_loop_size == 2u64);
+    require_true(!dirty_loop[0u64] && dirty_loop[1u64] && dirty_loop[2u64] && !dirty_loop[3u64]);
+    let no_loop_size: u64 = |lc|::mark_natural_loop(3u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @preds[..], @mutable dirty_loop[..]);
+    require_true(no_loop_size == 0u64);
+    require_true(!dirty_loop[0u64] && !dirty_loop[1u64] && !dirty_loop[2u64] && !dirty_loop[3u64]);
+
+    // Malformed CSR spans, out-of-range predecessors, and undersized slices must fail closed.
+    let bad_pred_ends: [u64; 4] = [0u64, 2u64, 3u64, 9u64];
+    let bad_preds: [u64; 4] = [0u64, 2u64, 9u64, 1u64];
+    mutable bad_dom: [u64; 4] = [15u64, 15u64, 15u64, 15u64];
+    require_true(|lc|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @bad_pred_ends[..], @preds[..], @reachable[..], @mutable bad_dom[..]) == 0u64);
+    require_true(bad_dom[0u64] == 0u64 && bad_dom[1u64] == 0u64 && bad_dom[2u64] == 0u64 && bad_dom[3u64] == 0u64);
+    require_true(|lc|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @bad_preds[..], @reachable[..], @mutable bad_dom[..]) == 0u64);
+    require_true(|lc|::compute_dominators_64(4u64, 4u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[..], @mutable bad_dom[..]) == 0u64);
+    require_true(|lc|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[0u64..3u64], @mutable bad_dom[..]) == 0u64);
+    mutable bad_loop: [bool; 4] = [true, true, true, true];
+    require_true(|lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @bad_pred_ends[..], @preds[..], @mutable bad_loop[..]) == 0u64);
+    require_true(!bad_loop[0u64] && !bad_loop[1u64] && !bad_loop[2u64] && !bad_loop[3u64]);
+    require_true(|lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @bad_preds[..], @mutable bad_loop[..]) == 0u64);
+    require_true(|lc|::mark_natural_loop(1u64, 4u64, @dom_bits[0u64..3u64], @pred_starts[..], @pred_ends[..], @preds[..], @mutable bad_loop[..]) == 0u64);
+
     // Target-aware register pressure headroom (AArch64 vs x86-64).
     let arm_hr: |lc|::Headroom = |lc|::compute_hoist_headroom(32u64, 10u64, 28u64, 10u64);
     require_true(arm_hr.vec_headroom == 16u64);
