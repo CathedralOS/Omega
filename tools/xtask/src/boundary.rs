@@ -1633,9 +1633,10 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega",
             "compiler_driver_advisories",
             "omega_diagnostics",
+            "syntax_trees_text",
             "wire",
         ],
-        "the parse batch driver requires its declared source inputs, store, wire, advisories or diagnostics",
+        "the parse batch driver requires its declared source inputs, syntax trees, store, wire, advisories or diagnostics",
     ),
     // Only checked publication imports the artifact writer in source-to-psi.
     (
@@ -1896,11 +1897,11 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "retained_product_selections",
     ),
     (
-        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts_reflection",
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection",
         "compiler_compile_time_fixed_layouts_reflection",
     ),
     (
-        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts_schema",
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema",
         "compiler_compile_time_fixed_layouts_schema",
     ),
     (

@@ -133,6 +133,9 @@ pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
             return area(provider)
                 .is_some_and(|directory| spec.allowed_subdirs.contains(&directory));
         }
+        if relative.starts_with("driver/parse_source_batch/parsed_files/") {
+            return provider == "representations/syntax-trees";
+        }
         if relative.starts_with("driver/parse_source_batch/") {
             return provider == "representations/source-files";
         }

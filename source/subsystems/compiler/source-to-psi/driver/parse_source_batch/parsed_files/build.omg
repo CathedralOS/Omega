@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use parsed_files_test.omg as parsed_files_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_parsed_files" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
+    _ = builder.tests.group::<|parsed_files_tests|::CompilerDriverParsedFilesTests::run>();
+}
