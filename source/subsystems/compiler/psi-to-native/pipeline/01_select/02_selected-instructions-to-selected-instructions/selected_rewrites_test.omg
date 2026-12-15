@@ -177,6 +177,37 @@ public machine test_condition_state_and_progress_measure()
     );
     require_ok(!r_conflict.ok);
 
+    // Out-of-range predecessor in backward cone must fail closed.
+    let bad_preds: [u64; 4] = [0u64, 0u64, 1u64, 99u64];
+    require_ok(!|cs|::compute_backward_cone(4u64, @pred_offsets[..], @bad_preds[..], 3u64, @mutable cone[..], @mutable stack[..]));
+
+    // Out-of-range successor or malformed CSR span must fail solve_reaching_event even if another path reached target.
+    let bad_succ_targets: [u64; 4] = [1u64, 99u64, 3u64, 3u64];
+    let r_bad_succ: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
+        4u64,
+        0u64,
+        3u64,
+        @succ_offsets[..],
+        @bad_succ_targets[..],
+        @cone[..],
+        @writes_unique[..],
+        @mutable events[..]
+    );
+    require_ok(!r_bad_succ.ok);
+
+    let bad_succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 9u64, 4u64];
+    let r_bad_csr: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
+        4u64,
+        0u64,
+        3u64,
+        @bad_succ_offsets[..],
+        @succ_targets[..],
+        @cone[..],
+        @writes_unique[..],
+        @mutable events[..]
+    );
+    require_ok(!r_bad_csr.ok);
+
     // Progress measure matching Rust test `ranks_reset_at_block_entry_and_follow_each_function_revision`:
     // Block 0: 3 calls each using+defining vreg 0 -> ranks 0 + 1 + 2 = 3.
     // Block 1: 2 calls each using+defining vreg 0 -> ranks 0 + 1 = 1. Total = 4.

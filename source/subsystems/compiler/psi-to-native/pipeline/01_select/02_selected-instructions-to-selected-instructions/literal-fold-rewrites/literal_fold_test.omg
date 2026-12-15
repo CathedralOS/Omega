@@ -36,8 +36,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -159,6 +158,38 @@ public machine test_pair_predicates_and_equality_only_dfs(
         @mutable bufs.frontier[..]
     );
     require_true(!rej_lt);
+
+    // Undersized frontier (cannot hold both successors of block 1) must fail closed instead of dropping block 2.
+    bufs.visited[0u64] = false;
+    bufs.visited[1u64] = false;
+    bufs.visited[2u64] = false;
+    let rej_frontier: bool = |pp|::swapped_unit_readers_equality_only(
+        @bufs.blocks[..],
+        @bufs.insts[..],
+        @bufs.succs[0u64..3u64],
+        0u64,
+        0u64,
+        1u64,
+        @mutable bufs.visited[..],
+        @mutable bufs.frontier[0u64..1u64]
+    );
+    require_true(!rej_frontier);
+
+    // Undersized visited slice (< blocks.length) must fail closed even when block 1 would otherwise kill the unit.
+    bufs.insts[3u64].kills_unit_mask = 1u64;
+    bufs.visited[0u64] = false;
+    bufs.visited[1u64] = false;
+    let rej_visited: bool = |pp|::swapped_unit_readers_equality_only(
+        @bufs.blocks[..],
+        @bufs.insts[..],
+        @bufs.succs[0u64..3u64],
+        0u64,
+        0u64,
+        1u64,
+        @mutable bufs.visited[0u64..2u64],
+        @mutable bufs.frontier[..]
+    );
+    require_true(!rej_visited);
 }
 
 public machine test_reg_use_summaries_and_sole_use(

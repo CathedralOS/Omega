@@ -236,6 +236,22 @@ public machine test_loop_header_detection_identity_and_sparse()
     let s6: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10007u64);
     let s7: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10000u64);
     let s8: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 20000u64);
-    assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && s4.seen_count == 3u64);
-    assert_true(s5.inserted && s6.inserted && !s7.inserted && s8.inserted && s8.seen_count == 6u64);
+    assert_true(s1.inserted && !s1.overflow && s2.inserted && !s2.overflow && !s3.inserted && !s3.overflow && s4.inserted && !s4.overflow && s4.seen_count == 3u64);
+    assert_true(s5.inserted && !s5.overflow && s6.inserted && !s6.overflow && !s7.inserted && !s7.overflow && s8.inserted && !s8.overflow && s8.seen_count == 6u64);
+
+    // Sparse machine IDs (>= 256) with no overflow capacity or a full overflow table must report overflow instead of looking like a duplicate.
+    mutable empty_set: |cel|::SeenMachineBitset = |cel|::seen_machine_bitset_new();
+    mutable no_slots: [u64; 0] = [];
+    let no_cap: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable empty_set, @mutable no_slots[..], 300u64);
+    assert_true(!no_cap.inserted && no_cap.overflow && no_cap.seen_count == 0u64);
+
+    mutable small_set: |cel|::SeenMachineBitset = |cel|::seen_machine_bitset_new();
+    mutable two_slots: [u64; 2] = [0u64, 0u64];
+    let t1: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 300u64);
+    let t2: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 301u64);
+    let t_dup: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 300u64);
+    let t_full: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 302u64);
+    assert_true(t1.inserted && !t1.overflow && t2.inserted && !t2.overflow);
+    assert_true(!t_dup.inserted && !t_dup.overflow && t_dup.seen_count == 2u64);
+    assert_true(!t_full.inserted && t_full.overflow && t_full.seen_count == 2u64);
 }
