@@ -113,6 +113,8 @@ public machine test_canonical_fixed_reads_and_entry_bindings()
     assert_true(|base|::at_entry_structural_read_policy(@projs[..], |base|::BIND_OK, true, true, true) == |base|::ENTRY_READ_ENTRY_TERM);
     // Fallback to observation when over_shared_inputs has no entry_read but captured.
     assert_true(|base|::at_entry_structural_read_policy(@projs[..], |base|::BIND_OK, true, true, false) == |base|::ENTRY_READ_OBSERVATION);
+    // Unknown indexed_status refuses instead of falling through to BIND_OK.
+    assert_true(|base|::at_entry_structural_read_policy(@projs[..], 99u64, true, false, true) == |base|::ENTRY_READ_REFUSED);
 }
 
 public machine test_held_case_at_recast_and_clause_input()

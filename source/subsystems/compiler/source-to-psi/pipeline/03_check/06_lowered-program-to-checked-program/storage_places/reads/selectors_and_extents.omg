@@ -164,18 +164,22 @@ public machine declared_extent_term(
                             }
                     },
                 false ->
-                    match !input.has_decl {
-                        true -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
-                        false ->
-                            match input.scalar_class == SCALAR_U64 {
-                                true -> DeclaredExtentResult { status: EXTENT_OK_DIRECT_APP, value_or_len: input.ref_id },
+                    match input.kind == EXTENT_APPLICATION {
+                        false -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
+                        true ->
+                            match !input.has_decl {
+                                true -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
                                 false ->
-                                    match input.scalar_class == SCALAR_WIDENABLE_INT {
-                                        true -> DeclaredExtentResult { status: EXTENT_OK_WIDENED_APP, value_or_len: input.ref_id },
+                                    match input.scalar_class == SCALAR_U64 {
+                                        true -> DeclaredExtentResult { status: EXTENT_OK_DIRECT_APP, value_or_len: input.ref_id },
                                         false ->
-                                            match input.scalar_class == SCALAR_NON_INT {
-                                                true -> DeclaredExtentResult { status: EXTENT_ERR_NON_INT, value_or_len: 0u64 },
-                                                false -> DeclaredExtentResult { status: EXTENT_ERR_CANNOT_WIDEN, value_or_len: 0u64 }
+                                            match input.scalar_class == SCALAR_WIDENABLE_INT {
+                                                true -> DeclaredExtentResult { status: EXTENT_OK_WIDENED_APP, value_or_len: input.ref_id },
+                                                false ->
+                                                    match input.scalar_class == SCALAR_NON_INT {
+                                                        true -> DeclaredExtentResult { status: EXTENT_ERR_NON_INT, value_or_len: 0u64 },
+                                                        false -> DeclaredExtentResult { status: EXTENT_ERR_CANNOT_WIDEN, value_or_len: 0u64 }
+                                                    }
                                             }
                                     }
                             }

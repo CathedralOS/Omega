@@ -412,15 +412,19 @@ public machine at_entry_structural_read_policy(
                                 false -> ENTRY_READ_UNPROVED
                             },
                         false ->
-                            match captured && !over_shared_inputs {
-                                true -> ENTRY_READ_OBSERVATION,
-                                false ->
-                                    match has_entry_read {
-                                        true -> ENTRY_READ_ENTRY_TERM,
+                            match indexed_status == BIND_OK {
+                                false -> ENTRY_READ_REFUSED,
+                                true ->
+                                    match captured && !over_shared_inputs {
+                                        true -> ENTRY_READ_OBSERVATION,
                                         false ->
-                                            match captured {
-                                                true -> ENTRY_READ_OBSERVATION,
-                                                false -> ENTRY_READ_UNPROVED
+                                            match has_entry_read {
+                                                true -> ENTRY_READ_ENTRY_TERM,
+                                                false ->
+                                                    match captured {
+                                                        true -> ENTRY_READ_OBSERVATION,
+                                                        false -> ENTRY_READ_UNPROVED
+                                                    }
                                             }
                                     }
                             }

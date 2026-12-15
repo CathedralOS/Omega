@@ -397,4 +397,89 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
     // Local write reverse lookup in b3 up_to=5 finds op 30 for bit 2; up_to=3 finds NO_ID.
     assert_true(|obs|::find_local_overlapping_write_rev(@log[..], 3u64, 5u64, 4u64) == 30u64);
     assert_true(|obs|::find_local_overlapping_write_rev(@log[..], 3u64, 3u64, 4u64) == |sel|::NO_ID);
+
+    // Unknown extent kind fails closed to EXTENT_ERR_MISSING_DECL instead of falling through to application.
+    let bad_kind_ext: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
+        kind: 99u64,
+        literal_len: 0u64,
+        owner_machine: 1u64,
+        current_machine: 1u64,
+        ref_id: 5u64,
+        has_decl: true,
+        scalar_class: |sel|::SCALAR_U64
+    });
+    assert_true(bad_kind_ext.status == |sel|::EXTENT_ERR_MISSING_DECL);
+
+    // Position-0 writes in local lookup and non-producer predecessor blocks are detected.
+    let pos0_log: [|obs|::WriteLogEntry; 1] = [|obs|::WriteLogEntry { block_id: 2u64, position: 0u64, operation_id: 77u64, payload_overlap_mask: 8u64 }];
+    assert_true(|obs|::find_local_overlapping_write_rev(@pos0_log[..], 2u64, 0u64, 8u64) == 77u64);
+    assert_true(!|obs|::read_is_current(
+        true,
+        @pos0_log[..],
+        @pred_offsets[..],
+        @preds[..],
+        4u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        8u64,
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
+
+    // Pending buffer overflow while pushing 2 predecessors of b3 fails closed (false) instead of dropping one.
+    mutable tiny_pending: [|obs|::PendingVisit; 1] = [|obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 }];
+    assert_true(!|obs|::read_is_current(
+        true,
+        @log[0u64..0u64],
+        @pred_offsets[..],
+        @preds[..],
+        4u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        1u64,
+        @mutable visited[..],
+        @mutable tiny_pending[..],
+        32u64
+    ));
+
+    // Out-of-bounds predecessor id fails closed (false).
+    let oob_preds: [u64; 4] = [0u64, 0u64, 99u64, 2u64];
+    assert_true(!|obs|::read_is_current(
+        true,
+        @log[0u64..0u64],
+        @pred_offsets[..],
+        @oob_preds[..],
+        4u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        1u64,
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
+
+    // Malformed predecessor CSR offsets (p_end > preds.length) fail closed (false).
+    let bad_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 9u64];
+    assert_true(!|obs|::read_is_current(
+        true,
+        @log[0u64..0u64],
+        @bad_offsets[..],
+        @preds[..],
+        4u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        1u64,
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
 }
