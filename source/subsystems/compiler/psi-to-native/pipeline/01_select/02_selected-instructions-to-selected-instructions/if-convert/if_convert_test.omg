@@ -346,25 +346,31 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
     };
 
     let shared_mask: u64 = (1u64 << 5u64) | (1u64 << 6u64);
-    let res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 3u64, shared_mask, @origins, 1u64, 20u32);
+    let res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 3u64, shared_mask, @origins[..], 1u64, 20u32);
     require_true(!res.overflow && res.out_count == 2u64 && res.elided_count == 3u64 && res.merged_provenance_mask == 5u64 && res.out_instructions[0u64].instruction_id == 11u32
         && res.out_instructions[0u64].use_0 == 1u32 && res.out_instructions[0u64].def_vreg == 20u32 && res.out_instructions[1u64].instruction_id == 12u32
         && res.out_instructions[1u64].def_vreg == 21u32 && res.remap_valid[6u64] && res.remap_vreg[6u64] == 20u32 && res.remap_valid[5u64] && res.remap_vreg[5u64] == 21u32
         && res.next_vreg_id == 22u32);
 
-    // Negative twin 1: untracked instruction_id >= MAX_TRACKED_INSTS conservatively blocks copy elision.
+    // Negative twin 1: untracked instruction_id >= origin_vregs_by_inst.length conservatively blocks copy elision.
     insts[0u64].instruction_id = 40u32;
-    let untracked_res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 1u64, shared_mask, @origins, 1u64, 20u32);
+    let untracked_res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @origins[..], 1u64, 20u32);
     require_true(!untracked_res.overflow && untracked_res.out_count == 1u64 && untracked_res.out_instructions[0u64].def_vreg == 20u32);
 
+    // Positive twin above old 32-inst cap: supplying a 41-entry origin slice tracks instruction_id 40 and elides the copy.
+    mutable wide_origins: [|al|::InstOriginVregs; 41];
+    let tracked40_res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @wide_origins[..], 1u64, 20u32);
+    require_true(!tracked40_res.overflow && tracked40_res.out_count == 0u64 && tracked40_res.elided_count == 1u64 && tracked40_res.remap_valid[5u64]
+        && tracked40_res.remap_vreg[5u64] == 1u32);
+
     // Negative twin 2: next_vreg_id == u32::MAX sets overflow instead of aliasing u32::MAX across defs.
-    let vreg_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 1u64, shared_mask, @origins, 1u64, 4294967295u32);
+    let vreg_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @origins[..], 1u64, 4294967295u32);
     require_true(vreg_ov.overflow);
 
     // Negative twin 3: untracked def_vreg >= MAX_VREGS sets overflow instead of silently skipping shared-def tracking.
     insts[0u64].instruction_id = 10u32;
     insts[0u64].def_vreg = 35u32;
-    let def_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 1u64, shared_mask, @origins, 1u64, 20u32);
+    let def_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @origins[..], 1u64, 20u32);
     require_true(def_ov.overflow);
 }
 
