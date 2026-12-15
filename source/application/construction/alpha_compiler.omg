@@ -3032,6 +3032,7 @@ machine parse_signature(
     index: u64
 ) -> u64 {
     st.rank_slot = |acor|::MAX_VARS;
+    st.rank_increasing = false;
     st.cur_has_ret = 0;
     st.cur_result_slot = 0;
     |acor|::expect(st, |acor|::TK_LPAREN);
