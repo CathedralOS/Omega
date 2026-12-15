@@ -2446,7 +2446,9 @@ machine lower_single_machine(
 // input to a ranking, not the range proof or recursive descent.
 machine ranking_refusal(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     declaration: @|machines|::Machine,
     owner: u64
 ) -> u8 {
@@ -2463,9 +2465,8 @@ machine ranking_refusal(
             transition {
                 !same_shape || !same_page || !range_ok || rank.subjects.start.arena_index != declaration.ranking_subjects.start.arena_index ->
                     |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                // The supported builtins and bounded ranges all take one
-                // subject and no arguments. Declared views require their
-                // own measure body or a sealed catalog declaration.
+                // Descending and length use one subject. Distance views
+                // still need their second operand and a clamped difference.
                 rank.subjects.count != 1 || rank.view_arguments.count != 0 -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 first > 0 && first <= (tables.expressions.handle_count as u64) && first <= tables.expressions.expression_handles.length -> {
                     let subject: |rel|::PageHandle = tables.expressions.expression_handles[first - 1];
@@ -2475,7 +2476,7 @@ machine ranking_refusal(
                     transition {
                         subject.generation != generation || subject.arena_index == 0 || subject.arena_index > tables.expressions.count || kind == 0 || kind == |tside|::TY_KIND_REFERENCE ->
                             |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                        !admits(@typed.pool, ty, kind, rank.view, declaration.ranking_view.count != 0, rank.rank_range.arena_index != 0) ->
+                        !admits(resolved, typed, prepared, owner, ty, kind, rank.view, declaration.ranking_view.count != 0, rank.rank_range.arena_index != 0) ->
                             |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                         _ -> range_refusal(tables, typed, rank.rank_range, ty, kind)
                     }
@@ -2558,14 +2559,54 @@ machine ranking_refusal(
         }
     }
 
+    // Keep the resolved symbol through typing. An imported declaration's
+    // type lives in the shared pool, not the caller's syntax tables.
+    machine descending(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
+        target: u32
+    ) -> bool {
+        let id: u64 = target as u64;
+        let selected: bool = match owner > 0 && owner <= resolved.ranking_views.length {
+            true ->
+                match resolved.ranking_views[owner - 1] {
+                    |rside|::RankingViewSelection::Declaration { symbol } -> symbol == target,
+                    _ -> false
+                },
+            false -> false
+        };
+        transition selected && target <= resolved.symbol_count && id > 0 && id <= resolved.natural_ranking_view.length {
+            false -> false,
+            true -> {
+                let signature: u32 = get_sym_type(typed, target);
+                let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+                transition {
+                    resolved.symbol_kind[id - 1] != |rside|::KIND_MACHINE || resolved.natural_ranking_view[id - 1] != |catalog|::RANKING_VIEW_NAT_DESCENDING ->
+                        false,
+                    !|pside|::has_sym_flag_bits(prepared, target, |pside|::SYM_FLAG_BODYLESS) -> false,
+                    |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE || |tside|::type_data_b(@typed.pool, signature) != 1 || |tside|::type_data_c(@typed.pool, signature) != |tside|::TYPE_U64 ->
+                        false,
+                    first < (typed.pool.args_count as u64) && first < typed.pool.args.length -> typed.pool.args[first] == |tside|::TYPE_U64,
+                    _ -> false
+                }
+            }
+        }
+    }
+
     machine admits(
-        pool: @|tside|::TypePool,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
         ty: u32,
         kind: u8,
         view: |rside|::RankingViewSelection,
         written: bool,
         bounded: bool
     ) -> bool {
+        let pool: @|tside|::TypePool = @typed.pool;
         let collection: bool = kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY;
         let integer: bool = kind == |tside|::TY_KIND_INT && (ty == |tside|::TYPE_ADDRESS || ty == |tside|::TYPE_ISIZE || |rankings|::is_supported_rank_integer(
             |rankings|::WIDTH_BITS,
@@ -2577,7 +2618,11 @@ machine ranking_refusal(
             |rside|::RankingViewSelection::CanonicalDefault { view_id } ->
                 !written && ((view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING && integer && |tside|::type_data_a(pool, ty) == 0) || (view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH
                     && collection)),
-            |rside|::RankingViewSelection::Declaration { symbol } -> false
+            // The explicit catalog input is u64. Inferred order also works
+            // for addresses and wider unsigned integers.
+            |rside|::RankingViewSelection::Declaration { symbol } ->
+                written && integer && ty != |tside|::TYPE_ADDRESS && |tside|::type_data_a(pool, ty) == 0 && |tside|::type_data_b(pool, ty) <= 64
+                    && descending(resolved, typed, prepared, owner, symbol)
         }
     }
 }
@@ -2602,7 +2647,7 @@ machine lower_instance(
     let ret_ty: u32 = instance_type(@val_map.substitutions, |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym)), program);
     match |lpir|::is_ok(program) && spec_id != |pside|::SPEC_NONE && declaration.ranking_subjects.count != 0 {
         true -> {
-            let refusal: u8 = ranking_refusal(tables, typed, @declaration, machine_sym as u64);
+            let refusal: u8 = ranking_refusal(tables, resolved, typed, prepared, @declaration, machine_sym as u64);
             match refusal != |lpir|::LOWER_REFUSAL_NONE {
                 true -> |lpir|::record_refusal(program, refusal, declaration.span.span.start, declaration.span.span.end, machine_sym),
                 false -> {}
