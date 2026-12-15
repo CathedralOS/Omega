@@ -10,7 +10,9 @@ use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
 
-public const MAX_TYPES: u64 = 512u64;
+// Stage 03 interns data and generic parameters for every selected file
+// before checking the first signature. The installed Build spans 25 pages.
+public const MAX_TYPES: u64 = 1024u64;
 public const MAX_TYPE_ARGS: u64 = 1024u64;
 // Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;

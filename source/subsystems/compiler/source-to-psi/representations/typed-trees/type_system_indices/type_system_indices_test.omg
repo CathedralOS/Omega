@@ -202,6 +202,40 @@ public machine test_last_resolved_symbol_has_a_typed_row()
     require_true(resolved.symbol_kind[slot] == |symbols|::KIND_VARIANT);
 }
 
+public machine test_shared_type_pool_preserves_declarations_at_capacity()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable pool: |side|::TypePool = |side|::TypePool { .. };
+    // Model the distinct declaration rows seeded before signature typing.
+    seed(@mutable pool, 0);
+    pool.count = (|side|::MAX_TYPES - 1) as u32;
+    let last: u32 = |side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0);
+    require_true(last > 512 && (last as u64) == |side|::MAX_TYPES);
+    require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_DATA, 513, 0, 0) == 513);
+    require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0) == last);
+    require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 2, 0, 0) == |side|::TYPE_NONE);
+    require_true(pool.count == last && |side|::type_kind(@pool, last) == |side|::TY_KIND_GENERIC_PARAM);
+    require_true(|side|::type_data_a(@pool, last) == 1 && |side|::type_data_a(@pool, 513) == 513);
+
+    machine seed(
+        pool: @mutable |side|::TypePool,
+        slot: u64
+    )
+        requires slot <= |side|::MAX_TYPES
+        terminates by |side|::MAX_TYPES - slot
+    {
+        transition slot < |side|::MAX_TYPES - 1 {
+            true -> {
+                pool.kind[slot] = |side|::TY_KIND_DATA;
+                pool.data_a[slot] = (slot + 1) as u32;
+                seed(pool, slot + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_reused_typed_workspace_clears_selections_and_types()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap
