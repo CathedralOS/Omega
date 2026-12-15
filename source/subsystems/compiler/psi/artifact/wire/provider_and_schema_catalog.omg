@@ -23,14 +23,12 @@ use {psi_declaration_encoding}/invocations.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema_wire;
 use {psi_wire_service_schema_wire}/receiver.omg;
 use {psi_wire_service_schema_wire}/schema_header.omg;
+use {psi_wire_service_schema_wire}/service_method.omg;
 use {psi_wire_external_provider_wire}/external_provider_wire.omg as external_wire;
 
 const ORDER_LESS: u8 = 0u8;
 const ORDER_EQUAL: u8 = 1u8;
 const ORDER_GREATER: u8 = 2u8;
-
-const COMPLETION_NORMAL_RETURN: u8 = 0u8;
-const COMPLETION_PROCESS_EXIT: u8 = 1u8;
 
 const CUSTODY_PACKAGE: u8 = 1u8;
 const CUSTODY_TOOLCHAIN: u8 = 2u8;
@@ -703,6 +701,22 @@ machine decode_service_schema_rows(
     }
 }
 
+machine service_wire_status(
+    code: u32
+) -> u8 {
+    match {
+        code == |schema_wire|::OK -> |codec|::CODEC_OK,
+        code == |schema_wire|::ERR_INVALID_TAG -> |codec|::CODEC_ERR_INVALID_TAG,
+        code == |schema_wire|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
+        code == |schema_wire|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        code == |schema_wire|::ERR_COLLECTION_TOO_LONG -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        code == |schema_wire|::ERR_STRING_TOO_LONG -> |codec|::CODEC_ERR_STRING_TOO_LONG,
+        code == |schema_wire|::ERR_INVALID_UTF8 -> |codec|::CODEC_ERR_INVALID_UTF8,
+        code == |schema_wire|::ERR_REPEATED_SERVICE_IDENTITY -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+        _ -> |codec|::CODEC_ERR_UNEXPECTED_END
+    }
+}
+
 machine decode_service_schema_row(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -713,13 +727,8 @@ machine decode_service_schema_row(
     let header: |schema_header|::Decoded = |schema_header|::decode(bytes, start, identity_scratch);
     let count: u64 = header.value.receiver_count as u64;
     transition {
-        header.code == |schema_wire|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
-        header.code == |schema_wire|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        header.code == |schema_wire|::ERR_COLLECTION_TOO_LONG -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-        header.code == |schema_wire|::ERR_STRING_TOO_LONG -> |codec|::CODEC_ERR_STRING_TOO_LONG,
-        header.code == |schema_wire|::ERR_INVALID_UTF8 -> |codec|::CODEC_ERR_INVALID_UTF8,
-        header.code == |schema_wire|::ERR_REPEATED_SERVICE_IDENTITY -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-        header.code != |schema_wire|::OK || header.offset > bytes.length || count > bytes.length - header.offset -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        header.code != |schema_wire|::OK -> service_wire_status(header.code),
+        header.offset > bytes.length || count > bytes.length - header.offset -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             wire_reader.offset = header.offset;
             mutable root: |schema_wire|::ByteSpan = |schema_wire|::ByteSpan { .. };
@@ -774,9 +783,7 @@ machine decode_receiver_applications(
         false -> {
             let row: |receiver|::Decoded = |receiver|::decode(bytes, wire_reader.offset);
             transition {
-                row.code == |schema_wire|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
-                row.code == |schema_wire|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                row.code != |schema_wire|::OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                row.code != |schema_wire|::OK -> service_wire_status(row.code),
                 _ -> {
                     wire_reader.offset = row.offset;
                     // Service identities are one-based and local to this schema.
@@ -836,50 +843,17 @@ machine decode_service_method(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let completion: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
-    transition {
-        completion.status != |codec|::CODEC_OK -> completion.status,
-        completion.value != COMPLETION_NORMAL_RETURN && completion.value != COMPLETION_PROCESS_EXIT -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> decode_service_method_header(wire_reader, bytes)
-    }
-}
-
-machine decode_service_method_header(
-    wire_reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let name: |wire|::ReadSpanResult = |wire|::read_string_span(wire_reader, bytes);
-    let owner: |wire|::ReadSpanResult = match name.status == |codec|::CODEC_OK {
-        true -> |wire|::read_string_span(wire_reader, bytes),
-        false -> fail_span(name.status)
-    };
-    let owner_package: OptionalPackageResult = match owner.status == |codec|::CODEC_OK {
-        true -> read_optional_package(wire_reader, bytes),
-        false -> OptionalPackageResult { status: owner.status, present: false, digest_offset: 0u64 }
-    };
-    let requirement_identity: |wire|::ReadU32Result = match owner_package.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(wire_reader, bytes),
-        false -> fail_u32(owner_package.status)
-    };
-    let parameter_count: |wire|::ReadU32Result = match requirement_identity.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(wire_reader, bytes),
-        false -> fail_u32(requirement_identity.status)
-    };
-    let parameter_types: ReadCountResult = match parameter_count.status == |codec|::CODEC_OK {
-        true -> skip_u32_list(wire_reader, bytes),
-        false -> ReadCountResult { status: parameter_count.status, count: 0u64 }
-    };
-    let signature_status: u8 = match parameter_types.status == |codec|::CODEC_OK {
-        true -> skip_digest_32(wire_reader, bytes),
-        false -> parameter_types.status
-    };
-    let entry_claims_status: u8 = match signature_status == |codec|::CODEC_OK {
-        true -> decode_entry_claim_list(wire_reader, bytes),
-        false -> signature_status
-    };
-    match entry_claims_status == |codec|::CODEC_OK {
-        false -> entry_claims_status,
-        true -> decode_service_method_tail(wire_reader, bytes)
+    let header: |service_method|::DecodedHeader = |service_method|::decode_header(bytes, wire_reader.offset);
+    transition header.code != |schema_wire|::OK {
+        true -> service_wire_status(header.code),
+        false -> {
+            wire_reader.offset = header.offset;
+            let claims: u8 = decode_entry_claim_list(wire_reader, bytes);
+            match claims == |codec|::CODEC_OK {
+                true -> decode_service_method_tail(wire_reader, bytes),
+                false -> claims
+            }
+        }
     }
 }
 

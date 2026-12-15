@@ -1,0 +1,121 @@
+// service_schema_wire.rs::Method, through declared_type_signature. The
+// parameter count and number of type identities are distinct wire fields.
+use service_schema_wire.omg as wire;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+
+public const COMPLETION_NORMAL_RETURN: u8 = 0;
+public const COMPLETION_PROCESS_EXIT: u8 = 1;
+
+public data Header [copy] {
+    completion: u8;
+    has_owner_package: bool;
+    owner_package: [u8; 32];
+    requirement_identity: u32;
+    parameter_count: u32;
+    declared_type_signature: [u8; 32];
+}
+
+public data DecodedHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: Header;
+    name: |wire|::ByteSpan;
+    requirement_owner: |wire|::ByteSpan;
+    parameter_types: |wire|::IdentityList;
+}
+
+machine valid_completion(
+    value: u8
+) -> bool {
+    value == COMPLETION_NORMAL_RETURN || value == COMPLETION_PROCESS_EXIT
+}
+
+public machine decode_header(
+    input: @[u8],
+    offset: u64
+) -> DecodedHeader {
+    let completion: |wire|::ReadU8 = |wire|::read_u8(input, offset);
+    transition {
+        completion.code != |wire|::OK -> DecodedHeader { code: completion.code, offset: offset, .. },
+        !valid_completion(completion.value) -> DecodedHeader { code: |wire|::ERR_INVALID_TAG, offset: offset, .. },
+        _ -> {
+            let name: |wire|::DecodedText = |wire|::read_text(input, completion.offset);
+            let owner: |wire|::DecodedText = |wire|::read_text(input, name.offset);
+            let package: |wire|::DecodedPackage = |wire|::decode_boundary_package(input, owner.offset);
+            transition {
+                name.code != |wire|::OK -> DecodedHeader { code: name.code, offset: offset, .. },
+                owner.code != |wire|::OK -> DecodedHeader { code: owner.code, offset: offset, .. },
+                package.code != |wire|::OK -> DecodedHeader { code: package.code, offset: offset, .. },
+                _ -> {
+                    let requirement: |wire|::ReadU32 = |wire|::read_u32_le(input, package.offset);
+                    let parameters: |wire|::ReadU32 = |wire|::read_u32_le(input, requirement.offset);
+                    mutable cursor: |wire|::WireCursor = |wire|::WireCursor { code: parameters.code, offset: parameters.offset };
+                    let types: |wire|::IdentityList = |wire|::read_identity_list(input, @mutable cursor);
+                    let start: u64 = cursor.offset;
+                    transition {
+                        requirement.code != |wire|::OK || cursor.code != |wire|::OK || start > input.length || 32 > input.length - start || start > 18446744073709551615u64 - 32 ->
+                            DecodedHeader { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
+                        _ -> {
+                            mutable header: Header = Header {
+                                completion: completion.value,
+                                has_owner_package: package.present,
+                                owner_package: package.digest,
+                                requirement_identity: requirement.value,
+                                parameter_count: parameters.value,
+                                ..
+                            };
+                            _ = |wire|::copy_bytes_loop(@mutable header.declared_type_signature[..], 0, @input[start..start + 32], 0);
+                            DecodedHeader {
+                                code: |wire|::OK,
+                                offset: start + 32,
+                                value: header,
+                                name: name.value,
+                                requirement_owner: owner.value,
+                                parameter_types: types
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_header(
+    output: @mutable [u8],
+    offset: u64,
+    row: @Header,
+    name: @[u8],
+    owner: @[u8],
+    parameter_types: @[u32]
+) -> |wire|::WireCursor {
+    transition {
+        !valid_completion(row.completion) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_TAG, offset: offset },
+        name.length > |wire|::MAX_SERVICE_IDENTITY_BYTES || owner.length > |wire|::MAX_SERVICE_IDENTITY_BYTES ->
+            |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
+        !|observation|::valid_utf8(name) || !|observation|::valid_utf8(owner) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_UTF8, offset: offset },
+        row.has_owner_package && !|wire|::package_has_identity(@row.owner_package) -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
+        parameter_types.length > 4294967295 -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, offset: offset },
+        _ -> {
+            // Two tags, five u32 fields, the signature and optional package.
+            let fixed: u64 = match row.has_owner_package {
+                true -> 86,
+                false -> 54
+            };
+            let size: u64 = fixed + name.length + owner.length + 4 * parameter_types.length;
+            transition offset <= output.length && size <= output.length - offset {
+                false -> |wire|::WireCursor { code: |wire|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                true -> {
+                    let completion: |wire|::WireCursor = |wire|::write_u8(output, offset, row.completion);
+                    let method: |wire|::WireCursor = |wire|::write_wire_bytes(output, completion.offset, name);
+                    let requirement: |wire|::WireCursor = |wire|::write_wire_bytes(output, method.offset, owner);
+                    let package: |wire|::WireCursor = |wire|::encode_boundary_package(output, requirement.offset, row.has_owner_package, @row.owner_package);
+                    let identity: |wire|::WireCursor = |wire|::write_u32_le(output, package.offset, row.requirement_identity);
+                    let count: |wire|::WireCursor = |wire|::write_u32_le(output, identity.offset, row.parameter_count);
+                    let types: |wire|::WireCursor = |wire|::write_identity_list(output, count.offset, parameter_types);
+                    |wire|::copy_bytes_loop(output, types.offset, @row.declared_type_signature[..], 0)
+                }
+            }
+        }
+    }
+}
