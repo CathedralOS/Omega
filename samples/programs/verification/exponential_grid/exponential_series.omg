@@ -188,7 +188,7 @@ public machine split_sum(
     }
 }
 
-machine sample_top(
+public machine sample_top(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
     gap: |nat|::Nat,
@@ -208,7 +208,7 @@ machine sample_top(
             ))
     }
 }
-machine sample_bottom(
+public machine sample_bottom(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
     gap: |nat|::Nat,
@@ -263,7 +263,7 @@ public machine approximants(
 ) -> |cauchy|::Sequence<Argument, partial_sum> {
     |cauchy|::Sequence { state: argument }
 }
-machine square(
+public machine square(
     value: |nat|::Nat
 ) -> |nat|::Nat {
     transition {
@@ -1360,7 +1360,7 @@ public machine audit_prefix(
         |nat|::mul(fixed, factor)
     );
 }
-machine lower_surplus(
+public machine lower_surplus(
     state: State,
     depth: |nat|::Nat,
     more: |nat|::Nat,
@@ -1389,7 +1389,7 @@ machine lower_surplus(
             ))
     }
 }
-machine upper_surplus(
+public machine upper_surplus(
     state: State,
     depth: |nat|::Nat,
     more: |nat|::Nat,
