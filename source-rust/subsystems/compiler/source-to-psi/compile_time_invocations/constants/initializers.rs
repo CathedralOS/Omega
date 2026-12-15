@@ -55,15 +55,14 @@ pub(in super::super) fn retain_evaluation_entries(
 /// The deployments whose declaration closure reaches each constant, in
 /// target order. A constant computed through an authored storage layout
 /// runs once under each of them; others ignore this.
-fn deployment_targets<'scope>(
+fn assign_deployment_targets<'scope>(
     program: &TypedTrees,
     scopes: &'scope [FixedLayoutTargetScope],
     dependencies: &ComputationDependencyRows,
-    constants: &[SymbolHandle],
-) -> Result<Vec<Vec<&'scope FixedLayoutTargetScope>>, String> {
-    let mut reached = vec![Vec::new(); constants.len()];
-    if constants.is_empty() || scopes.is_empty() {
-        return Ok(reached);
+    jobs: &mut [Job<'scope>],
+) -> Result<(), String> {
+    if jobs.is_empty() || scopes.is_empty() {
+        return Ok(());
     }
     let mut ordered: Vec<&FixedLayoutTargetScope> = Vec::with_capacity(scopes.len());
     let mut already_sorted = true;
@@ -71,37 +70,35 @@ fn deployment_targets<'scope>(
         if scope.entry_declarations.is_empty() && scope.provider_declarations.is_empty() {
             continue;
         }
-        if let Some(prev) = ordered.last()
-            && prev.target > scope.target
+        if let Some(previous) = ordered.last()
+            && previous.target > scope.target
         {
             already_sorted = false;
         }
         ordered.push(scope);
-    }
-    if ordered.is_empty() {
-        return Ok(reached);
     }
     if !already_sorted {
         ordered.sort_by(|left, right| left.target.cmp(&right.target));
     }
     for scope in ordered {
         let selection = scope.demanded_declarations(program, dependencies)?;
-        for (position, constant) in constants.iter().enumerate() {
-            let targets: &mut Vec<&FixedLayoutTargetScope> = &mut reached[position];
-            if !selection.contains(*constant) {
+        for job in jobs.iter_mut() {
+            if !selection.contains(job.symbol[0]) {
                 continue;
             }
-            match targets.last() {
-                Some(last) if last.target == scope.target => {
-                    if last.facts != scope.facts {
+            match job.deployments.last() {
+                Some(&(target, facts)) if target == scope.target => {
+                    if facts != scope.facts.as_ref() {
                         return Err("layout scopes disagree on one target's immutable facts".into());
                     }
                 }
-                _ => targets.push(scope),
+                _ => job
+                    .deployments
+                    .push((scope.target.as_str(), scope.facts.as_ref())),
             }
         }
     }
-    Ok(reached)
+    Ok(())
 }
 
 /// One demanded constant whose initializer is still a machine to run.
@@ -113,7 +110,7 @@ struct Job<'scope> {
     entry: [SymbolHandle; 1],
     /// This constant's row among the demanded constants' inputs.
     inputs: usize,
-    deployments: Vec<&'scope FixedLayoutTargetScope>,
+    deployments: Vec<(&'scope str, Option<&'scope layout_plans::LayoutTargetFacts>)>,
     /// Every declaration the initializer's computation reaches, sorted, as
     /// the demand order computed it.
     reached: Vec<SymbolHandle>,
@@ -142,43 +139,29 @@ impl<'scope> Initializers<'scope> {
         dependencies: &ComputationDependencyRows,
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut declarations = Vec::new();
-        let mut decls_sorted = true;
-        let mut prev_key = None;
+        let mut job_capacity = 0;
         for handle in program.roots.const_declarations.handles() {
-            let decl = program.tables.const_declarations.get(handle);
-            if !selected.contains(decl.symbol) {
+            let declaration = program.tables.const_declarations.get(handle);
+            if !selected.contains(declaration.symbol) {
                 continue;
             }
-            let cur_key = key(decl.symbol);
-            if prev_key.is_some_and(|prev| prev > cur_key) {
-                decls_sorted = false;
+            if declaration.evaluated_value.is_none() && declaration.evaluation_entry.is_valid() {
+                job_capacity += 1;
             }
-            prev_key = Some(cur_key);
-            declarations.push((handle, decl));
+            declarations.push((handle, declaration));
         }
-        if declarations.is_empty() {
-            return Ok(Self {
-                jobs: Vec::new(),
-                providers,
-                values: Vec::new(),
-            });
-        }
-        if !decls_sorted {
-            declarations.sort_unstable_by_key(|(_, decl)| key(decl.symbol));
+        if !declarations.is_sorted_by_key(|(_, declaration)| key(declaration.symbol)) {
+            declarations.sort_unstable_by_key(|(_, declaration)| key(declaration.symbol));
         }
         let mut values = Vec::with_capacity(declarations.len());
-        let mut found = Vec::new();
-        let mut unique_index = 0usize;
-        let mut prev_symbol: Option<SymbolHandle> = None;
-        for &(handle, declaration) in &declarations {
-            let inputs_index = if prev_symbol == Some(declaration.symbol) {
-                unique_index - 1
-            } else {
-                prev_symbol = Some(declaration.symbol);
-                let idx = unique_index;
-                unique_index += 1;
-                idx
-            };
+        let mut jobs = Vec::with_capacity(job_capacity);
+        let mut input_index = 0;
+        let mut previous_symbol = SymbolHandle::default();
+        for (handle, declaration) in declarations {
+            if previous_symbol != declaration.symbol {
+                input_index = values.len();
+                previous_symbol = declaration.symbol;
+            }
             let entry_valid = program
                 .tables
                 .machines
@@ -210,56 +193,34 @@ impl<'scope> Initializers<'scope> {
                 },
             ));
             if declaration.evaluated_value.is_none() && entry_valid {
-                found.push((
+                let entry = program.tables.machines.get(declaration.evaluation_entry);
+                jobs.push(Job {
                     handle,
-                    declaration.symbol,
-                    program
-                        .tables
-                        .machines
-                        .get(declaration.evaluation_entry)
-                        .symbol,
-                    inputs_index,
-                ));
+                    symbol: [declaration.symbol],
+                    entry: [entry.symbol],
+                    inputs: input_index,
+                    deployments: Vec::new(),
+                    reached: Vec::new(),
+                });
             }
         }
-        if found.is_empty() {
-            return Ok(Self {
-                jobs: Vec::new(),
-                providers,
-                values,
-            });
-        }
-        let symbols = found
-            .iter()
-            .map(|(_, symbol, _, _)| *symbol)
-            .collect::<Vec<_>>();
-        let deployments =
-            deployment_targets(program, scopes, dependencies, &symbols).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                ]
-            })?;
-        let mut jobs = Vec::with_capacity(found.len());
-        for ((handle, symbol, entry, inputs), deployments) in found.into_iter().zip(deployments) {
+        assign_deployment_targets(program, scopes, dependencies, &mut jobs).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]
+        })?;
+        for job in &jobs {
             let references = References {
-                calls: vec![entry],
+                calls: vec![job.entry[0]],
                 ..Default::default()
             }
             .follow_calls(program);
             for dependency in references.symbols {
                 if program.const_declaration_by_symbol(dependency).is_some() {
-                    values[inputs].constants.push(dependency);
+                    values[job.inputs].constants.push(dependency);
                 }
             }
-            jobs.push(Job {
-                handle,
-                symbol: [symbol],
-                entry: [entry],
-                inputs,
-                deployments,
-                reached: Vec::new(),
-            });
         }
         Ok(Self {
             jobs,
@@ -297,11 +258,6 @@ impl<'scope> Initializers<'scope> {
                 super::LATE_NATIVE_CODE_LAYOUT_ERROR,
             )]);
         }
-        let targets = job
-            .deployments
-            .iter()
-            .map(|scope| (scope.target.as_str(), scope.facts.as_ref()))
-            .collect::<Vec<_>>();
         let plan = round.calls().plan_entry(symbol, entry, &[])?;
         let mut invocation = match round.calls().demand_entry(&plan, judged) {
             Ok(invocation) => invocation,
@@ -357,7 +313,7 @@ impl<'scope> Initializers<'scope> {
         let scalar_result = matches!(module.entry,
             Some(terminal_psi::TargetMachineCallable::Machine(entry))
                 if module.machine(entry).is_some_and(|machine| machine.result.scalar().is_some()));
-        if observes_target && (targets.is_empty() || scalar_result)
+        if observes_target && (job.deployments.is_empty() || scalar_result)
             || applications.iter().any(|application| {
                 matches!(
                     application,
@@ -378,7 +334,7 @@ impl<'scope> Initializers<'scope> {
         }
         let first_receipt = accounting.receipts().len();
         let outcomes = invocation
-            .invoke_recorded_in_targets(dispatch.target(), &targets, accounting)
+            .invoke_recorded_in_targets(dispatch.target(), &job.deployments, accounting)
             .map_err(invocation_error)?;
         // The final receipt join compares what the invocation read with the
         // program as it then stands. Values settle between the two, so the

@@ -56,7 +56,6 @@ const MAX_U32_U64: u64 = 4294967295u64;
 const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
 const MAX_SPEC_TYPE_ARGS: u64 = 16u64;
 const MAX_TEMPLATE_BINDERS: u64 = 32u64;
-const MAX_CONST_GROUP_SIZE: u64 = 64u64;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
@@ -2258,6 +2257,19 @@ machine finish_prep_expr(
                         },
                         false -> {}
                     };
+                    // Closed arguments also have destinations, but only declarations own an active evaluation.
+                    match symbol != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) && |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_IN_PROGRESS {
+                        false -> {},
+                        true ->
+                            match evaluated.kind == |pside|::CONST_NONE {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, symbol),
+                                false -> {
+                                    |pside|::set_sym_const(prepared, symbol, evaluated);
+                                    |pside|::set_const_eval_state(prepared, symbol, |pside|::CONST_STATE_EVALUATED);
+                                    prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
+                                }
+                            }
+                    };
                 }
             }
         }
@@ -2455,6 +2467,21 @@ machine drain_prep_worklist(
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
+) {
+    let empty: [|rel|::PageHandle; 0] = [];
+    drain_with_initializers(caller, tables, resolved, typed, context, @empty[..], stack, prepared, fuel);
+}
+
+machine drain_with_initializers(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    context: ExpressionUse,
+    initializers: @[|rel|::PageHandle],
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    fuel: u64
 )
     terminates by fuel
 {
@@ -2486,6 +2513,20 @@ machine drain_prep_worklist(
                                             push_item(stack, finish, prepared);
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
                                             match node {
+                                                |exprs|::ExpressionNode::Name { .. } -> {
+                                                    let symbol: u32 = resolved.expr_syms[expr_slot];
+                                                    let slot: u64 = initializer_slot(symbol);
+                                                    match work.require_const && slot < initializers.length && |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_UNVISITED {
+                                                        true -> {
+                                                            let initializer: |rel|::PageHandle = initializers[slot];
+                                                            match initializer.arena_index != 0 {
+                                                                true -> start_constant(stack, initializer, symbol, prepared),
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
                                                 |exprs|::ExpressionNode::Unary { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.operand, work.require_const, prepared),
                                                 |exprs|::ExpressionNode::Borrow { expression } ->
@@ -2630,296 +2671,121 @@ machine drain_prep_worklist(
                     };
                 }
             };
-            drain_prep_worklist(caller, tables, resolved, typed, context, stack, prepared, fuel - 1u64)
+            drain_with_initializers(caller, tables, resolved, typed, context, initializers, stack, prepared, fuel - 1u64)
         }
     }
 }
 
-// Evaluates a `const` declaration's initializer with cycle detection and stores
-// it in `prepared.sym_const`.
+public machine initializer_slot(
+    symbol: u32
+) -> u64 {
+    transition symbol == |rside|::SYMBOL_NONE {
+        true -> |rside|::MAX_SYMBOLS,
+        false -> (symbol - 1) as u64
+    }
+}
+
+machine start_constant(
+    stack: @mutable PrepWorkStack,
+    initializer: |rel|::PageHandle,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |pside|::set_const_eval_state(prepared, symbol, |pside|::CONST_STATE_IN_PROGRESS);
+    push_constant(stack, initializer, symbol, prepared);
+}
+
 public machine prepare_const_declaration(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     declaration: |decl|::ConstSyntax,
-    const_sym: u32,
+    symbol: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    transition !|pside|::is_ok(prepared) || const_sym == |rside|::SYMBOL_NONE {
-        true -> {},
-        false -> {
-            transition declaration.initializer.arena_index == 0u32 {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, const_sym),
-                false -> {
-                    let current_state: u8 = |pside|::get_const_eval_state(prepared, const_sym);
-                    match {
-                        current_state == |pside|::CONST_STATE_EVALUATED -> {},
-                        current_state == |pside|::CONST_STATE_IN_PROGRESS ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0u64, 0u64, const_sym),
-                        _ -> {
-                            |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_IN_PROGRESS);
-                            mutable stack: PrepWorkStack;
-                            stack.length = 0u64;
-                            push_constant(@mutable stack, declaration.initializer, const_sym, prepared);
-                            drain_prep_worklist(0, tables, resolved, typed, ExpressionUse::Runtime, @mutable stack, prepared, WORKLIST_FUEL);
-                            match |pside|::is_ok(prepared) {
-                                true -> {
-                                    let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
-                                    match result.kind == |pside|::CONST_NONE {
-                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, 0u64, 0u64, const_sym),
-                                        false -> {
-                                            |pside|::set_sym_const(prepared, const_sym, result);
-                                            |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_EVALUATED);
-                                            prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
-                                        }
-                                    };
-                                },
-                                false -> {}
-                            };
-                        }
-                    }
-                }
-            }
+    let empty: [|rel|::PageHandle; 0] = [];
+    prepare_constant(tables, resolved, typed, declaration.initializer, symbol, @empty[..], prepared);
+}
+
+// Only initializers from this syntax page can be read through its expression handles.
+// A name finishes after its dependency, or sees an active ancestor and reports a cycle.
+public machine prepare_constant(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    initializer: |rel|::PageHandle,
+    symbol: u32,
+    initializers: @[|rel|::PageHandle],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition {
+        !|pside|::is_ok(prepared) || symbol == |rside|::SYMBOL_NONE -> {},
+        initializer.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_EVALUATED -> {},
+        |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_IN_PROGRESS ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0, 0, symbol),
+        _ -> {
+            mutable stack: PrepWorkStack;
+            start_constant(@mutable stack, initializer, symbol, prepared);
+            drain_with_initializers(0, tables, resolved, typed, ExpressionUse::Runtime, initializers, @mutable stack, prepared, WORKLIST_FUEL);
         }
     }
 }
 
-// Evaluates a group of `const` declarations in dependency order, resolving
-// forward references cleanly while refusing direct or mutual cycles fail-closed
-// with `PREP_REFUSAL_CONST_CYCLE`.
 public machine prepare_const_dependency_group(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     declarations: @[ConstDeclEntry],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-)
-    requires declarations.length <= MAX_CONST_GROUP_SIZE
-{
-    transition !|pside|::is_ok(prepared) || declarations.length == 0u64 {
-        true -> {},
-        false -> {
-            let entry_count: u64 = declarations.length;
-            resolve_group_pass(tables, resolved, typed, declarations, entry_count, entry_count, prepared);
-        }
-    }
+) {
+    mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
+    index_declarations(declarations, 0, @mutable initializers[..], prepared);
+    evaluate(tables, resolved, typed, declarations, 0, @initializers[..], prepared)
 
-    machine initializer_ready(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        root_handle: |rel|::PageHandle,
-        prepared: @|pside|::PreparedSyntaxSideTable
-    ) -> bool {
-        mutable scan_stack: PrepWorkStack;
-        scan_stack.length = 0u64;
-        transition root_handle.arena_index == 0u32 {
-            true -> false,
-            false -> {
-                scan_stack.items[0u64] = PrepWorkItem {
-                    kind: WORK_EXPR_EXPAND,
-                    handle: root_handle,
-                    require_const: true,
-                    ..
-                };
-                scan_stack.length = 1u64;
-                scan_deps(tables, resolved, typed, @mutable scan_stack, prepared, WORKLIST_FUEL)
-            }
-        }
-
-        machine scan_deps(
-            tables: @|trees|::SyntaxTreeTables,
-            resolved: @|rside|::ResolvedSyntaxSideTable,
-            typed: @|tside|::TypedSyntaxSideTable,
-            scan_stack: @mutable PrepWorkStack,
-            prepared: @|pside|::PreparedSyntaxSideTable,
-            fuel: u64
-        ) -> bool
-            terminates by fuel
-        {
-            transition fuel == 0u64 || scan_stack.length == 0u64 {
-                true -> scan_stack.length == 0u64,
-                false -> {
-                    let top_idx: u64 = scan_stack.length - 1u64;
-                    scan_stack.length = top_idx;
-                    match top_idx < WORKLIST_CAP {
-                        false -> false,
-                        true -> {
-                            let item: PrepWorkItem = scan_stack.items[top_idx];
-                            match item.handle.arena_index == 0u32 {
-                                true -> false,
-                                false -> {
-                                    let expr_slot: u64 = (item.handle.arena_index - 1u32) as u64;
-                                    match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < |rside|::MAX_EXPR_SYMS {
-                                        false -> false,
-                                        true -> {
-                                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
-                                            match node {
-                                                |exprs|::ExpressionNode::Name { .. } -> {
-                                                    let ref_sym: u32 = resolved.expr_syms[expr_slot];
-                                                    let ref_val: |pside|::ConstValue = |pside|::get_sym_const(prepared, ref_sym);
-                                                    // A constructor is a value, not a dependency on another initializer.
-                                                    match ref_val.kind == |pside|::CONST_NONE && !|tside|::is_variant(typed, ref_sym) {
-                                                        true -> false,
-                                                        false -> scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
-                                                    }
-                                                },
-                                                |exprs|::ExpressionNode::Unary { expression } -> {
-                                                    scan_stack.items[top_idx] = PrepWorkItem {
-                                                        kind: WORK_EXPR_EXPAND,
-                                                        handle: expression.operand,
-                                                        require_const: true,
-                                                        ..
-                                                    };
-                                                    scan_stack.length = top_idx + 1u64;
-                                                    scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
-                                                },
-                                                |exprs|::ExpressionNode::Binary { expression } -> {
-                                                    match scan_stack.length + 2u64 <= WORKLIST_CAP {
-                                                        true -> {
-                                                            scan_stack.items[scan_stack.length] = PrepWorkItem {
-                                                                kind: WORK_EXPR_EXPAND,
-                                                                handle: expression.right,
-                                                                require_const: true,
-                                                                ..
-                                                            };
-                                                            scan_stack.items[scan_stack.length + 1u64] = PrepWorkItem {
-                                                                kind: WORK_EXPR_EXPAND,
-                                                                handle: expression.left,
-                                                                require_const: true,
-                                                                ..
-                                                            };
-                                                            scan_stack.length = scan_stack.length + 2u64;
-                                                            scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
-                                                        },
-                                                        false -> false
-                                                    }
-                                                },
-                                                |exprs|::ExpressionNode::Cast { expression } -> {
-                                                    scan_stack.items[top_idx] = PrepWorkItem {
-                                                        kind: WORK_EXPR_EXPAND,
-                                                        handle: expression.value,
-                                                        require_const: true,
-                                                        ..
-                                                    };
-                                                    scan_stack.length = top_idx + 1u64;
-                                                    scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
-                                                },
-                                                _ -> scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine eval_ready_entries(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+    machine index_declarations(
         declarations: @[ConstDeclEntry],
-        entry_index: u64,
-        entry_count: u64,
-        progress_count: u64,
-        pending_symbol: u32,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    ) -> u64
-        requires entry_index <= entry_count && entry_count <= declarations.length
-        terminates by entry_count - entry_index
-    {
-        transition entry_index < entry_count && |pside|::is_ok(prepared) {
-            false -> {
-                match progress_count == 0u64 && pending_symbol != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0u64, 0u64, pending_symbol),
-                    false -> {}
-                };
-                progress_count
-            },
-            true -> {
-                let entry: ConstDeclEntry = declarations[entry_index];
-                let state: u8 = |pside|::get_const_eval_state(prepared, entry.const_symbol);
-                match state == |pside|::CONST_STATE_EVALUATED {
-                    true -> eval_ready_entries(tables, resolved, typed, declarations, entry_index + 1u64, entry_count, progress_count, pending_symbol, prepared),
-                    false -> {
-                        let ready: bool = initializer_ready(tables, resolved, typed, entry.declaration.initializer, prepared);
-                        match ready {
-                            true -> {
-                                prepare_const_declaration(tables, resolved, typed, entry.declaration, entry.const_symbol, prepared);
-                                let next_progress: u64 = match progress_count < MAX_CONST_GROUP_SIZE {
-                                    true -> progress_count + 1u64,
-                                    false -> progress_count
-                                };
-                                eval_ready_entries(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    declarations,
-                                    entry_index + 1u64,
-                                    entry_count,
-                                    next_progress,
-                                    pending_symbol,
-                                    prepared
-                                )
-                            },
-                            false -> {
-                                let next_pending: u32 = match pending_symbol == |rside|::SYMBOL_NONE {
-                                    true -> entry.const_symbol,
-                                    false -> pending_symbol
-                                };
-                                eval_ready_entries(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    declarations,
-                                    entry_index + 1u64,
-                                    entry_count,
-                                    progress_count,
-                                    next_pending,
-                                    prepared
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine resolve_group_pass(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        declarations: @[ConstDeclEntry],
-        entry_count: u64,
-        passes_remaining: u64,
+        index: u64,
+        initializers: @mutable [|rel|::PageHandle],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires entry_count <= declarations.length
-        terminates by passes_remaining
+        requires index <= declarations.length
+        terminates by declarations.length - index
     {
-        transition passes_remaining == 0u64 || !|pside|::is_ok(prepared) {
-            true -> {},
-            false -> {
-                let evaluated_this_pass: u64 = eval_ready_entries(
-                    tables,
-                    resolved,
-                    typed,
-                    declarations,
-                    0u64,
-                    entry_count,
-                    0u64,
-                    |rside|::SYMBOL_NONE,
-                    prepared
-                );
-                match evaluated_this_pass == 0u64 {
-                    true -> {},
-                    false -> resolve_group_pass(tables, resolved, typed, declarations, entry_count, passes_remaining - 1u64, prepared)
-                }
+        transition index < declarations.length && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let symbol: u32 = declarations[index].const_symbol;
+                let initializer: |rel|::PageHandle = declarations[index].declaration.initializer;
+                let slot: u64 = initializer_slot(symbol);
+                match slot < initializers.length && initializer.arena_index > 0 {
+                    true -> {
+                        initializers[slot] = initializer;
+                    },
+                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
+                };
+                index_declarations(declarations, index + 1, initializers, prepared)
+            }
+        }
+    }
+
+    machine evaluate(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declarations: @[ConstDeclEntry],
+        index: u64,
+        initializers: @[|rel|::PageHandle],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index <= declarations.length
+        terminates by declarations.length - index
+    {
+        transition index < declarations.length && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                prepare_constant(tables, resolved, typed, declarations[index].declaration.initializer, declarations[index].const_symbol, initializers, prepared);
+                evaluate(tables, resolved, typed, declarations, index + 1, initializers, prepared)
             }
         }
     }

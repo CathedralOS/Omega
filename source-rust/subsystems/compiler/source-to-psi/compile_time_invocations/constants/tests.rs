@@ -196,6 +196,30 @@ fn a_const_argument_erased_by_an_alias_evaluates_on_its_source_owner() {
 }
 
 #[test]
+fn forward_initializers_share_one_evaluation_of_their_common_input() {
+    let mut program = typed_source(
+        "machine read() -> u8 { result }
+         const result = subtotal + increment;
+         const subtotal = increment;
+         const increment = 2u8 + 3;",
+    );
+    let reader = program.realized_machine_named("read").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    let inputs = evaluate(&mut program, request(&[reader]), None, &mut accounting).unwrap();
+    assert_eq!(inputs.len(), 3);
+    assert_eq!(accounting.receipts().len(), 3);
+    assert!(matches!(
+        accounting.receipts().last(),
+        Some(PureEvaluationRecord::Invocation(receipt))
+            if matches!(receipt.outcome(), PureTerminalEvaluationOutcome::Materialized {
+                value: build_model::values::BuildTimeValue::Int(10),
+                ..
+            })
+    ));
+    prepare_typed_trees(program, &inputs, &[]).unwrap();
+}
+
+#[test]
 fn a_computed_constant_uses_its_source_receipt_only_when_reached() {
     let mut typed = typed_source(
         "const VALUE: u32 = calc(); const UNREAD: u32 = spare();

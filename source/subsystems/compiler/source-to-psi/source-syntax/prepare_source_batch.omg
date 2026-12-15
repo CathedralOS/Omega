@@ -1,6 +1,7 @@
 // Prepare declarations before bodies, sharing symbols across the module.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
@@ -15,12 +16,68 @@ data Pass [copy] {
     case Bodies;
 }
 
+machine prepare_page(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbols: @[u32],
+    phase: Pass,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires roots.count <= roots.items.length
+{
+    transition phase {
+        Pass::Declarations -> {
+            mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
+            index_constants(roots, resolved, symbols, 0, @mutable initializers[..]);
+            prepare_roots(roots, resolved, typed, symbols, phase, @initializers[..], 0, prepared);
+        },
+        Pass::Bodies -> {
+            let empty: [|rel|::PageHandle; 0] = [];
+            prepare_roots(roots, resolved, typed, symbols, phase, @empty[..], 0, prepared);
+        }
+    }
+
+    machine index_constants(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbols: @[u32],
+        index: u64,
+        initializers: @mutable [|rel|::PageHandle]
+    )
+        requires index <= roots.count && roots.count <= roots.items.length
+        terminates by roots.count - index
+    {
+        transition index < roots.count {
+            false -> {},
+            true -> {
+                let root: |parser|::Root = roots.items[index];
+                match root {
+                    |parser|::Root::Constant { declaration } -> {
+                        let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+                        let slot: u64 = |stage04_prepare|::initializer_slot(symbol);
+                        match slot < initializers.length {
+                            true -> {
+                                initializers[slot] = declaration.initializer;
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                index_constants(roots, resolved, symbols, index + 1, initializers)
+            }
+        }
+    }
+}
+
 machine prepare_roots(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     symbols: @[u32],
     phase: Pass,
+    initializers: @[|rel|::PageHandle],
     index: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
@@ -72,8 +129,8 @@ machine prepare_roots(
                 |parser|::Root::Constant { declaration } ->
                     match declarations {
                         true -> {
-                            let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
-                            |stage04_prepare|::prepare_const_declaration(@roots.tables, resolved, typed, declaration, sym, prepared);
+                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
+                            |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
                         },
                         false -> {}
                     },
@@ -93,7 +150,7 @@ machine prepare_roots(
                     },
                 _ -> {}
             };
-            prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
+            prepare_roots(roots, resolved, typed, symbols, phase, initializers, index + 1, prepared)
         }
     }
     machine lookup(
@@ -125,8 +182,8 @@ public machine prepare_typed_file(
     transition roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            prepare_roots(roots, resolved, typed, @single[..], Pass::Declarations, 0, prepared);
-            prepare_roots(roots, resolved, typed, @single[..], Pass::Bodies, 0, prepared);
+            prepare_page(roots, resolved, typed, @single[..], Pass::Declarations, prepared);
+            prepare_page(roots, resolved, typed, @single[..], Pass::Bodies, prepared);
             |stage04_prepare|::close_applications(resolved, typed, prepared);
         }
     }
@@ -198,7 +255,7 @@ machine visit(
                     |typing|::load_binding(binding, resolved);
                     |typing|::load_page(types, typed);
                     load_page(page, prepared);
-                    prepare_roots(roots, resolved, typed, @binding.root_syms[..], phase, 0, prepared);
+                    prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared);
                     save_page(prepared, page);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
