@@ -1,4 +1,6 @@
 use entry_candidates.omg as installed;
+use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
@@ -119,4 +121,70 @@ public machine require_owned_contract(
         }
     };
     require_true(|installed|::select_installed_entry(primary, @storage.sources, @storage.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource)
+}
+
+public machine typed_parent_requirements(
+    storage: @mutable Storage
+)
+    satisfies EntryCandidateTests::run
+    crashes? Trap
+{
+    mutable selected: |selection|::EntryContractSelection;
+    mutable suppliers: [u8; 12];
+    let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_ARM64);
+    let cli: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_ARM64);
+    require_true(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
+    require_true(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 81, @mutable storage.bytes[..], 1, @mutable storage.sources) == |selection|::SEED_OK);
+    mutable surface: |projection|::LocalSurface;
+    require_true(|installed|::project_installed_entry(primary, @storage.sources, @storage.bytes[..], 2, @mutable storage.workspace, @mutable surface) in |projection|::Result::NeedsImports);
+    // Storage and Calling are imported. The physical requirement is local.
+    require_true(surface.scope_count == 2 && surface.import_count == 2 && surface.imports[0].ordinal == 0 && surface.imports[1].ordinal == 2);
+    require_true(surface.requirement_count == 1);
+    require_true(parameter(@surface.types.pool, surface.requirements[0].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
+
+    require_true(|installed|::project_installed_entry(cli, @storage.sources, @storage.bytes[..], 3, @mutable storage.workspace, @mutable surface) in |projection|::Result::NeedsImports);
+    require_true(surface.scope_count == 3 && surface.import_count == 1 && surface.imports[0].ordinal == 2);
+    require_true(surface.requirement_count == 2);
+    let physical: |projection|::Requirement = surface.requirements[0];
+    let arguments: |projection|::Requirement = surface.requirements[1];
+    require_true(physical.declaring_trait != arguments.declaring_trait && physical.symbol != arguments.symbol);
+    require_true(physical.signature_index == 0 && arguments.signature_index == 1);
+    require_true(parameter(@surface.types.pool, physical.machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
+    let outer: u32 = parameter(@surface.types.pool, arguments.machine_type, |typed|::TYPE_UNIT);
+    let inner: u32 = shared_slice_element(@surface.types.pool, outer);
+    require_true(shared_slice_element(@surface.types.pool, inner) == |typed|::TYPE_U8);
+
+    storage.sources.files[0].is_selected = false;
+    require_true(|installed|::project_installed_entry(cli, @storage.sources, @storage.bytes[..], 4, @mutable storage.workspace, @mutable surface) in |projection|::Result::Refused);
+    require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
+}
+
+machine parameter(
+    pool: @|typed|::TypePool,
+    signature: u32,
+    result: u32
+) -> u32
+    crashes? Trap
+{
+    require_true(|typed|::type_kind(pool, signature) == |typed|::TY_KIND_MACHINE);
+    require_true(|typed|::type_data_b(pool, signature) == 1 && |typed|::type_data_c(pool, signature) == result);
+    let index: u64 = |typed|::type_data_a(pool, signature) as u64;
+    transition index < pool.args.length && index < pool.args_count as u64 {
+        true -> pool.args[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine shared_slice_element(
+    pool: @|typed|::TypePool,
+    reference: u32
+) -> u32
+    crashes? Trap
+{
+    require_true(|typed|::type_kind(pool, reference) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, reference) == |typed|::REF_ACCESS_SHARED);
+    let slice: u32 = |typed|::type_data_a(pool, reference);
+    require_true(|typed|::type_kind(pool, slice) == |typed|::TY_KIND_SLICE);
+    |typed|::type_data_a(pool, slice)
 }

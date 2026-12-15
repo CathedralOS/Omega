@@ -6,6 +6,7 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/record_views.omg as views;
+use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 
 public machine select_installed_entry(
     slot: |targets|::EntrySlotInfo,
@@ -16,12 +17,61 @@ public machine select_installed_entry(
 ) -> |frontend|::Selection
     crashes? Trap
 {
+    let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
+    transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
+        true ->
+            |frontend|::select_owned_entry(
+                profile,
+                |targets|::entry_slot_boundary_schema(slot),
+                @bytes[..sources.byte_count],
+                @sources.files[..sources.file_count],
+                generation,
+                workspace
+            ),
+        false -> |frontend|::Selection::InvalidSource
+    }
+}
+
+public machine project_installed_entry(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8],
+    generation: u32,
+    workspace: @mutable |frontend|::Workspace,
+    surface: @mutable |projection|::LocalSurface
+) -> |projection|::Result
+    crashes? Trap
+{
+    let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
+    transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
+        true ->
+            |projection|::project_owned_entry(
+                profile,
+                |targets|::entry_slot_boundary_schema(slot),
+                @bytes[..sources.byte_count],
+                @sources.files[..sources.file_count],
+                generation,
+                workspace,
+                surface
+            ),
+        false -> {
+            |projection|::clear(surface);
+            |projection|::Result::Refused
+        }
+    }
+}
+
+machine installed_profile(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8]
+) -> |driver|::SourceTargetProfile {
+    let missing: |driver|::SourceTargetProfile = |driver|::SourceTargetProfile { .. };
     mutable profile: |driver|::SourceTargetProfile;
     let package: u8 = slot.physical_contract_package;
     transition {
-        !|targets|::profile_recognizes_entry_slot(slot.owner, slot) || !|seed|::project_installed_contract(sources, slot.owner, @mutable profile) ->
-            |frontend|::Selection::InvalidSource,
-        sources.byte_count > bytes.length || sources.file_count > sources.files.length -> |frontend|::Selection::InvalidSource,
+        !|targets|::profile_recognizes_entry_slot(slot.owner, slot) || !|seed|::project_installed_contract(sources, slot.owner, @mutable profile) -> missing,
+        sources.byte_count > bytes.length || sources.file_count > sources.files.length -> missing,
         _ -> {
             let input: @[u8] = @bytes[..sources.byte_count];
             transition !profile.entry_contract.has_package_owner && |views|::view_bytes_equal(
@@ -29,16 +79,8 @@ public machine select_installed_entry(
                     profile.entry_contract.manifest_identity,
                     |physical|::entry_pkg_manifest_identity(package)
                 ) && |views|::view_bytes_equal(input, profile.entry_contract.relative_source, |physical|::entry_pkg_relative_source(package)) {
-                true ->
-                    |frontend|::select_owned_entry(
-                        profile,
-                        |targets|::entry_slot_boundary_schema(slot),
-                        input,
-                        @sources.files[..sources.file_count],
-                        generation,
-                        workspace
-                    ),
-                false -> |frontend|::Selection::InvalidSource
+                true -> profile,
+                false -> missing
             }
         }
     }

@@ -11,6 +11,8 @@ use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
 use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as contracts;
 
 public data Workspace {
+    // Only valid on Selected. Refers to the original source inventory.
+    file_index: u64;
     page: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
     candidates: [|contracts|::BoundaryTraitCandidate; |resolve|::MAX_SYMBOLS];
@@ -48,6 +50,7 @@ public machine select_owned_entry(
                 start > input.length || size > input.length - start -> Selection::InvalidSource,
                 _ -> {
                     let source: @[u8] = @input[start..start + size];
+                    workspace.file_index = file_index;
                     transition |syntax|::parse_page(
                             source,
                             file.source_id as u32,
