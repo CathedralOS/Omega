@@ -989,7 +989,7 @@ public machine resolve_parsed_text_to_symbol_unit(
     let root_count: u64 = parsed.roots.count;
     let member_count: u64 = parsed.roots.used as u64;
     let import_count: u64 = parsed.roots.import_count;
-    transition root_count <= 128u64 && member_count <= 128u64 && import_count <= 128u64 {
+    transition root_count <= 128u64 && member_count <= parsed.roots.members.length && import_count <= 128u64 {
         false -> {
             |stage02_resolved_unit|::reset_resolved_unit(resolved);
             SymbolUnitOutcome::Refused {
@@ -1150,12 +1150,12 @@ machine supported_statements(
     roots: @|parser|::ParsedRootItems,
     index: u64
 ) -> bool
-    requires index <= 512
-    terminates by 512 - index
+    requires index <= roots.tables.statements.statements.length
+    terminates by roots.tables.statements.statements.length - index
 {
     transition {
         index == roots.tables.statements.count as u64 -> supported_expressions(roots, 0),
-        index >= 512 -> false,
+        index >= roots.tables.statements.statements.length -> false,
         _ -> {
             let statement: |flow|::StatementNode = roots.tables.statements.statements[index];
             let supported: bool = match statement {

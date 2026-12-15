@@ -673,3 +673,72 @@ public machine test_domain_refusal_rewinds_the_file()
         check(file.roots.tables.type_references.generated_names.owned_len == 0);
     }
 }
+
+public machine test_import_components_fill_independently_of_root_count()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 4096];
+    let full: u64 = imports_source(@mutable source[..], 0, 64);
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "use extra.omg;");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.used == 0 && file.roots.import_count == 0 && file.roots.count == 0);
+    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.used == 512 && file.roots.import_count == 64 && file.roots.count == 64);
+    check(file.roots.imports[63].components.start.arena_index == 505 && file.roots.imports[63].components.count == 8);
+
+    machine imports_source(
+        out: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        requires offset <= out.length
+        ensures result <= out.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> offset,
+            false -> {
+                let prefix: u64 = |src|::append_bytes(out, offset, "use a/b/c/d/e/f/g/module");
+                let name: u64 = |src|::append_u64_decimal(out, prefix, remaining);
+                imports_source(out, |src|::append_bytes(out, name, ".omg; "), remaining - 1)
+            }
+        }
+    }
+}
+
+public machine test_provider_calls_share_file_storage_across_bodies()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 20000];
+    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use p.omg; machine a() {");
+    let middle: u64 = calls(@mutable source[..], first, 260);
+    let second: u64 = |src|::append_bytes(@mutable source[..], middle, "} machine b() {");
+    let end: u64 = calls(@mutable source[..], second, 260);
+    let size: u64 = |src|::append_bytes(@mutable source[..], end, "}");
+    check(|syntax|::parse_text(@source[..size], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 520 && file.roots.tables.statements.handles[519].arena_index == 520);
+    check(file.roots.tables.expressions.static_count == 520 && file.roots.tables.expressions.path_count == 2080);
+    check(file.roots.imports[0].qualifiers.count == 1040 && file.roots.qualifiers.used == 1040);
+
+    machine calls(
+        out: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        requires offset <= out.length
+        ensures result <= out.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> offset,
+            false -> {
+                let next: u64 = |src|::append_bytes(out, offset, "Build::bind::<|p|::T>(|p|::x);");
+                calls(out, next, remaining - 1)
+            }
+        }
+    }
+}

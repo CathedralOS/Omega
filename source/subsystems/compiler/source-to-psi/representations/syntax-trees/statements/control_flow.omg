@@ -137,15 +137,19 @@ public data StatementNode [copy] {
     case Expression(expression: |rel|::PageHandle);
 }
 
+// One file can contain hundreds of calls spread across many bodies.
+// Handle pages and the statement rows they address share the file limit.
+public const STATEMENT_CAPACITY: u64 = 1024u64;
+
 public data StatementTable {
     // items/statement handles are contiguous per body. A nested block
     // drains only its own suffix into the separate block statement page.
-    handles: [|rel|::PageHandle; 512];
+    handles: [|rel|::PageHandle; STATEMENT_CAPACITY];
     handle_count: u32;
-    block_statements: [|rel|::PageHandle; 512];
+    block_statements: [|rel|::PageHandle; STATEMENT_CAPACITY];
     block_count: u32;
     dispatches: DispatchPage;
-    statements: [StatementNode; 512];
+    statements: [StatementNode; STATEMENT_CAPACITY];
     targets: [TransitionTargetNode; DISPATCH_CAPACITY];
     count: u32;
     target_count: u32;

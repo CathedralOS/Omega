@@ -3,7 +3,7 @@ use relocation.omg as rel;
 
 // A file can use an alias at every path head. Keep the expression
 // checkpoint, declaration collector and grouped import page in step.
-public const FILE_QUALIFIER_CAPACITY: u64 = 512u64;
+public const FILE_QUALIFIER_CAPACITY: u64 = 1536u64;
 
 public data FileQualifierRole [copy] {
     case Code;
