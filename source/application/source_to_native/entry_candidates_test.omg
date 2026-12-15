@@ -803,6 +803,14 @@ machine check_plan(
     require_true(named(table, nested as u64, integer_shape, "integer"));
     require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
     require_true(named(table, target as u64, |symbols|::ROOT_SYMBOL, helper));
+    // The helper and its nested single machine own different signature
+    // parameters. Re-resolving the outer header would bind it twice.
+    let single: u32 = |symbols|::lookup_lexical(table, target, |symbols|::lookup_name_id(@table.names, "single"), |symbols|::NS_VALUE);
+    require_true(named(table, single as u64, target, "single"));
+    let signature: u32 = |symbols|::lookup_name_id(@table.names, "signature");
+    let outer_param: u32 = |symbols|::lookup_lexical(table, target, signature, |symbols|::NS_VALUE);
+    let inner_param: u32 = |symbols|::lookup_lexical(table, single, signature, |symbols|::NS_VALUE);
+    require_true(outer_param != inner_param && named(table, outer_param as u64, target, "signature") && named(table, inner_param as u64, single, "signature"));
     require_true(argument == parameter(@typed.pool, storage.names.plan.helper_type, result));
     require_true(|typed|::type_kind(@typed.pool, argument) == |typed|::TY_KIND_DATA);
     // BoundaryPlanResult<'reason> has one elided lifetime and no type arguments.

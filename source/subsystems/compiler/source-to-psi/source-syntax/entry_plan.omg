@@ -1,7 +1,6 @@
-// signatures.rs::prepared_policy_machine selects the inline machine,
-// not the free machine with a satisfies clause. Resolve the selected
-// forwarding body and type its call against the real helper declaration.
-// Its callee's own body closure still belongs to ordinary demand.
+// Resolve and type the selected inline forwarding call against its helper.
+// After the shared module imports are bound, finish the target helper body
+// and nested declarations using the parameters from that first demand.
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/identifiers.omg as ids;
 use source-syntax/entry_realization.omg as realized;
@@ -168,13 +167,7 @@ machine index_imports(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
-                            let name: @[u8] = |calling|::text(source, definition.name);
-                            match |keywords|::lexeme_equals(name, "BoundarySignature") || |keywords|::lexeme_equals(name, "BoundaryPlanResult") {
-                                true -> {
-                                    _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, table);
-                                },
-                                false -> {}
-                            }
+                            _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, table);
                         },
                         _ -> {}
                     },
@@ -442,7 +435,9 @@ public machine bind_shapes(
                     let calling_name: @[u8] = |calling|::text(source, module_alias(source, @page.parsed.roots, "calling", 0, |ids|::Identifier { .. }));
                     transition shape_name.length > 0 && calling_name.length > 0 {
                         false -> false,
-                        true -> bind_imports(entry.source_id, source, shape_name, calling_name, id, generation, scope, @mutable workspace.symbols, page)
+                        true ->
+                            bind_imports(entry.source_id, source, shape_name, calling_name, id, generation, scope, @mutable workspace.symbols, page)
+                                && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols)
                     }
                 }
             }
@@ -518,6 +513,38 @@ machine module_alias(
                 !|keywords|::lexeme_equals(|calling|::text(source, roots.members[part - 1]), stem) -> module_alias(source, roots, stem, index + 1, found),
                 found.kind != |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
                 _ -> module_alias(source, roots, stem, index + 1, roots.imports[index].alias)
+            }
+        }
+    }
+}
+
+machine resolve_provider_helper(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    plan: Plan,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool {
+    let id: u64 = plan.helper as u64;
+    transition {
+        id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length -> false,
+        _ -> {
+            let helper: |machines|::Machine = machine_at(roots, table.symbol_decl_index[id - 1] as u64);
+            transition helper.path.start.generation == plan.call.generation && !helper.bodyless {
+                false -> false,
+                true -> {
+                    |resolve|::resolve_body_after_header(
+                        source,
+                        @roots.tables,
+                        @roots.signatures,
+                        @roots.parameters,
+                        @roots.clauses,
+                        @roots.members[..],
+                        helper,
+                        plan.helper,
+                        table
+                    );
+                    |symbols|::is_ok(table)
+                }
             }
         }
     }

@@ -4198,7 +4198,6 @@ machine resolve_single_machine_body(
 ) {
     mutable stack: WorkStack;
     stack.len = 0u64;
-    resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
     |declarations|::resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);
@@ -4370,6 +4369,23 @@ public machine resolve_machine_body(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
+    resolve_body_after_header(source, tables, signatures, parameters, clauses, members, declaration, machine_sym, resolved)
+}
+
+// An installed policy can demand its helper signature before loading the
+// body imports. Continue with those parameter symbols already in scope.
+public machine resolve_body_after_header(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    members: @[|ids|::Identifier],
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
     resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     mutable work: MachineWorkStack;
     work.len = 0u64;
@@ -4405,6 +4421,7 @@ public machine resolve_machine_body(
                                 let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
                                 transition nested_sym != SYMBOL_NONE {
                                     true -> {
+                                        resolve_machine_header(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
                                         resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
                                         push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
                                         drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, resolved)
