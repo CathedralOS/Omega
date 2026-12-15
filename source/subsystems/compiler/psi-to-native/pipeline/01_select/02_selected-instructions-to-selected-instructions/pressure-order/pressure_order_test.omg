@@ -651,4 +651,70 @@ machine test_predicate_trace_schedule_and_optimality()
         @mutable steps[..]
     );
     require_true(!res_dup.improved);
+
+    // 4. Negative twins: unknown operator, unknown event kind, and unknown step kind must fail closed.
+    let res_bad_op: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        2u8,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_bad_op.improved);
+
+    let bad_events: [u8; 5] = [
+        |pred|::EVENT_BOOLEAN,
+        |pred|::EVENT_WORD,
+        |pred|::EVENT_CALL,
+        |pred|::EVENT_BOOLEAN,
+        99u8
+    ];
+    let res_bad_ev: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @bad_events[..],
+        5u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_bad_ev.improved);
+
+    // Re-generate valid steps from events1, verify valid, then corrupt a STEP_CONSUME kind to 99u8 -> must reject.
+    let res_ok: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(res_ok.improved && res_ok.step_count == 7u64);
+    require_true(steps[1u64].step_kind == |pred|::STEP_CONSUME);
+    steps[1u64].step_kind = 99u8;
+    let check_bad_step: |pred|::PredicateCheckResult = |pred|::check_predicate_plan(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        @steps[..],
+        7u64,
+        |pred|::PRED_OP_AND,
+        @lazy1[..],
+        1u64,
+        16u64
+    );
+    require_true(!check_bad_step.valid);
 }
