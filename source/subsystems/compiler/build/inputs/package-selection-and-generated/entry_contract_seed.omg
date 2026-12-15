@@ -194,3 +194,73 @@ public machine project_installed_contract(
         }
     }
 }
+
+// The shared vocabulary is an independent file in the toolchain closure.
+// Match its own route and bytes under the selected package root. The digest
+// on the entry descriptor authenticates only the target-specific entry file.
+public machine installed_calling_file(
+    sources: @EntryContractSeeds,
+    bytes: @[u8],
+    contract: |driver|::SourceEntryContractDescriptor
+) -> |driver|::EntryContractSourceFile {
+    let missing: |driver|::EntryContractSourceFile = |driver|::EntryContractSourceFile { .. };
+    transition contract.has_package_owner || sources.byte_count > bytes.length || sources.file_count > sources.files.length {
+        true -> missing,
+        false -> {
+            let input: @[u8] = @bytes[..sources.byte_count];
+            let files: @[|driver|::EntryContractSourceFile] = @sources.files[..sources.file_count];
+            let index: u64 = calling_index(files, input, contract.installed_root_id, 0, files.length);
+            transition index < files.length {
+                false -> missing,
+                true -> {
+                    let file: |driver|::EntryContractSourceFile = files[index];
+                    transition file.source_id <= 4294967295 && distinct_id(files, index, file.source_id, 0) && file.relative_path_matches_root
+                            && !file.has_package_identity && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && file.origin_kind == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT
+                            && file.resolution_stratum == |custody|::STRATUM_BASE && |views|::view_bytes_equal(
+                            input,
+                            file.source,
+                            |embedded|::installed_source(|installed|::ENTRY_PKG_COUNT)
+                        ) {
+                        true -> file,
+                        false -> missing
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine calling_index(
+    files: @[|driver|::EntryContractSourceFile],
+    input: @[u8],
+    root_id: u64,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> found,
+        !files[index].is_selected || files[index].package_root_id != root_id || !|views|::view_bytes_equal(input, files[index].relative_source, |installed|::contract_source(|installed|::ENTRY_PKG_COUNT)) ->
+            calling_index(files, input, root_id, index + 1, found),
+        found != files.length -> files.length,
+        _ -> calling_index(files, input, root_id, index + 1, index)
+    }
+}
+
+machine distinct_id(
+    files: @[|driver|::EntryContractSourceFile],
+    owner: u64,
+    id: u64,
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> true,
+        index != owner && files[index].is_selected && files[index].source_id == id -> false,
+        _ -> distinct_id(files, owner, id, index + 1)
+    }
+}

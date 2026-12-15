@@ -1,3 +1,5 @@
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use entry_candidates.omg as installed;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_inputs_package_selection_and_generated}/installed_contracts.omg as embedded;
@@ -15,6 +17,7 @@ public data Storage {
     bytes: [u8; 204800];
     sources: |seed|::EntryContractSeeds;
     workspace: |frontend|::Workspace;
+    calling_page: |syntax|::ParsedText;
 }
 
 public trait EntryCandidateTests {
@@ -139,16 +142,33 @@ public machine typed_parent_requirements(
     require_true(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
     require_true(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 81, @mutable storage.bytes[..], 1, @mutable storage.sources) == |selection|::SEED_OK);
     mutable surface: |projection|::LocalSurface;
-    require_true(|installed|::project_installed_entry(primary, @storage.sources, @storage.bytes[..], 2, @mutable storage.workspace, @mutable surface) in |projection|::Result::NeedsImports);
-    // Storage and Calling are imported. The physical requirement is local.
-    require_true(surface.scope_count == 2 && surface.import_count == 2 && surface.imports[0].ordinal == 0 && surface.imports[1].ordinal == 2);
+    let physical_binding: |vocabulary|::Binding = |installed|::project_installed_entry(
+        primary,
+        @storage.sources,
+        @storage.bytes[..],
+        2,
+        @mutable storage.workspace,
+        @mutable surface,
+        @mutable storage.calling_page
+    );
+    let prior: |projection|::ImportedParent = check_binding(physical_binding, 2);
+    // The separate storage declaration still needs its own source.
+    require_true(surface.scope_count == 2 && surface.import_count == 1 && surface.imports[0].ordinal == 0);
     check_policy(surface.policy, 2);
-    let prior: |projection|::ImportedParent = surface.imports[1];
     require_true(surface.requirement_count == 1);
     require_true(parameter(@surface.types.pool, surface.requirements[0].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
 
-    require_true(|installed|::project_installed_entry(cli, @storage.sources, @storage.bytes[..], 3, @mutable storage.workspace, @mutable surface) in |projection|::Result::NeedsImports);
-    require_true(surface.scope_count == 3 && surface.import_count == 1 && surface.imports[0].ordinal == 2);
+    let cli_binding: |vocabulary|::Binding = |installed|::project_installed_entry(
+        cli,
+        @storage.sources,
+        @storage.bytes[..],
+        3,
+        @mutable storage.workspace,
+        @mutable surface,
+        @mutable storage.calling_page
+    );
+    let current: |projection|::ImportedParent = check_binding(cli_binding, 3);
+    require_true(surface.scope_count == 3 && surface.import_count == 0);
     check_policy(surface.policy, 3);
     require_true(surface.requirement_count == 2);
     let physical: |projection|::Requirement = surface.requirements[0];
@@ -166,12 +186,52 @@ public machine typed_parent_requirements(
     require_true(|calling|::select(source, @storage.workspace.page.roots, prior.reference, prior.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
     let provider: |parser|::Root = storage.workspace.page.roots.items[5];
     storage.workspace.page.roots.items[5] = storage.workspace.page.roots.items[6];
-    require_true(|calling|::select(source, @storage.workspace.page.roots, surface.imports[0].reference, 2, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
     storage.workspace.page.roots.items[5] = provider;
     storage.workspace.page.roots.items[6] = provider;
-    require_true(|calling|::select(source, @storage.workspace.page.roots, surface.imports[0].reference, 2, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    let calling_file: |driver|::EntryContractSourceFile = storage.sources.files[1];
+    storage.sources.files[1].is_selected = false;
+    refused(storage, @mutable surface, cli);
+    storage.sources.files[1] = calling_file;
+    storage.sources.files[1].package_root_id = 92;
+    refused(storage, @mutable surface, cli);
+    storage.sources.files[1] = calling_file;
+    storage.sources.files[1].source_id = storage.sources.files[2].source_id;
+    refused(storage, @mutable surface, cli);
+    storage.sources.files[1] = calling_file;
+    let start: u64 = calling_file.source.offset;
+    match start < storage.bytes.length {
+        true -> {
+            let saved: u8 = storage.bytes[start];
+            storage.bytes[start] = 0;
+            refused(storage, @mutable surface, cli);
+            storage.bytes[start] = saved;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     storage.sources.files[0].is_selected = false;
-    require_true(|installed|::project_installed_entry(cli, @storage.sources, @storage.bytes[..], 4, @mutable storage.workspace, @mutable surface) in |projection|::Result::Refused);
+    refused(storage, @mutable surface, cli)
+}
+
+machine refused(
+    storage: @mutable Storage,
+    surface: @mutable |projection|::LocalSurface,
+    cli: |targets|::EntrySlotInfo
+)
+    crashes? Trap
+{
+    require_true(|installed|::project_installed_entry(
+        cli,
+        @storage.sources,
+        @storage.bytes[..],
+        4,
+        @mutable storage.workspace,
+        surface,
+        @mutable storage.calling_page
+    ) in |vocabulary|::Binding::Refused);
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
@@ -218,6 +278,25 @@ machine check_policy(
             // independently satisfies CallingPolicy::plan.
             require_true(ordinal == 2 && |calling|::valid_for(policy, generation) && !|calling|::valid_for(policy, 1));
             require_true(import_index == 0 && conformance_index == 5 && plan_index == 0)
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_binding(
+    binding: |vocabulary|::Binding,
+    expected: u32
+) -> |projection|::ImportedParent
+    crashes? Trap
+{
+    transition binding {
+        |vocabulary|::Binding::Bound { source_id, generation, calling_index, policy_index, binder_index, plan_index, parent, provider } -> {
+            require_true(source_id == 82 && generation == expected && parent.ordinal == 2);
+            require_true(calling_index > policy_index && plan_index == 0 && binder_index == 0);
+            check_policy(provider, expected);
+            parent
         },
         _ -> {
             crash Trap;
