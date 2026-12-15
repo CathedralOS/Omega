@@ -869,6 +869,9 @@ machine check_catalog(
     let walk: u32 = |resolver|::index_machine_declaration(source, @roots.tables, @roots.members[..], |side|::ROOT_SYMBOL, caller, 0, false, @mutable symbols);
     let target: u32 = |resolver|::index_machine_declaration(source, @roots.tables, @roots.members[..], |side|::ROOT_SYMBOL, catalog, 1, false, @mutable symbols);
     |natural_ranking|::check_supply(source, roots, @catalog, target, true, @mutable symbols);
+    // The direct catalog fixture stands in for an installed header.
+    check(target > 0 && (target as u64) <= symbols.installed_machine_header.length);
+    symbols.installed_machine_header[(target -1) as u64] = true;
     |resolver|::resolve_machine_body(
         source,
         @roots.tables,
