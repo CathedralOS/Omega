@@ -15,6 +15,7 @@
 use spelled_integers.omg;
 use root_bindings.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use declaration_lookup.omg as declarations;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/keywords.omg;
@@ -923,17 +924,7 @@ public machine index_measure(
                         SYMBOL_NONE
                     },
                     _ -> {
-                        // File-qualified heads may already own text in this arena.
-                        mutable scratch: |ids|::IdentifierTextArena;
-                        match members[0].kind == |ids|::IDENT_KIND_OWNED {
-                            true -> {
-                                scratch.owned_len = tables.expressions.path_text.owned_len;
-                                scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                            },
-                            false -> {}
-                        };
-                        let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
-                        let id: u32 = intern_identifier(source, @scratch, name, resolved);
+                        let id: u32 = ranking_name(source, tables, members, resolved);
                         let parent: u32 = resolved.active_module;
                         transition id != 0 {
                             true ->
@@ -948,6 +939,27 @@ public machine index_measure(
             }
         }
     }
+}
+
+machine ranking_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32
+    requires members.length > 0
+{
+    // File-qualified heads may already own text in this arena.
+    mutable scratch: |ids|::IdentifierTextArena;
+    match members[0].kind == |ids|::IDENT_KIND_OWNED {
+        true -> {
+            scratch.owned_len = tables.expressions.path_text.owned_len;
+            scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+        },
+        false -> {}
+    };
+    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+    intern_identifier(source, @scratch, name, resolved)
 }
 
 // names/clauses/measures.rs assigns component names in the subject scope.
@@ -1978,7 +1990,7 @@ machine imported_type(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     let alias: u32 = intern_identifier(source, @tables.type_references.generated_names, name.qualifier, resolved);
-    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+    let file: |rside|::FileAlias = |declarations|::imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
     let owner: u32 = file.scope;
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
@@ -2032,27 +2044,6 @@ machine foundation_member(
         transition slot < MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION {
             true -> (slot + 1) as u32,
             false -> SYMBOL_NONE
-        }
-    }
-}
-
-machine imported_scope(
-    resolved: @ResolvedSyntaxSideTable,
-    source_id: u64,
-    alias: u32,
-    index: u64
-) -> |rside|::FileAlias
-    requires index <= resolved.file_aliases.length
-    terminates by resolved.file_aliases.length - index
-{
-    transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
-        false -> |rside|::FileAlias { .. },
-        true -> {
-            let row: |rside|::FileAlias = resolved.file_aliases[index];
-            transition row.importer == source_id && row.name == alias {
-                true -> row,
-                false -> imported_scope(resolved, source_id, alias, index + 1)
-            }
         }
     }
 }
@@ -2323,7 +2314,7 @@ machine resolve_named_path(
             spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, pos + 1),
             start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
                 let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
-                let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
+                let selected: |rside|::FileAlias = |declarations|::imported_scope(resolved, source_id, alias, 0);
                 transition {
                     selected.scope == SYMBOL_NONE -> SYMBOL_NONE,
                     role in PathRole::Constructor -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
@@ -2371,7 +2362,7 @@ machine candidate(
                 true -> {
                     let spelling: @[u8] = @resolved.names.bytes[start..end];
                     transition spelling.length > 0 && spelling[0] == 124u8 {
-                        true -> qualified(resolved, source_id, spelling, 1),
+                        true -> qualified(resolved, source_id, spelling),
                         false -> Candidate {
                                 symbol: |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE),
                                 ..
@@ -2385,27 +2376,16 @@ machine candidate(
     machine qualified(
         resolved: @ResolvedSyntaxSideTable,
         source_id: u64,
-        spelling: @[u8],
-        pos: u64
+        spelling: @[u8]
     ) -> Candidate
-        requires 1 <= pos && pos <= spelling.length
-        terminates by spelling.length - pos
+        requires spelling.length > 0
     {
-        transition {
-            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length || pos + 3 >= spelling.length -> Candidate { .. },
-            spelling[pos] != 124u8 -> qualified(resolved, source_id, spelling, pos + 1),
-            pos == 1 || spelling[pos + 1] != 58u8 || spelling[pos + 2] != 58u8 -> Candidate { .. },
-            _ -> {
-                let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos]);
-                let file: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
-                let leaf: u32 = lookup_name_id(@resolved.names, @spelling[pos + 3..]);
-                transition file.scope == SYMBOL_NONE || leaf == 0 {
-                    true -> Candidate { .. },
-                    false -> {
-                        let found: u32 = find_direct_child_in_namespace(resolved, file.scope, leaf, NS_VALUE | NS_TYPE);
-                        visible_member(resolved, found, file.same_instance)
-                    }
-                }
+        let key: |declarations|::ImportedMember = |declarations|::imported_member(resolved, source_id, spelling, 1);
+        transition key.file.scope == SYMBOL_NONE || key.name == 0 {
+            true -> Candidate { .. },
+            false -> {
+                let found: u32 = find_direct_child_in_namespace(resolved, key.file.scope, key.name, NS_VALUE | NS_TYPE);
+                visible_member(resolved, found, key.file.same_instance)
             }
         }
     }
@@ -4342,6 +4322,41 @@ public machine resolve_const_body(
     _ = resolve_expression(source, tables, signatures, parameters, declaration.initializer, module_scope, resolved);
 }
 
+// names/bodies/statements.rs::resolve_ranking_view. An ambiguous lexical
+// scope shadows its parents just as a unique declaration does.
+machine resolve_ranking_view(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    path: |rel|::PageHandleSpan,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let first: u64 = path.start.arena_index as u64;
+    let end: u64 = first + (path.count as u64);
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        path.count == 0 || !is_ok(resolved) -> {},
+        owner == 0 || owner > resolved.symbol_count || (owner as u64) > MAX_SYMBOLS || generation == 0 || path.start.generation != generation || first == 0 || end <= first || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+        _ -> {
+            let members: @[|ids|::Identifier] = @tables.expressions.path_members[first - 1..end - 1];
+            match members.length > 0 {
+                true -> {
+                    let name: u32 = ranking_name(source, tables, members, resolved);
+                    match name > 0 && (name as u64) <= MAX_NAMES {
+                        true -> {
+                            let selected: |rside|::RankingViewSelection = |declarations|::select_view(resolved, owner, members[0].source_span.source_id, name);
+                            resolved.ranking_views[(owner - 1) as u64] = selected;
+                        },
+                        false -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, owner, 0)
+                    };
+                },
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+            };
+        }
+    }
+}
+
 machine resolve_single_machine_body(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4384,6 +4399,7 @@ machine resolve_single_machine_body(
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
+    resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);
     match declaration.ranking_subjects.count != 0 {
         true -> {
             resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_subjects, machine_sym, @mutable stack, resolved, 0);

@@ -1,0 +1,162 @@
+// Declaration lookup for source-backed names. Qualified references are
+// confined to the file selected by the importing source.
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+
+public machine imported_scope(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias: u32,
+    index: u64
+) -> |rside|::FileAlias
+    requires index <= resolved.file_aliases.length
+    terminates by resolved.file_aliases.length - index
+{
+    transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
+        false -> |rside|::FileAlias { .. },
+        true -> {
+            let row: |rside|::FileAlias = resolved.file_aliases[index];
+            transition row.importer == source_id && row.name == alias {
+                true -> row,
+                false -> imported_scope(resolved, source_id, alias, index + 1)
+            }
+        }
+    }
+}
+
+public data ImportedMember [copy] {
+    file: |rside|::FileAlias;
+    name: u32;
+}
+
+public machine imported_member(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    source_id: u64,
+    spelling: @[u8],
+    pos: u64
+) -> ImportedMember
+    requires 1 <= pos && pos <= spelling.length
+    terminates by spelling.length - pos
+{
+    transition {
+        pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length || pos + 3 >= spelling.length -> ImportedMember { .. },
+        spelling[pos] != 124u8 -> imported_member(resolved, source_id, spelling, pos + 1),
+        pos == 1 || spelling[pos + 1] != 58u8 || spelling[pos + 2] != 58u8 -> ImportedMember { .. },
+        _ -> {
+            let alias: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[1..pos]);
+            let file: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
+            let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[pos + 3..]);
+            ImportedMember { file: file, name: leaf }
+        }
+    }
+}
+
+// names/bodies/statements.rs::resolve_ranking_view. The view is chosen
+// without signature filtering. Ambiguity blocks builtin fallback.
+public machine select_view(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    source_id: u64,
+    name: u32
+) -> |rside|::RankingViewSelection
+    requires name > 0 && (name as u64) <= |rside|::MAX_NAMES
+{
+    let slot: u64 = (name - 1) as u64;
+    let start: u64 = resolved.names.starts[slot] as u64;
+    let stop: u64 = start + (resolved.names.lengths[slot] as u64);
+    transition start < stop && stop <= resolved.names.bytes.length {
+        true -> lookup_view(resolved, owner, source_id, name, @resolved.names.bytes[start..stop]),
+        false -> |rside|::RankingViewSelection::Unresolved
+    }
+}
+
+machine lookup_view(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    source_id: u64,
+    name: u32,
+    spelling: @[u8]
+) -> |rside|::RankingViewSelection
+    requires spelling.length > 0
+{
+    let found: |lookup|::SymbolLookup = match spelling[0] == 124u8 {
+        true -> {
+            let key: ImportedMember = imported_member(resolved, source_id, spelling, 1);
+            candidates(resolved, key.file.scope, key.name, !key.file.same_instance, 0, resolved.symbol_count, |lookup|::lookup_not_found())
+        },
+        false -> lexical(resolved, owner, name, resolved.symbol_count as u64)
+    };
+    transition {
+        found.tag == |lookup|::LOOKUP_UNIQUE -> |rside|::RankingViewSelection::Declaration { symbol: found.first },
+        found.tag == |lookup|::LOOKUP_NOT_FOUND && |catalog|::ranking_view_from_canonical_path(spelling) == |catalog|::RANKING_VIEW_SLICE_LENGTH ->
+            |rside|::RankingViewSelection::Builtin { view_id: |catalog|::RANKING_VIEW_SLICE_LENGTH },
+        _ -> |rside|::RankingViewSelection::Unresolved
+    }
+}
+
+machine lexical(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope: u32,
+    name: u32,
+    fuel: u64
+) -> |lookup|::SymbolLookup
+    terminates by fuel
+{
+    transition {
+        scope == 0 || scope > resolved.symbol_count || (scope as u64) > |rside|::MAX_SYMBOLS || fuel == 0 -> |lookup|::lookup_not_found(),
+        _ -> {
+            let slot: u64 = (scope - 1) as u64;
+            let kind: u8 = resolved.symbol_kind[slot];
+            transition kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_STATE {
+                true -> {
+                    // Nested machines are unique state children in the dense table.
+                    let child: u32 = |rside|::find_child_by_name_and_kind(resolved, scope, name, |rside|::KIND_STATE);
+                    transition child != |rside|::SYMBOL_NONE {
+                        true -> |lookup|::lookup_unique(child),
+                        false -> lexical(resolved, resolved.symbol_parent[slot], name, fuel - 1)
+                    }
+                },
+                false -> {
+                    let found: |lookup|::SymbolLookup = candidates(resolved, scope, name, false, 0, resolved.symbol_count, |lookup|::lookup_not_found());
+                    // Only named or Build modules inherit the shared prelude.
+                    transition found.tag == |lookup|::LOOKUP_NOT_FOUND && kind == |rside|::KIND_MODULE && resolved.has_file_selection && (resolved.symbol_name[slot] != 0
+                            || resolved.module_in_build_scope[slot]) {
+                        true -> candidates(resolved, |rside|::ROOT_SYMBOL, name, false, resolved.entry_end, resolved.shared_end, found),
+                        false -> found
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Signature-free lookup counts every visible overload and measure.
+// Filter visibility before counting, including mixed-visibility groups.
+machine candidates(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parent: u32,
+    name: u32,
+    public_only: bool,
+    slot: u32,
+    limit: u32,
+    found: |lookup|::SymbolLookup
+) -> |lookup|::SymbolLookup
+    terminates by 4294967295u32 - slot
+{
+    transition {
+        parent == 0 || name == 0 || slot >= limit || slot >= resolved.symbol_count || (slot as u64) >= |rside|::MAX_SYMBOLS || found.tag == |lookup|::LOOKUP_AMBIGUOUS ->
+            found,
+        _ -> {
+            let at: u64 = slot as u64;
+            let kind: u8 = resolved.symbol_kind[at];
+            let selected: bool = resolved.symbol_parent[at] == parent && resolved.symbol_name[at] == name && (kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_MEASURE)
+                && (!public_only || resolved.symbol_is_public[at]);
+            let next: |lookup|::SymbolLookup = match selected {
+                true -> |lookup|::lookup_push_candidate(found, slot + 1),
+                false -> found
+            };
+            candidates(resolved, parent, name, public_only, slot + 1, limit, next)
+        }
+    }
+}
