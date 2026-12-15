@@ -4711,3 +4711,163 @@ public machine test_zero_materialization_respects_live_x86_flags(
     require_ok(pe.admitted);
     require_ok(bufs.workspace.text_bytes[8] == 0x41 && bufs.workspace.text_bytes[9] == 0xb8);
 }
+
+public trait ShiftImageTests {
+    machine run(
+        bufs: @mutable EmitTestBuffers
+    )
+        crashes? Trap;
+}
+
+public machine test_aarch64_shifted_alu_image_words(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies ShiftImageTests::run
+    crashes? Trap
+{
+    // GNU binutils 2.44, aarch64-linux-gnu-as, then objcopy -O binary -j .text.
+    // Assemble ADD/SUB/AND/ORR/EOR/BIC/ORN/EON X3, X1, X0 with each legal
+    // LSL/LSR/ASR/ROR #0..63, then ADD/SUB X3, X1, W0 with UXTB/H/W and
+    // SXTB/H/W #0..4. Each series of words has a constant stride of 1024.
+    // Store its first word and length independently of the encoder's tags.
+    check_shift_series(bufs, 1u8, 0u8, 64u64, 0x8B000023u32);
+    check_shift_series(bufs, 1u8, 64u8, 64u64, 0x8B400023u32);
+    check_shift_series(bufs, 1u8, 128u8, 64u64, 0x8B800023u32);
+    check_shift_series(bufs, 2u8, 0u8, 64u64, 0xCB000023u32);
+    check_shift_series(bufs, 2u8, 64u8, 64u64, 0xCB400023u32);
+    check_shift_series(bufs, 2u8, 128u8, 64u64, 0xCB800023u32);
+    check_shift_series(bufs, 3u8, 0u8, 64u64, 0x8A000023u32);
+    check_shift_series(bufs, 3u8, 64u8, 64u64, 0x8A400023u32);
+    check_shift_series(bufs, 3u8, 128u8, 64u64, 0x8A800023u32);
+    check_shift_series(bufs, 3u8, 192u8, 64u64, 0x8AC00023u32);
+    check_shift_series(bufs, 4u8, 0u8, 64u64, 0xAA000023u32);
+    check_shift_series(bufs, 4u8, 64u8, 64u64, 0xAA400023u32);
+    check_shift_series(bufs, 4u8, 128u8, 64u64, 0xAA800023u32);
+    check_shift_series(bufs, 4u8, 192u8, 64u64, 0xAAC00023u32);
+    check_shift_series(bufs, 5u8, 0u8, 64u64, 0xCA000023u32);
+    check_shift_series(bufs, 5u8, 64u8, 64u64, 0xCA400023u32);
+    check_shift_series(bufs, 5u8, 128u8, 64u64, 0xCA800023u32);
+    check_shift_series(bufs, 5u8, 192u8, 64u64, 0xCAC00023u32);
+    check_shift_series(bufs, 6u8, 0u8, 64u64, 0x8A200023u32);
+    check_shift_series(bufs, 6u8, 64u8, 64u64, 0x8A600023u32);
+    check_shift_series(bufs, 6u8, 128u8, 64u64, 0x8AA00023u32);
+    check_shift_series(bufs, 6u8, 192u8, 64u64, 0x8AE00023u32);
+    check_shift_series(bufs, 7u8, 0u8, 64u64, 0xAA200023u32);
+    check_shift_series(bufs, 7u8, 64u8, 64u64, 0xAA600023u32);
+    check_shift_series(bufs, 7u8, 128u8, 64u64, 0xAAA00023u32);
+    check_shift_series(bufs, 7u8, 192u8, 64u64, 0xAAE00023u32);
+    check_shift_series(bufs, 8u8, 0u8, 64u64, 0xCA200023u32);
+    check_shift_series(bufs, 8u8, 64u8, 64u64, 0xCA600023u32);
+    check_shift_series(bufs, 8u8, 128u8, 64u64, 0xCAA00023u32);
+    check_shift_series(bufs, 8u8, 192u8, 64u64, 0xCAE00023u32);
+    check_shift_series(bufs, 9u8, 0u8, 5u64, 0x8B200023u32);
+    check_shift_series(bufs, 9u8, 8u8, 5u64, 0x8B202023u32);
+    check_shift_series(bufs, 9u8, 16u8, 5u64, 0x8B204023u32);
+    check_shift_series(bufs, 9u8, 32u8, 5u64, 0x8B208023u32);
+    check_shift_series(bufs, 9u8, 40u8, 5u64, 0x8B20A023u32);
+    check_shift_series(bufs, 9u8, 48u8, 5u64, 0x8B20C023u32);
+    check_shift_series(bufs, 10u8, 0u8, 5u64, 0xCB200023u32);
+    check_shift_series(bufs, 10u8, 8u8, 5u64, 0xCB202023u32);
+    check_shift_series(bufs, 10u8, 16u8, 5u64, 0xCB204023u32);
+    check_shift_series(bufs, 10u8, 32u8, 5u64, 0xCB208023u32);
+    check_shift_series(bufs, 10u8, 40u8, 5u64, 0xCB20A023u32);
+    check_shift_series(bufs, 10u8, 48u8, 5u64, 0xCB20C023u32);
+}
+
+machine check_shift_series(
+    bufs: @mutable EmitTestBuffers,
+    operation: u8,
+    first_encoding: u8,
+    count: u64,
+    first_word: u32
+)
+    requires count > 0u64 && count <= 64u64
+    crashes? Trap
+{
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = count;
+    bufs.bound.blocks[0].instructions_len = count;
+    bufs.bound.terminators[0].condition_preg = 0u8;
+    fill_series(@mutable bufs.bound, operation, first_encoding, count, 0u64);
+    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    // The Linux entry ends with MOV W0, MOV X8, SVC and BRK.
+    require_ok(image.admitted && image.text_byte_length == count * 4u64 + 16u64);
+    require_ok(image.image_byte_length <= 65536u64 && image.text_file_offset <= image.image_byte_length);
+    require_ok(image.text_byte_length <= image.image_byte_length - image.text_file_offset);
+    let start: u64 = image.text_file_offset;
+    let end: u64 = start + image.text_byte_length;
+    require_ok(end <= 65536u64 && end >= 20u64);
+    require_ok(matches_series(@bufs.image_output, first_word, count, start));
+    // Flip a high bit of the encoding in the last shifted word while leaving scratch intact.
+    mutate_last_word(@mutable bufs.image_output, end - 18u64);
+    require_ok(!matches_series(@bufs.image_output, first_word, count, start));
+
+    machine mutate_last_word(
+        bytes: @mutable [u8; 65536],
+        index: u64
+    )
+        crashes? Trap
+    {
+        transition index < 65536u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                bytes[index] = bytes[index] ^ 64u8;
+            }
+        }
+    }
+
+    machine fill_series(
+        bound: @mutable |bound_ir|::BoundFramedMachineProgram,
+        operation: u8,
+        first_encoding: u8,
+        count: u64,
+        index: u64
+    )
+        requires index <= count && count <= 64u64
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                bound.instructions[index] = |bound_ir|::BoundInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+                    destination_preg: 3u8,
+                    source_left_preg: 1u8,
+                    source_right_preg: 0u8,
+                    auxiliary_kind: operation,
+                    shift_amount: first_encoding +% (index as u8),
+                    ..
+                };
+                fill_series(bound, operation, first_encoding, count, index + 1u64)
+            }
+        }
+    }
+
+    machine matches_series(
+        bytes: @[u8; 65536],
+        expected: u32,
+        remaining: u64,
+        offset: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            offset > 65532u64 -> false,
+            _ -> {
+                let word: u32 = (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32);
+                transition word == expected {
+                    false -> false,
+                    true -> matches_series(bytes, expected +% 1024u32, remaining - 1u64, offset + 4u64)
+                }
+            }
+        }
+    }
+}
