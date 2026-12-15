@@ -1,7 +1,7 @@
 // CheckedProduct target partitioning, unrequested-row settlement, and deployment queries.
 // Mirrors `source-rust/subsystems/compiler/build/planning/product/{checked,product}.rs` 1:1.
 
-use observations.omg as obs;
+use {backend_target}/target_profile.omg as catalog;
 
 public const CHECKED_OK: u8 = 0u8;
 public const CHECKED_ERR_INVALID_REQUESTED_SUBSET: u8 = 1u8;
@@ -13,19 +13,20 @@ public const CHECKED_ERR_CAPACITY_EXHAUSTED: u8 = 6u8;
 public const CHECKED_ERR_INVALID_TARGET: u8 = 7u8;
 public const CHECKED_ERR_DUPLICATE_TARGET: u8 = 8u8;
 
-// Supported TargetProfile bitmask (`0..=10`: 11 profiles total).
-public const ALL_SUPPORTED_PROFILES_MASK: u16 = 2047u16;
-// 64-bit profiles: bits 0,1,2,3,4,5 (native hosted) and 9,10 (wasm64_*).
-public const PTR64_PROFILES_MASK: u16 = 1599u16;
-// 32-bit profiles: bits 6,7,8 (wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2).
-public const PTR32_PROFILES_MASK: u16 = 448u16;
+// Use the same bit as explicit_target_set for each catalog identity.
+// Bit zero is reserved for PROFILE_NONE.
+public const ALL_SUPPORTED_PROFILES_MASK: u16 = 65534u16;
+
+public data SourcePartition [copy] {
+    pointer_bytes: u8;
+    calling_mask: u16;
+}
 
 public data TargetCheckPlan [copy] {
     status: u8;
     checked_mask: u16;
     realization_targets_mask: u16;
-    checked_64_mask: u16;
-    checked_32_mask: u16;
+    partitions: [SourcePartition; 15];
     partition_count: u8;
     publishes_shared_psi: bool;
 }
@@ -63,7 +64,7 @@ public data ProgramQueryOutcome [copy] {
 public machine target_profile_bit(
     profile: u8
 ) -> u16 {
-    match profile < 11u8 {
+    match profile > 0u8 && profile <= 15u8 {
         true -> 1u16 << (profile as u16),
         false -> 0u16
     }
@@ -72,13 +73,10 @@ public machine target_profile_bit(
 public machine target_pointer_size(
     profile: u8
 ) -> u8 {
-    match profile == |obs|::TARGET_PROFILE_WASM32_WASI || profile == |obs|::TARGET_PROFILE_WASM32_FREESTANDING || profile == |obs|::TARGET_PROFILE_WASM32_WASI_P2 {
-        true -> 4u8,
-        false ->
-            match profile < 11u8 {
-                true -> 8u8,
-                false -> 0u8
-            }
+    let bits: |catalog|::OptU32 = |catalog|::profile_address_bits(profile);
+    match bits.some {
+        true -> (bits.value / 8u32) as u8,
+        false -> 0u8
     }
 }
 
@@ -115,82 +113,89 @@ public machine validate_requested_deployments(
     }
 }
 
-// Partitions checked targets into 64-bit and 32-bit pointer-size groups and computes
-// shared-Psi retention (`checked.rs:167-292`).
+// Check requested deployments needing a program and every bound entry with
+// a physical contract. Group the resulting profiles in first-seen catalog
+// order. An unspecified address model is distinct from either concrete width.
 public machine plan_checked_targets(
     stage_deployments_mask: u16,
     requested_mask: u16,
     bound_entries_mask: u16,
-    physical_contract_mask: u16,
     is_application_or_shared_lib: bool
 ) -> TargetCheckPlan {
-    let valid: u8 = validate_requested_deployments(stage_deployments_mask, requested_mask);
-    match valid != CHECKED_OK {
-        true ->
-            TargetCheckPlan {
-                status: valid,
-                checked_mask: 0u16,
-                realization_targets_mask: 0u16,
-                checked_64_mask: 0u16,
-                checked_32_mask: 0u16,
-                partition_count: 0u8,
-                publishes_shared_psi: false
-            },
-        false -> {
-            let clean_bound: u16 = bound_entries_mask & ALL_SUPPORTED_PROFILES_MASK;
-            let clean_physical: u16 = physical_contract_mask & ALL_SUPPORTED_PROFILES_MASK;
-            let needs_check_mask: u16 = match is_application_or_shared_lib {
-                true -> ALL_SUPPORTED_PROFILES_MASK,
-                false -> clean_bound
+    mutable plan: TargetCheckPlan = TargetCheckPlan { .. };
+    plan.status = validate_requested_deployments(stage_deployments_mask, requested_mask);
+    match plan.status == CHECKED_OK {
+        true -> {
+            plan.realization_targets_mask = match is_application_or_shared_lib {
+                true -> requested_mask,
+                false -> requested_mask & bound_entries_mask
             };
-            let realization_mask: u16 = requested_mask & needs_check_mask;
-            let declared_mask: u16 = clean_bound & clean_physical;
-            let checked_mask: u16 = realization_mask | declared_mask;
-            let checked_64: u16 = checked_mask & PTR64_PROFILES_MASK;
-            let checked_32: u16 = checked_mask & PTR32_PROFILES_MASK;
-            let has_64: bool = checked_64 != 0u16;
-            let has_32: bool = checked_32 != 0u16;
-            let part_count: u8 = match has_64 && has_32 {
-                true -> 2u8,
-                false ->
-                    match has_64 || has_32 {
-                        true -> 1u8,
-                        false -> 0u8
-                    }
-            };
-            TargetCheckPlan {
-                status: CHECKED_OK,
-                checked_mask: checked_mask,
-                realization_targets_mask: realization_mask,
-                checked_64_mask: checked_64,
-                checked_32_mask: checked_32,
-                partition_count: part_count,
-                publishes_shared_psi: part_count == 1u8
+            collect(@mutable plan, bound_entries_mask, 0);
+            plan.publishes_shared_psi = plan.partition_count == 1u8;
+        },
+        false -> {}
+    };
+    plan
+
+    machine collect(
+        result_plan: @mutable TargetCheckPlan,
+        bound: u16,
+        index: u64
+    )
+        requires index <= 15
+        terminates by 15 - index
+    {
+        transition index < 15 {
+            false -> {},
+            true -> {
+                let profile: u8 = |catalog|::PROFILE_ALL_ORDER[index];
+                let bit: u16 = target_profile_bit(profile);
+                let declared: bool = (bound & bit) != 0u16 && |catalog|::profile_program_entry_slot(profile).physical_contract_package != |catalog|::ENTRY_CONTRACT_PKG_NONE;
+                match declared || (result_plan.realization_targets_mask & bit) != 0u16 {
+                    true -> {
+                        result_plan.checked_mask = result_plan.checked_mask | bit;
+                        add_to_partition(result_plan, target_pointer_size(profile), bit, 0);
+                    },
+                    false -> {}
+                };
+                collect(result_plan, bound, index + 1)
             }
+        }
+    }
+
+    machine add_to_partition(
+        result_plan: @mutable TargetCheckPlan,
+        width: u8,
+        bit: u16,
+        index: u64
+    )
+        requires index <= result_plan.partitions.length
+        terminates by result_plan.partitions.length - index
+    {
+        transition {
+            index >= result_plan.partitions.length -> {
+                result_plan.status = CHECKED_ERR_CAPACITY_EXHAUSTED;
+            },
+            index == result_plan.partition_count as u64 -> {
+                result_plan.partitions[index] = SourcePartition { pointer_bytes: width, calling_mask: bit };
+                result_plan.partition_count = (index + 1) as u8;
+            },
+            result_plan.partitions[index].pointer_bytes == width -> {
+                result_plan.partitions[index].calling_mask = result_plan.partitions[index].calling_mask | bit;
+            },
+            _ -> add_to_partition(result_plan, width, bit, index + 1)
         }
     }
 }
 
-// Returns the calling-targets mask for `partition_index` (`checked.rs:240-273`).
 public machine partition_calling_mask(
     plan: TargetCheckPlan,
     partition_index: u8
 ) -> u16 {
-    match plan.partition_count == 2u8 {
-        true ->
-            match partition_index == 0u8 {
-                true -> plan.checked_64_mask,
-                false ->
-                    match partition_index == 1u8 {
-                        true -> plan.checked_32_mask,
-                        false -> 0u16
-                    }
-            },
-        false ->
-            match plan.partition_count == 1u8 && partition_index == 0u8 {
-                true -> plan.checked_mask,
-                false -> 0u16
-            }
+    let index: u64 = partition_index as u64;
+    match partition_index < plan.partition_count && index < plan.partitions.length {
+        true -> plan.partitions[index].calling_mask,
+        false -> 0u16
     }
 }
 
@@ -236,7 +241,7 @@ public machine checked_product_apply_row(
     error_count: u64,
     program_id: u64
 ) -> u8 {
-    match target >= 11u8 {
+    match !|catalog|::profile_is_valid(target) {
         true -> CHECKED_ERR_INVALID_TARGET,
         false ->
             match selected {
@@ -353,25 +358,26 @@ public machine checked_product_backfill_requested(
         dst: @[CheckedDeploymentRow],
         count: u64,
         req_mask: u16,
-        profile: u8,
+        position: u8,
         acc: u64
     ) -> u64
-        requires count <= dst.length && profile <= 11u8 && acc <= profile as u64
-        ensures result <= 11u64
-        terminates by 11u8 - profile
+        requires count <= dst.length && position <= 15u8 && acc <= position as u64
+        ensures result <= 15u64
+        terminates by 15u8 - position
     {
-        match profile < 11u8 {
+        match position < 15u8 {
             true -> {
+                let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];
                 let bit: u16 = target_profile_bit(profile);
                 match (req_mask & bit) != 0u16 {
                     true -> {
                         let found: u64 = find_deployment_index(dst, count, profile, 0u64);
                         match found < count {
-                            true -> count_missing(dst, count, req_mask, profile + 1u8, acc),
-                            false -> count_missing(dst, count, req_mask, profile + 1u8, acc + 1u64)
+                            true -> count_missing(dst, count, req_mask, position + 1u8, acc),
+                            false -> count_missing(dst, count, req_mask, position + 1u8, acc + 1u64)
                         }
                     },
-                    false -> count_missing(dst, count, req_mask, profile + 1u8, acc)
+                    false -> count_missing(dst, count, req_mask, position + 1u8, acc)
                 }
             },
             false -> acc
@@ -382,13 +388,14 @@ public machine checked_product_backfill_requested(
         st: @mutable CheckedProductState,
         dst: @mutable [CheckedDeploymentRow],
         req_mask: u16,
-        profile: u8
+        position: u8
     ) -> u8
-        requires profile <= 11u8
-        terminates by 11u8 - profile
+        requires position <= 15u8
+        terminates by 15u8 - position
     {
-        match profile < 11u8 {
+        match position < 15u8 {
             true -> {
+                let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];
                 let bit: u16 = target_profile_bit(profile);
                 match (req_mask & bit) != 0u16 {
                     true ->
@@ -396,7 +403,7 @@ public machine checked_product_backfill_requested(
                             true -> {
                                 let found: u64 = find_deployment_index(dst, st.deployment_count, profile, 0u64);
                                 match found < st.deployment_count {
-                                    true -> walk(st, dst, req_mask, profile + 1u8),
+                                    true -> walk(st, dst, req_mask, position + 1u8),
                                     false ->
                                         match st.deployment_count < dst.length {
                                             true -> {
@@ -410,7 +417,7 @@ public machine checked_product_backfill_requested(
                                                     program_id: 0u64
                                                 };
                                                 st.deployment_count = idx + 1u64;
-                                                walk(st, dst, req_mask, profile + 1u8)
+                                                walk(st, dst, req_mask, position + 1u8)
                                             },
                                             false -> CHECKED_ERR_CAPACITY_EXHAUSTED
                                         }
@@ -418,7 +425,7 @@ public machine checked_product_backfill_requested(
                             },
                             false -> CHECKED_ERR_CAPACITY_EXHAUSTED
                         },
-                    false -> walk(st, dst, req_mask, profile + 1u8)
+                    false -> walk(st, dst, req_mask, position + 1u8)
                 }
             },
             false -> CHECKED_OK

@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as catalog;
 use checked_product.omg;
 use observations.omg;
 use outgoing_operations.omg;
@@ -39,26 +40,26 @@ public machine test_process_exit_and_crash_observations()
     let sigtrap: |observations|::ProcessExitObservation = |observations|::observation_signaled(5i32);
     require_true(|observations|::matches_crash_presentation_for_target(
         sigtrap,
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_MACOS_ARM64,
         |observations|::CRASH_CAUSE_TRAP
     ) == |observations|::PRESENTATION_MATCHED);
     require_true(|observations|::matches_crash_presentation_for_target(
         |observations|::observation_signaled(11i32),
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_MACOS_ARM64,
         |observations|::CRASH_CAUSE_TRAP
     ) == |observations|::PRESENTATION_MISMATCHED);
     require_true(|observations|::matches_crash_presentation_for_target(
         sigtrap,
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_MACOS_ARM64,
         |observations|::CRASH_CAUSE_ABORT
     ) == |observations|::PRESENTATION_UNVERIFIED);
     require_true(|observations|::matches_crash_presentation_for_target(
         |observations|::observation_wasm_trap(),
-        |observations|::TARGET_PROFILE_WASM32_WASI,
-        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |catalog|::PROFILE_WASM32_WASI,
+        |catalog|::PROFILE_MACOS_ARM64,
         |observations|::CRASH_CAUSE_TRAP
     ) == |observations|::PRESENTATION_MATCHED);
 }
@@ -163,41 +164,35 @@ public machine test_checked_product_partitioning_and_queries()
     satisfies BuildPlanningProductTests::run
     crashes? Trap
 {
-    let bit_lx64: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_LINUX_X64);
-    let bit_marm: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_MACOS_ARM64);
-    let bit_w32: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_WASM32_WASI);
-    let bit_w64: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_WASM64_WASI);
+    let bit_lx64: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_LINUX_X64);
+    let bit_marm: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_MACOS_ARM64);
+    let bit_w32: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_WASM32_WASI);
+    let bit_w64: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_WASM64_WASI);
 
-    require_true(|checked_product|::target_pointer_size(|observations|::TARGET_PROFILE_LINUX_X64) == 8u8);
-    require_true(|checked_product|::target_pointer_size(|observations|::TARGET_PROFILE_WASM32_WASI) == 4u8);
-    require_true(|checked_product|::target_pointer_size(|observations|::TARGET_PROFILE_WASM64_WASI) == 8u8);
-    require_true(|checked_product|::target_pointer_size(|observations|::TARGET_PROFILE_UNSUPPORTED) == 0u8);
+    require_true(|checked_product|::target_pointer_size(|catalog|::PROFILE_LINUX_X64) == 8u8);
+    require_true(|checked_product|::target_pointer_size(|catalog|::PROFILE_WASM32_WASI) == 4u8);
+    require_true(|checked_product|::target_pointer_size(|catalog|::PROFILE_WASM64_WASI) == 8u8);
+    require_true(|checked_product|::target_pointer_size(|catalog|::PROFILE_NONE) == 0u8);
     require_true(|checked_product|::uses_default_product_entry(true, false));
     require_true(!|checked_product|::uses_default_product_entry(true, true));
     require_true(|checked_product|::collect_bound_profiles_mask(bit_lx64, bit_marm, bit_w32, 0u16, bit_w64) == (bit_lx64 | bit_marm | bit_w32 | bit_w64));
 
     // Invalid requested subsets fail closed
-    require_true(|checked_product|::plan_checked_targets(bit_lx64, 0u16, 0u16, 0u16, true).status == |checked_product|::CHECKED_ERR_INVALID_REQUESTED_SUBSET);
-    require_true(|checked_product|::plan_checked_targets(bit_lx64, bit_marm, 0u16, 0u16, true).status == |checked_product|::CHECKED_ERR_INVALID_REQUESTED_SUBSET);
+    require_true(|checked_product|::plan_checked_targets(bit_lx64, 0u16, 0u16, true).status == |checked_product|::CHECKED_ERR_INVALID_REQUESTED_SUBSET);
+    require_true(|checked_product|::plan_checked_targets(bit_lx64, bit_marm, 0u16, true).status == |checked_product|::CHECKED_ERR_INVALID_REQUESTED_SUBSET);
 
     // Package with no bound entries runs source-only fast path (0 partitions)
-    let source_only: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(bit_lx64, bit_lx64, 0u16, bit_lx64, false);
+    let source_only: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(bit_lx64, bit_lx64, 0u16, false);
     require_true(source_only.status == |checked_product|::CHECKED_OK && source_only.partition_count == 0u8 && !source_only.publishes_shared_psi);
 
     // Single 64-bit partition retains shared Psi and moves retained typing on partition 0
-    let single_64: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(
-        bit_lx64 | bit_marm,
-        bit_lx64 | bit_marm,
-        bit_lx64,
-        bit_lx64 | bit_marm,
-        true
-    );
+    let single_64: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(bit_lx64 | bit_marm, bit_lx64 | bit_marm, bit_lx64, true);
     require_true(single_64.status == |checked_product|::CHECKED_OK && single_64.partition_count == 1u8 && single_64.publishes_shared_psi);
     require_true(|checked_product|::partition_calling_mask(single_64, 0u8) == (bit_lx64 | bit_marm));
     require_true(|checked_product|::partition_takes_retained_typing(0u8, single_64.partition_count));
 
     // Mixed 64-bit requested + 32-bit declared bound target splits into 2 partitions without shared Psi
-    let mixed: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(bit_lx64 | bit_marm, bit_lx64, bit_w32, bit_w32 | bit_lx64, true);
+    let mixed: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(bit_lx64 | bit_marm, bit_lx64, bit_w32, true);
     require_true(mixed.status == |checked_product|::CHECKED_OK && mixed.partition_count == 2u8 && !mixed.publishes_shared_psi);
     require_true(|checked_product|::partition_calling_mask(mixed, 0u8) == bit_lx64);
     require_true(|checked_product|::partition_calling_mask(mixed, 1u8) == bit_w32);
@@ -209,21 +204,11 @@ public machine test_checked_product_partitioning_and_queries()
     // CheckedProduct row settlement, backfill, and query precedence
     mutable rows: [|checked_product|::CheckedDeploymentRow; 4];
     mutable cp: |checked_product|::CheckedProductState = |checked_product|::checked_product_init(2u64, true);
+    require_true(|checked_product|::checked_product_apply_row(@mutable cp, @mutable rows[..], |catalog|::PROFILE_LINUX_X64, true, true, true, 3u64, 0u64, 77u64) == |checked_product|::CHECKED_OK);
     require_true(|checked_product|::checked_product_apply_row(
         @mutable cp,
         @mutable rows[..],
-        |observations|::TARGET_PROFILE_LINUX_X64,
-        true,
-        true,
-        true,
-        3u64,
-        0u64,
-        77u64
-    ) == |checked_product|::CHECKED_OK);
-    require_true(|checked_product|::checked_product_apply_row(
-        @mutable cp,
-        @mutable rows[..],
-        |observations|::TARGET_PROFILE_WASM32_WASI,
+        |catalog|::PROFILE_WASM32_WASI,
         false,
         true,
         false,
@@ -235,27 +220,23 @@ public machine test_checked_product_partitioning_and_queries()
     require_true(cp.deployment_count == 2u64);
     require_true(|checked_product|::checked_product_shared_advisories_count(cp) == 6u64);
 
-    let q_lx: |checked_product|::TargetQueryOutcome = |checked_product|::checked_product_for_target(cp, @rows[..], |observations|::TARGET_PROFILE_LINUX_X64);
+    let q_lx: |checked_product|::TargetQueryOutcome = |checked_product|::checked_product_for_target(cp, @rows[..], |catalog|::PROFILE_LINUX_X64);
     require_true(q_lx.status == |checked_product|::CHECKED_OK && q_lx.advisory_count == 3u64);
     let p_lx: |checked_product|::ProgramQueryOutcome = |checked_product|::checked_product_outgoing_operations_program(
         cp,
         @rows[..],
-        |observations|::TARGET_PROFILE_LINUX_X64
+        |catalog|::PROFILE_LINUX_X64
     );
     require_true(p_lx.status == |checked_product|::CHECKED_OK && p_lx.program_id == 77u64);
-    let p_marm: |checked_product|::ProgramQueryOutcome = |checked_product|::checked_product_into_native_program(
-        cp,
-        @rows[..],
-        |observations|::TARGET_PROFILE_MACOS_ARM64
-    );
+    let p_marm: |checked_product|::ProgramQueryOutcome = |checked_product|::checked_product_into_native_program(cp, @rows[..], |catalog|::PROFILE_MACOS_ARM64);
     require_true(p_marm.status == |checked_product|::CHECKED_ERR_NO_CHECKED_PROGRAM);
-    require_true(|checked_product|::checked_product_for_target(cp, @rows[..], |observations|::TARGET_PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_DEPLOYMENT_NOT_SELECTED);
+    require_true(|checked_product|::checked_product_for_target(cp, @rows[..], |catalog|::PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_DEPLOYMENT_NOT_SELECTED);
 
     // An unrequested row failure poisons `for_target` and `into_native_program` (before deployment lookup)
     require_true(|checked_product|::checked_product_apply_row(
         @mutable cp,
         @mutable rows[..],
-        |observations|::TARGET_PROFILE_WASM64_WASI,
+        |catalog|::PROFILE_WASM64_WASI,
         false,
         false,
         false,
@@ -264,33 +245,19 @@ public machine test_checked_product_partitioning_and_queries()
         0u64
     ) == |checked_product|::CHECKED_OK);
     require_true(|checked_product|::checked_product_shared_advisories_count(cp) == 2u64);
-    let q_poisoned: |checked_product|::TargetQueryOutcome = |checked_product|::checked_product_for_target(
-        cp,
-        @rows[..],
-        |observations|::TARGET_PROFILE_LINUX_X64
-    );
+    let q_poisoned: |checked_product|::TargetQueryOutcome = |checked_product|::checked_product_for_target(cp, @rows[..], |catalog|::PROFILE_LINUX_X64);
     require_true(q_poisoned.status == |checked_product|::CHECKED_ERR_UNREQUESTED_ROW_FAILED && q_poisoned.error_count == 5u64);
-    require_true(|checked_product|::checked_product_outgoing_operations_program(cp, @rows[..], |observations|::TARGET_PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_DEPLOYMENT_NOT_SELECTED);
-    require_true(|checked_product|::checked_product_into_native_program(cp, @rows[..], |observations|::TARGET_PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_UNREQUESTED_ROW_FAILED);
+    require_true(|checked_product|::checked_product_outgoing_operations_program(cp, @rows[..], |catalog|::PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_DEPLOYMENT_NOT_SELECTED);
+    require_true(|checked_product|::checked_product_into_native_program(cp, @rows[..], |catalog|::PROFILE_WINDOWS_X64).status == |checked_product|::CHECKED_ERR_UNREQUESTED_ROW_FAILED);
 
     // Invalid target profile and duplicate selected target row fail closed.
     require_true(|checked_product|::checked_product_apply_row(@mutable cp, @mutable rows[..], 99u8, true, true, false, 0u64, 0u64, 0u64) == |checked_product|::CHECKED_ERR_INVALID_TARGET);
-    require_true(|checked_product|::checked_product_apply_row(
-        @mutable cp,
-        @mutable rows[..],
-        |observations|::TARGET_PROFILE_LINUX_X64,
-        true,
-        true,
-        false,
-        0u64,
-        0u64,
-        0u64
-    ) == |checked_product|::CHECKED_ERR_DUPLICATE_TARGET);
+    require_true(|checked_product|::checked_product_apply_row(@mutable cp, @mutable rows[..], |catalog|::PROFILE_LINUX_X64, true, true, false, 0u64, 0u64, 0u64) == |checked_product|::CHECKED_ERR_DUPLICATE_TARGET);
 
-    // Unsupported high profile bits and insufficient backfill capacity fail closed without partial mutation.
-    let bit_wx64: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_WINDOWS_X64);
-    let bit_larm: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_LINUX_ARM64);
-    require_true(|checked_product|::checked_product_backfill_requested(@mutable cp, @mutable rows[..], bit_wx64 | 2048u16) == |checked_product|::CHECKED_ERR_INVALID_TARGET);
+    // Reserved profile bits and insufficient backfill capacity fail closed without partial mutation.
+    let bit_wx64: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_WINDOWS_X64);
+    let bit_larm: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_LINUX_ARM64);
+    require_true(|checked_product|::checked_product_backfill_requested(@mutable cp, @mutable rows[..], bit_wx64 | 1u16) == |checked_product|::CHECKED_ERR_INVALID_TARGET);
     require_true(cp.deployment_count == 2u64);
     require_true(|checked_product|::checked_product_backfill_requested(@mutable cp, @mutable rows[..], bit_wx64 | bit_larm | bit_w32) == |checked_product|::CHECKED_ERR_CAPACITY_EXHAUSTED);
     require_true(cp.deployment_count == 2u64);
@@ -388,4 +355,56 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
         2u64
     );
     require_true(!r_low_budget.ok);
+}
+
+public machine test_checked_catalog_identity_and_source_partitions()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+{
+    let all: u16 = |checked_product|::ALL_SUPPORTED_PROFILES_MASK;
+    let plan: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(all, all, 0u16, true);
+    require_true(plan.status == |checked_product|::CHECKED_OK && plan.partition_count == 3u8);
+    require_true(plan.realization_targets_mask == all && plan.checked_mask == all && !plan.publishes_shared_psi);
+    let wide: u16 = |checked_product|::partition_calling_mask(plan, 0u8);
+    let unspecified: u16 = |checked_product|::partition_calling_mask(plan, 1u8);
+    let narrow: u16 = |checked_product|::partition_calling_mask(plan, 2u8);
+    require_true((wide | unspecified | narrow) == all);
+    require_true((wide & unspecified) == 0u16 && (wide & narrow) == 0u16 && (unspecified & narrow) == 0u16);
+    let uefi: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_UEFI_X64);
+    let cli: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_CROSS_PLATFORM_CLI);
+    let local: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_LOCAL_UNCHECKED);
+    require_true((wide & uefi) == uefi && unspecified == (cli | local));
+    require_true(|checked_product|::partition_calling_mask(plan, 3u8) == 0u16);
+
+    // Check only physical bindings outside the requested set.
+    let selected: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(all, local, cli | uefi, true);
+    require_true(selected.checked_mask == (local | uefi) && selected.realization_targets_mask == local);
+    require_true(selected.partition_count == 2u8 && |checked_product|::partition_realization_mask(selected, 0u8) == 0u16);
+    require_true(|checked_product|::partition_realization_mask(selected, 1u8) == local);
+
+    mutable state: |checked_product|::CheckedProductState = |checked_product|::checked_product_init(0, false);
+    mutable rows: [|checked_product|::CheckedDeploymentRow; 15];
+    require_true(|checked_product|::checked_product_backfill_requested(@mutable state, @mutable rows[..], all) == |checked_product|::CHECKED_OK);
+    require_true(state.deployment_count == 15);
+    check_rows(@rows[..], 0, 0u16);
+
+    machine check_rows(
+        deployments: @[|checked_product|::CheckedDeploymentRow],
+        index: u64,
+        seen: u16
+    )
+        crashes? Trap
+        requires index <= 15 && deployments.length == 15
+        terminates by 15 - index
+    {
+        transition index < 15 {
+            false -> require_true(seen == |checked_product|::ALL_SUPPORTED_PROFILES_MASK),
+            true -> {
+                let profile: u8 = |catalog|::PROFILE_ALL_ORDER[index];
+                let bit: u16 = |checked_product|::target_profile_bit(profile);
+                require_true(deployments[index].target == profile && bit != 0u16 && (seen & bit) == 0u16);
+                check_rows(deployments, index + 1, seen | bit)
+            }
+        }
+    }
 }
