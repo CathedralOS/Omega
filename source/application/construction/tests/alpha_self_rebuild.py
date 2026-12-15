@@ -2174,6 +2174,31 @@ machine main()->u8 {{
             check_resolution(native, rebuilt, packet, 0, calls, expression)
 
 
+def verify_comparison_arms(native: Path, rebuilt: Path) -> None:
+    # Check both branch polarities and both sides of a short-circuit
+    # join. An earlier jump to that join must still test register zero.
+    for expr, value in (
+        ("a == b", False), ("a != b", True), ("a < b", True),
+        ("a >= b", False), ("b > a", True), ("b <= a", False),
+        ("false && a < b", False), ("true || a == b", True),
+        ("true && a == b", False), ("false || a < b", True),
+    ):
+        for pattern in ("true", "false", "guard"):
+            subject = "" if pattern == "guard" else expr
+            test = expr if pattern == "guard" else pattern
+            hit = value == (pattern != "false")
+            arms = f"{test} -> {42 if hit else 1}, _ -> {1 if hit else 42}"
+            source = f"""
+machine main() -> u8 {{
+    let a:u8 = 6;
+    let b:u8 = 7;
+    transition {subject} {{ {arms} }}
+}}
+"""
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, 0, 42, f"{expr} {pattern}")
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2691,6 +2716,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
         verify_short_circuit_calls(binary, g2_exe)
+        verify_comparison_arms(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)
