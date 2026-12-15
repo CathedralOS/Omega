@@ -1,0 +1,40 @@
+// Combined canonical Psi semantic verification gate for:
+// 1. Callables, refinement, caller matching, and boundary permissions (10 subpackages)
+// 2. Packages, opening, restoration, witnesses, and supply contracts (9 subpackages)
+// 3. Membership contracts, content-quotients, and closed predicates (10 subpackages)
+//
+// Total: 29 canonical `psi/semantics/` subpackages composed fail-closed.
+
+use refusals.omg;
+use callables_verifier.omg;
+use packages_and_supply_verifier.omg;
+use membership_and_content_verifier.omg;
+
+machine continue_combined_after_callables(
+    callable_summary: |refusals|::ClusterVerifySummary,
+    package_bundle: @|packages_and_supply_verifier|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|membership_and_content_verifier|::MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::CombinedVerifyOutcome {
+    match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(package_bundle, scratch) {
+        |refusals|::ClusterVerifyOutcome::Refused { reason } -> |refusals|::CombinedVerifyOutcome::Refused { reason: reason },
+        |refusals|::ClusterVerifyOutcome::Admitted { summary } ->
+            |refusals|::combine_combined_third(
+                callable_summary,
+                summary,
+                |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(content_bundle, scratch)
+            )
+    }
+}
+
+public machine verify_callables_packages_and_content(
+    callable_bundle: @|callables_verifier|::CallableVerificationBundle,
+    package_bundle: @|packages_and_supply_verifier|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|membership_and_content_verifier|::MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::CombinedVerifyOutcome {
+    match |callables_verifier|::verify_callables_refinement_and_boundary(callable_bundle, scratch) {
+        |refusals|::ClusterVerifyOutcome::Refused { reason } -> |refusals|::CombinedVerifyOutcome::Refused { reason: reason },
+        |refusals|::ClusterVerifyOutcome::Admitted { summary } -> continue_combined_after_callables(summary, package_bundle, content_bundle, scratch)
+    }
+}

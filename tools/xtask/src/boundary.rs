@@ -4428,4 +4428,88 @@ mod tests {
             "expected dataflow_and_cells_verifier -> omega_interpreter violation: {violations:?}"
         );
     }
+
+    #[test]
+    fn psi_callables_packages_and_content_verifier_composes_semantics_and_forbids_umbrella_or_other_subsystems()
+     {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-boundary-psi-callables-packages-content-verifier-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let verifier_dir = dir.join(
+            "source/subsystems/compiler/psi/semantics/callables_packages_and_content_verifier",
+        );
+        let envelopes_dir = dir.join("source/subsystems/compiler/psi/semantics/callable-envelopes");
+        let packages_dir = dir.join("source/subsystems/compiler/psi/semantics/packages");
+        let closed_reach_dir = dir.join("source/subsystems/compiler/psi/semantics/closed-reach");
+        for directory in [
+            &verifier_dir,
+            &envelopes_dir,
+            &packages_dir,
+            &closed_reach_dir,
+        ] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        fs::write(
+            envelopes_dir.join("build.omg"),
+            build_fixture("callable_envelopes", &[]),
+        )
+        .unwrap();
+        fs::write(envelopes_dir.join("callable_envelopes.omg"), "").unwrap();
+        fs::write(
+            packages_dir.join("build.omg"),
+            build_fixture("packages", &[]),
+        )
+        .unwrap();
+        fs::write(packages_dir.join("packages.omg"), "").unwrap();
+        fs::write(
+            closed_reach_dir.join("build.omg"),
+            build_fixture("closed_reach", &[]),
+        )
+        .unwrap();
+        fs::write(closed_reach_dir.join("closed_reach.omg"), "").unwrap();
+
+        fs::write(
+            verifier_dir.join("build.omg"),
+            build_fixture(
+                "psi_callables_packages_and_content_verifier",
+                &["../callable-envelopes", "../packages", "../closed-reach"],
+            ),
+        )
+        .unwrap();
+        fs::write(
+            verifier_dir.join("callables_packages_and_content_verifier.omg"),
+            "use {callable_envelopes}/callable_envelopes.omg;\n\
+             use {packages}/packages.omg;\n\
+             use {closed_reach}/closed_reach.omg;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean psi semantics verifier canonical subpackage imports to pass: {clean:?}"
+        );
+
+        fs::write(
+            verifier_dir.join("bad_verifier.omg"),
+            "use {compiler_psi_to_native}/psi_to_native_envelope.omg;\n\
+             use {omega_interpreter}/interpreter.omg;\n",
+        )
+        .unwrap();
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_verifier.omg:1") && v.contains("{compiler_psi_to_native}")),
+            "expected psi verifier -> compiler_psi_to_native violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_verifier.omg:2") && v.contains("{omega_interpreter}")),
+            "expected psi verifier -> omega_interpreter violation: {violations:?}"
+        );
+    }
 }
