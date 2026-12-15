@@ -185,4 +185,51 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     // Oversized row counts refused with ERR_ROW_CAPACITY_EXCEEDED instead of clamped.
     require_true(|tap|::terminal_authority_policy_with_rows(@rows, 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
     require_true(|tap|::with_reviewed_operations(@pol, @reviewed, 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+
+    // Unassigned intrinsic family hole 5 is excluded and unclassified.
+    require_true(!|tap|::is_committed_policy_mechanism(5));
+    mutable hole_mech: |tap|::MechanismIdentity;
+    hole_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    hole_mech.intrinsic_family = 5;
+    require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
+
+    // Non-0/1 flag values refused in explicit rows.
+    bad_rows[0] = reviewed[1];
+    bad_rows[0].mechanism.impl_contract_nonzero = 2;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
+
+    bad_rows[0] = rows[0];
+    bad_rows[0].mechanism.arg_contract_nonzero = 2;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_CHECKED_SYSCALL_ARG);
+
+    // Mechanism kind mismatch or unknown kind on matching canonical_key refused.
+    mutable wrong_kind: |tap|::MechanismIdentity = rows[0].mechanism;
+    wrong_kind.kind = |tap|::MECH_TABLE;
+    require_true(|tap|::classify_mechanism(@pol, wrong_kind).status == |tap|::ERR_UNCLASSIFIED);
+    wrong_kind.kind = 99;
+    require_true(|tap|::classify_mechanism(@pol, wrong_kind).status == |tap|::ERR_UNCLASSIFIED);
+
+    // Failed or unsorted policy tables fail closed in classify_mechanism and with_reviewed_operations.
+    mutable failed_pol: |tap|::TerminalAuthorityPolicy = pol;
+    failed_pol.status = |tap|::ERR_DUPLICATE_MECHANISM;
+    require_true(|tap|::classify_mechanism(@failed_pol, rows[0].mechanism).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(|tap|::with_reviewed_operations(@failed_pol, @reviewed, 1).status == |tap|::ERR_DUPLICATE_MECHANISM);
+
+    mutable unsorted_pol: |tap|::TerminalAuthorityPolicy = pol;
+    unsorted_pol.rows[0] = pol.rows[1];
+    unsorted_pol.rows[1] = pol.rows[0];
+    require_true(|tap|::classify_mechanism(@unsorted_pol, rows[0].mechanism).status == |tap|::ERR_INVALID_POLICY);
+    require_true(|tap|::with_reviewed_operations(@unsorted_pol, @reviewed, 1).status == |tap|::ERR_INVALID_POLICY);
+
+    // Invalid reviewed row sharing an existing canonical_key is still validated and refused.
+    mutable bad_shadow: [|tap|::PolicyRow; 16];
+    bad_shadow[0] = rows[0];
+    bad_shadow[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    require_true(|tap|::with_reviewed_operations(@pol, @bad_shadow, 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+
+    // Duplicate new reviewed keys are rejected instead of silently dropped.
+    mutable dup_reviewed: [|tap|::PolicyRow; 16];
+    dup_reviewed[0] = reviewed[1];
+    dup_reviewed[1] = reviewed[1];
+    require_true(|tap|::with_reviewed_operations(@pol, @dup_reviewed, 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
 }

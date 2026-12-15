@@ -38,12 +38,14 @@ public const FAIL_COMPONENT_TARGET_OP_MISMATCH: u8 = 4u8;
 public const FAIL_COMPONENT_FIXED_FRAME_MISMATCH: u8 = 5u8;
 public const FAIL_FACT_TRANSPORT_MISMATCH: u8 = 6u8;
 public const FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH: u8 = 7u8;
+public const FAIL_INVALID_INPUT: u8 = 8u8;
 
 public const ERR_NONE: u8 = 0u8;
 public const ERR_UNKNOWN_VALIDATOR: u8 = 1u8;
 public const ERR_UNAVAILABLE: u8 = 2u8;
 public const ERR_FAILED: u8 = 3u8;
 public const ERR_CAPACITY: u8 = 4u8;
+public const ERR_INVALID_ARTIFACT: u8 = 5u8;
 
 public data NameSpan [copy] {
     offset: u64;
@@ -186,7 +188,7 @@ public machine validator_from_exact_name(
                 false -> {
                     transition span_equals_literal(pool, name, "FactTransportAccounting") {
                         true -> ValidatorLookup { found: true, validator: VALIDATOR_FACT_TRANSPORT_ACCOUNTING },
-                        false -> ValidatorLookup { found: false, validator: 0u8 }
+                        false -> ValidatorLookup { found: false, validator: VALIDATOR_INVALID }
                     }
                 }
             }
@@ -246,7 +248,7 @@ public machine request_first_named(
                 false -> {
                     transition (req.named_mask & 4u8) != 0u8 {
                         true -> ValidatorLookup { found: true, validator: VALIDATOR_FACT_TRANSPORT_ACCOUNTING },
-                        false -> ValidatorLookup { found: false, validator: 0u8 }
+                        false -> ValidatorLookup { found: false, validator: VALIDATOR_INVALID }
                     }
                 }
             }
@@ -386,24 +388,33 @@ public machine stages_not_produced(
 ) -> StagesNotProducedOutcome
     requires target_count <= target_ids.length
 {
-    let first: ValidatorLookup = request_first_named(req);
-    transition first.found {
+    transition (req.named_mask & 248u8) != 0u8 {
         true -> StagesNotProducedOutcome {
-                status: ERR_UNAVAILABLE,
+                status: ERR_UNKNOWN_VALIDATOR,
                 row_count: 0u64,
-                unavailable_validator: first.validator
+                unavailable_validator: VALIDATOR_INVALID
             },
         false -> {
-            transition !req.every {
+            let first: ValidatorLookup = request_first_named(req);
+            transition first.found {
                 true -> StagesNotProducedOutcome {
-                        status: ERR_NONE,
+                        status: ERR_UNAVAILABLE,
                         row_count: 0u64,
-                        unavailable_validator: 0u8
+                        unavailable_validator: first.validator
                     },
                 false -> {
-                    transition target_count == 0u64 {
-                        true -> emit_inapplicable_roster(false, 0u64, out_rows, 0u64, 0u64),
-                        false -> emit_inapplicable_targets(target_ids, 0u64, target_count, out_rows, 0u64)
+                    transition !req.every {
+                        true -> StagesNotProducedOutcome {
+                                status: ERR_NONE,
+                                row_count: 0u64,
+                                unavailable_validator: 0u8
+                            },
+                        false -> {
+                            transition target_count == 0u64 {
+                                true -> emit_inapplicable_roster(false, 0u64, out_rows, 0u64, 0u64),
+                                false -> emit_inapplicable_targets(target_ids, 0u64, target_count, out_rows, 0u64)
+                            }
+                        }
                     }
                 }
             }
@@ -467,15 +478,26 @@ machine check_components_step(
                                     }
                                 },
                                 false -> {
-                                    transition !comp.fact_transport_ok {
-                                        true ->
+                                    transition validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
+                                        true -> {
+                                            transition !comp.fact_transport_ok {
+                                                true ->
+                                                    SingleCheckOutcome {
+                                                        result: RESULT_FAILED,
+                                                        failure_kind: FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH,
+                                                        inapplicable_reason: INAPPLICABLE_NONE,
+                                                        failing_component_index: idx
+                                                    },
+                                                false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                            }
+                                        },
+                                        false ->
                                             SingleCheckOutcome {
                                                 result: RESULT_FAILED,
-                                                failure_kind: FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH,
+                                                failure_kind: FAIL_INVALID_INPUT,
                                                 inapplicable_reason: INAPPLICABLE_NONE,
-                                                failing_component_index: idx
-                                            },
-                                        false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                                failing_component_index: 0u64
+                                            }
                                     }
                                 }
                             }
@@ -498,39 +520,50 @@ public machine check_single_validator(
 ) -> SingleCheckOutcome
     requires component_count <= components.length
 {
-    transition artifact_kind == ARTIFACT_WASM {
+    transition validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_WASM {
         true ->
             SingleCheckOutcome {
-                result: RESULT_INAPPLICABLE,
-                failure_kind: FAIL_NONE,
-                inapplicable_reason: INAPPLICABLE_WASM_NO_NATIVE,
+                result: RESULT_FAILED,
+                failure_kind: FAIL_INVALID_INPUT,
+                inapplicable_reason: INAPPLICABLE_NONE,
                 failing_component_index: 0u64
             },
         false -> {
-            let root_ok: bool = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
-                true -> root_target_op_ok,
-                _ ->
-                    match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
-                        true -> root_fixed_frame_ok,
-                        _ -> root_fact_transport_ok
-                    }
-            };
-            transition !root_ok {
+            transition artifact_kind == ARTIFACT_WASM {
                 true ->
                     SingleCheckOutcome {
-                        result: RESULT_FAILED,
-                        failure_kind: match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
-                            true -> FAIL_TARGET_OP_MISMATCH,
-                            _ ->
-                                match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
-                                    true -> FAIL_FIXED_FRAME_MISMATCH,
-                                    _ -> FAIL_FACT_TRANSPORT_MISMATCH
-                                }
-                        },
-                        inapplicable_reason: INAPPLICABLE_NONE,
+                        result: RESULT_INAPPLICABLE,
+                        failure_kind: FAIL_NONE,
+                        inapplicable_reason: INAPPLICABLE_WASM_NO_NATIVE,
                         failing_component_index: 0u64
                     },
-                false -> check_components_step(validator, components, 0u64, component_count)
+                false -> {
+                    let root_ok: bool = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+                        true -> root_target_op_ok,
+                        _ ->
+                            match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                                true -> root_fixed_frame_ok,
+                                _ -> root_fact_transport_ok
+                            }
+                    };
+                    transition !root_ok {
+                        true ->
+                            SingleCheckOutcome {
+                                result: RESULT_FAILED,
+                                failure_kind: match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+                                    true -> FAIL_TARGET_OP_MISMATCH,
+                                    _ ->
+                                        match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                                            true -> FAIL_FIXED_FRAME_MISMATCH,
+                                            _ -> FAIL_FACT_TRANSPORT_MISMATCH
+                                        }
+                                },
+                                inapplicable_reason: INAPPLICABLE_NONE,
+                                failing_component_index: 0u64
+                            },
+                        false -> check_components_step(validator, components, 0u64, component_count)
+                    }
+                }
             }
         }
     }
@@ -682,20 +715,39 @@ public machine check_request(
 ) -> CheckRequestOutcome
     requires component_count <= components.length
 {
-    run_roster_step(
-        req,
-        target_id,
-        artifact_kind,
-        root_target_op_ok,
-        root_fixed_frame_ok,
-        root_fact_transport_ok,
-        components,
-        component_count,
-        out_rows,
-        0u64,
-        0u64,
-        0u64,
-        false,
-        0u8
-    )
+    transition (req.named_mask & 248u8) != 0u8 {
+        true -> CheckRequestOutcome {
+                status: ERR_UNKNOWN_VALIDATOR,
+                row_count: 0u64,
+                failed_count: 0u64,
+                unavailable_validator: VALIDATOR_INVALID
+            },
+        false -> {
+            transition artifact_kind > ARTIFACT_WASM {
+                true -> CheckRequestOutcome {
+                        status: ERR_INVALID_ARTIFACT,
+                        row_count: 0u64,
+                        failed_count: 0u64,
+                        unavailable_validator: 0u8
+                    },
+                false ->
+                    run_roster_step(
+                        req,
+                        target_id,
+                        artifact_kind,
+                        root_target_op_ok,
+                        root_fixed_frame_ok,
+                        root_fact_transport_ok,
+                        components,
+                        component_count,
+                        out_rows,
+                        0u64,
+                        0u64,
+                        0u64,
+                        false,
+                        0u8
+                    )
+            }
+        }
+    }
 }
