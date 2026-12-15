@@ -98,6 +98,7 @@ public data AeGraphMeta [copy] {
     class_count: u64;
     hc_count: u64;
     reach_epoch: u64;
+    has_shared_actions: bool;
 }
 
 public machine meta_empty(
@@ -106,7 +107,8 @@ public machine meta_empty(
         node_count: 0u64,
         class_count: 0u64,
         hc_count: 0u64,
-        reach_epoch: 0u64
+        reach_epoch: 0u64,
+        has_shared_actions: false
     }
 }
 
@@ -294,6 +296,29 @@ public const HASHCONS_INSERTED: u8 = 0u8;
 public const HASHCONS_DUPLICATE: u8 = 1u8;
 public const HASHCONS_FULL: u8 = 2u8;
 
+data HashConsInsertResult [copy] {
+    status: u8;
+    existing_nid: u64;
+}
+
+machine hashcons_try_insert_with_existing(
+    slots: @mutable [u64],
+    nodes: @[|en|::ENode],
+    node_count: u64,
+    node_id: u64,
+    hash: u64
+) -> HashConsInsertResult {
+    transition (slots.length == 0u64 || (slots.length & (slots.length - 1u64)) != 0u64 || node_id >= node_count || node_id >= nodes.length) {
+        true -> HashConsInsertResult { status: HASHCONS_FULL, existing_nid: |en|::EMPTY_SLOT },
+        false -> {
+            let slen: u64 = slots.length;
+            let mask: u64 = slen - 1u64;
+            let start: u64 = hash & mask;
+            hashcons_try_insert_loop(slots, nodes, node_count, node_id, nodes[node_id], mask, start, 0u64)
+        }
+    }
+}
+
 // Inserts `node_id` if no equal node is already present, distinguishing an
 // already-present duplicate from a full or invalid slot table.
 public machine hashcons_try_insert(
@@ -303,15 +328,7 @@ public machine hashcons_try_insert(
     node_id: u64,
     hash: u64
 ) -> u8 {
-    transition (slots.length == 0u64 || (slots.length & (slots.length - 1u64)) != 0u64 || node_id >= node_count || node_id >= nodes.length) {
-        true -> HASHCONS_FULL,
-        false -> {
-            let slen: u64 = slots.length;
-            let mask: u64 = slen - 1u64;
-            let start: u64 = hash & mask;
-            hashcons_try_insert_loop(slots, nodes, node_count, node_id, nodes[node_id], mask, start, 0u64)
-        }
-    }
+    hashcons_try_insert_with_existing(slots, nodes, node_count, node_id, hash).status
 }
 
 // Inserts `node_id` if no equal node is already present; returns `true` iff newly inserted.
@@ -334,22 +351,22 @@ machine hashcons_try_insert_loop(
     mask: u64,
     idx: u64,
     probe: u64
-) -> u8
+) -> HashConsInsertResult
     requires probe <= slots.length
     terminates by slots.length - probe
 {
     transition (probe >= slots.length || idx >= slots.length) {
-        true -> HASHCONS_FULL,
+        true -> HashConsInsertResult { status: HASHCONS_FULL, existing_nid: |en|::EMPTY_SLOT },
         false -> {
             let slot: u64 = slots[idx];
             transition (slot == |en|::EMPTY_SLOT) {
                 true -> {
                     slots[idx] = node_id;
-                    HASHCONS_INSERTED
+                    HashConsInsertResult { status: HASHCONS_INSERTED, existing_nid: |en|::EMPTY_SLOT }
                 },
                 false -> {
                     transition (slot < node_count && slot < nodes.length && |en|::enode_eq(nodes[slot], needle)) {
-                        true -> HASHCONS_DUPLICATE,
+                        true -> HashConsInsertResult { status: HASHCONS_DUPLICATE, existing_nid: slot },
                         false -> {
                             let next_idx: u64 = (idx + 1u64) & mask;
                             hashcons_try_insert_loop(slots, nodes, node_count, node_id, needle, mask, next_idx, probe + 1u64)
@@ -1099,7 +1116,8 @@ public machine aegraph_add(
                             node_count: new_nc,
                             class_count: cid + 1u64,
                             hc_count: new_hc,
-                            reach_epoch: meta.reach_epoch
+                            reach_epoch: meta.reach_epoch,
+                            has_shared_actions: meta.has_shared_actions
                         }
                     }
                 }
@@ -1141,7 +1159,8 @@ public machine aegraph_union_acyclic(
                             node_count: meta.node_count,
                             class_count: meta.class_count,
                             hc_count: meta.hc_count,
-                            reach_epoch: ep
+                            reach_epoch: ep,
+                            has_shared_actions: meta.has_shared_actions
                         }
                     },
                 false -> {
@@ -1174,7 +1193,8 @@ public machine aegraph_union_acyclic(
                             node_count: meta.node_count,
                             class_count: meta.class_count,
                             hc_count: meta.hc_count,
-                            reach_epoch: final_ep
+                            reach_epoch: final_ep,
+                            has_shared_actions: meta.has_shared_actions
                         }
                     }
                 }
@@ -1409,6 +1429,163 @@ machine set_const_val_if(
     }
 }
 
+machine class_contains_canon_node(
+    nid: u64,
+    nodes: @[|en|::ENode],
+    node_next: @[u64],
+    needle: |en|::ENode,
+    visited: u64
+) -> bool
+    requires visited <= nodes.length
+    terminates by nodes.length - visited
+{
+    transition nid == |en|::EMPTY_SLOT {
+        true -> false,
+        false -> {
+            transition visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
+                true -> true,
+                false -> {
+                    transition |en|::enode_eq(nodes[nid], needle) {
+                        true -> true,
+                        false -> class_contains_canon_node(node_next[nid], nodes, node_next, needle, visited + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine class_contains_canon_node_const(
+    nid: u64,
+    parent: @[u64],
+    nodes: @[|en|::ENode],
+    node_next: @[u64],
+    needle: |en|::ENode,
+    visited: u64
+) -> bool
+    requires visited <= nodes.length
+    terminates by nodes.length - visited
+{
+    transition nid == |en|::EMPTY_SLOT {
+        true -> false,
+        false -> {
+            transition visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
+                true -> true,
+                false -> {
+                    let member: |en|::ENode = enode_canonicalize_const(parent, nodes[nid]);
+                    transition |en|::enode_eq(member, needle) {
+                        true -> true,
+                        false -> class_contains_canon_node_const(node_next[nid], parent, nodes, node_next, needle, visited + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classes_share_expression_inner(
+    nid_b: u64,
+    expr_a: |en|::ENode,
+    nodes: @[|en|::ENode],
+    node_next: @[u64],
+    visited_b: u64
+) -> bool
+    requires visited_b <= nodes.length
+    terminates by nodes.length - visited_b
+{
+    transition nid_b == |en|::EMPTY_SLOT {
+        true -> false,
+        false -> {
+            transition visited_b >= nodes.length || nid_b >= nodes.length || nid_b >= node_next.length {
+                true -> true,
+                false -> {
+                    transition |en|::enode_eq(nodes[nid_b], expr_a) {
+                        true -> true,
+                        false -> classes_share_expression_inner(node_next[nid_b], expr_a, nodes, node_next, visited_b + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classes_share_expression(
+    nid_a: u64,
+    head_b: u64,
+    nodes: @[|en|::ENode],
+    node_next: @[u64],
+    visited_a: u64
+) -> bool
+    requires visited_a <= nodes.length
+    terminates by nodes.length - visited_a
+{
+    transition nid_a == |en|::EMPTY_SLOT {
+        true -> false,
+        false -> {
+            transition visited_a >= nodes.length || nid_a >= nodes.length || nid_a >= node_next.length {
+                true -> true,
+                false -> {
+                    transition classes_share_expression_inner(head_b, nodes[nid_a], nodes, node_next, 0u64) {
+                        true -> true,
+                        false -> classes_share_expression(node_next[nid_a], head_b, nodes, node_next, visited_a + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_equivalent_node(
+    meta: AeGraphMeta,
+    nodes: @mutable [|en|::ENode],
+    node_class: @mutable [u64],
+    node_next: @mutable [u64],
+    parent: @[u64],
+    class_head: @mutable [u64],
+    class_tail: @mutable [u64],
+    const_has: @mutable [bool],
+    const_val: @mutable [u64],
+    is_vec_zero: @mutable [bool],
+    ranges: @mutable [ValueRange],
+    hc_slots: @mutable [u64],
+    target: u64,
+    canon: |en|::ENode,
+    hash: u64,
+    insert_hc: bool
+) -> MutBoolResult {
+    let nid: u64 = meta.node_count;
+    let fits: bool = nid < nodes.length && nid < node_class.length && nid < node_next.length && target < const_has.length && target < const_val.length
+        && target < is_vec_zero.length && target < ranges.length;
+    transition (fits) {
+        false -> MutBoolResult { changed: false, meta: meta },
+        true -> {
+            nodes[nid] = canon;
+            node_class[nid] = target;
+            _ = append_node_to_class(class_head, class_tail, node_next, target, nid);
+            _ = set_const_val_if(canon.kind == |en|::ENODE_CONST && !const_has[target], target, canon.imm, const_has, const_val);
+            _ = set_bool_if(canon.kind == |en|::ENODE_VEC_ZERO, target, is_vec_zero);
+            let derived: ValueRange = derive_node_range(parent, ranges, canon);
+            ranges[target] = range_refine(ranges[target], derived);
+            let new_nc: u64 = nid + 1u64;
+            let inserted: bool = match insert_hc {
+                true -> hashcons_insert_if_absent(hc_slots, nodes, new_nc, nid, hash),
+                false -> false
+            };
+            let new_hc: u64 = select_u64(inserted, sat_add_u64(meta.hc_count, 1u64), meta.hc_count);
+            MutBoolResult {
+                changed: true,
+                meta: AeGraphMeta {
+                    node_count: new_nc,
+                    class_count: meta.class_count,
+                    hc_count: new_hc,
+                    reach_epoch: meta.reach_epoch,
+                    has_shared_actions: meta.has_shared_actions
+                }
+            }
+        }
+    }
+}
+
 public machine aegraph_add_equivalent(
     meta: AeGraphMeta,
     nodes: @mutable [|en|::ENode],
@@ -1455,28 +1632,97 @@ public machine aegraph_add_equivalent(
                         node_count: meta.node_count,
                         class_count: meta.class_count,
                         hc_count: meta.hc_count,
-                        reach_epoch: cyc.epoch
+                        reach_epoch: cyc.epoch,
+                        has_shared_actions: meta.has_shared_actions
                     };
                     transition (cyc.reached) {
                         true -> MutBoolResult { changed: false, meta: meta1 },
-                        false ->
-                            aegraph_union_acyclic(
-                                meta1,
-                                nodes,
-                                node_class,
-                                node_next,
-                                parent,
-                                class_head,
-                                class_tail,
-                                const_has,
-                                const_val,
-                                is_vec_zero,
-                                ranges,
-                                reach_marks,
-                                reach_stack,
-                                target,
-                                existing_class
-                            )
+                        false -> {
+                            transition !meta1.has_shared_actions {
+                                true ->
+                                    aegraph_union_acyclic(
+                                        meta1,
+                                        nodes,
+                                        node_class,
+                                        node_next,
+                                        parent,
+                                        class_head,
+                                        class_tail,
+                                        const_has,
+                                        const_val,
+                                        is_vec_zero,
+                                        ranges,
+                                        reach_marks,
+                                        reach_stack,
+                                        target,
+                                        existing_class
+                                    ),
+                                false -> {
+                                    // Rebuild can leave a congruent spelling in two distinct
+                                    // classes. Rediscovering a member of `target` is a no-op,
+                                    // not a reason to coalesce its checked result with another.
+                                    let already_in_target: bool = target < class_head.length && class_contains_canon_node_const(
+                                        class_head[target],
+                                        parent,
+                                        nodes,
+                                        node_next,
+                                        canon,
+                                        0u64
+                                    );
+                                    transition already_in_target {
+                                        true -> MutBoolResult { changed: false, meta: meta1 },
+                                        false -> {
+                                            let shares_expr: bool = target < class_head.length && existing_class < class_head.length && classes_share_expression(
+                                                class_head[target],
+                                                class_head[existing_class],
+                                                nodes,
+                                                node_next,
+                                                0u64
+                                            );
+                                            transition shares_expr {
+                                                false ->
+                                                    aegraph_union_acyclic(
+                                                        meta1,
+                                                        nodes,
+                                                        node_class,
+                                                        node_next,
+                                                        parent,
+                                                        class_head,
+                                                        class_tail,
+                                                        const_has,
+                                                        const_val,
+                                                        is_vec_zero,
+                                                        ranges,
+                                                        reach_marks,
+                                                        reach_stack,
+                                                        target,
+                                                        existing_class
+                                                    ),
+                                                true ->
+                                                    append_equivalent_node(
+                                                        meta1,
+                                                        nodes,
+                                                        node_class,
+                                                        node_next,
+                                                        parent,
+                                                        class_head,
+                                                        class_tail,
+                                                        const_has,
+                                                        const_val,
+                                                        is_vec_zero,
+                                                        ranges,
+                                                        hc_slots,
+                                                        target,
+                                                        canon,
+                                                        hash,
+                                                        false
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1487,39 +1733,30 @@ public machine aegraph_add_equivalent(
                 node_count: meta.node_count,
                 class_count: meta.class_count,
                 hc_count: meta.hc_count,
-                reach_epoch: cyc.epoch
+                reach_epoch: cyc.epoch,
+                has_shared_actions: meta.has_shared_actions
             };
             transition (cyc.reached) {
                 true -> MutBoolResult { changed: false, meta: meta1 },
-                false -> {
-                    let nid: u64 = meta1.node_count;
-                    let fits: bool = nid < nodes.length && nid < node_class.length && nid < node_next.length && target < const_has.length && target < const_val.length
-                        && target < is_vec_zero.length && target < ranges.length;
-                    transition (fits) {
-                        false -> MutBoolResult { changed: false, meta: meta1 },
-                        true -> {
-                            nodes[nid] = canon;
-                            node_class[nid] = target;
-                            _ = append_node_to_class(class_head, class_tail, node_next, target, nid);
-                            _ = set_const_val_if(canon.kind == |en|::ENODE_CONST, target, canon.imm, const_has, const_val);
-                            _ = set_bool_if(canon.kind == |en|::ENODE_VEC_ZERO, target, is_vec_zero);
-                            let derived: ValueRange = derive_node_range(parent, ranges, canon);
-                            ranges[target] = range_refine(ranges[target], derived);
-                            let new_nc: u64 = nid + 1u64;
-                            let inserted: bool = hashcons_insert_if_absent(hc_slots, nodes, new_nc, nid, hash);
-                            let new_hc: u64 = select_u64(inserted, sat_add_u64(meta1.hc_count, 1u64), meta1.hc_count);
-                            MutBoolResult {
-                                changed: true,
-                                meta: AeGraphMeta {
-                                    node_count: new_nc,
-                                    class_count: meta1.class_count,
-                                    hc_count: new_hc,
-                                    reach_epoch: meta1.reach_epoch
-                                }
-                            }
-                        }
-                    }
-                }
+                false ->
+                    append_equivalent_node(
+                        meta1,
+                        nodes,
+                        node_class,
+                        node_next,
+                        parent,
+                        class_head,
+                        class_tail,
+                        const_has,
+                        const_val,
+                        is_vec_zero,
+                        ranges,
+                        hc_slots,
+                        target,
+                        canon,
+                        hash,
+                        true
+                    )
             }
         }
     }
@@ -1833,6 +2070,11 @@ machine hashcons_clear_if(
     }
 }
 
+data RebuildState [copy] {
+    hc_count: u64;
+    has_shared_actions: bool;
+}
+
 public machine aegraph_rebuild(
     meta: AeGraphMeta,
     nodes: @mutable [|en|::ENode],
@@ -1849,7 +2091,7 @@ public machine aegraph_rebuild(
     topo_out: @mutable [u64]
 ) -> AeGraphMeta {
     _ = hashcons_clear_if(meta.hc_count > 0u64, hc_slots);
-    let new_hc: u64 = rebuild_classes_loop(
+    let rebuilt: RebuildState = rebuild_classes_loop(
         0u64,
         meta.class_count,
         meta.node_count,
@@ -1860,15 +2102,16 @@ public machine aegraph_rebuild(
         class_head,
         class_tail,
         hc_slots,
-        0u64
+        RebuildState { hc_count: 0u64, has_shared_actions: false }
     );
     let order_len: u64 = aegraph_topological_order(meta.class_count, parent, nodes, class_head, node_next, topo_state, topo_class, topo_nid, topo_out);
     _ = propagate_ranges_loop(0u64, order_len, topo_out, parent, nodes, class_head, node_next, ranges);
     AeGraphMeta {
         node_count: meta.node_count,
         class_count: meta.class_count,
-        hc_count: new_hc,
-        reach_epoch: meta.reach_epoch
+        hc_count: rebuilt.hc_count,
+        reach_epoch: meta.reach_epoch,
+        has_shared_actions: rebuilt.has_shared_actions
     }
 }
 
@@ -1883,22 +2126,21 @@ machine rebuild_classes_loop(
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
     hc_slots: @mutable [u64],
-    hc_count: u64
-) -> u64
+    state: RebuildState
+) -> RebuildState
     requires c <= parent.length
     terminates by parent.length - c
 {
     transition (c >= class_count || c >= parent.length || c >= class_head.length || c >= class_tail.length) {
-        true -> hc_count,
+        true -> state,
         false -> {
             transition (parent[c] != c) {
-                true ->
-                    rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, hc_count),
+                true -> rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, state),
                 false -> {
                     let old_head: u64 = class_head[c];
                     class_head[c] = |en|::EMPTY_SLOT;
                     class_tail[c] = |en|::EMPTY_SLOT;
-                    let hc1: u64 = rebuild_one_class(
+                    let next_state: RebuildState = rebuild_one_class(
                         c,
                         old_head,
                         node_count,
@@ -1909,10 +2151,10 @@ machine rebuild_classes_loop(
                         class_head,
                         class_tail,
                         hc_slots,
-                        hc_count,
+                        state,
                         0u64
                     );
-                    rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, hc1)
+                    rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_state)
                 }
             }
         }
@@ -1931,20 +2173,41 @@ machine rebuild_keep_node(
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
     hc_slots: @mutable [u64],
-    hc_count: u64
-) -> u64 {
-    transition (self_ref || nid >= nodes.length || nid >= node_class.length) {
-        true -> hc_count,
+    state: RebuildState
+) -> RebuildState {
+    transition (self_ref || nid >= nodes.length || nid >= node_class.length || c >= class_head.length) {
+        true -> state,
         false -> {
             nodes[nid] = canon;
             node_class[nid] = c;
             let hash: u64 = |en|::enode_fast_hash(canon);
-            let status: u8 = hashcons_try_insert(hc_slots, nodes, node_count, nid, hash);
-            transition status == HASHCONS_DUPLICATE {
-                true -> hc_count,
+            let ins: HashConsInsertResult = hashcons_try_insert_with_existing(hc_slots, nodes, node_count, nid, hash);
+            transition ins.status == HASHCONS_DUPLICATE {
+                true -> {
+                    // A different owner can need the same expression for its own
+                    // demanded output and exact arithmetic proof. Only drop duplicates
+                    // within the same class.
+                    let same_class: bool = (ins.existing_nid < node_class.length && node_class[ins.existing_nid] == c) || class_contains_canon_node(
+                        class_head[c],
+                        nodes,
+                        node_next,
+                        canon,
+                        0u64
+                    );
+                    transition same_class {
+                        true -> state,
+                        false -> {
+                            _ = append_node_to_class(class_head, class_tail, node_next, c, nid);
+                            RebuildState { hc_count: state.hc_count, has_shared_actions: true }
+                        }
+                    }
+                },
                 false -> {
                     _ = append_node_to_class(class_head, class_tail, node_next, c, nid);
-                    select_u64(status == HASHCONS_INSERTED, sat_add_u64(hc_count, 1u64), hc_count)
+                    RebuildState {
+                        hc_count: select_u64(ins.status == HASHCONS_INSERTED, sat_add_u64(state.hc_count, 1u64), state.hc_count),
+                        has_shared_actions: state.has_shared_actions
+                    }
                 }
             }
         }
@@ -1962,21 +2225,34 @@ machine rebuild_one_class(
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
     hc_slots: @mutable [u64],
-    hc_count: u64,
+    state: RebuildState,
     visited: u64
-) -> u64
+) -> RebuildState
     requires visited <= nodes.length
     terminates by nodes.length - visited
 {
     transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
-        true -> hc_count,
+        true -> state,
         false -> {
             let next_nid: u64 = node_next[nid];
             let canon: |en|::ENode = enode_canonicalize_const(parent, nodes[nid]);
             let arity: u8 = |en|::enode_arity(canon.kind);
             let self_ref: bool = (arity >= 1u8 && canon.a == c) || (arity >= 2u8 && canon.b == c) || (arity >= 3u8 && canon.c == c);
-            let next_hc: u64 = rebuild_keep_node(self_ref, c, nid, canon, node_count, nodes, node_class, node_next, class_head, class_tail, hc_slots, hc_count);
-            rebuild_one_class(c, next_nid, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_hc, visited + 1u64)
+            let next_state: RebuildState = rebuild_keep_node(
+                self_ref,
+                c,
+                nid,
+                canon,
+                node_count,
+                nodes,
+                node_class,
+                node_next,
+                class_head,
+                class_tail,
+                hc_slots,
+                state
+            );
+            rebuild_one_class(c, next_nid, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_state, visited + 1u64)
         }
     }
 }
