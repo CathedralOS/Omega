@@ -246,6 +246,58 @@ machine copy_fields(
     }
 }
 
+// Component tests see the enclosing scope. Introduce the row's bindings
+// only after all its patterns are complete, before reading the guard.
+public machine bind_tuple(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    offset: u64
+) -> bool
+    requires offset <= |values|::MATCH_ARM_CAPACITY
+    terminates by |values|::MATCH_ARM_CAPACITY - offset
+{
+    let first: u64 = frame.tuple_start as u64;
+    let subject: u64 = frame.subjects.start.arena_index as u64;
+    transition {
+        offset == (frame.subjects.count as u64) -> true,
+        offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || first + offset - 1 >= table.patterns.length -> false,
+        _ -> {
+            let component: |values|::MatchPattern = table.patterns[first + offset - 1];
+            let bound: bool = match component {
+                |values|::MatchPattern::Destructure { pattern } -> {
+                    let binding: u64 = pattern.subject_binding.arena_index as u64;
+                    match binding > 0 && binding <= table.spans.length && subject + offset <= 4294967295 {
+                        false -> false,
+                        true -> {
+                            let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
+                            let capture: |rel|::PageHandle = |rel|::PageHandle {
+                                arena_index: (subject + offset) as u32,
+                                generation: frame.subjects.start.generation
+                            };
+                            let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
+                            saved.arena_index != 0 && name.start <= name.end && name.end <= 4294967295 && bind_name(
+                                source,
+                                pending,
+                                frame,
+                                saved,
+                                0,
+                                |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
+                            )
+                        }
+                    }
+                },
+                _ -> true
+            };
+            transition bound {
+                false -> false,
+                true -> bind_tuple(source, table, pending, frame, offset + 1)
+            }
+        }
+    }
+}
+
 // Only bindings in this arm conflict. Syntax errors in the guard come
 // before duplicate-name diagnostics in patterns/rows.rs::into_pattern.
 public machine bind_name(

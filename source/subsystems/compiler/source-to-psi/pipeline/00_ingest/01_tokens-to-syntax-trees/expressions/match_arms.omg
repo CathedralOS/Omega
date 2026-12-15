@@ -10,6 +10,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 public data Phase [copy] {
     case Subject;
     case TupleSubject(subject_base: u32);
+    case TuplePattern(offset: u32);
     case Condition;
     case Guard;
     case Value;
@@ -22,6 +23,8 @@ public data Frame [copy] {
     arm_start_token: u64;
     input_end: u64;
     subjects: |rel|::PageHandleSpan;
+    // One-based first pattern slot. Zero for a whole-row wildcard.
+    tuple_start: u32;
     pattern: |rel|::PageHandle;
     decomposition: |values|::TableDestructurePattern;
     binding_base: u64;
@@ -70,14 +73,26 @@ public machine capture_subject(
     capture: |rel|::PageHandle
 ) -> SubjectBinding {
     let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
-    transition |paths|::parse_path_handle_span(source, stream, cursor, capture.generation, table, |paths|::PathSpelling::LastMember) {
+    let binding: |rel|::PageHandle = binding_name(source, stream, cursor, table, capture.generation);
+    transition binding.arena_index == 0 {
+        true -> SubjectBinding { .. },
+        false -> SubjectBinding { name: binding, saved: save_subject(table, capture, missing) }
+    }
+}
+
+public machine binding_name(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    generation: u32
+) -> |rel|::PageHandle {
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
         |paths|::PathResult::Parsed { name, members,.. } -> {
             let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
-            let binding: |rel|::PageHandle = |values|::insert(table, capture.generation, name.source_span, head);
-            let subject: |rel|::PageHandle = save_subject(table, capture, missing);
-            SubjectBinding { name: binding, saved: subject }
+            |values|::insert(table, generation, name.source_span, head)
         },
-        _ -> SubjectBinding { .. }
+        _ -> |rel|::PageHandle { .. }
     }
 }
 
@@ -258,7 +273,14 @@ public machine push(
         next >= pending.arms.length -> false,
         has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
         _ -> {
-            mutable patterns: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+            mutable patterns: |rel|::PageHandleSpan = match frame.tuple_start > 0 {
+                true ->
+                    |rel|::PageHandleSpan {
+                        start: |rel|::PageHandle { arena_index: frame.tuple_start, generation: value.generation },
+                        count: frame.subjects.count
+                    },
+                false -> |rel|::PageHandleSpan { .. }
+            };
             match has_pattern && (slot as u64) < table.patterns.length && slot < 4294967295u32 {
                 true -> {
                     table.patterns[slot as u64] = match destructure {
