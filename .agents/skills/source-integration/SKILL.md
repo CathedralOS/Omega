@@ -23,6 +23,10 @@ import. Accessing a field through another package can require its declaring
 package. For example, compiler_build reads BuildSourceSelection.source_id
 through the planner and needs inputs/anonymous-owner. Verify every retained
 path exists before compiling the group.
+Preserve provider selections, bindings and bundled grants in dependency
+manifests. For the CLI, keep application/host_cpu/build.omg intact. Its
+HostCpu::capture implementation needs Build::select_provider even when
+every imported file is present.
 
 If compilation grows before the first test, measure cache writes and resident
 memory independently. Trace the root test imports through package names and
