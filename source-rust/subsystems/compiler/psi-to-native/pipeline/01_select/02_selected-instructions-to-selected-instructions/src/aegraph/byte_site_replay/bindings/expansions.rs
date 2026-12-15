@@ -16,7 +16,70 @@ struct Graph {
     registers: Vec<String>,
     blocks: Vec<Block>,
 }
+// Retain only the boundary moves needed to check scalar result delivery.
+// Interior moves still need a separate loop dataflow comparison.
+#[derive(Default)]
+struct Transfers {
+    returned: Option<usize>,
+    delivered: Option<usize>,
+    empty_jump: bool,
+    first: Option<(usize, usize)>,
+}
+fn scalar_copy(row: &Site) -> Option<(usize, usize)> {
+    let ([source], [destination]) = (row.reads.as_slice(), row.writes.as_slice()) else {
+        return None;
+    };
+    (row.kind == "CopyI64" && source != destination).then_some((*source, *destination))
+}
+
+impl Transfers {
+    fn read(body: &[Site], branch: &Site, input: &Input) -> Self {
+        let mut result = Self {
+            first: body.first().and_then(scalar_copy),
+            ..Self::default()
+        };
+        if !branch.writes.is_empty() {
+            return result;
+        }
+        result.empty_jump = body.is_empty() && branch.reads.is_empty();
+        let Some((last, prefix)) = body.split_last() else {
+            return result;
+        };
+        if prefix.iter().any(|row| row.kind == "CopyI64") {
+            return result;
+        }
+        let (source, destination) = if last.kind == "CopyI64" {
+            let Some((source, destination)) = scalar_copy(last) else {
+                return result;
+            };
+            if prefix
+                .last()
+                .is_none_or(|producer| producer.writes != [source])
+            {
+                return result;
+            }
+            (source, destination)
+        } else {
+            let [source] = last.writes.as_slice() else {
+                return result;
+            };
+            (*source, *source)
+        };
+        // The final computation is paired by the register bijection. The
+        // retained body may copy its result once before returning it.
+        if branch.reads == [destination] {
+            result.returned = Some(destination);
+        } else if branch.reads.is_empty()
+            && source != destination
+            && input.registers[destination].edge_writes == 0
+        {
+            result.delivered = Some(destination);
+        }
+        result
+    }
+}
 struct Block {
+    transfers: Transfers,
     tag: Option<u64>,
     next: [Option<usize>; 2],
     branch: String,
@@ -77,6 +140,7 @@ impl Audit {
                 let owner =
                     tag(branch).filter(|owner| body.iter().all(|row| tag(row) == Some(*owner)));
                 Block {
+                    transfers: Transfers::read(body, branch, input),
                     tag: owner,
                     next,
                     branch: branch.kind.clone(),
@@ -150,6 +214,7 @@ impl Audit {
         caller: u64,
         operation: u64,
         leaf: u64,
+        expected: &str,
     ) {
         let mut counts = Vec::new();
         for published in [false, true] {
@@ -168,7 +233,7 @@ impl Audit {
             };
             let reference = graph(leaf);
             let candidate = graph(caller);
-            let found = reference.locate(candidate, operation);
+            let found = reference.locate(candidate, operation, expected);
             assert_eq!(
                 found.len(),
                 1,
@@ -177,8 +242,8 @@ impl Audit {
             counts.push(found[0]);
         }
         eprintln!(
-            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={}",
-            counts[0].0, counts[0].1, counts[1].0
+            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={}",
+            counts[0].0, counts[0].1, counts[1].0, counts[0].2, counts[1].2
         );
     }
 }
@@ -236,7 +301,12 @@ impl Graph {
         }
         None
     }
-    fn locate(&self, candidate: &Self, operation: u64) -> Vec<(usize, usize)> {
+    fn locate(
+        &self,
+        candidate: &Self,
+        operation: u64,
+        expected: &str,
+    ) -> Vec<(usize, usize, usize)> {
         let Some(header) = self.header() else {
             return Vec::new();
         };
@@ -258,7 +328,7 @@ impl Graph {
                     && block.branch == self.blocks[header].branch
                     && block.rows.len() == self.blocks[header].rows.len()
             })
-            .filter_map(|(start, _)| self.compare(header, candidate, start, operation))
+            .filter_map(|(start, _)| self.compare(header, candidate, start, operation, expected))
             .collect()
     }
     fn compare(
@@ -267,11 +337,14 @@ impl Graph {
         candidate: &Self,
         start: usize,
         operation: u64,
-    ) -> Option<(usize, usize)> {
+        expected: &str,
+    ) -> Option<(usize, usize, usize)> {
         let mut blocks = Mapping::new(self.blocks.len(), candidate.blocks.len());
         let mut registers = Mapping::new(self.registers.len(), candidate.registers.len());
         let mut pending = vec![(header, start)];
         let mut join = None;
+        let mut returns = 0;
+        let mut result = None;
         let mut rows = 0;
         let mut exact = 0;
         let mut loop_edge = false;
@@ -310,9 +383,20 @@ impl Graph {
                 let [Some(exit), None] = right.next else {
                     return None;
                 };
-                if *join.get_or_insert(exit) != exit {
+                let [source] = left.rows.last()?.writes.as_slice() else {
+                    return None;
+                };
+                let delivered = right.transfers.delivered?;
+                let scalar = expected.split('~').nth(1)?;
+                if *join.get_or_insert(exit) != exit
+                    || self.registers[*source] != self.registers[left.transfers.returned?]
+                    || !self.registers[*source].starts_with(&format!("0~{scalar}~"))
+                    || candidate.registers[delivered] != expected
+                    || *result.get_or_insert(delivered) != delivered
+                {
                     return None;
                 }
+                returns += 1;
                 continue;
             }
             for (source, target) in left.next.into_iter().zip(right.next) {
@@ -331,13 +415,19 @@ impl Graph {
         if !loop_edge
             || blocks.reverse[exit].is_some()
             || !continuation.rows.is_empty()
+            || !continuation.transfers.empty_jump
             || continuation.tag != Some(operation)
             || !matches!(continuation.next, [Some(_), None])
         {
             return None;
         }
         let resume = continuation.next[0]?;
-        if resume == exit || blocks.reverse[resume].is_some() {
+        let (input, output) = candidate.blocks[resume].transfers.first?;
+        if resume == exit
+            || blocks.reverse[resume].is_some()
+            || input != result?
+            || candidate.registers[output] != expected
+        {
             return None;
         }
         // External control flow may only enter the matched loop at its
@@ -359,7 +449,7 @@ impl Graph {
                 return None;
             }
         }
-        Some((rows, exact))
+        Some((rows, exact, returns))
     }
 }
 
@@ -491,6 +581,7 @@ mod tests {
     use super::*;
     fn branch(tag: Option<u64>, next: [Option<usize>; 2], reads: Vec<usize>) -> Block {
         Block {
+            transfers: Transfers::default(),
             tag,
             next,
             branch: String::new(),
@@ -551,14 +642,33 @@ mod tests {
             assert!(!altered.agrees(&expected));
         }
     }
+    #[test]
+    fn exit_requires_the_last_computation_and_an_unclobbered_copy() {
+        let check = |source: usize, returned: &str, edges: &str| {
+            let stream = format!(
+                "0~0~Boolean~Result~None~None;1~0~Boolean~Result~None~None;2~0~Boolean~Result~None~None;!MaterializeI64{{value:Unsigned(1)}}~~0,~;CopyI64~{source},~1,~;~{returned}~~;!{edges}"
+            );
+            let input = Input::new(1, 0, "i0,i1,t2,", &stream);
+            Transfers::read(&input.rows[..2], &input.rows[2], &input)
+        };
+        assert_eq!(check(0, "", "").delivered, Some(1));
+        assert_eq!(check(0, "1,", "").returned, Some(1));
+        assert_eq!(check(2, "", "").delivered, None);
+        assert_eq!(check(0, "", "d1,").delivered, None);
+        assert_eq!(check(0, "0,", "").returned, None);
+        assert_eq!(check(2, "1,", "").returned, None);
+    }
+
     fn reference() -> Graph {
         Graph {
             entry: 0,
-            registers: vec!["first".into(), "second".into()],
-            blocks: vec![
-                branch(None, [Some(0), Some(1)], vec![0, 1]),
-                branch(None, [None, None], vec![1, 0]),
-            ],
+            registers: vec!["first".into(), "0~Boolean~second".into()],
+            blocks: vec![branch(None, [Some(0), Some(1)], vec![0, 1]), {
+                let mut exit = branch(None, [None, None], vec![1, 0]);
+                exit.rows[0].writes = vec![1];
+                exit.transfers.returned = Some(1);
+                exit
+            }],
         }
     }
     fn copy() -> Graph {
@@ -568,22 +678,38 @@ mod tests {
             block.tag = Some(9);
             block.rows[0].reads.reverse();
         }
+        graph
+            .registers
+            .extend(["0~Boolean~result".into(), "0~Boolean~result".into()]);
+        graph.blocks[1].rows[0].writes = vec![0];
+        graph.blocks[1].transfers.returned = None;
+        graph.blocks[1].transfers.delivered = Some(2);
         graph.blocks[1].next = [Some(2), None];
         graph.blocks.push(Block {
+            transfers: Transfers {
+                empty_jump: true,
+                ..Transfers::default()
+            },
             tag: Some(9),
             next: [Some(3), None],
             branch: String::new(),
             rows: vec![],
         });
         graph.blocks.push(branch(None, [None, None], vec![1, 0]));
+        graph.blocks[3].transfers.first = Some((2, 3));
         graph
     }
 
     #[test]
     fn loop_matches_only_with_ordered_edges_and_consistent_values() {
         let source = reference();
-        assert_eq!(source.locate(&copy(), 9), [(2, 0)]);
-        let mutations: [fn(&mut Graph); 9] = [
+        assert_eq!(source.locate(&copy(), 9, "0~Boolean~result"), [(2, 0, 1)]);
+        let mutations: [fn(&mut Graph); 14] = [
+            |graph| graph.blocks[1].transfers.delivered = Some(3),
+            |graph| graph.blocks[2].transfers.empty_jump = false,
+            |graph| graph.blocks[3].transfers.first = Some((0, 3)),
+            |graph| graph.registers[2] = "0~Boolean~other".into(),
+            |graph| graph.registers[3] = "0~Boolean~other".into(),
             |graph| graph.blocks[0].next.reverse(),
             |graph| graph.blocks[1].rows[0].reads.reverse(),
             |graph| graph.blocks[0].rows[0].reads[0] = 0,
@@ -597,7 +723,7 @@ mod tests {
         for mutate in mutations {
             let mut changed = copy();
             mutate(&mut changed);
-            assert!(source.locate(&changed, 9).is_empty());
+            assert!(source.locate(&changed, 9, "0~Boolean~result").is_empty());
         }
     }
 
@@ -606,6 +732,10 @@ mod tests {
         let mut changed = copy();
         changed.blocks[1].rows.clear();
         changed.blocks[1].next = [Some(1), None];
-        assert!(reference().locate(&changed, 9).is_empty());
+        assert!(
+            reference()
+                .locate(&changed, 9, "0~Boolean~result")
+                .is_empty()
+        );
     }
 }
