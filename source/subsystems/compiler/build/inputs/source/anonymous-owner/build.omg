@@ -5,7 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_build_inputs_anonymous_owner" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../trees" }));
     _ = builder.tests.group::<|aotest|::AnonymousOwnerTests::run>();
 }
