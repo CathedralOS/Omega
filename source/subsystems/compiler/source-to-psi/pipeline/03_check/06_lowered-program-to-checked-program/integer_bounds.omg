@@ -135,3 +135,128 @@ public machine exact(
         }
     }
 }
+
+// For nonnegative operands the quotient increases with the dividend and
+// decreases with the divisor. With a fixed quotient the remainder has the
+// same monotonicity. Otherwise it can wrap back to zero.
+machine magnitude_image(
+    operation: u8,
+    dividend: |checks|::Interval,
+    divisor: |checks|::Interval
+) -> |checks|::Interval {
+    transition {
+        !dividend.known || !divisor.known || dividend.minimum > dividend.maximum || divisor.minimum > divisor.maximum -> |checks|::Interval { .. },
+        dividend.minimum >= 0 && divisor.minimum > 0 && divisor.maximum > 0 -> {
+            let lower: i128 = dividend.minimum / divisor.maximum;
+            let upper: i128 = dividend.maximum / divisor.minimum;
+            match {
+                operation == |ir|::OP_DIV -> |checks|::Interval { known: true, minimum: lower, maximum: upper },
+                lower == upper -> |checks|::Interval {
+                        known: true,
+                        minimum: dividend.minimum % divisor.maximum,
+                        maximum: dividend.maximum % divisor.minimum
+                    },
+                _ -> {
+                    let maximum: i128 = match dividend.maximum < divisor.maximum {
+                        true -> dividend.maximum,
+                        false -> divisor.maximum - 1
+                    };
+                    |checks|::Interval { known: true, maximum: maximum, .. }
+                }
+            }
+        },
+        _ -> |checks|::Interval { .. }
+    }
+}
+
+// Truncation toward zero lets us use the unsigned image on magnitudes.
+// Division takes the sign of both operands. Remainder follows the dividend.
+machine reflected(
+    input: |checks|::Interval
+) -> |checks|::Interval {
+    |checks|::Interval {
+        known: input.known,
+        minimum: 0i128 -% input.maximum,
+        maximum: 0i128 -% input.minimum
+    }
+}
+
+machine magnitude_part(
+    operation: u8,
+    numerator: |checks|::Interval,
+    denominator: |checks|::Interval,
+    reverse: bool
+) -> |checks|::Interval {
+    let part: |checks|::Interval = magnitude_image(operation, numerator, denominator);
+    match reverse {
+        true -> reflected(part),
+        false -> part
+    }
+}
+
+public machine division(
+    operation: u8,
+    policy: u64,
+    dividend: |checks|::Interval,
+    divisor: |checks|::Interval,
+    carrier: |checks|::Interval
+) -> |checks|::Interval {
+    transition {
+        !carrier.known || !dividend.known || !divisor.known || dividend.minimum > dividend.maximum || divisor.minimum > divisor.maximum ->
+            |checks|::Interval { .. },
+        dividend.minimum < carrier.minimum || dividend.maximum > carrier.maximum || divisor.minimum < carrier.minimum || divisor.maximum > carrier.maximum ->
+            |checks|::Interval { .. },
+        // A dominating disequality may exclude zero from the interior.
+        divisor.minimum <= 0 && divisor.maximum >= 0 -> carrier,
+        carrier.minimum < 0 && dividend.minimum == carrier.minimum && divisor.maximum == -1 && operation == |ir|::OP_DIV -> {
+            transition dividend.maximum == carrier.minimum && divisor.minimum == -1 && (policy == 1 || policy == 2) {
+                true -> {
+                    let result: i128 = match policy == 1 {
+                        true -> carrier.minimum,
+                        false -> carrier.maximum
+                    };
+                    |checks|::Interval { known: true, minimum: result, maximum: result }
+                },
+                false -> carrier
+            }
+        },
+        _ -> {
+            let negative: bool = divisor.maximum < 0;
+            let magnitude: |checks|::Interval = match negative {
+                true -> reflected(divisor),
+                false -> divisor
+            };
+            let reverse: bool = negative && operation == |ir|::OP_DIV;
+            transition {
+                dividend.minimum >= 0 -> magnitude_part(operation, dividend, magnitude, reverse),
+                dividend.maximum <= 0 -> magnitude_part(operation, reflected(dividend), magnitude, !reverse),
+                _ -> {
+                    let left: |checks|::Interval = magnitude_part(
+                        operation,
+                        |checks|::Interval { known: true, maximum: 0i128 -% dividend.minimum, .. },
+                        magnitude,
+                        !reverse
+                    );
+                    let right: |checks|::Interval = magnitude_part(
+                        operation,
+                        |checks|::Interval { known: true, maximum: dividend.maximum, .. },
+                        magnitude,
+                        reverse
+                    );
+                    match reverse {
+                        true -> |checks|::Interval {
+                                known: left.known && right.known,
+                                minimum: right.minimum,
+                                maximum: left.maximum
+                            },
+                        false -> |checks|::Interval {
+                                known: left.known && right.known,
+                                minimum: left.minimum,
+                                maximum: right.maximum
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

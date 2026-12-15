@@ -182,19 +182,38 @@ machine order(
     }
 }
 
+public machine zero(
+) -> Operand {
+    Operand { range: |checks|::unsigned_interval(0, 0), .. }
+}
+
+machine singleton(
+    value: Operand
+) -> bool {
+    value.range.known && value.range.minimum == value.range.maximum
+}
+
+// Separate SSA reads may denote the same immutable local. Distinct
+// expressions can also be compared by value when both are singletons.
+machine same(
+    left: Operand,
+    right: Operand
+) -> bool {
+    (left.local != 0 && left.local == right.local) || (singleton(left) && singleton(right) && left.range.minimum == right.range.minimum)
+}
+
 // Intersect only comparisons whose chosen edge dominates this use.
-// A zero local has no stable identity across separate SSA loads.
 public machine relative(
     branches: @[Branch],
     positive: u64,
     negative: u64,
-    left: u32,
-    right: u32
+    left: Operand,
+    right: Operand
 ) -> Order {
     let any: Order = Order { less: true, equal: true, greater: true };
     transition {
-        left == 0 || right == 0 -> any,
-        left == right -> Order { equal: true, .. },
+        (left.local == 0 && !singleton(left)) || (right.local == 0 && !singleton(right)) -> any,
+        same(left, right) -> Order { equal: true, .. },
         _ -> scan(branches, 0, positive, negative, left, right, any)
     }
 
@@ -203,8 +222,8 @@ public machine relative(
         slot: u64,
         positive: u64,
         negative: u64,
-        left: u32,
-        right: u32,
+        left: Operand,
+        right: Operand,
         prior: Order
     ) -> Order
         requires slot <= branches.length
@@ -216,8 +235,8 @@ public machine relative(
                 let branch: Branch = branches[slot];
                 let yes: bool = (positive & 1u64) != 0;
                 let no: bool = (negative & 1u64) != 0;
-                let forward: bool = branch.left.local == left && branch.right.local == right;
-                let reverse: bool = branch.left.local == right && branch.right.local == left;
+                let forward: bool = same(branch.left, left) && same(branch.right, right);
+                let reverse: bool = same(branch.left, right) && same(branch.right, left);
                 let common: Order = match yes != no && (forward || reverse) {
                     false -> prior,
                     true -> {

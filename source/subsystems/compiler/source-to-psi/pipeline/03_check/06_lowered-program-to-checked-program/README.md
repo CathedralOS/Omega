@@ -12,7 +12,9 @@ The [checked value table](../../../representations/checked-program/checked_progr
 
 ## Quotient and remainder
 
-[Arithmetic checking](check_lowered.omg) requires a nonzero divisor even for wrapping and saturating division. Given a nonnegative dividend and a positive divisor, the smallest quotient uses the least dividend and greatest divisor. The opposite endpoints give the largest quotient. If those quotients agree, the same endpoint pairs also bound the remainder. Otherwise the remainder can be zero and is bounded by both the dividend and the divisor minus one.
+[Arithmetic checking](check_lowered.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
+
+[Integer bounds](integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
 
 ## Projected call invalidation
 
