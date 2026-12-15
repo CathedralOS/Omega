@@ -843,3 +843,12 @@ mod tests {
         assert_eq!(parse_proc_stat_page_faults("malformed"), None);
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "compile-page-faults",
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
+#[path = "compile_pages.rs"]
+mod compile_pages;
