@@ -453,11 +453,13 @@ public machine test_transition_rows_fill_across_machine_bodies()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 4608];
-    // The first dispatch fills pending arms past 128. The rest share its
-    // published pages across the machine boundary.
+    mutable source: [u8; 12288];
+    let capacity: u64 = |flow|::STATEMENT_CAPACITY;
+    let last: u32 = capacity as u32;
+    // Leave exactly one slot for each dispatch in the second machine.
+    // The third machine must fail without publishing a partial file.
     let start: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { transition 1 {");
-    let first: u64 = repeat_text(@mutable source[..], start, " 0 -> 0,", 129);
+    let first: u64 = repeat_text(@mutable source[..], start, " 0 -> 0,", capacity - 127);
     let second: u64 = |src|::append_bytes(@mutable source[..], first, " } } machine g() {");
     let end: u64 = repeat_text(@mutable source[..], second, " transition 1 { 0 -> 0 }", 127);
     let full: u64 = |src|::append_bytes(@mutable source[..], end, " }");
@@ -467,11 +469,11 @@ public machine test_transition_rows_fill_across_machine_bodies()
     check(file.roots.tables.statements.target_count == 0 && file.roots.tables.expressions.subject_count == 0);
     check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.tables.statements.dispatches.used.count == 128);
-    check(file.roots.tables.statements.dispatches.used.arms == 256 && file.roots.tables.statements.dispatches.used.patterns == 256);
-    check(file.roots.tables.statements.dispatches.items[0].arms.count == 129);
-    check(file.roots.tables.statements.dispatches.items[127].arms.start.arena_index == 256);
-    check(file.roots.tables.statements.dispatches.arms[255].patterns.start.arena_index == 256);
-    check(file.roots.tables.statements.dispatches.arms[255].target.arena_index == 256);
+    check(file.roots.tables.statements.dispatches.used.arms == last && file.roots.tables.statements.dispatches.used.patterns == last);
+    check(file.roots.tables.statements.dispatches.items[0].arms.count == last - 127u32);
+    check(file.roots.tables.statements.dispatches.items[127].arms.start.arena_index == last);
+    check(file.roots.tables.statements.dispatches.arms[capacity - 1].patterns.start.arena_index == last);
+    check(file.roots.tables.statements.dispatches.arms[capacity - 1].target.arena_index == last);
 
     machine repeat_text(
         output: @mutable [u8],
