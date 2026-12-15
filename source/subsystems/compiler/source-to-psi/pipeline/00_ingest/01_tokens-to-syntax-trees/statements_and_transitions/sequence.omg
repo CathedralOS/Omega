@@ -5,6 +5,7 @@ use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use transition_blocks.omg as blocks;
 use transitions.omg as construction;
 use proof_outputs.omg;
+use assembly.omg;
 use pattern_fields.omg;
 use pattern_let.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
@@ -41,6 +42,8 @@ public data Issue [copy] {
     case InvalidCompoundTarget;
     case BareArrow;
     case BlockStatement;
+    case Assembly(issue: |assembly|::Issue);
+    case Identifier(refusal: |input|::ParseRefusal);
     case Dispatch(error: |blocks|::Issue);
     case RetiredTrap;
     case RetiredRelax;
@@ -637,6 +640,16 @@ machine statement(
                 |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> refused(Issue::RetiredRelax, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> refused(Issue::RetiredSpawn, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_IF -> refused(Issue::RetiredIf, cursor),
+                |dispatch|::STATEMENT_WORD_ASM -> {
+                    transition |assembly|::parse_statement(source, stream, cursor, generation, table) {
+                        |assembly|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
+                        |assembly|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+                        |assembly|::Result::Invalid { issue, site } -> refused(Issue::Assembly { issue: issue }, site),
+                        |assembly|::Result::Identifier { refusal } -> refused(Issue::Identifier { refusal: refusal }, cursor),
+                        |assembly|::Result::Expected { code as expected, site } -> refused(Issue::Expected { code: expected }, site),
+                        |assembly|::Result::Expression { error, site } -> refused(Issue::Expression { error: error }, site)
+                    }
+                },
                 |dispatch|::STATEMENT_WORD_CRASH -> {
                     transition parse_crash(source, stream, cursor, generation) {
                         CrashStep::Invalid { issue, site } -> refused(issue, site),

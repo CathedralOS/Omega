@@ -23,6 +23,7 @@ use source-syntax/constants_test.omg;
 use source-syntax/data_test.omg;
 use source-syntax/namespaces_test.omg;
 use source-syntax/machines_test.omg;
+use source-syntax/assembly_test.omg;
 use source-syntax/contract_facts_test.omg;
 use source-syntax/ranking_test.omg;
 use source-syntax/constructors_test.omg;
@@ -144,6 +145,7 @@ machine build(
     _ = builder.tests.group::<|data_test|::DataTests::run>();
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();
+    _ = builder.tests.group::<|assembly_test|::AssemblyTests::run>();
     _ = builder.tests.group::<|contract_facts_test|::ContractFactTests::run>();
     _ = builder.tests.group::<|ranking_test|::RankingTests::run>();
     _ = builder.tests.group::<|transition_test|::TransitionTests::run>();
