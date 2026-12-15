@@ -135,11 +135,11 @@ machine slice_units_unreserved(
     requires offset <= len
     terminates by len - offset
 {
-    transition (offset >= len) {
-        true -> true,
+    transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length) {
+        true -> false,
         false -> {
-            transition (start > all_units.length || offset >= all_units.length - start) {
-                true -> false,
+            transition (offset >= len) {
+                true -> true,
                 false -> {
                     let unit: u16 = all_units[start + offset];
                     transition (binary_search_u16(reserved, reserved_len, unit)) {
@@ -158,12 +158,41 @@ public machine is_view_environment_allocatable(
     reserved: @[u16],
     reserved_len: u64
 ) -> bool {
-    transition (!view.allocatable) {
+    transition (!view.allocatable || reserved_len > reserved.length || !is_non_decreasing_u16(reserved, reserved_len)) {
         true -> false,
         false -> {
             transition (!slice_units_unreserved(all_units, view.units_start, view.units_len, 0u64, reserved, reserved_len)) {
                 true -> false,
                 false -> slice_units_unreserved(all_units, view.write_units_start, view.write_units_len, 0u64, reserved, reserved_len)
+            }
+        }
+    }
+}
+
+public machine is_non_decreasing_u16(
+    items: @[u16],
+    len: u64
+) -> bool {
+    transition (len > items.length) {
+        true -> false,
+        false -> is_non_decreasing_u16_loop(items, len, 0u64)
+    }
+
+    machine is_non_decreasing_u16_loop(
+        items: @[u16],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= items.length && idx <= len
+        terminates by len - idx
+    {
+        transition (len < 2u64 || idx >= len - 1u64) {
+            true -> true,
+            false -> {
+                transition (items[idx] > items[idx + 1u64]) {
+                    true -> false,
+                    false -> is_non_decreasing_u16_loop(items, len, idx + 1u64)
+                }
             }
         }
     }
@@ -177,12 +206,17 @@ machine is_strictly_ascending_u16(
     requires idx <= len
     terminates by len - idx
 {
-    transition (len < 2u64 || idx >= len - 1u64 || items.length < 2u64 || idx >= items.length - 1u64) {
-        true -> true,
+    transition (len > items.length) {
+        true -> false,
         false -> {
-            transition (items[idx] >= items[idx + 1u64]) {
-                true -> false,
-                false -> is_strictly_ascending_u16(items, len, idx + 1u64)
+            transition (len < 2u64 || idx >= len - 1u64) {
+                true -> true,
+                false -> {
+                    transition (items[idx] >= items[idx + 1u64]) {
+                        true -> false,
+                        false -> is_strictly_ascending_u16(items, len, idx + 1u64)
+                    }
+                }
             }
         }
     }
@@ -250,10 +284,15 @@ machine is_view_admitted(
     transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
         true -> binary_search_u16(allowlist, allowlist_len, vid),
         false -> {
-            let vidx: u64 = lookup_view_index(views, view_len, vid);
-            transition (vidx >= view_len || vidx >= views.length) {
-                true -> false,
-                false -> is_view_environment_allocatable(views[vidx], all_units, reserved, reserved_len)
+            transition (policy == POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1) {
+                false -> false,
+                true -> {
+                    let vidx: u64 = lookup_view_index(views, view_len, vid);
+                    transition (vidx >= view_len || vidx >= views.length) {
+                        true -> false,
+                        false -> is_view_environment_allocatable(views[vidx], all_units, reserved, reserved_len)
+                    }
+                }
             }
         }
     }
@@ -473,28 +512,67 @@ public machine compute_terminal_allocator_availability(
                 out_views_len: 0u64
             },
         false -> {
-            transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
-                true -> {
-                    transition (allowlist_len > allowlist.length || !is_strictly_ascending_u16(allowlist, allowlist_len, 0u64)) {
+            transition (class_len > classes.length || view_len > views.length || reserved_len > reserved.length) {
+                true -> AvailabilityResult {
+                        status: AVAIL_ERR_CAPACITY,
+                        error_view: 0u16,
+                        class_count: 0u64,
+                        out_views_len: 0u64
+                    },
+                false -> {
+                    transition (policy > POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1 || !is_non_decreasing_u16(reserved, reserved_len)) {
                         true -> AvailabilityResult {
-                                status: AVAIL_ERR_NON_CANONICAL_ALLOWLIST,
+                                status: AVAIL_ERR_NON_CANONICAL_PLAN,
                                 error_view: 0u16,
                                 class_count: 0u64,
                                 out_views_len: 0u64
                             },
                         false -> {
-                            let val: AvailabilityResult = validate_allowlist_views_loop(
-                                allowlist,
-                                allowlist_len,
-                                0u64,
-                                views,
-                                view_len,
-                                all_units,
-                                reserved,
-                                reserved_len
-                            );
-                            transition (val.status != AVAIL_OK) {
-                                true -> val,
+                            transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
+                                true -> {
+                                    transition (allowlist_len > allowlist.length || !is_strictly_ascending_u16(allowlist, allowlist_len, 0u64)) {
+                                        true ->
+                                            AvailabilityResult {
+                                                status: AVAIL_ERR_NON_CANONICAL_ALLOWLIST,
+                                                error_view: 0u16,
+                                                class_count: 0u64,
+                                                out_views_len: 0u64
+                                            },
+                                        false -> {
+                                            let val: AvailabilityResult = validate_allowlist_views_loop(
+                                                allowlist,
+                                                allowlist_len,
+                                                0u64,
+                                                views,
+                                                view_len,
+                                                all_units,
+                                                reserved,
+                                                reserved_len
+                                            );
+                                            transition (val.status != AVAIL_OK) {
+                                                true -> val,
+                                                false ->
+                                                    project_classes_loop(
+                                                        classes,
+                                                        class_len,
+                                                        0u64,
+                                                        class_view_ids,
+                                                        policy,
+                                                        allowlist,
+                                                        allowlist_len,
+                                                        views,
+                                                        view_len,
+                                                        all_units,
+                                                        reserved,
+                                                        reserved_len,
+                                                        out_rows,
+                                                        out_views,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
                                 false ->
                                     project_classes_loop(
                                         classes,
@@ -516,25 +594,7 @@ public machine compute_terminal_allocator_availability(
                             }
                         }
                     }
-                },
-                false ->
-                    project_classes_loop(
-                        classes,
-                        class_len,
-                        0u64,
-                        class_view_ids,
-                        policy,
-                        allowlist,
-                        allowlist_len,
-                        views,
-                        view_len,
-                        all_units,
-                        reserved,
-                        reserved_len,
-                        out_rows,
-                        out_views,
-                        0u64
-                    )
+                }
             }
         }
     }

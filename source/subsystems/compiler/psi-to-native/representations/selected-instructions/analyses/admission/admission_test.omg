@@ -180,6 +180,63 @@ public machine test_allocator_availability_materialization_and_allowlist(
     );
     require_true(unalloc.status == |avail|::AVAIL_ERR_VIEW_NOT_ENVIRONMENT_ALLOCATABLE);
     require_true(unalloc.error_view == 2u16);
+
+    // Negative: unknown policy, unsorted reserved list, and OOB reserved_len must fail closed.
+    let bad_policy: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
+        true,
+        99u8,
+        @bufs.allowlist[..],
+        0u64,
+        @bufs.classes[..],
+        1u64,
+        @bufs.class_view_ids[..],
+        @bufs.views[..],
+        4u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        1u64,
+        @mutable bufs.out_rows[..],
+        @mutable bufs.out_views[..]
+    );
+    require_true(bad_policy.status == |avail|::AVAIL_ERR_NON_CANONICAL_PLAN);
+
+    bufs.reserved[0u64] = 2u16;
+    bufs.reserved[1u64] = 1u16;
+    let unsorted_res: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
+        true,
+        |avail|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1,
+        @bufs.allowlist[..],
+        0u64,
+        @bufs.classes[..],
+        1u64,
+        @bufs.class_view_ids[..],
+        @bufs.views[..],
+        4u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        2u64,
+        @mutable bufs.out_rows[..],
+        @mutable bufs.out_views[..]
+    );
+    require_true(unsorted_res.status == |avail|::AVAIL_ERR_NON_CANONICAL_PLAN);
+
+    let oob_res: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
+        true,
+        |avail|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1,
+        @bufs.allowlist[..],
+        0u64,
+        @bufs.classes[..],
+        1u64,
+        @bufs.class_view_ids[..],
+        @bufs.views[..],
+        4u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        99u64,
+        @mutable bufs.out_rows[..],
+        @mutable bufs.out_views[..]
+    );
+    require_true(oob_res.status == |avail|::AVAIL_ERR_CAPACITY);
 }
 
 public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
@@ -247,6 +304,38 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
     require_true(bufs.transitions[1u64].from_view == 2u16);
     require_true(bufs.transitions[2u64].from_view == 5u16);
     require_true(bufs.transitions[0u64].to_view == 3u16);
+
+    // Negative: tiny scratch or tiny output fails closed in try_entry_transitions instead of dropping views/transitions.
+    mutable tiny_scratch: [u16; 2] = [0u16, 0u16];
+    let scratch_ovf: |fv|::EntryTransitionsResult = |fv|::try_entry_transitions(
+        @bufs.constraints[..],
+        0u64,
+        4u64,
+        @mutable tiny_scratch[..],
+        @mutable bufs.transitions[..]
+    );
+    require_true(!scratch_ovf.ok && scratch_ovf.count == 0u64);
+
+    mutable tiny_out: [|fv|::EntryFixedViewTransition; 1];
+    let out_ovf: |fv|::EntryTransitionsResult = |fv|::try_entry_transitions(
+        @bufs.constraints[..],
+        0u64,
+        4u64,
+        @mutable bufs.pinned_scratch[..],
+        @mutable tiny_out[..]
+    );
+    require_true(!out_ovf.ok && out_ovf.count == 0u64);
+
+    // Negative: unknown site_kind fails closed as FIXED_AMBIGUOUS in at_live_point.
+    bufs.constraints[6u64] = |fv|::VirtualFixedConstraint {
+        site_kind: 99u8,
+        position: 0u32,
+        instruction: 0u32,
+        operand: 0u16,
+        point: 4u32,
+        view: 7u16
+    };
+    require_true(|fv|::at_live_point(@bufs.constraints[..], 6u64, 1u64, 0u32, 4u32, true, 0u32, 0u32).status == |fv|::FIXED_AMBIGUOUS);
 
     // Pinned execution owner: owner=12 withheld from available [0, 1]
     bufs.constraints[4u64] = |fv|::VirtualFixedConstraint {
@@ -359,10 +448,80 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     require_true(bufs.spans[2u64].end == 6u32);
     require_true(bufs.spans[2u64].cands_len == 2u64);
 
+    // Negative: undersized candidate pool fails closed with LEGAL_ERR_CAPACITY instead of dropping candidates.
+    mutable tiny_pool: [u16; 1] = [0u16];
+    let pool_ovf: |leg|::SpanComputeResult = |leg|::compute_live_point_spans(
+        0u16,
+        cls,
+        @bufs.class_view_ids[..],
+        @bufs.allowlist[..],
+        0u64,
+        2u64,
+        @bufs.views[..],
+        2u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        1u64,
+        @bufs.arch_units[..],
+        1u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bufs.vfrags[..],
+        0u64,
+        1u64,
+        @bufs.constraints[..],
+        0u64,
+        0u64,
+        @bufs.occurrences[..],
+        0u64,
+        0u64,
+        false,
+        0u16,
+        @mutable bufs.spans[..],
+        @mutable tiny_pool[..]
+    );
+    require_true(pool_ovf.status == |leg|::LEGAL_ERR_CAPACITY);
+
+    // Negative: unknown occurrence access tag fails closed.
+    bufs.occurrences[0u64] = |leg|::VirtualOccurrence { point: 0u32, access: 99u8 };
+    let bad_occ: |leg|::SpanComputeResult = |leg|::compute_live_point_spans(
+        0u16,
+        cls,
+        @bufs.class_view_ids[..],
+        @bufs.allowlist[..],
+        0u64,
+        2u64,
+        @bufs.views[..],
+        2u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        1u64,
+        @bufs.arch_units[..],
+        1u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bufs.vfrags[..],
+        0u64,
+        1u64,
+        @bufs.constraints[..],
+        0u64,
+        0u64,
+        @bufs.occurrences[..],
+        0u64,
+        1u64,
+        false,
+        0u16,
+        @mutable bufs.spans[..],
+        @mutable bufs.cand_pool[..]
+    );
+    require_true(bad_occ.status == |leg|::LEGAL_ERR_CAPACITY);
+
     let counts: |leg|::FunctionCounts = |leg|::count_function_legality(@bufs.spans[..], 3u64, 1u64, 0u64);
     require_true(counts.ok);
     require_true(counts.point_count == 6u64);
     require_true(counts.candidate_count == 10u64);
+    // Negative: OOB span_len fails closed in count_function_legality.
+    require_true(!|leg|::count_function_legality(@bufs.spans[..], 99u64, 1u64, 0u64).ok);
 
     // Incremental unchanged_point_limit test
     bufs.prev_domains[0u64] = |leg|::BlockDomain { block: 0u32, start: 0u32, end: 10u32 };
@@ -448,6 +607,18 @@ public machine test_legality_policies_caller_saved_and_custody(
     require_true(bufs.policy_views[0u64] == 0u16);
     require_true(bufs.policy_views[1u64] == 3u16);
 
+    // Negative: undersized out_views fails closed in try_select_frameless_leaf_caller_saved_views.
+    mutable tiny_pol: [u16; 1] = [0u16];
+    let cs_ovf: |pol|::PolicyViewsResult = |pol|::try_select_frameless_leaf_caller_saved_views(
+        @bufs.views[..],
+        4u64,
+        @bufs.all_units[..],
+        @bufs.caller_saved[..],
+        2u64,
+        @mutable tiny_pol[..]
+    );
+    require_true(!cs_ovf.ok && cs_ovf.count == 0u64);
+
     let owner_withheld: u64 = |pol|::select_views_withholding_owner(
         @bufs.views[..],
         4u64,
@@ -462,6 +633,19 @@ public machine test_legality_policies_caller_saved_and_custody(
     require_true(bufs.policy_views[0u64] == 0u16);
     require_true(bufs.policy_views[1u64] == 1u16);
     require_true(bufs.policy_views[2u64] == 3u16);
+
+    // Negative: OOB owner span fails closed instead of treating all views as disjoint from owner.
+    let oob_owner: |pol|::PolicyViewsResult = |pol|::try_select_views_withholding_owner(
+        @bufs.views[..],
+        4u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        1u64,
+        99u64,
+        1u64,
+        @mutable bufs.policy_views[..]
+    );
+    require_true(!oob_owner.ok && oob_owner.count == 0u64);
 
     require_true(|pol|::admit_optimized_allocation_legality_check(10u64, 10u64, 20u64, 20u64, 30u64, 30u64, 20u64) == |pol|::CUSTODY_OK);
     require_true(|pol|::admit_optimized_allocation_legality_check(10u64, 11u64, 20u64, 20u64, 30u64, 30u64, 20u64) == |pol|::CUSTODY_ERR_ANALYSIS_MISMATCH);
