@@ -42,8 +42,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -72,8 +71,7 @@ machine make_digest(
                 dst[i] = seed + (i as u8);
                 fill(dst, seed, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -240,6 +238,23 @@ machine test_adapter_effects_x86_and_aarch64(
     require_true((eff_fm.writes_mask & |ad|::reg_bit(|ad|::REG_AARCH64_BASE + 9u8)) != 0u64);
     require_true((eff_fm.reads_mask & |ad|::reg_bit(|ad|::REG_AARCH64_BASE + 9u8)) != 0u64);
     require_true((eff_fm.writes_mask & |ad|::reg_bit(|ad|::REG_AARCH64_BASE + 1u8)) != 0u64);
+
+    // Unknown adapter op kind, template sub-kind, scalar32 sub-kind, or target arch must fail closed with full clobbers.
+    let bad_kind: |ad|::AdapterEffects = |ad|::adapter_operation_effects(|ad|::AdapterOperation { kind: 99u8,.. }, |tp|::ARCH_X86_64);
+    require_true(bad_kind.reads_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_kind.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_kind.used_state_mask == |ad|::STATE_BIT_ALL
+        && bad_kind.clobbered_state_mask == |ad|::STATE_BIT_ALL);
+    let bad_tmpl: |ad|::AdapterEffects = |ad|::adapter_operation_effects(
+        |ad|::AdapterOperation { kind: |ad|::ADAPTER_X86_FIXED, sub_kind: 99u8, .. },
+        |tp|::ARCH_X86_64
+    );
+    require_true(bad_tmpl.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_tmpl.clobbered_state_mask == |ad|::STATE_BIT_ALL);
+    let bad_s32: |ad|::AdapterEffects = |ad|::adapter_operation_effects(
+        |ad|::AdapterOperation { kind: |ad|::ADAPTER_X86_SCALAR32, sub_kind: 99u8, .. },
+        |tp|::ARCH_X86_64
+    );
+    require_true(bad_s32.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_s32.clobbered_state_mask == |ad|::STATE_BIT_ALL);
+    let bad_arch: |ad|::AdapterEffects = |ad|::adapter_operation_effects(|ad|::AdapterOperation { kind: |ad|::ADAPTER_CALL,.. }, |tp|::ARCH_WASM64);
+    require_true(bad_arch.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_arch.clobbered_state_mask == |ad|::STATE_BIT_ALL);
 }
 
 machine test_program_identity_and_integrity_validation(
@@ -319,6 +334,21 @@ machine test_program_identity_and_integrity_validation(
         @bufs.phys_insts[0u64..3u64]
     );
     require_true(err_phase == |prog|::VAL_ERR_PHASE_MISMATCH);
+    bufs.roots.phase.phase_selections[0u64] = bufs.roots.phase.phase_selections[0u64] ^ 1u8;
+
+    // Tamper roots.target -> RegisterMismatch.
+    bufs.roots.target.architecture = |tp|::ARCH_AARCH64;
+    let err_target: u8 = |prog|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(err_target == |prog|::VAL_ERR_REGISTER_MISMATCH);
 }
 
 machine test_operand_footprint_lookup_and_instruction_counts(
@@ -433,6 +463,23 @@ machine test_replay_correspondence_and_function_lookup(
         @replay,
         @bufs.sel_funcs[0u64..1u64],
         @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    ) == |prog|::VAL_ERR_SOURCE_MISMATCH);
+    replay.selected_entry_machine_id = bufs.roots.entry_machine_id;
+
+    // Tamper original selected function machine_id -> SourceMismatch.
+    bufs.sel_funcs[1u64] = bufs.sel_funcs[0u64];
+    bufs.sel_funcs[1u64].machine_id = 77u64;
+    require_true(|prog|::validate_current_program(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @replay,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_funcs[1u64..2u64],
         @bufs.sel_blocks[0u64..1u64],
         @bufs.sel_inst_ids[0u64..2u64],
         @bufs.phys_funcs[0u64..1u64],

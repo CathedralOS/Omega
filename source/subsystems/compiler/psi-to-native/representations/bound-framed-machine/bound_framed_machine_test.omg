@@ -5,6 +5,7 @@ use {physical_recipes}/frame_and_imports.omg as pr_fi;
 use issuer.omg as iss;
 use entries.omg as ent;
 use bound_framed_machine.omg as bfm;
+use bound_framed_machine_program.omg as bfp;
 
 public trait BoundFramedMachineTests {
     machine run()
@@ -209,4 +210,63 @@ public machine test_bound_entries()
         }
     );
     require_true(|ent|::bound_physical_entry_is_valid(phys));
+
+    // Invalid calling policy fails fixed activation and private entry validation.
+    let bad_fa_policy: |ent|::BoundFixedActivationCall = |ent|::bound_fixed_activation_from_binding(
+        issuer,
+        |ent|::FixedCallPlanSummary {
+            calling_policy: |pr_fa|::POLICY_INVALID,
+            control_layout: |pr_fa|::fixed_control_layout_for_policy(|pr_fa|::POLICY_DARWIN_AAPCS64),
+            target_function_index: 0u32,
+            origin_valid: true
+        }
+    );
+    require_true(!|ent|::bound_fixed_activation_is_valid(bad_fa_policy));
+
+    let bad_policy_plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
+        policy: |pr_fa|::POLICY_INVALID,
+        entry_control: 0u8,
+        result_kind: 1u8,
+        result_reg: 0u32,
+        callback_materialization_hash: 0u64,
+        stack_alignment: 16u32,
+        shadow_bytes: 0u32,
+        ordinary_clobbers_mask: 0u64
+    };
+    let bad_policy_callable: |ent|::BoundCallableEntry = |ent|::bound_callable_entry_from_binding(
+        issuer,
+        |ent|::CallableContextSummary {
+            plan: bad_policy_plan,
+            formal_count: 1u32,
+            body_param_count: 1u32,
+            is_identity_transport: true
+        },
+        true,
+        bridge
+    );
+    require_true(!|ent|::bound_private_entry_is_valid(|ent|::bound_private_entry_from_binding(issuer, fn_id, bad_policy_callable)));
+
+    // Unknown CPU requirement tag fails physical entry validation.
+    let bad_cpu_phys: |ent|::BoundPhysicalEntry = |ent|::bound_physical_entry_from_binding(
+        issuer,
+        |ent|::PhysicalEntryPartsSummary {
+            context_tag: 3u32,
+            cpu_requirement: 2u8,
+            bridge: bridge,
+            stack_switch: sw,
+            origin_valid: true
+        }
+    );
+    require_true(!|ent|::bound_physical_entry_is_valid(bad_cpu_phys));
+
+    // Frame alignment helper accepts aligned frames, rejects unaligned frames, and fails closed when function_count overflows capacity.
+    mutable prog: |bfp|::BoundFramedMachineProgram;
+    prog.function_count = 1u64;
+    prog.functions[0u64].frame_size_bytes = 32u64;
+    require_true(|bfp|::bound_program_frames_aligned_16(@prog));
+    prog.functions[0u64].frame_size_bytes = 24u64;
+    require_true(!|bfp|::bound_program_frames_aligned_16(@prog));
+    prog.functions[0u64].frame_size_bytes = 32u64;
+    prog.function_count = |bfp|::MAX_BOUND_FUNCTIONS + 1u64;
+    require_true(!|bfp|::bound_program_frames_aligned_16(@prog));
 }
