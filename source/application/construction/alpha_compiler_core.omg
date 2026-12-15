@@ -1,12 +1,12 @@
 // Alpha bootstrap compiler state, constants, lexer, symbol tables, and type/op helpers.
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-// Allow multiple units and their package paths to share a larger arena
-// without increasing the maximum source handled by one lexer pass.
-public const PKT_CAP: u64 = 393216;
+// The packet holds ordinary source files, paths and Build metadata.
+// Each lexer pass reads at most MAX_UNIT_BYTES from this shared arena.
+public const PKT_CAP: u64 = 524288;
 // Last complete four-byte word in PKT_CAP. The bootstrap subset needs a named bound here.
-const LAST_PACKET_WORD: u64 = 393212;
-public const MAX_UNIT_BYTES: u64 = 196608;
+const LAST_PACKET_WORD: u64 = 524284;
+public const MAX_UNIT_BYTES: u64 = 262144;
 public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 224;
 public const MAX_DATAS: u64 = 16;
@@ -225,7 +225,7 @@ public const REG_WORD: u8 = 252;
 const LAST_OFFSET: u64 = 128;
 
 public data CompilerState {
-    pkt: [u8; 393216];
+    pkt: [u8; 524288];
     pkt_len: u64;
     src_start: u64;
     src_end: u64;
@@ -258,7 +258,7 @@ public data CompilerState {
     tok_len: u64;
     tok_val: u64;
     // Pack the identifier start and length into one word. Both are
-    // below PKT_CAP, so their combined value uses at most 37 bits.
+    // below PKT_CAP, so their combined value uses at most 38 bits.
     c_span: [u64; 224];
     c_val: [u64; 224];
     c_kind: [u8; 224];
