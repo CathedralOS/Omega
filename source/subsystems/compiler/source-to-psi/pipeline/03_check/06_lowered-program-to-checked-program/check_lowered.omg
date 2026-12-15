@@ -1648,6 +1648,9 @@ machine check_instruction(
         true -> 64u32,
         false -> bit_width
     };
+    // Even when an instruction proves no bits, its result has a width.
+    // Copies and masks must operate on that carrier from the first use.
+    workspace.val_kb_width[inst_slot] = effective_width;
     let is_signed: bool = int_type_is_signed(typed, inst.type_id);
     // Bounds are nonnegative u64 intervals. Exclude the sign bit and leave
     // negative words without an interval until signed endpoints are available.
