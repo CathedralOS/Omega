@@ -557,3 +557,98 @@ public machine test_progress_measure_ranks_and_block_resets(
     );
     require_true(!r3.ok);
 }
+
+public machine test_retained_selected_value_ranges_across_rewrites(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+{
+    // Two-function plan: machine 10 rewritten, machine 20 unchanged (mirrors #18103).
+    let before_two: [|sv|::SelectedFunctionBodyIdentity; 2] = [
+        |sv|::SelectedFunctionBodyIdentity { machine_id: 10u32, body_digest: 1001u64 },
+        |sv|::SelectedFunctionBodyIdentity { machine_id: 20u32, body_digest: 2002u64 }
+    ];
+    let after_one_changed: [|sv|::SelectedFunctionBodyIdentity; 2] = [
+        |sv|::SelectedFunctionBodyIdentity { machine_id: 10u32, body_digest: 1999u64 },
+        |sv|::SelectedFunctionBodyIdentity { machine_id: 20u32, body_digest: 2002u64 }
+    ];
+    let both_ranges: [u32; 2] = [10u32, 20u32];
+    mutable retained: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let f1: |sv|::RetainedRangeFilterResult = |sv|::filter_retained_selected_value_ranges(
+        @before_two[..],
+        @after_one_changed[..],
+        @both_ranges[..],
+        @mutable retained[..]
+    );
+    require_true(f1.ok && f1.retained_count == 1u64 && retained[0u64] == 20u32);
+
+    // Structural validation accepts exact retained subset [20] and rejects stale [10, 20] or dropped [].
+    let expected_20: [u32; 1] = [20u32];
+    require_true(|sv|::validate_retained_selected_value_ranges(
+        @before_two[..],
+        @after_one_changed[..],
+        @both_ranges[..],
+        @expected_20[..],
+        @mutable scratch[..]
+    ));
+    require_true(!|sv|::validate_retained_selected_value_ranges(
+        @before_two[..],
+        @after_one_changed[..],
+        @both_ranges[..],
+        @both_ranges[..],
+        @mutable scratch[..]
+    ));
+    require_true(!|sv|::validate_retained_selected_value_ranges(
+        @before_two[..],
+        @after_one_changed[..],
+        @both_ranges[..],
+        @expected_20[0u64..0u64],
+        @mutable scratch[..]
+    ));
+
+    // Removing machine 10 shifts machine 20 from index 1 -> index 0; surviving machine 20 keeps its ranges.
+    let shortened: [|sv|::SelectedFunctionBodyIdentity; 1] = [|sv|::SelectedFunctionBodyIdentity { machine_id: 20u32, body_digest: 2002u64 }];
+    let f_short: |sv|::RetainedRangeFilterResult = |sv|::filter_retained_selected_value_ranges(
+        @before_two[..],
+        @shortened[..],
+        @both_ranges[..],
+        @mutable retained[..]
+    );
+    require_true(f_short.ok && f_short.retained_count == 1u64 && retained[0u64] == 20u32);
+
+    // Reintroducing machine 10 against shortened cannot resurrect its previously dropped range.
+    let f_reintro: |sv|::RetainedRangeFilterResult = |sv|::filter_retained_selected_value_ranges(
+        @shortened[..],
+        @before_two[..],
+        @expected_20[..],
+        @mutable retained[..]
+    );
+    require_true(f_reintro.ok && f_reintro.retained_count == 1u64 && retained[0u64] == 20u32);
+
+    // Negative twin: unsorted bodies or insufficient output capacity fails closed.
+    let unsorted_bodies: [|sv|::SelectedFunctionBodyIdentity; 2] = [
+        |sv|::SelectedFunctionBodyIdentity { machine_id: 20u32, body_digest: 2002u64 },
+        |sv|::SelectedFunctionBodyIdentity { machine_id: 10u32, body_digest: 1001u64 }
+    ];
+    let f_unsorted: |sv|::RetainedRangeFilterResult = |sv|::filter_retained_selected_value_ranges(
+        @unsorted_bodies[..],
+        @before_two[..],
+        @both_ranges[..],
+        @mutable retained[..]
+    );
+    require_true(!f_unsorted.ok);
+
+    let f_small: |sv|::RetainedRangeFilterResult = |sv|::filter_retained_selected_value_ranges(
+        @before_two[..],
+        @before_two[..],
+        @both_ranges[..],
+        @mutable retained[0u64..1u64]
+    );
+    require_true(!f_small.ok);
+
+    bufs.stamps[0u64] = 0u64;
+    require_true(bufs.stamps[0u64] == 0u64);
+}

@@ -668,3 +668,203 @@ public machine calls_and_entry_unchanged_sorted(
         }
     }
 }
+
+// 1:1 port of `optimize_selected_instructions.rs::rewritten_plan` (#18103) and
+// `structural_rewrites/checks.rs` retained-range validation (#18089).
+// Register-indexed value ranges belong to a machine's contents, not its
+// allocation address: retain a machine's ranges across a rewrite iff the
+// immediately preceding plan carried ranges for it and its content digest is
+// unchanged (checking the same index first, then binary-searching shifted
+// positions after inlining removes bodies).
+
+public data SelectedFunctionBodyIdentity [copy] {
+    machine_id: u32;
+    body_digest: u64;
+}
+
+public data RetainedRangeFilterResult [copy] {
+    ok: bool;
+    retained_count: u64;
+}
+
+data BodyLookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine bodies_strictly_ascending_loop(
+    bodies: @[SelectedFunctionBodyIdentity],
+    index: u64
+) -> bool
+    requires index >= 1u64 && index <= bodies.length
+    terminates by bodies.length - index
+{
+    transition index < bodies.length {
+        false -> true,
+        true ->
+            match bodies[index - 1u64].machine_id < bodies[index].machine_id {
+                true -> bodies_strictly_ascending_loop(bodies, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bodies_strictly_ascending(
+    bodies: @[SelectedFunctionBodyIdentity]
+) -> bool {
+    transition bodies.length <= 1u64 {
+        true -> true,
+        false -> bodies_strictly_ascending_loop(bodies, 1u64)
+    }
+}
+
+machine machines_strictly_ascending_loop(
+    machines: @[u32],
+    index: u64
+) -> bool
+    requires index >= 1u64 && index <= machines.length
+    terminates by machines.length - index
+{
+    transition index < machines.length {
+        false -> true,
+        true ->
+            match machines[index - 1u64] < machines[index] {
+                true -> machines_strictly_ascending_loop(machines, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine machines_strictly_ascending(
+    machines: @[u32]
+) -> bool {
+    transition machines.length <= 1u64 {
+        true -> true,
+        false -> machines_strictly_ascending_loop(machines, 1u64)
+    }
+}
+
+machine bsearch_body_by_machine(
+    bodies: @[SelectedFunctionBodyIdentity],
+    target_machine: u32,
+    low: u64,
+    span: u64
+) -> BodyLookup
+    requires low <= bodies.length
+    requires span <= bodies.length - low
+    ensures !result.found || result.position < bodies.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> BodyLookup { found: false, position: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_minus_one && half < bodies.length - low {
+                false -> BodyLookup { found: false, position: 0u64 },
+                true -> {
+                    let mid: u64 = low + half;
+                    let mid_machine: u32 = bodies[mid].machine_id;
+                    match mid_machine == target_machine {
+                        true -> BodyLookup { found: true, position: mid },
+                        false ->
+                            match mid_machine < target_machine {
+                                true -> bsearch_body_by_machine(bodies, target_machine, mid + 1u64, span_minus_one - half),
+                                false -> bsearch_body_by_machine(bodies, target_machine, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_after_body(
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    preferred_position: u64,
+    target_machine: u32
+) -> BodyLookup
+    ensures !result.found || result.position < after_bodies.length
+{
+    transition preferred_position < after_bodies.length {
+        true ->
+            match after_bodies[preferred_position].machine_id == target_machine {
+                true -> BodyLookup { found: true, position: preferred_position },
+                false -> bsearch_body_by_machine(after_bodies, target_machine, 0u64, after_bodies.length)
+            },
+        false -> bsearch_body_by_machine(after_bodies, target_machine, 0u64, after_bodies.length)
+    }
+}
+
+machine filter_retained_ranges_loop(
+    before_bodies: @[SelectedFunctionBodyIdentity],
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    input_range_machines: @[u32],
+    range_index: u64,
+    out_retained: @mutable [u32],
+    written: u64
+) -> RetainedRangeFilterResult
+    requires range_index <= input_range_machines.length
+    requires written <= out_retained.length
+    ensures result.retained_count <= out_retained.length
+    terminates by input_range_machines.length - range_index
+{
+    transition range_index < input_range_machines.length {
+        false -> RetainedRangeFilterResult { ok: true, retained_count: written },
+        true -> {
+            let machine_id: u32 = input_range_machines[range_index];
+            let before_lk: BodyLookup = bsearch_body_by_machine(before_bodies, machine_id, 0u64, before_bodies.length);
+            let keep: bool = match before_lk.found {
+                false -> false,
+                true -> {
+                    let after_lk: BodyLookup = find_after_body(after_bodies, before_lk.position, machine_id);
+                    match after_lk.found {
+                        false -> false,
+                        true -> before_bodies[before_lk.position].body_digest == after_bodies[after_lk.position].body_digest
+                    }
+                }
+            };
+            match keep {
+                false -> filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, out_retained, written),
+                true -> {
+                    transition written < out_retained.length {
+                        false -> RetainedRangeFilterResult { ok: false, retained_count: written },
+                        true -> {
+                            out_retained[written] = machine_id;
+                            filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, out_retained, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine filter_retained_selected_value_ranges(
+    before_bodies: @[SelectedFunctionBodyIdentity],
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    input_range_machines: @[u32],
+    out_retained: @mutable [u32]
+) -> RetainedRangeFilterResult
+    ensures result.retained_count <= out_retained.length
+{
+    let sorted_ok: bool = bodies_strictly_ascending(before_bodies) && bodies_strictly_ascending(after_bodies) && machines_strictly_ascending(input_range_machines);
+    match sorted_ok {
+        false -> RetainedRangeFilterResult { ok: false, retained_count: 0u64 },
+        true -> filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, 0u64, out_retained, 0u64)
+    }
+}
+
+public machine validate_retained_selected_value_ranges(
+    before_bodies: @[SelectedFunctionBodyIdentity],
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    input_range_machines: @[u32],
+    output_range_machines: @[u32],
+    expected_scratch: @mutable [u32]
+) -> bool {
+    let expected: RetainedRangeFilterResult = filter_retained_selected_value_ranges(before_bodies, after_bodies, input_range_machines, expected_scratch);
+    transition expected.ok && expected.retained_count == output_range_machines.length {
+        false -> false,
+        true -> prefix_equal_u32(output_range_machines, expected_scratch, expected.retained_count, 0u64)
+    }
+}
