@@ -151,12 +151,19 @@ public machine test_intrinsic_plan_and_byte_narrowing()
     ];
     mutable entail: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let prep: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(@domains[..], @restrictions[..], @mutable plan[..], @mutable entail[..]);
-    require_true(prep.plan_len == 1u64 && prep.entail_len == 1u64);
-    require_true(|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 1u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 2u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 3u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 2u64, 1u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 1u64, 20u64));
+    require_true(!prep.overflow && prep.plan_len == 1u64 && prep.entail_len == 1u64);
+    let plan_ovf: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(@domains[..], @restrictions[..], @mutable plan[0u64..0u64], @mutable entail[..]);
+    require_true(plan_ovf.overflow);
+    let entail_ovf: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(@domains[..], @restrictions[..], @mutable plan[..], @mutable entail[0u64..0u64]);
+    require_true(entail_ovf.overflow);
+    // Re-populate plan and entail for entailment assertions below.
+    let prep2: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(@domains[..], @restrictions[..], @mutable plan[..], @mutable entail[..]);
+    require_true(!prep2.overflow && prep2.plan_len == 1u64 && prep2.entail_len == 1u64);
+    require_true(|psm|::intrinsic_entails(@plan[..], prep2.plan_len, @entail[..], 1u64, 1u64, 10u64));
+    require_true(!|psm|::intrinsic_entails(@plan[..], prep2.plan_len, @entail[..], 1u64, 2u64, 10u64));
+    require_true(!|psm|::intrinsic_entails(@plan[..], prep2.plan_len, @entail[..], 1u64, 3u64, 10u64));
+    require_true(!|psm|::intrinsic_entails(@plan[..], prep2.plan_len, @entail[..], 2u64, 1u64, 10u64));
+    require_true(!|psm|::intrinsic_entails(@plan[..], prep2.plan_len, @entail[..], 1u64, 1u64, 20u64));
 
     let ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_ASCII_ONLY };
     let utf8: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_VALID_UTF8 };

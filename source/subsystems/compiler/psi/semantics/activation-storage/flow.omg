@@ -604,6 +604,29 @@ machine seed_suspending_worklist_loop(
     }
 }
 
+data CallerEdgeResult [copy] {
+    worklist_length: u64;
+    malformed: bool;
+}
+
+machine mark_all_suspending_loop(
+    is_suspending: @mutable [bool],
+    machine_count: u64,
+    machine_slot: u64
+)
+    requires machine_count <= is_suspending.length
+    requires machine_slot <= machine_count
+    terminates by machine_count - machine_slot
+{
+    transition machine_slot >= machine_count {
+        true -> {},
+        false -> {
+            is_suspending[machine_slot] = true;
+            mark_all_suspending_loop(is_suspending, machine_count, machine_slot + 1u64)
+        }
+    }
+}
+
 machine propagate_caller_edges_loop(
     is_suspending: @mutable [bool],
     machine_count: u64,
@@ -612,38 +635,42 @@ machine propagate_caller_edges_loop(
     edge_end: u64,
     worklist: @mutable [u64],
     worklist_length: u64
-) -> u64
+) -> CallerEdgeResult
     requires machine_count <= is_suspending.length
     requires machine_count <= worklist.length
     requires edge_cursor <= edge_end
     requires edge_end <= caller_slots.length
     requires worklist_length <= worklist.length
-    ensures result <= worklist.length
+    ensures result.worklist_length <= worklist.length
     terminates by edge_end - edge_cursor
 {
     transition edge_cursor >= edge_end {
-        true -> worklist_length,
+        true -> CallerEdgeResult { worklist_length: worklist_length, malformed: false },
         false -> {
             let caller_slot: u64 = caller_slots[edge_cursor];
             transition caller_slot < machine_count && caller_slot < is_suspending.length {
-                false -> propagate_caller_edges_loop(is_suspending, machine_count, caller_slots, edge_cursor + 1u64, edge_end, worklist, worklist_length),
+                false -> CallerEdgeResult { worklist_length: worklist_length, malformed: true },
                 true -> {
-                    transition !is_suspending[caller_slot] && worklist_length < worklist.length {
-                        true -> {
-                            is_suspending[caller_slot] = true;
-                            worklist[worklist_length] = caller_slot;
-                            propagate_caller_edges_loop(
-                                is_suspending,
-                                machine_count,
-                                caller_slots,
-                                edge_cursor + 1u64,
-                                edge_end,
-                                worklist,
-                                worklist_length + 1u64
-                            )
-                        },
-                        false ->
-                            propagate_caller_edges_loop(is_suspending, machine_count, caller_slots, edge_cursor + 1u64, edge_end, worklist, worklist_length)
+                    transition is_suspending[caller_slot] {
+                        true -> propagate_caller_edges_loop(is_suspending, machine_count, caller_slots, edge_cursor + 1u64, edge_end, worklist, worklist_length),
+                        false -> {
+                            transition worklist_length < worklist.length {
+                                false -> CallerEdgeResult { worklist_length: worklist_length, malformed: true },
+                                true -> {
+                                    is_suspending[caller_slot] = true;
+                                    worklist[worklist_length] = caller_slot;
+                                    propagate_caller_edges_loop(
+                                        is_suspending,
+                                        machine_count,
+                                        caller_slots,
+                                        edge_cursor + 1u64,
+                                        edge_end,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -659,55 +686,53 @@ machine drain_suspending_worklist_loop(
     worklist: @mutable [u64],
     worklist_length: u64,
     remaining_steps: u64
-)
+) -> bool
     requires machine_count <= is_suspending.length
     requires machine_count <= worklist.length
     requires machine_count < caller_offsets.length
     requires worklist_length <= worklist.length
     terminates by remaining_steps
 {
-    transition remaining_steps == 0u64 || worklist_length == 0u64 {
-        true -> {
-        },
+    transition worklist_length == 0u64 {
+        true -> true,
         false -> {
-            let popped_length: u64 = worklist_length - 1u64;
-            let callee_slot: u64 = worklist[popped_length];
-            transition callee_slot < machine_count {
-                false ->
-                    drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, popped_length, remaining_steps - 1u64),
-                true -> {
-                    let edge_start: u64 = caller_offsets[callee_slot];
-                    let edge_end: u64 = caller_offsets[callee_slot + 1u64];
-                    transition edge_start <= edge_end && edge_end <= caller_slots.length {
-                        false ->
-                            drain_suspending_worklist_loop(
-                                is_suspending,
-                                machine_count,
-                                caller_offsets,
-                                caller_slots,
-                                worklist,
-                                popped_length,
-                                remaining_steps - 1u64
-                            ),
+            transition remaining_steps == 0u64 {
+                true -> false,
+                false -> {
+                    let popped_length: u64 = worklist_length - 1u64;
+                    let callee_slot: u64 = worklist[popped_length];
+                    transition callee_slot < machine_count {
+                        false -> false,
                         true -> {
-                            let next_length: u64 = propagate_caller_edges_loop(
-                                is_suspending,
-                                machine_count,
-                                caller_slots,
-                                edge_start,
-                                edge_end,
-                                worklist,
-                                popped_length
-                            );
-                            drain_suspending_worklist_loop(
-                                is_suspending,
-                                machine_count,
-                                caller_offsets,
-                                caller_slots,
-                                worklist,
-                                next_length,
-                                remaining_steps - 1u64
-                            )
+                            let edge_start: u64 = caller_offsets[callee_slot];
+                            let edge_end: u64 = caller_offsets[callee_slot + 1u64];
+                            transition edge_start <= edge_end && edge_end <= caller_slots.length {
+                                false -> false,
+                                true -> {
+                                    let edge_res: CallerEdgeResult = propagate_caller_edges_loop(
+                                        is_suspending,
+                                        machine_count,
+                                        caller_slots,
+                                        edge_start,
+                                        edge_end,
+                                        worklist,
+                                        popped_length
+                                    );
+                                    transition edge_res.malformed {
+                                        true -> false,
+                                        false ->
+                                            drain_suspending_worklist_loop(
+                                                is_suspending,
+                                                machine_count,
+                                                caller_offsets,
+                                                caller_slots,
+                                                worklist,
+                                                edge_res.worklist_length,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -753,6 +778,12 @@ public machine propagate_suspending_machines(
     ensures result <= machine_count
 {
     let initial_length: u64 = seed_suspending_worklist_loop(@is_suspending[..], machine_count, worklist, 0u64, 0u64);
-    drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, initial_length, machine_count);
-    count_suspending_loop(@is_suspending[..], machine_count, 0u64, 0u64)
+    let ok: bool = drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, initial_length, machine_count);
+    transition ok {
+        false -> {
+            mark_all_suspending_loop(is_suspending, machine_count, 0u64);
+            machine_count
+        },
+        true -> count_suspending_loop(@is_suspending[..], machine_count, 0u64, 0u64)
+    }
 }
