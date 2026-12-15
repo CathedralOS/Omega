@@ -41,9 +41,9 @@ public machine refusal(
                 bounds.arena_index != declaration.ranking_range.arena_index || (bounds.arena_index != 0 && (bounds.generation != generation || declaration.ranking_range.generation != generation)) ->
                     |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                 written && view == |catalog|::RANKING_VIEW_NAT_BOUNDED_DISTANCE && rank.subjects.count == 2 && rank.view_arguments.count == 0 ->
-                    distance(tables, typed, bounds, first, first + 1),
+                    distance(tables, typed, prepared, bounds, first, first + 1),
                 written && view == |catalog|::RANKING_VIEW_NAT_INCREASING_TO && rank.subjects.count == 1 && rank.view_arguments.count == 1 ->
-                    distance(tables, typed, bounds, first, rank.view_arguments.start.arena_index as u64),
+                    distance(tables, typed, prepared, bounds, first, rank.view_arguments.start.arena_index as u64),
                 rank.subjects.count != 1 || rank.view_arguments.count != 0 -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 _ -> {
                     let subject: Operand = operand(tables, typed, first);
@@ -52,9 +52,9 @@ public machine refusal(
                         subject.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                         !admits(@typed.pool, subject.ty, kind, rank.view, view, written, bounds.arena_index != 0) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                         _ -> {
-                            let error: u8 = check_input(tables, typed, subject.handle, subject.ty, true);
+                            let error: u8 = check_input(tables, typed, prepared, subject.handle, subject.ty, true);
                             transition error == |lpir|::LOWER_REFUSAL_NONE {
-                                true -> range_refusal(tables, typed, bounds, subject.ty, kind),
+                                true -> range_refusal(tables, typed, prepared, bounds, subject.ty, kind),
                                 false -> error
                             }
                         }
@@ -162,6 +162,7 @@ machine operand(
 machine distance(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     bounds: |rel|::PageHandle,
     first: u64,
     second: u64
@@ -178,13 +179,13 @@ machine distance(
         lower.ty == |tside|::TYPE_NONE || upper.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         !catalog_natural(@typed.pool, ty) || (plan.upper_context != |rankings|::CTX_FROM_LOWER && upper.ty != ty) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
         _ -> {
-            let error: u8 = check_input(tables, typed, lower.handle, ty, true);
+            let error: u8 = check_input(tables, typed, prepared, lower.handle, ty, true);
             transition error == |lpir|::LOWER_REFUSAL_NONE {
                 false -> error,
                 true -> {
-                    let upper_error: u8 = check_input(tables, typed, upper.handle, ty, true);
+                    let upper_error: u8 = check_input(tables, typed, prepared, upper.handle, ty, true);
                     transition upper_error == |lpir|::LOWER_REFUSAL_NONE {
-                        true -> range_refusal(tables, typed, bounds, ty, |tside|::TY_KIND_INT),
+                        true -> range_refusal(tables, typed, prepared, bounds, ty, |tside|::TY_KIND_INT),
                         false -> upper_error
                     }
                 }
@@ -207,6 +208,7 @@ machine catalog_natural(
 machine range_refusal(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     bounds: |rel|::PageHandle,
     ty: u32,
     kind: u8
@@ -222,9 +224,9 @@ machine range_refusal(
         _ ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Range { expression } -> {
-                    let lower: u8 = check_input(tables, typed, expression.start, result, false);
+                    let lower: u8 = check_input(tables, typed, prepared, expression.start, result, false);
                     transition lower == |lpir|::LOWER_REFUSAL_NONE {
-                        true -> check_input(tables, typed, expression.end, result, false),
+                        true -> check_input(tables, typed, prepared, expression.end, result, false),
                         false -> lower
                     }
                 },
@@ -253,6 +255,7 @@ data Step [copy] {
 machine inspect(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     item: Pending,
     referent: bool,
     cast_source: bool
@@ -292,7 +295,7 @@ machine inspect(
                                 expression.policy != |numeric|::ARITH_EXACT -> unsupported,
                                 // Anonymous calculations land as a whole. Their
                                 // intermediates need not fit the destination.
-                                actual == |tside|::TYPE_UNTYPED_INT -> Step { .. },
+                                actual == |tside|::TYPE_UNTYPED_INT -> folded(@typed.pool, prepared, index, ty),
                                 !admitted -> unsupported,
                                 _ ->
                                     Step {
@@ -329,6 +332,35 @@ machine inspect(
     }
 }
 
+// read/typing/casts.rs and read/bodies/expressions: an anonymous
+// calculation has one landing. Intermediate values use no target width.
+machine folded(
+    pool: @|tside|::TypePool,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    index: u64,
+    ty: u32
+) -> Step {
+    transition index > 0 && index <= prepared.expr_const.length {
+        false -> Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. },
+        true -> {
+            let value: |pside|::ConstValue = prepared.expr_const[index - 1];
+            transition {
+                value.kind != |pside|::CONST_INT && value.kind != |pside|::CONST_UINT -> Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. },
+                _ -> {
+                    let literal: |numbers|::IntegerLiteral = match value.kind == |pside|::CONST_INT {
+                        true -> |numbers|::int_lit_from_value(value.i64_val),
+                        false -> |numbers|::IntegerLiteral { magnitude: value.u64_val, .. }
+                    };
+                    match fits(pool, literal, ty) {
+                        true -> Step { .. },
+                        false -> Step { error: |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine fits(
     pool: @|tside|::TypePool,
     value: |numbers|::IntegerLiteral,
@@ -356,23 +388,25 @@ machine fits(
 machine check_input(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     handle: |rel|::PageHandle,
     expected: u32,
     subject: bool
 ) -> u8 {
-    let root: Step = inspect(tables, typed, Pending { handle: handle, expected: expected }, subject, false);
+    let root: Step = inspect(tables, typed, prepared, Pending { handle: handle, expected: expected }, subject, false);
     transition {
         root.children == 0 -> root.error,
         tables.expressions.count > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             mutable pending: [Pending; |exprs|::EXPRESSION_CAPACITY];
-            visit(tables, typed, root, @mutable pending[..], 0, tables.expressions.count)
+            visit(tables, typed, prepared, root, @mutable pending[..], 0, tables.expressions.count)
         }
     }
 
     machine visit(
         tables: @|trees|::SyntaxTreeTables,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         step: Step,
         pending: @mutable [Pending],
         depth: u64,
@@ -384,17 +418,17 @@ machine check_input(
             remaining == 0 || depth > pending.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
             step.error != |lpir|::LOWER_REFUSAL_NONE || (step.children == 0 && depth == 0) -> step.error,
             step.children == 0 && depth > 0 -> {
-                let next: Step = inspect(tables, typed, pending[depth - 1], false, false);
-                visit(tables, typed, next, pending, depth - 1, remaining - 1)
+                let next: Step = inspect(tables, typed, prepared, pending[depth - 1], false, false);
+                visit(tables, typed, prepared, next, pending, depth - 1, remaining - 1)
             },
             step.children == 1 -> {
-                let next: Step = inspect(tables, typed, step.first, step.referent, step.cast_source);
-                visit(tables, typed, next, pending, depth, remaining - 1)
+                let next: Step = inspect(tables, typed, prepared, step.first, step.referent, step.cast_source);
+                visit(tables, typed, prepared, next, pending, depth, remaining - 1)
             },
             depth < pending.length -> {
                 pending[depth] = step.second;
-                let next: Step = inspect(tables, typed, step.first, false, false);
-                visit(tables, typed, next, pending, depth + 1, remaining - 1)
+                let next: Step = inspect(tables, typed, prepared, step.first, false, false);
+                visit(tables, typed, prepared, next, pending, depth + 1, remaining - 1)
             },
             _ -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE
         }
