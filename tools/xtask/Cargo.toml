@@ -14,6 +14,7 @@ package-compilation = { path = "../../source-rust/subsystems/compiler/build/inpu
 target = { path = "../../source-rust/subsystems/compiler/psi-to-native/targets/target", optional = true }
 bounded-process = { path = "../../source-rust/foundation/bounded-process" }
 omega-source = { path = "../../source-rust/subsystems/source" }
+optimization-selections = { path = "../../source-rust/subsystems/compiler/foundation/optimization-selections" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10.9"

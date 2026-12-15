@@ -2243,6 +2243,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         }
     };
     let root = crate::repo_root()?;
+    crate::optimization_inventory::audit(&root).map_err(|error| {
+        eprintln!("optimization inventory: {error}");
+        1
+    })?;
     let output = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(&root)

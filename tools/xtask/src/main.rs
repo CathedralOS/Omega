@@ -31,6 +31,7 @@ mod execution;
 mod fmt;
 mod gamma_invoke;
 mod host_ceiling;
+mod optimization_inventory;
 mod portable_services;
 mod producer;
 mod provenance;

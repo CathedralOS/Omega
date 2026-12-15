@@ -44,6 +44,8 @@ fn execute(
     if source["tracked_changes"] != "" {
         return Err("qualification requires a clean committed source tree".to_owned());
     }
+    let inventory = crate::optimization_inventory::audit(root)?;
+    execution::write_json(&directory.join("optimization-inventory.json"), &inventory)?;
     let archive = directory.join("source.zip");
     let status = execution::run(
         Command::new("git")
