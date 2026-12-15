@@ -88,10 +88,7 @@ pub(super) fn resolve_structural_uses(
                     continue;
                 };
                 let instruction = &block.instructions[index];
-                if matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
-                ) {
+                if super::is_byte_copy(instruction.kind) {
                     let Some(use_index) = snapshot_copy::source_use(
                         block,
                         index,
