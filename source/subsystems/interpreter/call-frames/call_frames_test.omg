@@ -83,6 +83,19 @@ machine test_call_frame_transfer_and_contract()
     assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_OK);
     assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, true, false) == |cf|::FRAME_DEST_OCCUPIED);
     assert_true(|cf|::validate_structural_result_call(10u64, 11u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_CONTRACT_MISMATCH);
+    assert_true(|cf|::validate_structural_result_call(10u64, 10u64, 99u64, 99u64, true, true, false, false) == |cf|::FRAME_CONTRACT_MISMATCH);
+
+    // Over-capacity count and unknown access/multiplicity tags fail closed.
+    let too_many: |cf|::TransferPlan = |cf|::plan_transferred_call_sources([empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 9u64);
+    assert_true(too_many.status == |cf|::FRAME_INVALID_INPUT);
+    let bad_access: |cf|::CallArgBinding = |cf|::CallArgBinding {
+        source_place: 4u64,
+        arg_access: 9u64,
+        path_empty: true,
+        param_multiplicity: |cf|::MULT_LINEAR,
+        source_live: true
+    };
+    assert_true(|cf|::plan_transferred_call_sources([bad_access, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 1u64).status == |cf|::FRAME_INVALID_INPUT);
 }
 
 machine test_component_contents_rehoming()
