@@ -1964,6 +1964,71 @@ public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
     require_ok(workspace.lowered.insts[2].op == |lpir|::OP_MUL && workspace.lowered.insts[2].imm_u64 == 2);
 }
 
+public machine test_nested_application_helpers_keep_their_lexical_names()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let answer: u64 = finish(7u64); transition answer == 7u64 { true -> {}, false -> { crash Trap; } } machine finish(value: u64) -> u64 { pass(value) machine pass(value: u64) -> u64 { value } } } machine other() { finish(); machine finish() {} }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(!|envelope|::has_checked_application_entry(@workspace, "finish"));
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.entry_machine_id == 1);
+    require_ok(publication.publication.input.machine_count == 5);
+    check_name(@publication, 0, "root::main");
+    check_name(@publication, 1, "root::main::finish");
+    check_name(@publication, 2, "root::main::finish::pass");
+    check_name(@publication, 4, "root::other::finish");
+    let hidden: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("finish", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!hidden.ok && hidden.written == 0);
+
+    machine check_name(
+        publication: @|envelope|::ApplicationPublicationWorkspace,
+        index: u64,
+        expected: @[u8]
+    )
+        requires index < publication.publication.input.machines.length
+        crashes? Trap
+    {
+        let start: u64 = publication.publication.input.machines[index].name_start;
+        let length: u64 = publication.publication.input.machines[index].name_len;
+        require_ok(|text|::source_bytes_eq(
+            @publication.publication.input.name_pool[..],
+            |text|::SourceByteRange { start: start, end: start +| length },
+            expected,
+            |text|::SourceByteRange { start: 0, end: expected.length }
+        ));
+    }
+}
+
+public machine test_nested_application_checks_every_helper_contract()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() { machine helper() { machine fail() crashes Trap { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let unsupported: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        "main",
+        2,
+        @workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(!unsupported.ok && unsupported.written == 0);
+    let allowed: @[u8] = "machine main() crashes? Trap { helper(); machine helper() crashes? Trap { crash Trap; } }";
+    require_ok(|envelope|::parse_through_check_text(allowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0);
+    workspace.parsed.roots.tables.nested_machines.used = 0;
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!missing.ok && missing.written == 0);
+}
+
 public machine test_nested_crash_routes_belong_to_the_declaring_machine()
     satisfies ResolvePipelineTests::run
     crashes? Trap

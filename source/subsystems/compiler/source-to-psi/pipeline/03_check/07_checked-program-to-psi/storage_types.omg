@@ -77,6 +77,68 @@ public data Name [copy] {
     full: bool;
 }
 
+// Nested helpers in different lexical scopes may have the same spelling.
+// Follow resolved parents, then write the path from the outer machine in.
+// The publication's machine budget bounds both depth and malformed cycles.
+public machine push_machine_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    mutable path: [u32; |canonical_publish|::CANONICAL_MAX_MACHINES];
+    collect(resolved, symbol, @mutable path[..], 0, input)
+
+    machine collect(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        path: @mutable [u32],
+        depth: u64,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> Name
+        requires depth <= path.length
+        terminates by path.length - depth
+    {
+        let slot: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || depth == path.length ->
+                Name { .. },
+            resolved.symbol_kind[slot] == |resolved_table|::KIND_STATE -> {
+                path[depth] = symbol;
+                collect(resolved, resolved.symbol_parent[slot], path, depth + 1, input)
+            },
+            depth > 0 && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE -> Name { .. },
+            _ -> {
+                let outer: Name = push_name(resolved, symbol, "root::", input);
+                transition outer.len == 0 {
+                    true -> outer,
+                    false -> append(resolved, @path[..depth], outer.start, input)
+                }
+            }
+        }
+    }
+
+    machine append(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        path: @[u32],
+        start: u64,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> Name
+        terminates by path.length
+    {
+        transition path.length == 0 {
+            true -> Name { start: start, len: input.name_len -| start, .. },
+            false -> {
+                let last: u64 = path.length - 1;
+                let child: Name = push_name(resolved, path[last], "::", input);
+                transition child.len == 0 {
+                    true -> child,
+                    false -> append(resolved, @path[..last], start, input)
+                }
+            }
+        }
+    }
+}
+
 public machine push_name(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     symbol: u32,

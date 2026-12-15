@@ -454,7 +454,7 @@ machine direct_application(
     terminates by roots.count - index
 {
     transition {
-        index == roots.count -> supported_statements(roots, workspace, 0),
+        index == roots.count -> supported_helpers(roots, 0) && supported_statements(roots, workspace, 0),
         index >= roots.items.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
@@ -469,13 +469,7 @@ machine direct_application(
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
-                |parser|::Root::Machine { declaration } ->
-                    !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
-                        && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
-                        @roots.clauses,
-                        declaration.clauses.start.arena_index as u64,
-                        declaration.clauses.count as u64
-                    ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 && declaration.nested_machines.count == 0,
+                |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
                 _ -> false
             };
             transition supported {
@@ -484,6 +478,45 @@ machine direct_application(
             }
         }
     }
+}
+
+// The parser stores all descendants on one page. Check each helper once,
+// including uncalled siblings. Their bodies share the file's statement
+// and expression tables, and entry selection still requires a root symbol.
+machine supported_helpers(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool
+    requires index <= roots.tables.nested_machines.items.length
+    terminates by roots.tables.nested_machines.items.length - index
+{
+    transition {
+        index == roots.tables.nested_machines.used as u64 -> true,
+        index >= roots.tables.nested_machines.items.length -> false,
+        _ -> {
+            let helper: |machine_decl|::Machine = roots.tables.nested_machines.items[index];
+            transition helper.is_public || !supported_machine(roots, helper) {
+                true -> false,
+                false -> supported_helpers(roots, index + 1)
+            }
+        }
+    }
+}
+
+machine supported_machine(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine
+) -> bool {
+    let children: |rel|::PageHandleSpan = declaration.nested_machines;
+    let first: u64 = children.start.arena_index as u64;
+    let used: u64 = roots.tables.nested_machines.used as u64;
+    let valid_children: bool = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
+    valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
+        && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
+        @roots.clauses,
+        declaration.clauses.start.arena_index as u64,
+        declaration.clauses.count as u64
+    ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
 }
 
 // Only unguarded possible crashes have a complete application contract.
