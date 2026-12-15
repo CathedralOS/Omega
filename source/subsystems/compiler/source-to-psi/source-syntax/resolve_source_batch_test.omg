@@ -359,7 +359,7 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
     let name: u32 = |side|::lookup_name_id(@symbols.names, "Counter::Rank");
     let rank: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MEASURE);
     let next: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Next"), |side|::NS_MEASURE);
-    check(rank > 0 && (rank as u64) <= symbols.symbol_is_public.length && !symbols.symbol_is_public[(rank as u64) - 1]);
+    check(rank > 0 && (rank as u64) - 1 < symbols.symbol_is_public.length && !symbols.symbol_is_public[(rank as u64) - 1]);
     check(next != 0 && next != rank);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE | |side|::NS_MATHEMATICAL) == 0);
     let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
