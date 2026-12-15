@@ -28,6 +28,9 @@ use envelope.omg as env;
 use entry_receipt.omg as er;
 use canonical_publish.omg as canon;
 use program_interfaces.omg as interfaces;
+use calling_policy_requests.omg as policies;
+use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
+use {compiler_foundation}/semantic-records/identity.omg as abi_identity;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/operation_evidence.omg as oevd;
 
@@ -1422,6 +1425,66 @@ public machine test_canonical_entry_contracts(
     require_ok(selected(bufs, published.written, "windows_x86_64"));
     require_ok(!selected(bufs, published.written, "linux_aarch64"));
     require_ok(!selected(bufs, published.written, ""));
+    require_ok(!executable(bufs, published.written));
+    let requirement: |ssw|::ByteSpan = text(@mutable bufs.input, "Entry::call");
+    let reason: |ssw|::ByteSpan = text(@mutable bufs.input, "no policy");
+    let operand: |ssw|::ByteSpan = text(@mutable bufs.input, "T");
+    // Framed FNV-1a of Entry::call, App and the type operand T at ordinal zero.
+    let signature: u64 = 9667183479448375686u64;
+    bufs.input.interfaces.calling.operand_count = 1;
+    bufs.input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
+        ordinal: 0u32,
+        kind: 0u8,
+        id_start: operand.start,
+        id_len: operand.len
+    };
+    bufs.input.interfaces.calling.abi_count = 1;
+    bufs.input.interfaces.calling.abis[0] = |policies|::Abi {
+        id: signature,
+        requirement: requirement,
+        application: application,
+        operands: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    bufs.input.interfaces.calling.request_count = 1;
+    bufs.input.interfaces.calling.requests[0] = |policies|::Request {
+        declaration: declaration,
+        custody: |publication|::custody_package(sample_digest(17)),
+        display_name: declaration,
+        instances: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    bufs.input.interfaces.calling.instance_count = 1;
+    bufs.input.interfaces.calling.instances[0] = |policies|::Instance {
+        application: application,
+        declaration: 1u32,
+        machine_id: 1,
+        signatures: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    bufs.input.interfaces.calling.signature_count = 1;
+    bufs.input.interfaces.calling.signatures[0] = signature;
+    let supplied: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(supplied.ok && bufs.scratch.metadata.calling_custody_count == 1 && executable(bufs, supplied.written));
+    bufs.input.interfaces.calling.request_count = 2;
+    bufs.input.interfaces.calling.requests[1] = bufs.input.interfaces.calling.requests[0];
+    bufs.input.interfaces.calling.requests[1].custody = |publication|::custody_package(sample_digest(18));
+    rejected(bufs);
+    bufs.input.interfaces.calling.request_count = 1;
+    bufs.input.interfaces.calling.abis[0].id = 7;
+    rejected(bufs);
+    bufs.input.interfaces.calling.abis[0].id = signature;
+    bufs.input.interfaces.calling.signatures[0] = 7;
+    rejected(bufs);
+    bufs.input.interfaces.calling.signatures[0] = signature;
+    bufs.input.interfaces.calling.instances[0].declaration = 2u32;
+    rejected(bufs);
+    bufs.input.interfaces.calling.instances[0].declaration = 1u32;
+    bufs.input.interfaces.calling.instances[0].machine_id = 0;
+    bufs.input.interfaces.calling.instances[0].machine_refusal = reason;
+    let refused: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(refused.ok && !executable(bufs, refused.written) && selected(bufs, refused.written, "linux_x86_64"));
+    |policies|::clear(@mutable bufs.input.interfaces.calling);
     bufs.input.interfaces.entries[1].target = linux;
     rejected(bufs);
     bufs.input.interfaces.entries[1].target = windows;
@@ -1441,6 +1504,38 @@ public machine test_canonical_entry_contracts(
     rejected(bufs);
     |canon|::reset_publish_input(@mutable bufs.input);
     require_ok(bufs.input.interfaces.schema_count == 0 && bufs.input.interfaces.entry_count == 0);
+
+    machine executable(
+        bufs: @mutable PublishTestBufs,
+        length: u64
+    ) -> bool {
+        mutable tables: |catalog|::ModuleCatalogTables;
+        transition length <= bufs.artifact.length {
+            false -> false,
+            true -> {
+                match |mi|::read(
+                        @bufs.artifact[..length],
+                        |cm|::default_load_limits(),
+                        @mutable bufs.scratch.identity_slots[..],
+                        @mutable bufs.scratch.pub_bytes[..],
+                        @mutable bufs.scratch.metadata,
+                        @mutable tables
+                    ) {
+                    |mi|::ModuleInspection::Module { summary } -> {
+                        let start: u64 = summary.sections.semantic_start;
+                        let size: u64 = summary.sections.semantic_len;
+                        start <= length && size <= length - start && |contracts|::entry_for_execution(
+                            @bufs.artifact[start..start + size],
+                            @summary.counts,
+                            @tables,
+                            "linux_x86_64"
+                        ) == 1
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
 
     machine rejected(
         bufs: @mutable PublishTestBufs
