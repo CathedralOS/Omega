@@ -140,8 +140,8 @@ public machine test_argument_roots_and_projected_results()
     require_true(r_view.error == |usc|::ERR_OK);
     require_true(r_view.source_block == 6u64);
 
-    // Projected call-result store fragments
-    mutable calls: [|usc|::CallResultRow; 16];
+    // Projected call-result store fragments (supports >16 rows via slice)
+    mutable calls: [|usc|::CallResultRow; 18];
     calls[0u64].psi_operation = 41u64;
     calls[0u64].place = 90u64;
     calls[0u64].home_producer = 41u64;
@@ -163,12 +163,22 @@ public machine test_argument_roots_and_projected_results()
 
     require_true(|usc|::has_store_fragments(@calls[0u64]));
     require_true(!|usc|::has_store_fragments(@calls[1u64]));
-    require_true(|usc|::find_unique_projected_result_source(@calls, 2u64, 90u64) == 0u64);
-    require_true(|usc|::find_unique_projected_result_source(@calls, 2u64, 91u64) == |usc|::MAX_CALLS);
+    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..2u64], 90u64) == 0u64);
+    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..2u64], 91u64) == 2u64);
+
+    // Unique match at index 17 (> old MAX_CALLS = 16) succeeds across 18-row slice.
+    calls[17u64] = calls[0u64];
+    calls[17u64].place = 99u64;
+    require_true(|usc|::find_unique_projected_result_source(@calls[..], 99u64) == 17u64);
 
     // Duplicate producer for same place must fail closed
     calls[2u64] = calls[0u64];
-    require_true(|usc|::find_unique_projected_result_source(@calls, 3u64, 90u64) == |usc|::MAX_CALLS);
+    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..3u64], 90u64) == 3u64);
+
+    // Malformed row location_count > MAX_LOCATIONS fails closed instead of being skipped.
+    calls[2u64].place = 92u64;
+    calls[2u64].location_count = 99u64;
+    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..3u64], 90u64) == 3u64);
 }
 
 public machine test_stores_case_and_borrowed_arrivals()
@@ -241,6 +251,15 @@ public machine test_stores_case_and_borrowed_arrivals()
     req_oob.dest_is_view = true;
     require_true(|usc|::validate_scalar_field_store(@ctx, @req_oob).error == |usc|::ERR_OK);
 
+    // Unknown dest_kind and u32 offset sum overflow must fail closed (even on view stores).
+    mutable req_bad_kind: |usc|::FieldStoreRequest = req_ok;
+    req_bad_kind.dest_kind = 99u8;
+    require_true(|usc|::validate_scalar_field_store(@ctx, @req_bad_kind).error == |usc|::ERR_NO_HOME);
+    mutable req_u32_ovf: |usc|::FieldStoreRequest = req_oob;
+    req_u32_ovf.carrier_byte_offset = |usc|::U32_MAX;
+    req_u32_ovf.scalar_byte_offset = 1u64;
+    require_true(|usc|::validate_scalar_field_store(@ctx, @req_u32_ovf).error == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
+
     // Write-only primitive store: Owned hits parameter directly, WriteOnlyBorrow hits block param,
     // and claimed home whole-root store fails closed with custody violation.
     let w_owned: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
@@ -288,8 +307,22 @@ public machine test_stores_case_and_borrowed_arrivals()
     );
     require_true(w_custody.error == |usc|::ERR_CUSTODY_VIOLATION);
 
-    // Pointer slots preparation
-    mutable raw_slots: [|usc|::RawPointerSlot; 16];
+    let w_bad_kind: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
+        @ctx,
+        99u8,
+        20u64,
+        55u64,
+        0u64,
+        200u64,
+        |usc|::ACCESS_OWNED,
+        |usc|::MULT_AFFINE,
+        24u64,
+        true
+    );
+    require_true(w_bad_kind.error == |usc|::ERR_NO_HOME);
+
+    // Pointer slots preparation (including >16 slots via prepare_pointer_slots_into)
+    mutable raw_slots: [|usc|::RawPointerSlot; 18];
     raw_slots[0u64] = |usc|::RawPointerSlot {
         byte_offset: 0u64,
         index_count: 2u64,
@@ -300,19 +333,29 @@ public machine test_stores_case_and_borrowed_arrivals()
         index_count: 3u64,
         scalar_descriptor: false
     };
-    let sp: |usc|::PointerSlotPlan = |usc|::prepare_pointer_slots(true, @raw_slots, 2u64);
+    raw_slots[17u64] = |usc|::RawPointerSlot {
+        byte_offset: 136u64,
+        index_count: 4u64,
+        scalar_descriptor: false
+    };
+    let sp: |usc|::PointerSlotPlan = |usc|::prepare_pointer_slots(true, @raw_slots[0u64..2u64]);
     require_true(sp.error == |usc|::ERR_OK);
     require_true(sp.slots[0u64].index_start == 0u64);
     require_true(sp.slots[0u64].index_end == 2u64);
     require_true(sp.slots[1u64].index_start == 2u64);
     require_true(sp.slots[1u64].index_end == 5u64);
 
+    mutable wide_out: [|usc|::PreparedPointerSlot; 18];
+    require_true(|usc|::prepare_pointer_slots_into(true, @raw_slots[..], @mutable wide_out[..]) == |usc|::ERR_OK);
+    require_true(wide_out[17u64].index_start == 5u64 && wide_out[17u64].index_end == 9u64);
+    require_true(|usc|::prepare_pointer_slots_into(true, @raw_slots[..], @mutable wide_out[0u64..17u64]) == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
+
     raw_slots[1u64].scalar_descriptor = true;
-    require_true(|usc|::prepare_pointer_slots(true, @raw_slots, 2u64).error == |usc|::ERR_UNREADABLE_OR_SCALAR_DESC);
+    require_true(|usc|::prepare_pointer_slots(true, @raw_slots[0u64..2u64]).error == |usc|::ERR_UNREADABLE_OR_SCALAR_DESC);
 
     // Structural case terminator lowering: 1 arm with empty bindings/cleanup (fast path),
-    // 1 arm with erased + payload field
-    mutable arms: [|usc|::CaseArmSpec; 16];
+    // 1 arm with erased + payload field, plus >16 arms via slice and payload u32 overflow check.
+    mutable arms: [|usc|::CaseArmSpec; 18];
     arms[0u64].case_id = 1u64;
     arms[0u64].declared_case_id = 1u64;
     arms[0u64].declared_fields[0u64] = |usc|::DeclaredCaseField { field_id: 1u64, is_erased: true, scalar_type: 0u64 };
@@ -338,18 +381,30 @@ public machine test_stores_case_and_borrowed_arrivals()
     };
     arms[1u64].payload_count = 1u64;
 
-    let csum: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @arms, 2u64);
+    let csum: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @arms[0u64..2u64]);
     require_true(csum.error == |usc|::ERR_OK);
     require_true(csum.edge_clones_skipped == 1u64);
     require_true(!csum.all_edges_trivial);
     require_true(csum.total_payloads == 1u64);
     require_true(csum.payload_offset_checksum == 24u64);
 
+    // 18-arm slice exceeds old MAX_CASES = 16 and succeeds.
+    let wide_csum: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 18u64, 18u64, @arms[..]);
+    require_true(wide_csum.error == |usc|::ERR_OK);
+    require_true(wide_csum.edge_clones_skipped == 17u64);
+    require_true(wide_csum.total_payloads == 1u64);
+
+    // Payload base_offset + lf.byte_offset exceeding U32_MAX fails closed.
+    mutable ovf_arms: [|usc|::CaseArmSpec; 2] = [arms[0u64], arms[1u64]];
+    ovf_arms[1u64].layout_fields[0u64].byte_offset = |usc|::U32_MAX - 8u64;
+    let c_ovf: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @ovf_arms[..]);
+    require_true(c_ovf.error == |usc|::ERR_PAYLOAD_MISMATCH);
+
     // When all arms have zero bindings and zero cleanup, skip reference_exits entirely
-    mutable trivial_arms: [|usc|::CaseArmSpec; 16] = arms;
+    mutable trivial_arms: [|usc|::CaseArmSpec; 2] = [arms[0u64], arms[1u64]];
     trivial_arms[1u64].target_structural_params = 0u64;
     trivial_arms[1u64].structural_bindings = 0u64;
-    let trivial_summary: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @trivial_arms, 2u64);
+    let trivial_summary: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @trivial_arms[..]);
     require_true(trivial_summary.error == |usc|::ERR_OK);
     require_true(trivial_summary.edge_clones_skipped == 2u64);
     require_true(trivial_summary.all_edges_trivial);
@@ -470,7 +525,7 @@ public machine test_stores_case_and_borrowed_arrivals()
     require_true(write_only_rejected.error == |usc|::ERR_ACCESS_MISMATCH);
 
     // Region bounds violation fails closed
-    let cbad: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(48u64, 24u64, 64u64, 2u64, 2u64, @arms, 2u64);
+    let cbad: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(48u64, 24u64, 64u64, 2u64, 2u64, @arms[0u64..2u64]);
     require_true(cbad.error == |usc|::ERR_REGION_BOUNDS);
 
     // Borrowed arrival merge: ptr-eq fast path, union+sort, and missing-key clearing
@@ -544,4 +599,19 @@ public machine test_stores_case_and_borrowed_arrivals()
     require_true(|usc|::merge_borrowed_arrivals(@mutable left, @bad_right));
     require_true(!left.slots[0u64].has_sources);
     require_true(left.slots[0u64].source_count == 0u64);
+
+    // Slice merge across >16 arrival slots merges slot 17 in place.
+    mutable wide_left: [|usc|::BorrowedArrivalSlot; 18];
+    wide_left[17u64].place = 500u64;
+    wide_left[17u64].has_sources = true;
+    wide_left[17u64].sources[0u64] = |usc|::BorrowedOrigin { root_id: 7u64, access: |usc|::ACCESS_SHARED_BORROW };
+    wide_left[17u64].source_count = 1u64;
+    mutable wide_right: [|usc|::BorrowedArrivalSlot; 18];
+    wide_right[17u64].place = 500u64;
+    wide_right[17u64].has_sources = true;
+    wide_right[17u64].sources[0u64] = |usc|::BorrowedOrigin { root_id: 3u64, access: |usc|::ACCESS_SHARED_BORROW };
+    wide_right[17u64].source_count = 1u64;
+    |usc|::merge_borrowed_arrival_slices(@mutable wide_left[..], @wide_right[..]);
+    require_true(wide_left[17u64].has_sources && wide_left[17u64].source_count == 2u64);
+    require_true(wide_left[17u64].sources[0u64].root_id == 3u64 && wide_left[17u64].sources[1u64].root_id == 7u64);
 }
