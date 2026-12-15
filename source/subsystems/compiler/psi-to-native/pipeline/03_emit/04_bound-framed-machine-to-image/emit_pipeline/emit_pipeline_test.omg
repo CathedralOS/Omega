@@ -194,6 +194,131 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
     }
 }
 
+public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_small(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. Linux x86-64 unit entry: emits `xor eax, eax` (31 c0) followed by 11-byte `exit_group(eax)` (13 bytes total).
+    seed_unit_program(|bound_ir|::BOUND_ARCH_X86_64, true, @mutable bufs.bound);
+    let x64_entry: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_entry.admitted && x64_entry.status == |emitter|::EMIT_OK);
+    require_ok(x64_entry.text_byte_length == 13u64);
+    require_ok(bufs.workspace.text_bytes[0] == 49u8 && bufs.workspace.text_bytes[1] == 192u8); // xor eax, eax
+
+    // 2. Windows x86-64 unit entry: emits `xor eax, eax; ret` (31 c0 c3, 3 bytes) and reports BUFFER_TOO_SMALL on 1-byte buffer.
+    let win_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_x64.admitted && win_x64.status == |emitter|::EMIT_OK);
+    require_ok(win_x64.text_byte_length == 3u64);
+    require_ok(bufs.workspace.text_bytes[0] == 49u8 && bufs.workspace.text_bytes[1] == 192u8 && bufs.workspace.text_bytes[2] == 195u8);
+    let win_small: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[0u64..1u64]
+    );
+    require_ok(!win_small.admitted && win_small.status == |emitter|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+
+    // 3. Helper unit function (`machine_id = 2` alongside entry `machine_id = 1`) on x86-64 emits plain `ret` (1 byte) without zeroing eax.
+    seed_unit_program(|bound_ir|::BOUND_ARCH_X86_64, true, @mutable bufs.bound);
+    bufs.bound.function_count = 2u64;
+    bufs.bound.block_count = 2u64;
+    bufs.bound.functions[1] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        spill_slot_count: 0u64,
+        has_calls: false,
+        ..
+    };
+    bufs.bound.blocks[1] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 0u64
+    };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let x64_helper: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_helper.admitted && x64_helper.text_byte_length == 14u64 && bufs.workspace.text_bytes[13] == 195u8);
+
+    // 4. macOS ARM64 unit entry: emits `movz x0, #0` (0xD280_0000) + `ret` (8 bytes).
+    seed_unit_program(|bound_ir|::BOUND_ARCH_AARCH64, true, @mutable bufs.bound);
+    let mac_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_arm.admitted && mac_arm.status == |emitter|::EMIT_OK);
+    require_ok(mac_arm.text_byte_length == 8u64);
+    require_ok(bufs.workspace.text_bytes[0] == 0u8 && bufs.workspace.text_bytes[1] == 0u8
+        && bufs.workspace.text_bytes[2] == 128u8 && bufs.workspace.text_bytes[3] == 210u8); // movz x0, #0
+
+    // 5. Windows ARM64 unit entry with 1-byte buffer reports BUFFER_TOO_SMALL.
+    let win_arm_small: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[0u64..1u64]
+    );
+    require_ok(!win_arm_small.admitted && win_arm_small.status == |emitter|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+
+    machine seed_unit_program(
+        arch: u8,
+        is_entry: bool,
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+    ) {
+        out_prog.admitted = true;
+        out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+        out_prog.refusal_site = 0u64;
+        out_prog.target_arch = arch;
+        out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+            true -> 1u8,
+            false -> 3u8
+        };
+        out_prog.entry_machine_id = match is_entry {
+            true -> 1u64,
+            false -> 99u64
+        };
+        out_prog.function_count = 1u64;
+        out_prog.block_count = 1u64;
+        out_prog.instruction_count = 0u64;
+        out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+            machine_id: 1u64,
+            entry_block_id: 1u64,
+            blocks_start: 0u64,
+            blocks_len: 1u64,
+            frame_size_bytes: 0u64,
+            spill_slot_count: 0u64,
+            has_calls: false,
+            ..
+        };
+        out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+            block_id: 1u64,
+            instructions_start: 0u64,
+            instructions_len: 0u64
+        };
+        out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    }
+}
+
 public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
