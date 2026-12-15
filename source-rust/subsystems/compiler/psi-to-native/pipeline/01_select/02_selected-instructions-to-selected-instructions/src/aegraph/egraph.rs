@@ -19,6 +19,18 @@
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
 
+/// Two bounds on a machine word can use different integer representatives.
+/// For example, -1 and u64::MAX name the same word. Intersecting [-1, 0]
+/// with the unsigned carrier would incorrectly prove that word is zero.
+/// Within a span shorter than 2^64 each word has a unique representative.
+pub(super) fn refine_word_range(current: ValueRange, bound: ValueRange) -> ValueRange {
+    let span = current.union(bound);
+    if span.max.saturating_sub(span.min) > i128::from(u64::MAX) {
+        return current;
+    }
+    current.intersect(bound).unwrap_or(current)
+}
+
 /// UBFX selects an unwrapped field. A zero shift uses the low mask form.
 pub(super) fn valid_extract(shift: u8, width: u8) -> bool {
     shift != 0 && width != 0 && u16::from(shift) + u16::from(width) <= 64
@@ -1220,11 +1232,11 @@ impl AeGraph {
         self.value_range[root.0 as usize]
     }
 
-    /// Refines the proved `ValueRange` of `id` by intersecting with `range`.
+    /// Refine the proved bounds without dropping a wrapped representation.
     pub(crate) fn refine_value_range(&mut self, id: EClassId, range: ValueRange) {
         let root = self.find(id).0 as usize;
         self.value_range[root] = match self.value_range[root] {
-            Some(existing) => existing.intersect(range).or(Some(existing)),
+            Some(existing) => Some(refine_word_range(existing, range)),
             None => Some(range),
         };
     }
@@ -1449,7 +1461,7 @@ impl AeGraph {
                 let node = self.nodes[node_id.0 as usize];
                 if let Some(r) = self.derive_node_range(&node) {
                     merged = match merged {
-                        Some(existing) => existing.intersect(r).or(Some(existing)),
+                        Some(existing) => Some(refine_word_range(existing, r)),
                         None => Some(r),
                     };
                 }

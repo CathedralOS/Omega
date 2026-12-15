@@ -309,7 +309,7 @@ fn optimize_graph_body(
                 let idx = vreg.0 as usize;
                 if idx < vreg_cap && def_count[idx] == 1 {
                     entry_ranges[idx] = Some(match entry_ranges[idx] {
-                        Some(existing) => existing.intersect(range).unwrap_or(existing),
+                        Some(existing) => egraph::refine_word_range(existing, range),
                         None => range,
                     });
                 }
@@ -439,7 +439,7 @@ fn optimize_graph_body(
                 }
                 let previous = entry_ranges[index];
                 let refined = match previous {
-                    Some(existing) => existing.intersect(bound).or(previous),
+                    Some(existing) => Some(egraph::refine_word_range(existing, bound)),
                     None => Some(bound),
                 };
                 if refined != previous {
@@ -1257,7 +1257,7 @@ fn propagate_function_vreg_ranges(
             }
             if let Some(new_r) = derive_range(inst, ranges) {
                 let updated = match ranges[dst_idx] {
-                    Some(existing) => existing.intersect(new_r).or(Some(existing)),
+                    Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
                     None => Some(new_r),
                 };
                 if updated != ranges[dst_idx] {
@@ -1322,7 +1322,7 @@ fn propagate_function_vreg_ranges(
             let (inst, dst_idx, _, _) = propagators[prop_index];
             if let Some(new_r) = derive_range(inst, ranges) {
                 let updated = match ranges[dst_idx] {
-                    Some(existing) => existing.intersect(new_r).or(Some(existing)),
+                    Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
                     None => Some(new_r),
                 };
                 if updated != ranges[dst_idx] {

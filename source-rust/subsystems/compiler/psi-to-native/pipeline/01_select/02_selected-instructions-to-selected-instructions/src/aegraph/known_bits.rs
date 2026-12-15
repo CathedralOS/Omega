@@ -309,6 +309,24 @@ mod tests {
     }
 
     #[test]
+    fn word_refinement_checks_both_orders_and_the_modulus_boundary() {
+        use super::super::egraph::refine_word_range;
+
+        let last = i128::from(u64::MAX);
+        let signed = ValueRange::new(-1, 1).unwrap();
+        let unsigned = ValueRange::new(0, last).unwrap();
+        let below_wrap = ValueRange::new(0, last - 1).unwrap();
+        assert_eq!(refine_word_range(signed, unsigned), signed);
+        assert_eq!(refine_word_range(unsigned, signed), unsigned);
+        for (current, bound) in [(signed, below_wrap), (below_wrap, signed)] {
+            assert_eq!(
+                refine_word_range(current, bound),
+                ValueRange::new(0, 1).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn crossing_a_byte_boundary_preserves_both_possible_high_bits() {
         let mut eg = AeGraph::with_capacity(8);
         let x = eg.add(ENode::External(VirtualRegisterId(0)));
