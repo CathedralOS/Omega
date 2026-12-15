@@ -172,10 +172,10 @@ public machine append_unique_occurrence(
     match contains_u32_loop(@buf[..], 0u64, limit, occurrence) {
         true -> len,
         false ->
-            match limit < buf.length {
+            match limit < buf.length && len < 4294967295u32 {
                 true -> {
                     buf[limit] = occurrence;
-                    len +% 1u32
+                    len + 1u32
                 },
                 false -> len
             }

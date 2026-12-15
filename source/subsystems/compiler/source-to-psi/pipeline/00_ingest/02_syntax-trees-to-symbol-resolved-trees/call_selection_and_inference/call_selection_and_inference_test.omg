@@ -709,3 +709,70 @@ public machine test_callable_inference_empty_contract_merge_and_direct_param_che
         |callable_inference_fast_paths|::CONTRACT_PARAM_CHECK_WALK_STRUCTURAL as u32
     );
 }
+
+public machine test_rejects_static_bind_overflow_and_pending_contract_truncation()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+{
+    // Source-backed static argument binding fails closed when resolved_out has 0 capacity.
+    let catalog: [|static_arguments_and_inference|::ConformanceMemberCatalogRow; 1] = [|static_arguments_and_inference|::ConformanceMemberCatalogRow { owner_symbol: 10u32, member_name_hash: 100u64, realization_machine_symbol: 20u32, realization_entry_symbol: 30u32, is_complete: true, is_ambiguous: false, is_visible_from_use: true }];
+    mutable operands: [|static_arguments_and_inference|::StaticOperandNode; 1] = [|static_arguments_and_inference|::StaticOperandNode { existing_symbol: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT, has_type_or_const_or_projection: false, owner_conformance_symbol: 10u32, member_name_hash: 100u64, is_source_backed: true, applied_member_node: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT }];
+    mutable active_bitmap: [u64; 1];
+    mutable empty_out: [u32; 0];
+    let bind_res: |static_arguments_and_inference|::StaticArgumentBindResult = |static_arguments_and_inference|::bind_static_operand_chain(
+        @catalog[..],
+        @mutable operands[..],
+        0u32,
+        @mutable active_bitmap[..],
+        @mutable empty_out[..]
+    );
+    assert_equal_u32(bind_res.status, |static_arguments_and_inference|::STATIC_BIND_CAPACITY_EXCEEDED);
+
+    // Structural receiving parameter with an empty visit_stack or malformed nested span
+    // must fail closed as pending instead of propagating an unchecked structural contract.
+    mutable params: [|static_arguments_and_inference|::CallableParameterContractRow; 2] = [
+        |static_arguments_and_inference|::CallableParameterContractRow {
+            contract_kind: |static_arguments_and_inference|::CONTRACT_KIND_STRUCTURAL,
+            nominal_trait_symbol: 0u32,
+            nominal_requirement_symbol: 0u32,
+            nominal_arguments_hash: 0u64,
+            structural_shape_hash: 99u64,
+            nested_parameter_start: 10u32,
+            nested_parameter_count: 1u32
+        },
+        |static_arguments_and_inference|::CallableParameterContractRow {
+            contract_kind: |static_arguments_and_inference|::CONTRACT_KIND_INFERRED,
+            nominal_trait_symbol: 0u32,
+            nominal_requirement_symbol: 0u32,
+            nominal_arguments_hash: 0u64,
+            structural_shape_hash: 0u64,
+            nested_parameter_start: 0u32,
+            nested_parameter_count: 0u32
+        }
+    ];
+    let nested: [u32; 1] = [1u32];
+    let uses: [|static_arguments_and_inference|::CallableForwardingUseRow; 1] = [|static_arguments_and_inference|::CallableForwardingUseRow { receiving_parameter_index: 0u32, forwarded_parameter_index: 1u32, substituted_arguments_hash: 1u64 }];
+    mutable visited: [u64; 1];
+    mutable stack: [u32; 4];
+    let bad_span_res: |static_arguments_and_inference|::CallableInferenceSummary = |static_arguments_and_inference|::infer_callable_parameters(
+        @mutable params[..],
+        @nested[..],
+        @uses[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    assert_equal_u32(bad_span_res.outcome_kind, |static_arguments_and_inference|::INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN);
+
+    // Empty visit_stack also fails closed as pending rather than claiming receiving_pending == false.
+    params[0u64].nested_parameter_start = 0u32;
+    params[0u64].nested_parameter_count = 0u32;
+    mutable empty_stack: [u32; 0];
+    let empty_stack_res: |static_arguments_and_inference|::CallableInferenceSummary = |static_arguments_and_inference|::infer_callable_parameters(
+        @mutable params[..],
+        @nested[..],
+        @uses[..],
+        @mutable visited[..],
+        @mutable empty_stack[..]
+    );
+    assert_equal_u32(empty_stack_res.outcome_kind, |static_arguments_and_inference|::INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN);
+}

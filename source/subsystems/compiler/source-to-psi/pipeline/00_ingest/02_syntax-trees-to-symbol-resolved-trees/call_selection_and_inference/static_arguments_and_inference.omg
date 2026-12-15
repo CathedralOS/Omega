@@ -12,6 +12,7 @@ public const STATIC_BIND_OK: u32 = 0u32;
 public const STATIC_BIND_NOT_VISIBLE: u32 = 1u32;
 public const STATIC_BIND_CYCLIC_GRAPH: u32 = 2u32;
 public const STATIC_BIND_MEMBER_ERROR: u32 = 3u32;
+public const STATIC_BIND_CAPACITY_EXCEEDED: u32 = 4u32;
 
 public const CONTRACT_KIND_INFERRED: u32 = 0u32;
 public const CONTRACT_KIND_NOMINAL: u32 = 1u32;
@@ -305,22 +306,39 @@ public machine bind_static_operand_chain(
                                                             is_source_backed: node.is_source_backed,
                                                             applied_member_node: node.applied_member_node
                                                         };
-                                                        let next_resolved: u64 = match node.is_source_backed && resolved_count < resolved_out.length {
-                                                            true -> {
-                                                                resolved_out[resolved_count] = lookup.realization_entry_symbol;
-                                                                resolved_count +% 1u64
-                                                            },
-                                                            false -> resolved_count
-                                                        };
-                                                        walk_chain(
-                                                            member_catalog,
-                                                            operand_table,
-                                                            node.applied_member_node,
-                                                            active,
-                                                            resolved_out,
-                                                            next_resolved,
-                                                            next_hops
-                                                        )
+                                                        match node.is_source_backed {
+                                                            false ->
+                                                                walk_chain(
+                                                                    member_catalog,
+                                                                    operand_table,
+                                                                    node.applied_member_node,
+                                                                    active,
+                                                                    resolved_out,
+                                                                    resolved_count,
+                                                                    next_hops
+                                                                ),
+                                                            true ->
+                                                                match resolved_count < resolved_out.length {
+                                                                    false ->
+                                                                        StaticArgumentBindResult {
+                                                                            status: STATIC_BIND_CAPACITY_EXCEEDED,
+                                                                            failing_node_index: current_index,
+                                                                            resolved_source_backed_count: 0u32
+                                                                        },
+                                                                    true -> {
+                                                                        resolved_out[resolved_count] = lookup.realization_entry_symbol;
+                                                                        walk_chain(
+                                                                            member_catalog,
+                                                                            operand_table,
+                                                                            node.applied_member_node,
+                                                                            active,
+                                                                            resolved_out,
+                                                                            resolved_count + 1u64,
+                                                                            next_hops
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -333,6 +351,22 @@ public machine bind_static_operand_chain(
                 }
             }
         }
+    }
+}
+
+data PushNestedOutcome [copy] {
+    ok: bool;
+    depth: u64;
+}
+
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let wide: u128 = (a as u128) + (b as u128);
+    match wide <= 18446744073709551615u128 {
+        true -> wide as u64,
+        false -> 18446744073709551615u64
     }
 }
 
@@ -374,22 +408,22 @@ public machine infer_callable_parameters(
         nested_end: u64,
         stack: @mutable [u32],
         stack_depth: u64
-    ) -> u64
-        requires nested_index <= nested.length
-        terminates by nested.length - nested_index
+    ) -> PushNestedOutcome
+        requires nested_index <= nested_end && nested_end <= nested.length
+        requires stack_depth <= stack.length
+        ensures result.depth <= stack.length
+        terminates by nested_end - nested_index
     {
-        transition nested_index < nested_end && nested_index < nested.length {
-            false -> stack_depth,
-            true -> {
-                let next_depth: u64 = match stack_depth < stack.length {
+        transition nested_index < nested_end {
+            false -> PushNestedOutcome { ok: true, depth: stack_depth },
+            true ->
+                match stack_depth < stack.length {
+                    false -> PushNestedOutcome { ok: false, depth: stack_depth },
                     true -> {
                         stack[stack_depth] = nested[nested_index];
-                        stack_depth +% 1u64
-                    },
-                    false -> stack_depth
-                };
-                push_nested_parameters(nested, nested_index + 1u64, nested_end, stack, next_depth)
-            }
+                        push_nested_parameters(nested, nested_index + 1u64, nested_end, stack, stack_depth + 1u64)
+                    }
+                }
         }
     }
 
@@ -402,7 +436,7 @@ public machine infer_callable_parameters(
     ) -> bool {
         clear_bitmap(visited, 0u64);
         transition stack.length == 0u64 {
-            true -> false,
+            true -> true,
             false -> {
                 stack[0u64] = root_parameter;
                 let step_budget: u64 = compute_check_stack_budget(1u64, parameter_table.length, stack.length);
@@ -418,56 +452,66 @@ public machine infer_callable_parameters(
             stack_depth: u64,
             remaining_steps: u64
         ) -> bool
+            requires stack_depth <= work.length
             terminates by remaining_steps
         {
-            transition stack_depth == 0u64 || remaining_steps == 0u64 {
+            match stack_depth == 0u64 {
                 true -> false,
-                false -> {
-                    let top_slot: u64 = stack_depth - 1u64;
-                    let next_steps: u64 = remaining_steps - 1u64;
-                    transition top_slot >= work.length {
-                        true -> false,
+                false ->
+                    match remaining_steps == 0u64 {
+                        true -> true,
                         false -> {
+                            let top_slot: u64 = stack_depth - 1u64;
+                            let next_steps: u64 = remaining_steps - 1u64;
                             let current: u32 = work[top_slot];
                             let slot: u64 = current as u64;
-                            transition slot >= table.length {
+                            match slot >= table.length {
                                 true -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
                                 false -> {
                                     let word_index: u64 = slot >> 6u64;
                                     let bit_mask: u64 = 1u64 << (slot & 63u64);
-                                    let already_seen: bool = match word_index >= seen.length {
-                                        true -> true,
-                                        false -> (seen[word_index] & bit_mask) != 0u64
-                                    };
-                                    transition already_seen {
-                                        true -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
-                                        false -> {
-                                            seen[word_index] = seen[word_index] | bit_mask;
-                                            let row: CallableParameterContractRow = table[slot];
-                                            transition row.contract_kind == CONTRACT_KIND_INFERRED {
-                                                true -> true,
+                                    match word_index < seen.length {
+                                        false -> true,
+                                        true ->
+                                            match (seen[word_index] & bit_mask) != 0u64 {
+                                                true -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
                                                 false -> {
-                                                    let next_depth: u64 = match row.contract_kind == CONTRACT_KIND_STRUCTURAL {
-                                                        true -> {
-                                                            let nested_start: u64 = row.nested_parameter_start as u64;
-                                                            let nested_end: u64 = nested_start +% (row.nested_parameter_count as u64);
-                                                            match nested_start <= nested_table.length {
-                                                                true -> push_nested_parameters(nested_table, nested_start, nested_end, work, top_slot),
-                                                                false -> top_slot
+                                                    seen[word_index] = seen[word_index] | bit_mask;
+                                                    let row: CallableParameterContractRow = table[slot];
+                                                    match row.contract_kind == CONTRACT_KIND_INFERRED {
+                                                        true -> true,
+                                                        false ->
+                                                            match row.contract_kind == CONTRACT_KIND_STRUCTURAL {
+                                                                false -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
+                                                                true -> {
+                                                                    let nested_start: u64 = row.nested_parameter_start as u64;
+                                                                    let nested_len: u64 = row.nested_parameter_count as u64;
+                                                                    match nested_start <= nested_table.length && nested_len <= nested_table.length - nested_start {
+                                                                        false -> true,
+                                                                        true -> {
+                                                                            let pushed: PushNestedOutcome = push_nested_parameters(
+                                                                                nested_table,
+                                                                                nested_start,
+                                                                                nested_start + nested_len,
+                                                                                work,
+                                                                                top_slot
+                                                                            );
+                                                                            match pushed.ok {
+                                                                                false -> true,
+                                                                                true -> check_stack(table, nested_table, seen, work, pushed.depth, next_steps)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
-                                                        },
-                                                        false -> top_slot
-                                                    };
-                                                    check_stack(table, nested_table, seen, work, next_depth, next_steps)
+                                                    }
                                                 }
                                             }
-                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -482,6 +526,7 @@ public machine infer_callable_parameters(
         resolved_in_pass: u64
     ) -> PassOutcome
         requires use_index <= use_table.length
+        requires resolved_in_pass <= use_index
         terminates by use_table.length - use_index
     {
         transition use_index < use_table.length {
@@ -522,7 +567,7 @@ public machine infer_callable_parameters(
                                                     nested_parameter_start: destination.nested_parameter_start,
                                                     nested_parameter_count: destination.nested_parameter_count
                                                 };
-                                                run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass +% 1u64)
+                                                run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass + 1u64)
                                             },
                                             false -> {
                                                 transition destination.contract_kind != receiving.contract_kind {
@@ -627,7 +672,7 @@ public machine infer_callable_parameters(
                             resolved_count: clamp_u64_to_u32(total_resolved)
                         },
                     false -> {
-                        let updated_total: u64 = total_resolved +% pass.resolved_in_pass;
+                        let updated_total: u64 = saturating_add_u64(total_resolved, pass.resolved_in_pass);
                         transition pass.resolved_in_pass == 0u64 {
                             true -> {
                                 let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);

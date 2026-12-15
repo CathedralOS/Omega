@@ -308,12 +308,11 @@ public machine retarget_machine_calls(
         0u64
     );
     sparse_visited_clear(visited_words, touched_words, 0u64, after_declarations.touched_count);
-    let statement_end: u64 = statement_start +% statement_count;
-    let final_counters: WalkCounters = match statement_start <= statements.length {
+    let final_counters: WalkCounters = match statement_start <= statements.length && statement_count <= statements.length - statement_start {
         true ->
             walk_statements(
                 statement_start,
-                statement_end,
+                statement_start + statement_count,
                 statements,
                 transitions,
                 expressions,
@@ -334,6 +333,15 @@ public machine retarget_machine_calls(
         retargeted_site_count: clamp_u64_to_u32(final_counters.retargeted_count)
     }
 
+    machine saturating_inc_u64(
+        value: u64
+    ) -> u64 {
+        match value < 18446744073709551615u64 {
+            true -> value + 1u64,
+            false -> 18446744073709551615u64
+        }
+    }
+
     machine push_argument_slice(
         argument_table: @[u32],
         argument_index: u64,
@@ -341,16 +349,16 @@ public machine retarget_machine_calls(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        requires argument_index <= argument_table.length
-        terminates by argument_table.length - argument_index
+        requires argument_index <= argument_end && argument_end <= argument_table.length
+        terminates by argument_end - argument_index
     {
-        transition argument_index < argument_end && argument_index < argument_table.length {
+        transition argument_index < argument_end {
             false -> stack_depth,
             true -> {
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = argument_table[argument_index];
-                        stack_depth +% 1u64
+                        stack_depth + 1u64
                     },
                     false -> stack_depth
                 };
@@ -439,7 +447,7 @@ public machine retarget_machine_calls(
                                         let next_touched: u64 = match visited[word_index] == 0u64 && touched_count < touched.length {
                                             true -> {
                                                 touched[touched_count] = clamp_u64_to_u32(word_index);
-                                                touched_count +% 1u64
+                                                touched_count + 1u64
                                             },
                                             false -> touched_count
                                         };
@@ -472,7 +480,7 @@ public machine retarget_machine_calls(
                                                             block_statement_start: node.block_statement_start,
                                                             block_statement_count: node.block_statement_count
                                                         };
-                                                        retargeted_count +% 1u64
+                                                        saturating_inc_u64(retargeted_count)
                                                     },
                                                     false -> retargeted_count
                                                 }
@@ -481,28 +489,28 @@ public machine retarget_machine_calls(
                                         let after_first: u64 = match node.first_child_expression != CALL_SELECTION_ABSENT && top_slot < stack.length {
                                             true -> {
                                                 stack[top_slot] = node.first_child_expression;
-                                                top_slot +% 1u64
+                                                top_slot + 1u64
                                             },
                                             false -> top_slot
                                         };
                                         let after_second: u64 = match node.second_child_expression != CALL_SELECTION_ABSENT && after_first < stack.length {
                                             true -> {
                                                 stack[after_first] = node.second_child_expression;
-                                                after_first +% 1u64
+                                                after_first + 1u64
                                             },
                                             false -> after_first
                                         };
                                         let after_receiver: u64 = match node.receiver_expression != CALL_SELECTION_ABSENT && after_second < stack.length {
                                             true -> {
                                                 stack[after_second] = node.receiver_expression;
-                                                after_second +% 1u64
+                                                after_second + 1u64
                                             },
                                             false -> after_second
                                         };
                                         let argument_start: u64 = node.argument_start as u64;
-                                        let argument_end: u64 = argument_start +% (node.argument_count as u64);
-                                        let next_depth: u64 = match argument_start <= argument_table.length {
-                                            true -> push_argument_slice(argument_table, argument_start, argument_end, stack, after_receiver),
+                                        let argument_len: u64 = node.argument_count as u64;
+                                        let next_depth: u64 = match argument_start <= argument_table.length && argument_len <= argument_table.length - argument_start {
+                                            true -> push_argument_slice(argument_table, argument_start, argument_start + argument_len, stack, after_receiver),
                                             false -> after_receiver
                                         };
                                         drain_expression_stack(
@@ -516,7 +524,7 @@ public machine retarget_machine_calls(
                                             next_touched,
                                             stack,
                                             next_depth,
-                                            visited_count +% 1u64,
+                                            saturating_inc_u64(visited_count),
                                             next_retargeted,
                                             next_steps
                                         )
@@ -613,10 +621,10 @@ public machine retarget_machine_calls(
         retargeted_count: u64,
         clear_per_statement: bool
     ) -> WalkCounters
-        requires statement_index <= statement_table.length
-        terminates by statement_table.length - statement_index
+        requires statement_index <= statement_end && statement_end <= statement_table.length
+        terminates by statement_end - statement_index
     {
-        transition statement_index < statement_end && statement_index < statement_table.length {
+        transition statement_index < statement_end {
             false -> WalkCounters {
                     touched_count: touched_count,
                     visited_count: visited_count,
@@ -655,7 +663,7 @@ public machine retarget_machine_calls(
                                     secondary_expression: statement.secondary_expression,
                                     transition_target_index: statement.transition_target_index
                                 };
-                                retargeted_count +% 1u64
+                                saturating_inc_u64(retargeted_count)
                             },
                             false -> retargeted_count
                         }
@@ -694,7 +702,7 @@ public machine retarget_machine_calls(
                                             argument_count: target_row.argument_count,
                                             argument_start: target_row.argument_start
                                         };
-                                        after_call_retarget +% 1u64
+                                        saturating_inc_u64(after_call_retarget)
                                     },
                                     false -> after_call_retarget
                                 }
@@ -712,7 +720,7 @@ public machine retarget_machine_calls(
                 let depth_secondary: u64 = match statement.secondary_expression != CALL_SELECTION_ABSENT && depth_primary < stack.length {
                     true -> {
                         stack[depth_primary] = statement.secondary_expression;
-                        depth_primary +% 1u64
+                        depth_primary + 1u64
                     },
                     false -> depth_primary
                 };
