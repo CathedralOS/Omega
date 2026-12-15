@@ -399,7 +399,8 @@ public machine decode_x64_unwind_info(
                 let parent_pos: u64 = slots_base + padded_slots + padded_slots;
                 let pb: |cb|::OptU32 = read_u32_checked(buf, parent_pos);
                 let pe: |cb|::OptU32 = read_u32_checked(buf, parent_pos + 4u64);
-                transition !pb.some || !pe.some {
+                let pi: |cb|::OptU32 = read_u32_checked(buf, parent_pos + 8u64);
+                transition !pb.some || !pe.some || !pi.some || pb.value >= pe.value {
                     true -> fail_res,
                     _ ->
                         X64DecodeResult {
