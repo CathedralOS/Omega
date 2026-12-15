@@ -386,8 +386,11 @@ machine enter_argument(
     start: u64,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
-    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let head: u8 = |input|::cursor_code(stream, cursor);
+    let after: |input|::ParserCursor = match head == |input|::PUNCT_PIPE {
+        true -> after_qualified_argument_head(stream, cursor, generation),
+        false -> |input|::cursor_advance(stream, cursor)
+    };
     let generic: bool = call.target in |args|::Target::Generic;
     let next: u8 = |input|::cursor_code(stream, after);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
@@ -428,14 +431,30 @@ machine enter_argument(
                 request: Embedded::Argument { required: true },
                 cursor: cursor
             },
-        // A qualified path can continue into a constant expression. The
-        // probe rewinds a bare name so it remains a type argument.
-        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && head == |tokens|::KIND_IDENTIFIER && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR && !|tokens|::compact_is_identifier_for_parser(next) ->
+        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && after.pos > cursor.pos && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR ->
             Step::Evaluate {
                 request: Embedded::Argument { required: false },
                 cursor: cursor
             },
         _ -> enter_type(source, stream, cursor, generation, tables, start, false)
+    }
+}
+
+// Skip the qualifier and its declaration without recording a use. Leave a
+// malformed head at the opening bar for the type parser to diagnose.
+machine after_qualified_argument_head(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> |input|::ParserCursor {
+    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+        |input|::FileQualifierResult::Expected { .. } -> cursor,
+        |input|::FileQualifierResult::Taken { rest,.. } -> {
+            transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> cursor
+            }
+        }
     }
 }
 
