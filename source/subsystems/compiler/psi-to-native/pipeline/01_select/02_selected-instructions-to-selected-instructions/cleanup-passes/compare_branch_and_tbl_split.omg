@@ -102,18 +102,15 @@ public machine fuse_compare_zero_branches_block(
                 },
                 false -> TERM_OTHER
             };
-            match guards_ok && class_ok && new_term_kind != TERM_OTHER {
+            let work_fits: bool = block.terminator_provenance_work_units <= 18446744073709551615u64 - last.provenance_work_units;
+            match guards_ok && class_ok && work_fits && new_term_kind != TERM_OTHER {
                 true -> {
                     block.instruction_count = last_index;
                     block.terminator_kind = new_term_kind;
                     block.terminator_operand_count = 1u8;
                     block.terminator_operand_0 = last.operand_0;
                     block.terminator_provenance_ops_mask = block.terminator_provenance_ops_mask | last.provenance_ops_mask;
-                    let prev_work: u64 = block.terminator_provenance_work_units;
-                    block.terminator_provenance_work_units = match prev_work <= 18446744073709551615u64 - last.provenance_work_units {
-                        true -> prev_work + last.provenance_work_units,
-                        _ -> 18446744073709551615u64
-                    };
+                    block.terminator_provenance_work_units = block.terminator_provenance_work_units + last.provenance_work_units;
                     true
                 },
                 false -> false
@@ -165,6 +162,7 @@ public data SplitTblResult [copy] {
 
 data DefSiteInfo [copy] {
     found: bool;
+    ambiguous: bool;
     block_index: u64;
     insert_position: u64;
 }
@@ -284,6 +282,7 @@ machine seed_param_def_sites_loop(
                         true -> {
                             def_sites[vreg_index] = DefSiteInfo {
                                 found: true,
+                                ambiguous: false,
                                 block_index: entry_block_index,
                                 insert_position: 0u64
                             };
@@ -293,6 +292,7 @@ machine seed_param_def_sites_loop(
                                 true -> {
                                     def_sites[vreg_index] = DefSiteInfo {
                                         found: true,
+                                        ambiguous: false,
                                         block_index: meta.origin_block_index,
                                         insert_position: 0u64
                                     };
@@ -337,12 +337,25 @@ machine seed_block_defs_and_sanitized_loop(
                     let dv: u64 = inst.def_vreg as u64;
                     match dv < vreg_count {
                         true -> {
-                            match !vregs[dv].is_multi_def && !def_sites[dv].found {
+                            match !vregs[dv].is_multi_def {
                                 true -> {
-                                    def_sites[dv] = DefSiteInfo {
-                                        found: true,
-                                        block_index: block_index,
-                                        insert_position: inst_index + 1u64
+                                    match !def_sites[dv].found && !def_sites[dv].ambiguous {
+                                        true -> {
+                                            def_sites[dv] = DefSiteInfo {
+                                                found: true,
+                                                ambiguous: false,
+                                                block_index: block_index,
+                                                insert_position: inst_index + 1u64
+                                            };
+                                        },
+                                        false -> {
+                                            def_sites[dv] = DefSiteInfo {
+                                                found: false,
+                                                ambiguous: true,
+                                                block_index: 0u64,
+                                                insert_position: 0u64
+                                            };
+                                        }
                                     };
                                 },
                                 _ -> {}
@@ -967,7 +980,7 @@ public machine split_x86_tbl_u8x16_function(
 ) -> SplitTblResult {
     let block_count: u64 = function.block_count;
     let vreg_count: u64 = function.vreg_count;
-    match block_count > MAX_BLOCKS || vreg_count > MAX_VREGS {
+    match block_count == 0u64 || block_count > MAX_BLOCKS || function.entry_block_index >= block_count || vreg_count > MAX_VREGS || (next_vreg_id as u64) < vreg_count {
         true -> SplitTblResult {
                 changed: false,
                 sanitizers_inserted: 0u64,
