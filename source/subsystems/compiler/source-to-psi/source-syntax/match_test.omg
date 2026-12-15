@@ -529,13 +529,13 @@ public machine test_nested_match_in_field_keeps_each_list_contiguous()
     check(table.match_fields[2].member.source_span.span.start == 52 && table.match_fields[2].action in |values|::MatchFieldAction::Equal);
     check(table.match_fields[3].member.source_span.span.start == 104 && table.match_fields[3].action in |values|::MatchFieldAction::Equal);
     check(table.match_fields[4].member.source_span.span.start == 124);
-    match table.patterns[1] {
+    match file.roots.tables.expressions.patterns[1] {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(pattern.has_rest && pattern.fields.start.arena_index == 2 && pattern.fields.count == 4);
         },
         _ -> check(false)
     };
-    match table.patterns[2] {
+    match file.roots.tables.expressions.patterns[2] {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(!pattern.has_rest && pattern.fields.count == 0 && pattern.fields.start.arena_index == 0);
         },
