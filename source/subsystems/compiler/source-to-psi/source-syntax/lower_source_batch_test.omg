@@ -654,7 +654,7 @@ public machine test_lower_selected_rankings()
         check(|side|::is_ok(@symbols));
         |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
         check(|types|::is_ok(@typed));
-        |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+        |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
         check(|prep|::is_ok(@prepared));
         |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
         check(program.machine_count == emitted);
@@ -955,7 +955,7 @@ public machine test_lower_refuses_foreign_ranking_handles()
     check(|side|::is_ok(@symbols));
     |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
     check(|types|::is_ok(@typed));
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     let walk: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
     let owner: u64 = walk as u64;
