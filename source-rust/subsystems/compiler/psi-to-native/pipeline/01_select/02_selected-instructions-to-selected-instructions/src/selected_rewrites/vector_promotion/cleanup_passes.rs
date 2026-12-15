@@ -2239,6 +2239,24 @@ pub(super) fn eliminate_redundant_extensions(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
 ) -> bool {
+    fold_known_widths(
+        function,
+        environment,
+        keys,
+        is_multi_def,
+        proved_value_ranges,
+        false,
+    )
+}
+
+pub(super) fn fold_known_widths(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
+    fold_rotates: bool,
+) -> bool {
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
     };
@@ -2630,6 +2648,21 @@ pub(super) fn eliminate_redundant_extensions(
 
     let copy_in_class = copy_row.operands[0].class;
     let copy_out_class = copy_row.operands[1].class;
+    let rotate_row = environment
+        .constraint(keys.extend_integer_word)
+        .filter(|row| {
+            fold_rotates
+                && row.operands.len() == 2
+                && row.operands[0].access == RegisterOperandAccess::Use
+                && row.operands[1].access == RegisterOperandAccess::Def
+                && row.operands.iter().all(|operand| {
+                    operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && operand.class == copy_in_class
+                })
+                && row.implicit_uses.is_empty()
+                && row.implicit_defs.is_empty()
+        });
     let protected_foreign_ops = collect_protected_foreign_ops(function);
     let protected_foreign_inst_ids = collect_protected_foreign_return_transport_inst_ids(function);
 
@@ -2639,9 +2672,32 @@ pub(super) fn eliminate_redundant_extensions(
     for block in &mut function.blocks {
         local_cb.clear();
         local_sb.clear();
-        for inst in &mut block.instructions {
+        for position in 0..block.instructions.len() {
+            let inst = &block.instructions[position];
             let is_protected_foreign = has_protected_foreign_op(inst, &protected_foreign_ops)
                 || protected_foreign_inst_ids.binary_search(&inst.id).is_ok();
+            // Replace only the combiner. Ordinary dead-code elimination retains
+            // shared shifts and transfers provenance from unused intermediates.
+            if let Some(row) = rotate_row
+                && !is_protected_foreign
+                && position >= 3
+                && inst.kind == SelectedInstructionKind::BitwiseOrI64
+                && let Some((source, shift)) = word_rotate(
+                    &block.instructions[position - 3..=position],
+                    &global_cb,
+                    &is_non_global,
+                )
+                && row.clobbers.iter().all(|unit| inst.clobbers.contains(unit))
+            {
+                let destination = inst.operands[2].virtual_register;
+                let inst = &mut block.instructions[position];
+                inst.kind = SelectedInstructionKind::RotateRightI32Immediate { shift };
+                inst.constraint = keys.extend_integer_word;
+                inst.operands = make_operands(row, &[source, destination]);
+                inst.clobbers.clone_from(&row.clobbers);
+                changed = true;
+            }
+            let inst = &mut block.instructions[position];
             let can_rewrite_to_copy = !is_protected_foreign
                 && inst.operands.len() == 2
                 && inst.operands.iter().all(|o| o.fixed_view.is_none())
@@ -3052,4 +3108,70 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
     }
     let _ = any_changed;
     mem_remap_entries
+}
+
+// Inlining can expose constant complementary shifts after instruction selection.
+// The left half is narrowed *before* the OR. The right half needs an independent
+// proof that the high bits of the 64-bit carrier cannot shift into the result.
+fn word_rotate(
+    window: &[SelectedInstruction],
+    clean_bits: &[Option<u8>],
+    is_non_global: &impl Fn(VirtualRegisterId) -> bool,
+) -> Option<(VirtualRegisterId, u8)> {
+    use SelectedInstructionKind as Kind;
+    let [first, second, narrow, combine] = window else {
+        return None;
+    };
+    if combine.kind != Kind::BitwiseOrI64 || narrow.kind != Kind::ZeroExtendU32 {
+        return None;
+    }
+    let (right, left) = if matches!(first.kind, Kind::ShiftRightU64Immediate { .. }) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let Kind::ShiftRightU64Immediate { shift } = right.kind else {
+        return None;
+    };
+    let Kind::ShiftLeftI64Immediate { shift: complement } = left.kind else {
+        return None;
+    };
+    if !(1..32).contains(&shift) || complement != 32 - shift {
+        return None;
+    }
+    let [source, low] = right.operands.as_slice() else {
+        return None;
+    };
+    let [other, raw] = left.operands.as_slice() else {
+        return None;
+    };
+    let [input, high] = narrow.operands.as_slice() else {
+        return None;
+    };
+    let [first_half, second_half, _] = combine.operands.as_slice() else {
+        return None;
+    };
+    let register = source.virtual_register;
+    let halves = [first_half.virtual_register, second_half.virtual_register];
+    if register != other.virtual_register
+        || input.virtual_register != raw.virtual_register
+        || (halves != [low.virtual_register, high.virtual_register]
+            && halves != [high.virtual_register, low.virtual_register])
+        || [source, low, raw, high]
+            .iter()
+            .any(|operand| is_non_global(operand.virtual_register))
+        || clean_bits.get(register.0 as usize).copied().flatten()? > 32
+        || window.iter().any(|instruction| {
+            !instruction.implicit_defs.is_empty()
+                || !instruction.implicit_uses.is_empty()
+                || instruction.operands.iter().any(|operand| {
+                    operand.fixed_view.is_some()
+                        || operand.tied_to.is_some()
+                        || operand.early_clobber
+                })
+        })
+    {
+        return None;
+    }
+    Some((register, shift))
 }
