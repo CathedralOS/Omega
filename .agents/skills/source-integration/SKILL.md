@@ -1,0 +1,89 @@
+---
+name: source-integration
+disable-model-invocation: true
+description: Use only when the user explicitly requests source-integration. Connect the Omega-written compiler in source/ end to end, batch related edits and builds, and measure progress with real programs.
+---
+
+# Source integration
+
+Advance one real program through the Omega-written compiler. Keep testing
+the original command and expected behavior across batches. Follow
+[AGENTS.md](../../../AGENTS.md) for isolation, claims, verification and landing.
+
+## Find the first broken handoff
+
+1. Fetch `origin/main` and check what changed since the last run. Identify
+   the Rust reference binary and the hosted binary built from `source/application`
+   by absolute path. Record which one produced each result.
+2. Choose the requested program. For an open-ended first run, start with
+   [standalone](../../../samples/programs/basics/standalone/main.omg) and its
+   Build binding. Expect exit 0 and empty output. Follow it with
+   [process_exit_binding](../../../samples/spec/language/process_exit_binding/main.omg)
+   when testing providers. It prints `before` and exits 35, so a no-op fails.
+3. Trace the hosted entry through the actual callers. Work backwards from
+   the first missing result to the producer that owns it. Name the input,
+   output and next consumer. Compare with the corresponding
+   [source](../../../source-rust/subsystems/compiler/source-to-psi/driver/driver.rs)
+   or [native](../../../source-rust/subsystems/compiler/psi-to-native/driver/driver.rs)
+   driver in Rust. The [spec](../../../wiki/spec/) defines expected behavior.
+4. Prove the boundary by feeding the producer's result to the real consumer.
+   For example, a publisher can reproduce its own byte length and hash while
+   the interpreter cannot admit the module. Check entry selection and execution
+   using the published program. Keep Build admission and the lowered checker
+   on the path. Never substitute Rust output for missing hosted output.
+
+## Batch one shared fix
+
+- Group failures by the earliest missing fact. Edit its producer, representation,
+  consumers and tests together. Include a valid case and a near-identical
+  invalid case that must fail at the responsible obligation. Keep unrelated
+  changes separate. Format all touched Omega files together. If a contract
+  is uncertain, test that boundary before spreading the change across callers.
+- Reuse one compatible release Rust compiler for Omega-only edits. Set
+  `OMEGA_LIBRARY_ROOT` to the worker's `source/library`. Build each affected
+  product once for the same inputs, target and settings. Reuse it across
+  cases. Rebuild the hosted CLI when its inputs change. Avoid launching
+  concurrent builds against the same output directory.
+- Start with the smallest registered test that crosses the changed boundary.
+  Combine relevant groups sharing a build root and mode in one invocation.
+  Check that each requested group ran. Read all failures before editing again.
+  Stop a runaway build. Split by dependency and retain the original check.
+- Once the boundary passes, rerun the original command with the hosted binary.
+  For native work run the emitted executable on its target. Check exit or
+  crash, stdout, stderr and declared outputs against expectations, then compare
+  with the reference. Verify that refusal produces no usable artifact.
+
+For example, from the worker root on Linux, set `RUST_OMEGA` to the absolute
+path of the release reference compiler and `HOSTED_OMEGA` to the freshly built
+[hosted CLI](../../../source/application/README.md). The first command checks
+the frontend in isolation. The second tests the public path.
+
+```sh
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+time timeout 120s "$RUST_OMEGA" run --tests --group ResolvePipelineTests::run \
+  source/subsystems/compiler/source-to-psi/build.omg < /dev/null &&
+time timeout 30s "$HOSTED_OMEGA" run samples/programs/basics/standalone/main.omg < /dev/null
+```
+
+Use another `--group` for a relevant neighbor. Use `build --compare-tests`
+for registered native/Psi comparisons. A green frontend group proves only
+the paths it exercises. Report separately if the hosted check did not run.
+
+## Measure only what changes the next decision
+
+Record the revision, target and commands once in the task or PR. For each batch
+add one line with the last boundary proved, first failure, build count and
+elapsed time. If builds dominate, combine compatible cases. If execution
+dominates, keep one reproducer per failure until the fix is ready to verify.
+A single bounded run can locate a failure. Repeat measurements only when a
+timing difference would change the plan. Compare the same cases, host,
+compiler, settings and cache state. Keep cold and warm results separate.
+
+## Change this skill rarely
+
+Keep ordinary findings in the task or PR. Promote a technique only after it
+removes a major recurring cost or catches a consequential false success.
+Show the before and after on comparable work, confirm it on a second batch,
+and retain the same positive, refusal and end-to-end coverage. Replace the
+relevant instruction with the shortest reusable rule and cite the evidence.
+Leave one-off workarounds, changing stage status and run logs out of the skill.
