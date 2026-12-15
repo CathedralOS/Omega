@@ -1083,314 +1083,12 @@ pub(super) fn specialize_encoded_scalar_codecs(
     }
 
     // 3. Inter-procedural fixed-point for uniform constant codecs on internal function parameters.
-    let has_internal_callee = externally_callable.iter().any(|&ext| !ext)
-        && analyses.iter().any(|a| !a.direct_calls.is_empty());
-    let (mut param_direct, mut param_deref8, mut incoming_direct8, mut incoming_deref8): (
-        Vec<FlatMap<RegisterViewId, ConstLattice>>,
-        Vec<FlatMap<RegisterViewId, ConstLattice>>,
-        Vec<FlatMap<u32, ConstLattice>>,
-        Vec<FlatMap<u32, ConstLattice>>,
-    ) = if has_internal_callee {
-        (
-            vec![FlatMap::new(); n],
-            vec![FlatMap::new(); n],
-            vec![FlatMap::new(); n],
-            vec![FlatMap::new(); n],
-        )
-    } else {
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
-    };
-
-    let resolve_qword = |f_idx: usize,
-                         src: QwordSource,
-                         param_direct: &[FlatMap<RegisterViewId, ConstLattice>],
-                         param_deref8: &[FlatMap<RegisterViewId, ConstLattice>],
-                         incoming_direct8: &[FlatMap<u32, ConstLattice>],
-                         incoming_deref8: &[FlatMap<u32, ConstLattice>],
-                         depth: u8|
-     -> ConstLattice {
-        let mut cur = src;
-        let mut remaining = depth;
-        loop {
-            match cur {
-                QwordSource::Const(c) => return ConstLattice::Const(c),
-                QwordSource::EntryDirect(view) => {
-                    return if externally_callable[f_idx] {
-                        ConstLattice::Top
-                    } else {
-                        param_direct
-                            .get(f_idx)
-                            .and_then(|table| table.get(&view))
-                            .copied()
-                            .unwrap_or(ConstLattice::Bottom)
-                    };
-                }
-                QwordSource::EntryDeref8(view) => {
-                    return if externally_callable[f_idx] {
-                        ConstLattice::Top
-                    } else {
-                        param_deref8
-                            .get(f_idx)
-                            .and_then(|table| table.get(&view))
-                            .copied()
-                            .unwrap_or(ConstLattice::Bottom)
-                    };
-                }
-                QwordSource::IncomingDirect8(param_idx) => {
-                    return if externally_callable[f_idx] {
-                        ConstLattice::Top
-                    } else {
-                        incoming_direct8
-                            .get(f_idx)
-                            .and_then(|table| table.get(&param_idx))
-                            .copied()
-                            .unwrap_or(ConstLattice::Bottom)
-                    };
-                }
-                QwordSource::IncomingDeref8(param_idx) => {
-                    return if externally_callable[f_idx] {
-                        ConstLattice::Top
-                    } else {
-                        incoming_deref8
-                            .get(f_idx)
-                            .and_then(|table| table.get(&param_idx))
-                            .copied()
-                            .unwrap_or(ConstLattice::Bottom)
-                    };
-                }
-                QwordSource::LocalSlot(slot, off) => {
-                    if remaining == 0 || !local_safe[f_idx].contains(&slot) {
-                        return ConstLattice::Top;
-                    }
-                    match analyses[f_idx]
-                        .local_qwords
-                        .get(&(slot, off))
-                        .copied()
-                        .unwrap_or(QwordLattice::Top)
-                    {
-                        QwordLattice::Known(next) => {
-                            cur = next;
-                            remaining -= 1;
-                        }
-                        QwordLattice::Bottom | QwordLattice::Top => return ConstLattice::Top,
-                    }
-                }
-            }
-        }
-    };
-
-    let resolve_ptr_deref8 = |f_idx: usize,
-                              orig: PtrOriginKind,
-                              param_direct: &[FlatMap<RegisterViewId, ConstLattice>],
-                              param_deref8: &[FlatMap<RegisterViewId, ConstLattice>],
-                              incoming_direct8: &[FlatMap<u32, ConstLattice>],
-                              incoming_deref8: &[FlatMap<u32, ConstLattice>]|
-     -> ConstLattice {
-        match orig {
-            PtrOriginKind::Local { slot, offset } => {
-                if let Some(off8) = offset.checked_add(8) {
-                    resolve_qword(
-                        f_idx,
-                        QwordSource::LocalSlot(slot, off8),
-                        param_direct,
-                        param_deref8,
-                        incoming_direct8,
-                        incoming_deref8,
-                        4,
-                    )
-                } else {
-                    ConstLattice::Top
-                }
-            }
-            PtrOriginKind::EntryView { view, offset: 0 } => resolve_qword(
-                f_idx,
-                QwordSource::EntryDeref8(view),
-                param_direct,
-                param_deref8,
-                incoming_direct8,
-                incoming_deref8,
-                4,
-            ),
-            PtrOriginKind::Incoming {
-                parameter_index,
-                offset: 0,
-            }
-            | PtrOriginKind::IncomingDeref {
-                parameter_index,
-                offset: 0,
-            } => resolve_qword(
-                f_idx,
-                QwordSource::IncomingDeref8(parameter_index),
-                param_direct,
-                param_deref8,
-                incoming_direct8,
-                incoming_deref8,
-                4,
-            ),
-            PtrOriginKind::EntryView { .. }
-            | PtrOriginKind::Incoming { .. }
-            | PtrOriginKind::IncomingDeref { .. } => ConstLattice::Top,
-        }
-    };
-
-    if has_internal_callee {
-        let mut has_internal_call = vec![false; n];
-        let mut in_worklist = vec![false; n];
-        let mut pop_counts = vec![0u8; n];
-        let mut worklist = std::collections::VecDeque::new();
-        for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
-            if caller_analysis
-                .direct_calls
-                .iter()
-                .any(|call| !externally_callable[call.callee_idx])
-            {
-                has_internal_call[caller_idx] = true;
-                in_worklist[caller_idx] = true;
-                worklist.push_back(caller_idx);
-            }
-        }
-        while let Some(caller_idx) = worklist.pop_front() {
-            in_worklist[caller_idx] = false;
-            if pop_counts[caller_idx] >= 8 {
-                continue;
-            }
-            pop_counts[caller_idx] += 1;
-            let caller_analysis = &analyses[caller_idx];
-            for call in &caller_analysis.direct_calls {
-                let callee = call.callee_idx;
-                if externally_callable[callee] {
-                    continue;
-                }
-                let mut callee_changed = false;
-                for &(view, arg_vreg) in &call.reg_args {
-                    let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
-                        ConstLattice::Top,
-                        |src| {
-                            resolve_qword(
-                                caller_idx,
-                                src,
-                                &param_direct,
-                                &param_deref8,
-                                &incoming_direct8,
-                                &incoming_deref8,
-                                4,
-                            )
-                        },
-                    );
-                    let cur_direct = param_direct[callee]
-                        .get(&view)
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom);
-                    let next_direct = cur_direct.join(direct_val);
-                    if next_direct != cur_direct {
-                        param_direct[callee].insert(view, next_direct);
-                        callee_changed = true;
-                    }
-
-                    let deref8_val = caller_analysis.ptr_origin.get(&arg_vreg).copied().map_or(
-                        ConstLattice::Top,
-                        |orig| {
-                            resolve_ptr_deref8(
-                                caller_idx,
-                                orig,
-                                &param_direct,
-                                &param_deref8,
-                                &incoming_direct8,
-                                &incoming_deref8,
-                            )
-                        },
-                    );
-                    let cur_deref8 = param_deref8[callee]
-                        .get(&view)
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom);
-                    let next_deref8 = cur_deref8.join(deref8_val);
-                    if next_deref8 != cur_deref8 {
-                        param_deref8[callee].insert(view, next_deref8);
-                        callee_changed = true;
-                    }
-                }
-                let has_out_qwords = !caller_analysis.outgoing_qwords.is_empty();
-                let has_out_ptrs = !caller_analysis.outgoing_ptrs.is_empty();
-                if has_out_qwords || has_out_ptrs {
-                    for &site in &call.invocation_sites {
-                        if has_out_qwords {
-                            for &((row_site, arg_idx, off), lat) in caller_analysis
-                                .outgoing_qwords
-                                .range_from(|(row_site, _, _)| *row_site < site)
-                            {
-                                if row_site != site {
-                                    break;
-                                }
-                                if off == 8 {
-                                    let val = match lat {
-                                        QwordLattice::Known(src) => resolve_qword(
-                                            caller_idx,
-                                            src,
-                                            &param_direct,
-                                            &param_deref8,
-                                            &incoming_direct8,
-                                            &incoming_deref8,
-                                            4,
-                                        ),
-                                        QwordLattice::Bottom | QwordLattice::Top => {
-                                            ConstLattice::Top
-                                        }
-                                    };
-                                    let cur = incoming_direct8[callee]
-                                        .get(&arg_idx)
-                                        .copied()
-                                        .unwrap_or(ConstLattice::Bottom);
-                                    let next = cur.join(val);
-                                    if next != cur {
-                                        incoming_direct8[callee].insert(arg_idx, next);
-                                        callee_changed = true;
-                                    }
-                                }
-                            }
-                        }
-                        if has_out_ptrs {
-                            for &((row_site, arg_idx), maybe_orig) in caller_analysis
-                                .outgoing_ptrs
-                                .range_from(|(row_site, _)| *row_site < site)
-                            {
-                                if row_site != site {
-                                    break;
-                                }
-                                let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
-                                    resolve_ptr_deref8(
-                                        caller_idx,
-                                        orig,
-                                        &param_direct,
-                                        &param_deref8,
-                                        &incoming_direct8,
-                                        &incoming_deref8,
-                                    )
-                                });
-                                let cur = incoming_deref8[callee]
-                                    .get(&arg_idx)
-                                    .copied()
-                                    .unwrap_or(ConstLattice::Bottom);
-                                let next = cur.join(val);
-                                if next != cur {
-                                    incoming_deref8[callee].insert(arg_idx, next);
-                                    callee_changed = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                if callee_changed
-                    && has_internal_call[callee]
-                    && !in_worklist[callee]
-                    && pop_counts[callee] < 8
-                {
-                    in_worklist[callee] = true;
-                    worklist.push_back(callee);
-                }
-            }
-        }
-    }
+    let lattices = propagate_interprocedural_const_lattices(
+        &analyses,
+        &externally_callable,
+        &local_safe,
+        MAX_INTERPROCEDURAL_WORKLIST_POPS,
+    );
 
     // 4. Rewrite: materialize resolved constant codecs directly before LoadEncodedScalar / StoreEncodedScalar.
     for f_idx in 0..n {
@@ -1444,12 +1142,12 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     if !analyses[f_idx].const_gpr.contains_key(&codec_vreg)
                         && let Some(&src) = analyses[f_idx].vreg_qword.get(&codec_vreg)
                         && let Some(codec) = resolve_qword(
+                            &analyses,
+                            &externally_callable,
+                            &local_safe,
+                            &lattices,
                             f_idx,
                             src,
-                            &param_direct,
-                            &param_deref8,
-                            &incoming_direct8,
-                            &incoming_deref8,
                             4,
                         )
                         .as_const()
@@ -1498,6 +1196,379 @@ pub(super) fn specialize_encoded_scalar_codecs(
     }
 }
 
+const MAX_INTERPROCEDURAL_WORKLIST_POPS: u8 = 8;
+
+struct InterproceduralCodecLattices {
+    param_direct: Vec<FlatMap<RegisterViewId, ConstLattice>>,
+    param_deref8: Vec<FlatMap<RegisterViewId, ConstLattice>>,
+    incoming_direct8: Vec<FlatMap<u32, ConstLattice>>,
+    incoming_deref8: Vec<FlatMap<u32, ConstLattice>>,
+    failed_closed: bool,
+}
+
+impl InterproceduralCodecLattices {
+    fn new(function_count: usize, allocate_tables: bool) -> Self {
+        if allocate_tables {
+            Self {
+                param_direct: vec![FlatMap::new(); function_count],
+                param_deref8: vec![FlatMap::new(); function_count],
+                incoming_direct8: vec![FlatMap::new(); function_count],
+                incoming_deref8: vec![FlatMap::new(); function_count],
+                failed_closed: false,
+            }
+        } else {
+            Self {
+                param_direct: Vec::new(),
+                param_deref8: Vec::new(),
+                incoming_direct8: Vec::new(),
+                incoming_deref8: Vec::new(),
+                failed_closed: false,
+            }
+        }
+    }
+
+    fn poison_all(&mut self) {
+        self.failed_closed = true;
+        for table in &mut self.param_direct {
+            for val in table.values_mut() {
+                *val = ConstLattice::Top;
+            }
+        }
+        for table in &mut self.param_deref8 {
+            for val in table.values_mut() {
+                *val = ConstLattice::Top;
+            }
+        }
+        for table in &mut self.incoming_direct8 {
+            for val in table.values_mut() {
+                *val = ConstLattice::Top;
+            }
+        }
+        for table in &mut self.incoming_deref8 {
+            for val in table.values_mut() {
+                *val = ConstLattice::Top;
+            }
+        }
+    }
+}
+
+fn resolve_qword(
+    analyses: &[FuncAnalysis],
+    externally_callable: &[bool],
+    local_safe: &[FlatSet<LocalStorageSlotId>],
+    lattices: &InterproceduralCodecLattices,
+    f_idx: usize,
+    src: QwordSource,
+    depth: u8,
+) -> ConstLattice {
+    let mut cur = src;
+    let mut remaining = depth;
+    loop {
+        match cur {
+            QwordSource::Const(c) => return ConstLattice::Const(c),
+            QwordSource::EntryDirect(view) => {
+                return if lattices.failed_closed || externally_callable[f_idx] {
+                    ConstLattice::Top
+                } else {
+                    lattices
+                        .param_direct
+                        .get(f_idx)
+                        .and_then(|table| table.get(&view))
+                        .copied()
+                        .unwrap_or(ConstLattice::Bottom)
+                };
+            }
+            QwordSource::EntryDeref8(view) => {
+                return if lattices.failed_closed || externally_callable[f_idx] {
+                    ConstLattice::Top
+                } else {
+                    lattices
+                        .param_deref8
+                        .get(f_idx)
+                        .and_then(|table| table.get(&view))
+                        .copied()
+                        .unwrap_or(ConstLattice::Bottom)
+                };
+            }
+            QwordSource::IncomingDirect8(param_idx) => {
+                return if lattices.failed_closed || externally_callable[f_idx] {
+                    ConstLattice::Top
+                } else {
+                    lattices
+                        .incoming_direct8
+                        .get(f_idx)
+                        .and_then(|table| table.get(&param_idx))
+                        .copied()
+                        .unwrap_or(ConstLattice::Bottom)
+                };
+            }
+            QwordSource::IncomingDeref8(param_idx) => {
+                return if lattices.failed_closed || externally_callable[f_idx] {
+                    ConstLattice::Top
+                } else {
+                    lattices
+                        .incoming_deref8
+                        .get(f_idx)
+                        .and_then(|table| table.get(&param_idx))
+                        .copied()
+                        .unwrap_or(ConstLattice::Bottom)
+                };
+            }
+            QwordSource::LocalSlot(slot, off) => {
+                if remaining == 0 || !local_safe[f_idx].contains(&slot) {
+                    return ConstLattice::Top;
+                }
+                match analyses[f_idx]
+                    .local_qwords
+                    .get(&(slot, off))
+                    .copied()
+                    .unwrap_or(QwordLattice::Top)
+                {
+                    QwordLattice::Known(next) => {
+                        cur = next;
+                        remaining -= 1;
+                    }
+                    QwordLattice::Bottom | QwordLattice::Top => return ConstLattice::Top,
+                }
+            }
+        }
+    }
+}
+
+fn resolve_ptr_deref8(
+    analyses: &[FuncAnalysis],
+    externally_callable: &[bool],
+    local_safe: &[FlatSet<LocalStorageSlotId>],
+    lattices: &InterproceduralCodecLattices,
+    f_idx: usize,
+    orig: PtrOriginKind,
+) -> ConstLattice {
+    match orig {
+        PtrOriginKind::Local { slot, offset } => {
+            if let Some(off8) = offset.checked_add(8) {
+                resolve_qword(
+                    analyses,
+                    externally_callable,
+                    local_safe,
+                    lattices,
+                    f_idx,
+                    QwordSource::LocalSlot(slot, off8),
+                    4,
+                )
+            } else {
+                ConstLattice::Top
+            }
+        }
+        PtrOriginKind::EntryView { view, offset: 0 } => resolve_qword(
+            analyses,
+            externally_callable,
+            local_safe,
+            lattices,
+            f_idx,
+            QwordSource::EntryDeref8(view),
+            4,
+        ),
+        PtrOriginKind::Incoming {
+            parameter_index,
+            offset: 0,
+        }
+        | PtrOriginKind::IncomingDeref {
+            parameter_index,
+            offset: 0,
+        } => resolve_qword(
+            analyses,
+            externally_callable,
+            local_safe,
+            lattices,
+            f_idx,
+            QwordSource::IncomingDeref8(parameter_index),
+            4,
+        ),
+        PtrOriginKind::EntryView { .. }
+        | PtrOriginKind::Incoming { .. }
+        | PtrOriginKind::IncomingDeref { .. } => ConstLattice::Top,
+    }
+}
+
+/// Bounded interprocedural fixpoint for uniform constant codecs on internal function parameters.
+///
+/// Fails closed by poisoning all interprocedural lattices to `ConstLattice::Top` if any function
+/// reaches `max_pops` before convergence, so an unpropagated `Const -> Top` invalidation can never
+/// leave a downstream callee with a stale constant codec.
+fn propagate_interprocedural_const_lattices(
+    analyses: &[FuncAnalysis],
+    externally_callable: &[bool],
+    local_safe: &[FlatSet<LocalStorageSlotId>],
+    max_pops: u8,
+) -> InterproceduralCodecLattices {
+    let n = analyses.len();
+    let has_internal_callee = externally_callable.iter().any(|&ext| !ext)
+        && analyses.iter().any(|a| !a.direct_calls.is_empty());
+    let mut lattices = InterproceduralCodecLattices::new(n, has_internal_callee);
+    if !has_internal_callee {
+        return lattices;
+    }
+
+    let mut has_internal_call = vec![false; n];
+    let mut in_worklist = vec![false; n];
+    let mut pop_counts = vec![0u8; n];
+    let mut worklist = std::collections::VecDeque::new();
+    for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
+        if caller_analysis
+            .direct_calls
+            .iter()
+            .any(|call| !externally_callable[call.callee_idx])
+        {
+            has_internal_call[caller_idx] = true;
+            in_worklist[caller_idx] = true;
+            worklist.push_back(caller_idx);
+        }
+    }
+
+    while let Some(caller_idx) = worklist.pop_front() {
+        in_worklist[caller_idx] = false;
+        if pop_counts[caller_idx] >= max_pops {
+            lattices.poison_all();
+            return lattices;
+        }
+        pop_counts[caller_idx] += 1;
+        let caller_analysis = &analyses[caller_idx];
+        for call in &caller_analysis.direct_calls {
+            let callee = call.callee_idx;
+            if externally_callable[callee] {
+                continue;
+            }
+            let mut callee_changed = false;
+            for &(view, arg_vreg) in &call.reg_args {
+                let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
+                    ConstLattice::Top,
+                    |src| {
+                        resolve_qword(
+                            analyses,
+                            externally_callable,
+                            local_safe,
+                            &lattices,
+                            caller_idx,
+                            src,
+                            4,
+                        )
+                    },
+                );
+                let cur_direct = lattices.param_direct[callee]
+                    .get(&view)
+                    .copied()
+                    .unwrap_or(ConstLattice::Bottom);
+                let next_direct = cur_direct.join(direct_val);
+                if next_direct != cur_direct {
+                    lattices.param_direct[callee].insert(view, next_direct);
+                    callee_changed = true;
+                }
+
+                let deref8_val = caller_analysis.ptr_origin.get(&arg_vreg).copied().map_or(
+                    ConstLattice::Top,
+                    |orig| {
+                        resolve_ptr_deref8(
+                            analyses,
+                            externally_callable,
+                            local_safe,
+                            &lattices,
+                            caller_idx,
+                            orig,
+                        )
+                    },
+                );
+                let cur_deref8 = lattices.param_deref8[callee]
+                    .get(&view)
+                    .copied()
+                    .unwrap_or(ConstLattice::Bottom);
+                let next_deref8 = cur_deref8.join(deref8_val);
+                if next_deref8 != cur_deref8 {
+                    lattices.param_deref8[callee].insert(view, next_deref8);
+                    callee_changed = true;
+                }
+            }
+            let has_out_qwords = !caller_analysis.outgoing_qwords.is_empty();
+            let has_out_ptrs = !caller_analysis.outgoing_ptrs.is_empty();
+            if has_out_qwords || has_out_ptrs {
+                for &site in &call.invocation_sites {
+                    if has_out_qwords {
+                        for &((row_site, arg_idx, off), lat) in caller_analysis
+                            .outgoing_qwords
+                            .range_from(|(row_site, _, _)| *row_site < site)
+                        {
+                            if row_site != site {
+                                break;
+                            }
+                            if off == 8 {
+                                let val = match lat {
+                                    QwordLattice::Known(src) => resolve_qword(
+                                        analyses,
+                                        externally_callable,
+                                        local_safe,
+                                        &lattices,
+                                        caller_idx,
+                                        src,
+                                        4,
+                                    ),
+                                    QwordLattice::Bottom | QwordLattice::Top => ConstLattice::Top,
+                                };
+                                let cur = lattices.incoming_direct8[callee]
+                                    .get(&arg_idx)
+                                    .copied()
+                                    .unwrap_or(ConstLattice::Bottom);
+                                let next = cur.join(val);
+                                if next != cur {
+                                    lattices.incoming_direct8[callee].insert(arg_idx, next);
+                                    callee_changed = true;
+                                }
+                            }
+                        }
+                    }
+                    if has_out_ptrs {
+                        for &((row_site, arg_idx), maybe_orig) in caller_analysis
+                            .outgoing_ptrs
+                            .range_from(|(row_site, _)| *row_site < site)
+                        {
+                            if row_site != site {
+                                break;
+                            }
+                            let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
+                                resolve_ptr_deref8(
+                                    analyses,
+                                    externally_callable,
+                                    local_safe,
+                                    &lattices,
+                                    caller_idx,
+                                    orig,
+                                )
+                            });
+                            let cur = lattices.incoming_deref8[callee]
+                                .get(&arg_idx)
+                                .copied()
+                                .unwrap_or(ConstLattice::Bottom);
+                            let next = cur.join(val);
+                            if next != cur {
+                                lattices.incoming_deref8[callee].insert(arg_idx, next);
+                                callee_changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if callee_changed && has_internal_call[callee] && !in_worklist[callee] {
+                if pop_counts[callee] >= max_pops {
+                    lattices.poison_all();
+                    return lattices;
+                }
+                in_worklist[callee] = true;
+                worklist.push_back(callee);
+            }
+        }
+    }
+
+    lattices
+}
+
 /// O((V + E) log E) reverse-edge worklist BFS for propagating `entry_view_mutated_at_8`
 /// backward from callees to callers along forwarded view-register call edges.
 fn propagate_view_mutated_worklist(
@@ -1535,8 +1606,10 @@ fn propagate_view_mutated_worklist(
 #[cfg(test)]
 mod view_mutation_worklist_tests {
     use super::{
-        FlatMap, FlatSet, LocalStorageSlotId, QwordLattice, QwordSource, RegisterViewId,
-        propagate_view_mutated_worklist, record_local_store_into,
+        ConstLattice, DirectCallInfo, FlatMap, FlatSet, FuncAnalysis, LocalStorageSlotId,
+        MAX_INTERPROCEDURAL_WORKLIST_POPS, QwordLattice, QwordSource, RegisterViewId,
+        VirtualRegisterId, VregMap, propagate_interprocedural_const_lattices,
+        propagate_view_mutated_worklist, record_local_store_into, resolve_qword,
         store_overlaps_entry_view_offset_8,
     };
     use semantic_vocabulary::PlaceId;
@@ -1545,6 +1618,177 @@ mod view_mutation_worklist_tests {
         LocalStorageSlotId::StructuralParameter {
             place: PlaceId::new(id).expect("non-zero place id"),
         }
+    }
+
+    fn empty_func_analysis() -> FuncAnalysis {
+        FuncAnalysis {
+            const_gpr: VregMap::new(),
+            ptr_origin: VregMap::new(),
+            vreg_qword: VregMap::new(),
+            local_qwords: FlatMap::new(),
+            local_passed_to_call: FlatMap::new(),
+            local_escaped_mutably: FlatSet::new(),
+            outgoing_qwords: FlatMap::new(),
+            outgoing_ptrs: FlatMap::new(),
+            entry_view_mutated_at_8: FlatSet::new(),
+            entry_view_forwarded: FlatMap::new(),
+            direct_calls: Vec::new(),
+            has_encoded_scalar: false,
+        }
+    }
+
+    fn build_relay_chain_scenario(
+        relay_count: usize,
+        relay_codec: u64,
+    ) -> (
+        Vec<FuncAnalysis>,
+        Vec<bool>,
+        Vec<FlatSet<LocalStorageSlotId>>,
+    ) {
+        // Indices: 0 = leaf, 1..=relay_count = relays (reverse order so FIFO drains mid between
+        // relays), relay_count + 1 = mid, relay_count + 2 = external entry.
+        let leaf_idx = 0usize;
+        let mid_idx = relay_count + 1;
+        let entry_idx = relay_count + 2;
+        let n = entry_idx + 1;
+
+        let v0 = RegisterViewId(0);
+        let v_tag = RegisterViewId(100);
+        let arg_vreg = VirtualRegisterId(1);
+        let tag_vreg = VirtualRegisterId(2);
+
+        let mut analyses: Vec<FuncAnalysis> = (0..n).map(|_| empty_func_analysis()).collect();
+        let mut externally_callable = vec![false; n];
+        externally_callable[entry_idx] = true;
+        let local_safe = vec![FlatSet::new(); n];
+
+        // entry calls mid(v0 = Const(4)) and r_0(v_tag = Const(relay_codec)).
+        analyses[entry_idx]
+            .vreg_qword
+            .insert(arg_vreg, QwordSource::Const(4));
+        analyses[entry_idx]
+            .vreg_qword
+            .insert(tag_vreg, QwordSource::Const(relay_codec));
+        analyses[entry_idx].direct_calls.push(DirectCallInfo {
+            callee_idx: mid_idx,
+            reg_args: vec![(v0, arg_vreg)],
+            invocation_sites: Vec::new(),
+        });
+        analyses[entry_idx].direct_calls.push(DirectCallInfo {
+            callee_idx: relay_count,
+            reg_args: vec![(v_tag, tag_vreg)],
+            invocation_sites: Vec::new(),
+        });
+
+        // mid forwards v0 to leaf.
+        analyses[mid_idx]
+            .vreg_qword
+            .insert(arg_vreg, QwordSource::EntryDirect(v0));
+        analyses[mid_idx].direct_calls.push(DirectCallInfo {
+            callee_idx: leaf_idx,
+            reg_args: vec![(v0, arg_vreg)],
+            invocation_sites: Vec::new(),
+        });
+
+        // Each intermediate relay r_k updates a distinct view on mid and forwards v_tag to r_{k+1}.
+        // The final relay (index 1) passes v_tag into mid's v0, conflicting with Const(4) when
+        // relay_codec != 4.
+        for k in 0..relay_count {
+            let idx = relay_count - k;
+            analyses[idx]
+                .vreg_qword
+                .insert(tag_vreg, QwordSource::EntryDirect(v_tag));
+            if k + 1 < relay_count {
+                let fresh_view = RegisterViewId((k + 1) as u16);
+                analyses[idx].direct_calls.push(DirectCallInfo {
+                    callee_idx: mid_idx,
+                    reg_args: vec![(fresh_view, tag_vreg)],
+                    invocation_sites: Vec::new(),
+                });
+                analyses[idx].direct_calls.push(DirectCallInfo {
+                    callee_idx: idx - 1,
+                    reg_args: vec![(v_tag, tag_vreg)],
+                    invocation_sites: Vec::new(),
+                });
+            } else {
+                analyses[idx].direct_calls.push(DirectCallInfo {
+                    callee_idx: mid_idx,
+                    reg_args: vec![(v0, tag_vreg)],
+                    invocation_sites: Vec::new(),
+                });
+            }
+        }
+
+        (analyses, externally_callable, local_safe)
+    }
+
+    #[test]
+    fn interprocedural_worklist_propagates_within_pop_cap_and_fails_closed_on_cap_overflow() {
+        let leaf_idx = 0usize;
+        let v0 = RegisterViewId(0);
+
+        // Positive twin: 6 relays keep mid within MAX_INTERPROCEDURAL_WORKLIST_POPS, so uniform
+        // Const(4) propagates cleanly to leaf.
+        let (analyses_ok, ext_ok, safe_ok) = build_relay_chain_scenario(6, 4);
+        let lattices_ok = propagate_interprocedural_const_lattices(
+            &analyses_ok,
+            &ext_ok,
+            &safe_ok,
+            MAX_INTERPROCEDURAL_WORKLIST_POPS,
+        );
+        assert!(!lattices_ok.failed_closed);
+        assert_eq!(
+            resolve_qword(
+                &analyses_ok,
+                &ext_ok,
+                &safe_ok,
+                &lattices_ok,
+                leaf_idx,
+                QwordSource::EntryDirect(v0),
+                4,
+            ),
+            ConstLattice::Const(4)
+        );
+
+        // Negative twin: 7 relays exhaust mid's pop cap right before the final relay widens
+        // mid.v0 from Const(4) to Top. Failing closed must poison leaf.v0 to Top instead of
+        // leaving the stale Const(4), while intraprocedural constants still resolve.
+        let (analyses_cap, ext_cap, safe_cap) = build_relay_chain_scenario(7, 8);
+        let lattices_cap = propagate_interprocedural_const_lattices(
+            &analyses_cap,
+            &ext_cap,
+            &safe_cap,
+            MAX_INTERPROCEDURAL_WORKLIST_POPS,
+        );
+        assert!(lattices_cap.failed_closed);
+        assert_eq!(
+            lattices_cap.param_direct[leaf_idx].get(&v0),
+            Some(&ConstLattice::Top)
+        );
+        assert_eq!(
+            resolve_qword(
+                &analyses_cap,
+                &ext_cap,
+                &safe_cap,
+                &lattices_cap,
+                leaf_idx,
+                QwordSource::EntryDirect(v0),
+                4,
+            ),
+            ConstLattice::Top
+        );
+        assert_eq!(
+            resolve_qword(
+                &analyses_cap,
+                &ext_cap,
+                &safe_cap,
+                &lattices_cap,
+                leaf_idx,
+                QwordSource::Const(4),
+                4,
+            ),
+            ConstLattice::Const(4)
+        );
     }
 
     #[test]
