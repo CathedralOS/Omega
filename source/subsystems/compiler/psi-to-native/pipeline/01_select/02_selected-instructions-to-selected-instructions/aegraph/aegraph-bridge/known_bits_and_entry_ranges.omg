@@ -175,6 +175,21 @@ public machine known_bits_equal(
     left.known_zeros == right.known_zeros && left.known_ones == right.known_ones
 }
 
+public machine known_bits_is_consistent(
+    bits: KnownBits
+) -> bool {
+    (bits.known_zeros & bits.known_ones) == 0u64
+}
+
+public machine known_bits_sanitize(
+    bits: KnownBits
+) -> KnownBits {
+    match known_bits_is_consistent(bits) {
+        true -> bits,
+        false -> known_bits_unknown()
+    }
+}
+
 machine leading_zeros_u64(
     value: u64
 ) -> u64 {
@@ -258,15 +273,17 @@ public machine known_bits_add(
     left: KnownBits,
     right: KnownBits
 ) -> KnownBits {
-    let lo_a: u64 = left.known_ones;
-    let lo_b: u64 = right.known_ones;
-    let hi_a: u64 = bit_not_u64(left.known_zeros);
-    let hi_b: u64 = bit_not_u64(right.known_zeros);
+    let lhs: KnownBits = known_bits_sanitize(left);
+    let rhs: KnownBits = known_bits_sanitize(right);
+    let lo_a: u64 = lhs.known_ones;
+    let lo_b: u64 = rhs.known_ones;
+    let hi_a: u64 = bit_not_u64(lhs.known_zeros);
+    let hi_b: u64 = bit_not_u64(rhs.known_zeros);
     let sum_lo: u64 = lo_a +% lo_b;
     let sum_hi: u64 = hi_a +% hi_b;
     let carry_lo: u64 = (sum_lo ^ lo_a) ^ lo_b;
     let carry_hi: u64 = (sum_hi ^ hi_a) ^ hi_b;
-    let fixed: u64 = ((left.known_zeros | lo_a) & (right.known_zeros | lo_b)) & bit_not_u64(carry_hi ^ carry_lo);
+    let fixed: u64 = ((lhs.known_zeros | lo_a) & (rhs.known_zeros | lo_b)) & bit_not_u64(carry_hi ^ carry_lo);
     KnownBits {
         known_zeros: bit_not_u64(sum_lo) & fixed,
         known_ones: sum_lo & fixed
@@ -325,7 +342,7 @@ machine lookup_class_bits(
 ) -> KnownBits {
     let canon: u64 = canonical_class_id(class_id, canonical_class) as u64;
     match canon < facts.length {
-        true -> facts[canon],
+        true -> known_bits_sanitize(facts[canon]),
         false -> known_bits_unknown()
     }
 }
@@ -826,7 +843,8 @@ machine collect_topo_classes_loop(
                                 true -> known_bits_from_bounds(class_info.range_min, class_info.range_max),
                                 false -> known_bits_unknown()
                             };
-                            let result: KnownBits = collect_class_nodes_loop(ws, class_id, nodes_start, 0u64, nodes_len, nodes, canonical_class, initial);
+                            let raw_result: KnownBits = collect_class_nodes_loop(ws, class_id, nodes_start, 0u64, nodes_len, nodes, canonical_class, initial);
+                            let result: KnownBits = known_bits_sanitize(raw_result);
                             let is_fully_known: bool = (result.known_zeros | result.known_ones) == ALL_ONES_U64;
                             match is_fully_known && !class_info.has_const_val {
                                 true -> {

@@ -7443,3 +7443,69 @@ public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
     writes[0u64].spill_slot_index = 4u64;
     require_true(|ba|::check_masked_array_direct_stores(@writes[..], 4u64, 64u64, 192u64, 12u64) == |ba|::BIND_STATUS_MASKED_STORE_OVERLAPPING);
 }
+
+public machine test_known_bits_contradictory_masks_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    let bad_bits: |kb|::KnownBits = |kb|::KnownBits { known_zeros: |kb|::ALL_ONES_U64, known_ones: 1u64 };
+    let good_const: |kb|::KnownBits = |kb|::known_bits_constant(4u64);
+
+    // 1. Direct consistency and sanitization helpers.
+    require_true(!|kb|::known_bits_is_consistent(bad_bits));
+    require_true(|kb|::known_bits_is_consistent(good_const));
+    require_true(|kb|::known_bits_equal(|kb|::known_bits_sanitize(bad_bits), |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(|kb|::known_bits_sanitize(good_const), good_const));
+
+    // 2. known_bits_add fails closed when either operand is contradictory, and preserves exact sum on consistent inputs.
+    require_true(|kb|::known_bits_equal(|kb|::known_bits_add(bad_bits, good_const), |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(|kb|::known_bits_add(good_const, bad_bits), |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(|kb|::known_bits_add(good_const, |kb|::known_bits_constant(3u64)), |kb|::known_bits_constant(7u64)));
+
+    // 3. known_bits_transfer sanitizes contradictory class facts via lookup_class_bits.
+    let bad_facts: [|kb|::KnownBits; 1] = [bad_bits];
+    let one_canon: [u32; 1] = [0u32];
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_NOT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8), @bad_facts[..], @one_canon[..]),
+        |kb|::known_bits_unknown()
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_ADD_IMM, 1u8, 0u32, 0u32, 0u64, 2u32, 0u8, 0u8), @bad_facts[..], @one_canon[..]),
+        |kb|::known_bits_unknown()
+    ));
+
+    // 4. collect_known_bits fails closed on a contradictory class (Const(0) + Const(1)):
+    //    no bogus KB_OP_CONST is emitted for c0 or its parents c1/c2, and ws.facts[0] is unknown.
+    //    Positive twin c3 = { Const(4), AndMask(c4, 8) } is consistent and still folds to Const(4).
+    let classes: [|kb|::KnownBitsClassInfo; 5] = [
+        mk_kb_class(0u32, 2u32, false, 0u64, 0u64, false),
+        mk_kb_class(2u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(3u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(4u32, 2u32, false, 0u64, 0u64, false),
+        mk_kb_class(6u32, 1u32, false, 0u64, 0u64, false)
+    ];
+    let nodes: [|kb|::KnownBitsNode; 7] = [
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 1u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_ADD_IMM, 1u8, 0u32, 0u32, 0u64, 2u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 8u8),
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 4u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 4u32, 0u32, 0u64, 0u32, 0u8, 8u8),
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8)
+    ];
+    let canon: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+    |kb|::collect_known_bits(@classes[..], @nodes[..], @canon[..], @mutable bufs.kb_ws);
+
+    let equiv_count: u64 = bufs.kb_ws.equiv_count;
+    let union_count: u64 = bufs.kb_ws.union_count;
+    require_true(equiv_count <= |kb|::KB_MAX_OUTPUTS && union_count <= |kb|::KB_MAX_OUTPUTS);
+    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[0u64], |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[1u64], |kb|::known_bits_unknown()));
+    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, equiv_count, 0u32));
+    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, equiv_count, 1u32));
+    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, equiv_count, 2u32));
+    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, union_count, 2u32));
+    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, equiv_count, 3u32, 4u64));
+}
