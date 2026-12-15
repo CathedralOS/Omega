@@ -1,5 +1,6 @@
 use stored_views.omg as views;
 use constructors.omg;
+use boundary_calls.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -94,6 +95,7 @@ public data CanonicalPsiClosedVerification [copy] {
 public data CanonicalPsiPublishWorkspace {
     input: |canonical_publish|::CanonicalPublishInput;
     storage_types: |storage|::TypeMap;
+    boundaries: |boundary_calls|::Catalog;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
     value_places: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
@@ -1191,6 +1193,7 @@ public machine publish_for_entry(
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.storage_types = zero_value::<|storage|::TypeMap>();
+                                            workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
                                             reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             reset_local_bindings(
                                                 @mutable workspace.local_places,
@@ -2041,6 +2044,30 @@ public machine publish_for_entry(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    },
+                    opcode == |lowered_ir|::OP_BOUNDARY_CALL -> {
+                        let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                        let unit: bool = is_unit_scalar(carrier);
+                        let value: u64 = match unit {
+                            true -> 0,
+                            false -> state.next_value_id
+                        };
+                        let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
+                        transition {
+                            !unit && !is_value_scalar(carrier) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                            !|boundary_calls|::emit(resolved, typed, program, inst_slot, state.next_op_id, output, @workspace.val_remap[..], @workspace.val_types[..], @workspace.value_places[..], @mutable workspace.boundaries, @mutable workspace.input) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            _ -> {
+                                workspace.val_remap[inst_slot] = value;
+                                workspace.val_types[inst_slot] = carrier;
+                                let next_value: u64 = match unit {
+                                    true -> state.next_value_id,
+                                    false -> increment_u64_clamped(value)
+                                };
+                                let next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
+                                emit_block_ops(resolved, typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                             }
                         }
                     },
