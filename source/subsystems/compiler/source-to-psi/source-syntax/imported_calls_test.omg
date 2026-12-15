@@ -1,0 +1,128 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use source-syntax/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait ImportedCallsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_imported_calls_select_the_named_file()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> bool { false }public machine g() -> u32 { 7u32 }", 85, true) in Result::Typed);
+    check(call("use other.omg as src; machine f() -> u32 { | src | :: g() }machine g() -> u32 { 7u32 }", 59, false) in Result::Typed);
+    check(call("use other.omg as src; machine f() -> u32 { |src|::g() }machine g() -> u32 { 7u32 }", 55, true) in Result::Unresolved);
+    check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> u32 { 2u32 }public machine h() -> u32 { 7u32 }", 83, true) in Result::Unresolved);
+    check(call("use other.omg as src; machine f() -> u8 { | src | :: g(2u8) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 61, true) in Result::Typed);
+    check(call("use other.omg as src; machine f() -> bool { |src|::g(true) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 60, true) in Result::NoMatch);
+    check(call("use other.omg as src; machine f() -> bool { |src|::g(true) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 60, false) in Result::Typed);
+}
+
+data Result [copy] {
+    case Typed;
+    case Unresolved;
+    case NoMatch;
+}
+
+machine call(
+    bytes: @[u8],
+    split: u64,
+    external: bool
+) -> Result
+    requires split <= bytes.length
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    match external {
+        true -> {
+            files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+        },
+        false -> {}
+    };
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    let entry: @[u8] = @bytes[..split];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    transition |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            0,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+            Result::Unresolved
+        },
+        |resolve_batch|::ModuleResult::Complete -> {
+            transition |type_batch|::type_with_entry(
+                    entry,
+                    @pages[0].parsed.roots,
+                    @first,
+                    bytes,
+                    @pages[1..],
+                    @bindings[..],
+                    @mutable symbols,
+                    @mutable typed,
+                    @mutable output[..]
+                ) {
+                |type_batch|::ModuleResult::Complete -> Result::Typed,
+                |type_batch|::ModuleResult::Refused { source_id,.. } -> {
+                    check(source_id == 0);
+                    Result::NoMatch
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}

@@ -10,6 +10,7 @@ use source-syntax/resolve_source_batch_test.omg;
 use source-syntax/type_source_batch_test.omg;
 use source-syntax/foundation_import_test.omg;
 use source-syntax/imported_types_test.omg;
+use source-syntax/imported_calls_test.omg;
 use source-syntax/overloads_test.omg;
 use source-syntax/qualified_patterns_test.omg;
 use source-syntax/qualified_machines_test.omg;
@@ -183,6 +184,7 @@ machine build(
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
+    _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();
     _ = builder.tests.group::<|overloads_test|::OverloadTests::run>();
     _ = builder.tests.group::<|qualified_patterns_test|::QualifiedPatternTests::run>();
     _ = builder.tests.group::<|qualified_machines_test|::QualifiedMachineTests::run>();
