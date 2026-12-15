@@ -366,3 +366,24 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
         _ -> require_ok(false)
     };
 }
+
+public machine test_full_source_to_psi_publication_pipeline()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    mutable workspace: |envelope|::Stage07Workspace;
+    require_ok(|envelope|::parse_and_publish_psi_text(source, @mutable workspace) in |envelope|::ParseAndPublishResult::Complete);
+    require_ok(|envelope|::verify_published_artifact(@workspace));
+    require_ok(workspace.artifact.machine_count == 2u32);
+    require_ok(workspace.artifact.block_count == 2u32);
+    require_ok(workspace.artifact.inst_count == 10u32);
+    require_ok(workspace.artifact.custody_hash != 0u64);
+    require_ok(workspace.artifact.bytes[0] == 80u8 && workspace.artifact.bytes[7] == 0u8);
+
+    // Determinism check: publishing the same source again yields the exact same custody hash and byte length.
+    let first_hash: u64 = workspace.artifact.custody_hash;
+    let first_len: u32 = workspace.artifact.byte_len;
+    require_ok(|envelope|::parse_and_publish_psi_text(source, @mutable workspace) in |envelope|::ParseAndPublishResult::Complete);
+    require_ok(workspace.artifact.custody_hash == first_hash && workspace.artifact.byte_len == first_len);
+}
