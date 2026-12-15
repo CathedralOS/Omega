@@ -2563,6 +2563,8 @@ machine type_build_selection(
                 _ -> {
                     let limit: u32 = ((at - 1) + (args.count as u64)) as u32;
                     let first_value: u32 = limit - (arity - 1);
+                    |tside|::retain_boundary_application(typed, prepare, |tside|::TYPE_NONE, setup, start, end);
+                    |tside|::retain_boundary_application(typed, commit, |tside|::TYPE_NONE, call, start, end);
                     typed.selections[index] = |tside|::BuildSelection {
                         route: route,
                         protocol: plan.protocol_op,

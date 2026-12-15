@@ -812,6 +812,7 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
     // Rebinding requires a mutable binding, even with exclusive referent access.
     let write: |lpir|::LoweredInst = program.insts[2];
     program.insts[2] = |lpir|::LoweredInst {
+        selection: 0,
         op: |lpir|::OP_STORE_LOCAL,
         type_id: exclusive,
         arg_a: binding,
@@ -841,6 +842,7 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
 
     program.insts[3] = |lpir|::LoweredInst {
+        selection: 0,
         op: |lpir|::OP_BORROW,
         type_id: shared,
         arg_a: receiver,

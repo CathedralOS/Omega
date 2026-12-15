@@ -459,6 +459,7 @@ machine append_call_args_from_span(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     signature: u32,
+    skip: u32,
     span: |rel|::PageHandleSpan,
     val_map: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
@@ -475,7 +476,7 @@ machine append_call_args_from_span(
             let count: u64 = span.count as u64;
             transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
                 true -> {
-                    loop (tables, typed, prepared, signature, base, 0u64, count, val_map, program);
+                    loop (tables, typed, prepared, signature, skip, base, 0u64, count, val_map, program);
                     args_start
                 },
                 false -> {
@@ -491,6 +492,7 @@ machine append_call_args_from_span(
         typed: @|tside|::TypedSyntaxSideTable,
         prepared: @|pside|::PreparedSyntaxSideTable,
         signature: u32,
+        skip: u32,
         base: u64,
         offset: u64,
         count: u64,
@@ -506,16 +508,16 @@ machine append_call_args_from_span(
                 let val_id: u32 = get_expr_val(val_map, argument);
                 let kind: u8 = |tside|::type_kind(@typed.pool, signature);
                 let first: u32 = |tside|::type_data_a(@typed.pool, signature);
-                let param_base: u64 = first as u64;
+                let param_base: u64 = (first as u64) + (skip as u64);
                 let destination: u32 = match {
                     kind == |tside|::TY_KIND_ARRAY -> first,
-                    kind == |tside|::TY_KIND_MACHINE && offset < |tside|::type_data_b(@typed.pool, signature) as u64 && param_base <= |tside|::MAX_TYPE_ARGS && offset < |tside|::MAX_TYPE_ARGS - param_base ->
+                    kind == |tside|::TY_KIND_MACHINE && offset +| (skip as u64) < |tside|::type_data_b(@typed.pool, signature) as u64 && param_base <= |tside|::MAX_TYPE_ARGS && offset < |tside|::MAX_TYPE_ARGS - param_base ->
                         typed.pool.args[param_base + offset],
                     _ -> |tside|::TYPE_NONE
                 };
                 _ = land_integer_destination(tables, typed, prepared, argument, val_id, destination, program);
                 _ = |lpir|::append_arg(program, val_id);
-                loop (tables, typed, prepared, signature, base, offset + 1u64, count, val_map, program)
+                loop (tables, typed, prepared, signature, skip, base, offset + 1u64, count, val_map, program)
             },
             false -> {}
         }
@@ -827,6 +829,85 @@ machine emit_integer128(
     }
 }
 
+// As in build_selections.rs, lower the checked value helper and prepare
+// the activation before committing. Designated names stay in the request.
+machine emit_selection(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    block: u32,
+    id: u32,
+    result: u32,
+    map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let index: u64 = match id > 0 {
+        true -> (id - 1) as u64,
+        false -> typed.selections.length
+    };
+    transition {
+        index >= typed.selection_count || index >= typed.selections.length -> missing(program, 0),
+        _ -> {
+            let row: |tside|::BuildSelection = typed.selections[index];
+            let setup: u32 = |tside|::find_boundary_application(typed, row.prepare, |tside|::TYPE_NONE);
+            let commit: u32 = |tside|::find_boundary_application(typed, row.commit, |tside|::TYPE_NONE);
+            let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, row.receiver);
+            let builder: u32 = get_expr_val(map, row.builder);
+            let first: u32 = program.arg_count;
+            transition {
+                setup == 0 || commit == 0 || spec == 0 || builder == 0 -> missing(program, row.commit),
+                !|lpir|::append_arg(program, builder) -> |lpir|::VALUE_NONE,
+                _ -> {
+                    let view: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, row.receiver));
+                    let receiver: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CALL, view, spec, first, 1);
+                    let start: u32 = program.arg_count;
+                    transition receiver != 0 && |lpir|::append_arg(program, receiver) {
+                        false -> |lpir|::VALUE_NONE,
+                        true -> {
+                            let activation: u32 = boundary(program, block, id, setup, |tside|::TYPE_U64, start, 1);
+                            let offset: u32 = program.arg_count;
+                            transition activation != 0 && |lpir|::append_arg(program, activation) {
+                                false -> |lpir|::VALUE_NONE,
+                                true -> {
+                                    _ = append_call_args_from_span(tables, typed, prepared, get_sym_type(typed, row.commit), 1, row.values, map, program);
+                                    boundary(program, block, id, commit, result, offset, (row.values.count as u64) + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine boundary(
+        program: @mutable |lpir|::LoweredProgram,
+        block: u32,
+        id: u32,
+        application: u32,
+        result: u32,
+        start: u32,
+        count: u64
+    ) -> u32 {
+        let value: u32 = |lpir|::append_inst(program, block, |lpir|::OP_BOUNDARY_CALL, result, application, start, count);
+        match value > 0 && (value as u64) <= program.insts.length {
+            true -> {
+                program.insts[(value - 1) as u64].selection = id;
+            },
+            false -> {}
+        };
+        value
+    }
+
+    machine missing(
+        program: @mutable |lpir|::LoweredProgram,
+        symbol: u32
+    ) -> u32 {
+        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, symbol);
+        |lpir|::VALUE_NONE
+    }
+}
+
 machine finish_lower_expr(
     source: @[u8],
     decoded: @[u8],
@@ -1038,7 +1119,7 @@ machine finish_lower_expr(
                                     )
                                 },
                                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
-                                    let args_start: u32 = append_call_args_from_span(tables, typed, prepared, expr_ty, elements, val_map, program);
+                                    let args_start: u32 = append_call_args_from_span(tables, typed, prepared, expr_ty, 0, elements, val_map, program);
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_ARRAY_INIT, expr_ty, args_start, elements.count, elements.count as u64)
                                 },
                                 |exprs|::ExpressionNode::Indexed { expression } -> {
@@ -1052,37 +1133,43 @@ machine finish_lower_expr(
                                         |pside|::CallTarget::Missing -> |pside|::closed_call_target(prepared, val_map.owner_spec, slot),
                                         _ -> selected
                                     };
-                                    let id: u32 = match target {
-                                        |pside|::CallTarget::Machine { spec } -> spec,
-                                        |pside|::CallTarget::Boundary { application } -> application,
-                                        |pside|::CallTarget::Selection { .. } -> 0,
-                                        |pside|::CallTarget::Missing -> 0
-                                    };
-                                    match id == 0 {
-                                        true -> {
-                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0u32);
-                                            |lpir|::VALUE_NONE
-                                        },
-                                        false -> {
-                                            let opcode: u8 = match target in |pside|::CallTarget::Boundary {
-                                                true -> |lpir|::OP_BOUNDARY_CALL,
-                                                false -> |lpir|::OP_CALL
+                                    match target {
+                                        |pside|::CallTarget::Selection { request } ->
+                                            emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),
+                                        _ -> {
+                                            let id: u32 = match target {
+                                                |pside|::CallTarget::Machine { spec } -> spec,
+                                                |pside|::CallTarget::Boundary { application } -> application,
+                                                _ -> 0
                                             };
-                                            let signature: u32 = match {
-                                                opcode == |lpir|::OP_BOUNDARY_CALL -> |tside|::applied_boundary_signature(typed, id),
-                                                value.callee.arena_index != 0 -> get_expr_type(typed, value.callee),
-                                                _ -> get_sym_type(typed, resolved.expr_syms[slot])
-                                            };
-                                            let args_start: u32 = append_call_args_from_span(
-                                                tables,
-                                                typed,
-                                                prepared,
-                                                signature,
-                                                value.arguments,
-                                                val_map,
-                                                program
-                                            );
-                                            |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
+                                            match id == 0 {
+                                                true -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0u32);
+                                                    |lpir|::VALUE_NONE
+                                                },
+                                                false -> {
+                                                    let opcode: u8 = match target in |pside|::CallTarget::Boundary {
+                                                        true -> |lpir|::OP_BOUNDARY_CALL,
+                                                        false -> |lpir|::OP_CALL
+                                                    };
+                                                    let signature: u32 = match {
+                                                        opcode == |lpir|::OP_BOUNDARY_CALL -> |tside|::applied_boundary_signature(typed, id),
+                                                        value.callee.arena_index != 0 -> get_expr_type(typed, value.callee),
+                                                        _ -> get_sym_type(typed, resolved.expr_syms[slot])
+                                                    };
+                                                    let args_start: u32 = append_call_args_from_span(
+                                                        tables,
+                                                        typed,
+                                                        prepared,
+                                                        signature,
+                                                        0,
+                                                        value.arguments,
+                                                        val_map,
+                                                        program
+                                                    );
+                                                    |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
+                                                }
+                                            }
                                         }
                                     }
                                 },
@@ -1857,7 +1944,30 @@ machine drain_lower_worklist(
                                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
                                                                 |exprs|::ExpressionNode::Call { value } ->
-                                                                    push_expr_handles(tables, value.arguments, stack, program),
+                                                                    match prepared.calls[slot].target {
+                                                                        |pside|::CallTarget::Selection { request } -> {
+                                                                            let selected: u64 = match request > 0 {
+                                                                                true -> (request - 1) as u64,
+                                                                                false -> typed.selections.length
+                                                                            };
+                                                                            match selected < typed.selection_count && selected < typed.selections.length {
+                                                                                true -> {
+                                                                                    let row: |tside|::BuildSelection = typed.selections[selected];
+                                                                                    push_expr_handles(tables, row.values, stack, program);
+                                                                                    push_work(stack, WORK_EXPR_EXPAND, row.builder, 0, program);
+                                                                                },
+                                                                                false ->
+                                                                                    |lpir|::record_refusal(
+                                                                                        program,
+                                                                                        |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                                                                                        0,
+                                                                                        0,
+                                                                                        0
+                                                                                    )
+                                                                            }
+                                                                        },
+                                                                        _ -> push_expr_handles(tables, value.arguments, stack, program)
+                                                                    },
                                                                 |exprs|::ExpressionNode::Member { value } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
                                                                 |exprs|::ExpressionNode::StructLiteral { value } ->

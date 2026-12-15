@@ -143,6 +143,9 @@ public data LoweredBlock [copy] {
 }
 
 public data LoweredInst [copy] {
+    // The two boundary calls share the request. Their requirement symbols
+    // distinguish preparation from commit. Ordinary instructions carry zero.
+    selection: u32;
     op: u8;
     type_id: u32;
     arg_a: u32;
@@ -361,6 +364,7 @@ public machine append_inst(
         },
         true -> {
             program.insts[slot] = LoweredInst {
+                selection: 0,
                 op: op,
                 type_id: type_id,
                 arg_a: arg_a,
