@@ -1,5 +1,6 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
-// effect-free, unranked scalar control-flow graph.
+// unranked scalar control-flow graph.
+use structural_operation_encode.omg as structural;
 use {wire}/cursor.omg;
 use {control_graph}/control_graph.omg as graph;
 use {wire}/codec_bytes.omg;
@@ -168,6 +169,7 @@ public data ScalarOperation [copy] {
     id: u64;
     result: ScalarValue;
     kind: u8;
+    // Literal bits for constants or the primitive tag for TrappingInteger.
     constant: u64;
     callee: u64;
     argument_count: u64;
@@ -183,6 +185,9 @@ public data ScalarBodyResult [copy] {
     ok: bool;
     tail_count: u64;
     has_crash_exit: bool;
+    has_trapping_shift: bool;
+    // None is the conservative ceiling. Only Some([]) proves an empty frame.
+    has_empty_write_frame: bool;
     cyclic: bool;
     termination_guaranteed: bool;
     crash_mask: u8;
@@ -686,6 +691,7 @@ machine read_operations(
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
                         _ -> {
                             rows[op_index] = op;
+                            body.has_trapping_shift = body.has_trapping_shift || op.kind == |structural|::OP_TRAPPING_INTEGER;
                             body.argument_end = op.argument_start +% op.argument_count;
                             match direct_call(op.kind) && next_site < sites.length {
                                 true -> {
@@ -726,6 +732,20 @@ machine operands(
             let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             op.constant = literal.value as u64;
             literal.ok && literal.value <= 1
+        },
+        op.kind == |structural|::OP_TRAPPING_INTEGER -> {
+            let primitive: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+            op.constant = primitive.value as u64;
+            transition primitive.ok && is_trapping_shift(op) {
+                false -> false,
+                true -> {
+                    let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                    let count: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                    op.left = value.value;
+                    op.right = count.value;
+                    value.ok && value.value != 0 && count.ok && count.value != 0
+                }
+            }
         },
         leaf_arity(op.kind) > 0 -> {
             let left: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -1090,6 +1110,16 @@ machine read_crash_routes_mask(
     }
 }
 
+machine published_writes(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    body.has_empty_write_frame = tag.ok && tag.value == 1 && count_is(bytes, pos, 0);
+    tag.ok && (tag.value == 0 || body.has_empty_write_frame)
+}
+
 machine termination_promise(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1120,8 +1150,8 @@ machine contract_tail(
                 // Three must flags, two published flags, absent closed reach application.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
-                // Empty service ceiling, synchronous entries and explicit writes.
-                !empty_lists(bytes, pos, 2) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
+                // Empty service ceiling and synchronous entries, then optional writes.
+                !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
                 // Content claims (empty), then published crash_routes, then 9 empty lists.
                 !empty_lists(bytes, pos, 1) -> false,
@@ -1653,11 +1683,38 @@ machine valid_ops(
             let op: ScalarOperation = ops[index];
             transition {
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
-                !direct_call(op.kind) && !valid_leaf(@op, visible_type(table, row, params, body, ops, index, op.left), visible_type(table, row, params, body, ops, index, op.right)) ->
+                !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, row, params, body, ops, index, op.left), visible_type(table, row, params, body, ops, index, op.right)) ->
                     false,
                 _ -> valid_ops(table, body, params, ops, row, index + 1, remaining - 1)
             }
         }
+    }
+}
+
+// A trapping shift is an operation crash site, never an ordinary scalar
+// leaf. Its wire tag and primitive must survive independently of the operands.
+public machine is_trapping_shift(
+    operation: @ScalarOperation
+) -> bool {
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && (operation.constant == (|structural|::TRAPPING_SHIFT_LEFT as u64) || operation.constant == (|structural|::TRAPPING_SHIFT_RIGHT as u64))
+}
+
+machine valid_shift(
+    left: ScalarType,
+    right: ScalarType,
+    result: ScalarType
+) -> bool {
+    fixed_integer(left) && fixed_integer(right) && same_type(left, result)
+}
+
+machine valid_scalar_operation(
+    operation: @ScalarOperation,
+    left: ScalarType,
+    right: ScalarType
+) -> bool {
+    match is_trapping_shift(operation) {
+        true -> valid_shift(left, right, operation.result.scalar_type),
+        false -> valid_leaf(operation, left, right)
     }
 }
 
@@ -1685,9 +1742,17 @@ public machine valid_leaf(
         ScalarLeafOperands::BinaryInteger -> (fixed_integer(left) && same_type(left, right) && same_type(left, result)),
         ScalarLeafOperands::IntegerComparison -> (fixed_integer(left) && fixed_integer(right) && is_boolean(result)),
         ScalarLeafOperands::WideningInteger -> (fixed_integer(left) && fixed_integer(result) && left.width < result.width && (!left.signed || result.signed)),
-        ScalarLeafOperands::IntegerShift -> (fixed_integer(left) && fixed_integer(right) && same_type(left, result)),
+        ScalarLeafOperands::IntegerShift -> valid_shift(left, right, result),
         ScalarLeafOperands::Unsupported -> false
     }
+}
+
+// Scalar leaf emitters require an explicit empty frame and cannot yet
+// preserve an operation crash site. A decoded body alone is not sufficient.
+public machine supports_scalar_output(
+    body: @ScalarBodyResult
+) -> bool {
+    body.ok && body.has_empty_write_frame && !body.has_trapping_shift
 }
 
 // The caller supplies a previously located checked declaration and the machine
@@ -1747,6 +1812,8 @@ public machine read_for_linking(
         ok: false,
         tail_count: 0,
         has_crash_exit: false,
+        has_trapping_shift: false,
+        has_empty_write_frame: false,
         cyclic: false,
         termination_guaranteed: false,
         crash_mask: 0u8,
