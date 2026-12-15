@@ -195,43 +195,42 @@ public machine test_applied_constructor_keeps_each_owner()
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "const V: T = Envelope::<u32>::Body::<bool>::Value { value: true };";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
-    check(table.count == 2 && table.field_count == 1);
-    match table.nodes[1] {
+    check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.field_count == 1);
+    let carrier: u64 = match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::StructLiteral { value } -> {
             check(value.constructor_name.source_span.span.start == 13 && value.constructor_name.source_span.span.end == 49);
             check(value.constructor_name.kind == |ids|::IDENT_KIND_OWNED && value.constructor_name.owned_len == 21);
-            check(|keywords|::lexeme_equals(@table.path_text.owned_bytes[0..21], "Envelope::Body::Value"));
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..21], "Envelope::Body::Value"));
             check(value.application_type.generation == 1 && value.application_type.arena_index != 0);
-            check(value.fields.count == 1 && table.fields[0].value.arena_index == 1);
-            let carrier: u64 = value.application_type.arena_index as u64;
-            transition carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
-                false -> {
-                    crash Trap;
-                },
-                true -> {
-                    match file.roots.tables.type_references.nodes[carrier - 1] {
-                        |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
-                            let envelope: |values|::StaticSymbolApplication = segment(table, selection, 13);
-                            let body: |values|::StaticSymbolApplication = segment(table, envelope.member, 30);
-                            let selected: |values|::StaticSymbolApplication = segment(table, body.member, 44);
-                            check(envelope.arguments.count == 1 && body.arguments.count == 1);
-                            let outer: |values|::StaticSymbolApplication = segment(table, envelope.arguments.start, 24);
-                            let inner: |values|::StaticSymbolApplication = segment(table, body.arguments.start, 37);
-                            check(!|values|::has_application(outer) && !|values|::has_application(inner));
-                            check(!|values|::has_application(selected) && selected.member.arena_index == 0);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                }
-            }
+            check(value.fields.count == 1 && file.roots.tables.expressions.fields[0].value.arena_index == 1);
+            value.application_type.arena_index as u64
         },
         _ -> {
             crash Trap;
         }
     };
+    transition carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            match file.roots.tables.type_references.nodes[carrier - 1] {
+                |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
+                    let envelope: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, selection, 13);
+                    let body: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.member, 30);
+                    let selected: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.member, 44);
+                    check(envelope.arguments.count == 1 && body.arguments.count == 1);
+                    let outer: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.arguments.start, 24);
+                    let inner: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.arguments.start, 37);
+                    check(!|values|::has_application(outer) && !|values|::has_application(inner));
+                    check(!|values|::has_application(selected) && selected.member.arena_index == 0);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        }
+    }
 }
 
 machine segment(
