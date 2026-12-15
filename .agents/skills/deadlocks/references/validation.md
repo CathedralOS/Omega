@@ -54,6 +54,24 @@ timeout 3600 "$OMEGA_BIN" run --tests --group ModuleReportTests::run --target li
 2. Use a genuinely inspectable module with synchronization effects. Supply its own identity and count. Require local refusal. A broken checksum alone would exercise a different check.
 3. Trace both single-file and Build callers through the shared check. On refusal, confirm zero bytes are published even if the scratch buffer was filled. On success, require fresh admission on reload. Compare Rust roots and components independently.
 
+## Separate the program from the publication
+
+When a provider plan survives a cache hit, spill or reload, hold the semantic module fixed. Change only the optional debug section and rebuild a valid publication with its original metadata and evidence. Confirm the semantic bytes are equal, both modules pass the synchronization check, and the manifests differ. Corrupting a checksum would test decoding instead.
+
+Run the focused regression from the Omega checkout with the build configuration for the worker.
+
+```bash
+timeout 1500 mbx test -p project-build --test provider_publication cohort_identity::cohort_providers_require_the_original_publication -- --exact </dev/null
+```
+
+Require the original plan to work in memory and after reload. With the other publication, require refusal before authorization **and** before writing a spill. Recheck the reconstructed component roster on reload. Catching the mismatch only at the eventual interpreter entry leaves earlier consumers unprotected.
+
+For an ordinary retained pair, use `--psi-mandatory` in the proofs checkout. Require `identity=checked` alongside the installed graph and VM checks. Keep the dispatch and instructions fixed. Flip the same manifest bit in both copies of `psi.identity`. Even though the two records agree, Lean must refuse them against the independently published image. Also try a single stale record and a missing one. Restore the originals and rerun the positive check.
+
+Then keep the publication and both records **unchanged**. In a scratch copy, shorten the control, VM, report and both dispatch descriptions together to a valid entry with no callees. Try adding an invented dormant machine as well. The mandatory check must reject each for a machine directory mismatch. A failure due to malformed syntax misses the point. The original must still pass with `directory=checked`. This checks the full ordered roster. A separate proof must still relate each instruction to its machine body.
+
+Check the bytes already held by each validated installation. Reopening the path can compare a different snapshot. A record is evidence for the checker and grants no permission to execute. If a previous compiler omitted it, keep that earlier result scoped to its original checks and capture a fresh pair.
+
 ## Test a coordinated control change
 
 Use this when a compiler inlines machines, reorders branches or turns a tail call into a jump. A direct call count can change legitimately. First hold the original publication and source fixed. Require a full source check with `--psi-workload` on `samples/programs/arithmetic/wrapping_collatz_max/main.omg`. Look for `loop-source=checked` on the paired result. A zero obligation count alone gives no control guarantee.

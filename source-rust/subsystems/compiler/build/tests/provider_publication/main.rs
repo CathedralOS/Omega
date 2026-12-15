@@ -1,5 +1,6 @@
 //! Cross-target provider authority on the public source and saved-Psi paths.
 mod checked_entry_outgoing;
+mod cohort_identity;
 mod conformances;
 mod device_network_classification;
 mod domains;
