@@ -121,3 +121,22 @@ public machine test_batch_error_precedence_and_storage()
     check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::InvalidSource);
     check(|batch|::parse_selected(@files[0..0], bytes, @all, 0u32, @mutable pages[..]) in |batch|::BatchResult::PageCapacity);
 }
+
+public machine test_primitive_proposition_requires_toolchain_origin_even_at_source_zero()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "public proposition port_written(port: u16, byte: u8);";
+    let selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable files: [|custody|::SourceFile; 1] = [file(0, 0, bytes.length)];
+    mutable pages: [|batch|::ParsedSource; 1];
+    files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    check(|batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(pages[0].parsed.roots.items[0] in |parser|::Root::Proposition);
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    match |batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages[..]) {
+        |batch|::BatchResult::Refused { source_id, error } -> check(source_id == 0 && error in |syntax|::ParseResult::Parse),
+        _ -> check(false)
+    };
+    check(pages[0].parsed.roots.count == 0 && pages[0].parsed.roots.parameters.used == 0);
+}
