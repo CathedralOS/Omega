@@ -902,11 +902,15 @@ machine finish_lower_expr(
                                     let sym: u32 = resolved.expr_syms[slot];
                                     let bound: u32 = predicate_value(val_map, sym);
                                     let sym_const: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
+                                    let constructor: u32 = match sym_const.kind == |pside|::CONST_CASE {
+                                        true -> sym_const.case_symbol,
+                                        false -> sym
+                                    };
                                     let next_arg: u32 = program.arg_count;
                                     match {
                                         bound != |lpir|::VALUE_NONE -> bound,
-                                        |tside|::is_variant(typed, sym) ->
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, sym as u64),
+                                        |tside|::is_variant(typed, constructor) ->
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
                                         sym_const.kind != |pside|::CONST_NONE -> emit_const_value(program, block_id, expr_ty, sym_const),
                                         _ -> {
                                             let cur_local_count: u32 = match program.local_count >= local_start {

@@ -1927,6 +1927,41 @@ machine needs_totality_proof(
     }
 }
 
+machine nullary_case(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32,
+    ty: u32
+) -> bool {
+    transition symbol > 0 {
+        false -> false,
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            transition slot < typed.variant_arity.length && slot < typed.variant_owner.length {
+                false -> false,
+                true -> {
+                    let owner: u32 = typed.variant_owner[slot];
+                    transition owner > 0 {
+                        false -> false,
+                        true -> {
+                            let index: u64 = (owner - 1) as u64;
+                            transition index < resolved.multiplicity.length {
+                                false -> false,
+                                true ->
+                                    resolved.multiplicity[index] == |semantics|::MULTIPLICITY_UNRESTRICTED && typed.variant_arity[slot] == 0 && |tside|::case_matches_subject(
+                                        typed,
+                                        symbol,
+                                        ty
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -1982,7 +2017,10 @@ machine finish_prep_expr(
                                     |pside|::const_none()
                                 },
                                 false -> {
-                                    let sym_val: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym_id);
+                                    let sym_val: |pside|::ConstValue = match require_const && nullary_case(resolved, typed, sym_id, typed.expr_types[expr_slot]) {
+                                        true -> |pside|::const_case(sym_id),
+                                        false -> |pside|::get_sym_const(prepared, sym_id)
+                                    };
                                     match sym_val.kind == |pside|::CONST_NONE && require_const {
                                         true -> {
                                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, sym_id);
@@ -2622,7 +2660,9 @@ public machine prepare_const_dependency_group(
                                                 |exprs|::ExpressionNode::Name { .. } -> {
                                                     let ref_sym: u32 = resolved.expr_syms[expr_slot];
                                                     let ref_val: |pside|::ConstValue = |pside|::get_sym_const(prepared, ref_sym);
-                                                    match ref_val.kind == |pside|::CONST_NONE {
+                                                    // A constructor is a value, not a dependency on another initializer.
+                                                    let variant: bool = ref_sym > 0 && (ref_sym as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(ref_sym - 1) as u64] == |rside|::KIND_VARIANT;
+                                                    match ref_val.kind == |pside|::CONST_NONE && !variant {
                                                         true -> false,
                                                         false -> scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
                                                     }
