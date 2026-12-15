@@ -1,0 +1,78 @@
+use source-syntax/source_syntax.omg as syntax;
+use source_to_psi_envelope.omg as envelope;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public trait OverloadTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine declarations(
+    source: @[u8],
+    duplicate: bool,
+    at: u64
+)
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|symbols|::is_ok(@resolved));
+    let name: u32 = |symbols|::lookup_name_id(@resolved.names, "choose");
+    let first: u32 = |symbols|::lexical_candidate(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
+    check(|symbols|::overloaded(@resolved, first));
+    check(|symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE) == |symbols|::SYMBOL_NONE);
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    transition duplicate {
+        false -> check(|types|::is_ok(@typed)),
+        true -> {
+            check(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+            check(typed.refusal.span_start == at);
+        }
+    }
+}
+
+public machine test_file_local_overload_declarations()
+    satisfies OverloadTests::run
+    crashes? Trap
+{
+    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() {}\n", false, 0);
+    declarations("machine choose<'text>(x: @'text u8) -> u8 { 1u8 }\nmachine choose<'text>(x: @'text bool) -> u8 { 2u8 }\nmachine main() {}\n", false, 0);
+    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() {}\n", true, 42);
+    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(y: u8) -> bool { true }\nmachine main() {}\n", true, 42);
+    declarations("data Byte = u8;\nmachine choose(x: Byte) -> u8 { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n", true, 60);
+    declarations("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n", true, 80);
+}
+
+public machine test_ambiguous_machine_name_and_conflicting_constant()
+    satisfies OverloadTests::run
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    let bare: @[u8] = "machine choose(x:u8) -> u8 { x } machine choose(x:bool) -> bool { x } machine main() { let f:u8 = choose; }";
+    check(|syntax|::parse_text(bare, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(bare, @parsed.roots, @mutable resolved);
+    check(resolved.refusal.kind == |symbols|::REFUSAL_AMBIGUOUS_NAME);
+    let clash: @[u8] = "const choose: u8 = 1u8; machine choose(x: u8) -> u8 { x } machine main() {}";
+    check(|syntax|::parse_text(clash, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(clash, @parsed.roots, @mutable resolved);
+    check(resolved.refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION);
+}

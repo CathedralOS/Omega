@@ -94,6 +94,14 @@ public data FileAlias [copy] {
     scope: u32;
 }
 
+// Only ordinary free machines from the same file can share this group.
+// The first parameter slot belongs to that file's parameter page.
+public data MachineOverload [copy] {
+    free: bool;
+    group: u32;
+    parameters: u32;
+}
+
 public data ResolvedSyntaxSideTable {
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
@@ -110,6 +118,7 @@ public data ResolvedSyntaxSideTable {
     symbol_decl_index: [u32; MAX_SYMBOLS];
     // Authored machine name spans, indexed by symbol rather than interned text.
     machine_name_spans: [|rel|::SyntaxSourceSpan; MAX_SYMBOLS];
+    machine_overloads: [MachineOverload; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
@@ -429,7 +438,28 @@ public machine live_binding(
     }
 }
 
+public machine overloaded(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(symbol - 1) as u64].group != SYMBOL_NONE
+}
+
 public machine lookup_lexical(
+    resolved: @ResolvedSyntaxSideTable,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    let candidate: u32 = lexical_candidate(resolved, scope_symbol, name_id, namespace_mask);
+    transition overloaded(resolved, candidate) {
+        true -> SYMBOL_NONE,
+        false -> candidate
+    }
+}
+
+// For a diagnostic the resolver needs to distinguish ambiguity from absence.
+public machine lexical_candidate(
     resolved: @ResolvedSyntaxSideTable,
     scope_symbol: u32,
     name_id: u32,
@@ -608,6 +638,7 @@ public machine insert_symbol_raw(
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_decl_index[slot] = decl_index;
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+            resolved.machine_overloads[slot] = MachineOverload { .. };
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;

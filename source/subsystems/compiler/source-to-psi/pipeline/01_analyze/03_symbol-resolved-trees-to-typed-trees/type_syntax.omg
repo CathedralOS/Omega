@@ -27,6 +27,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as app_sigs;
 use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
+use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
 use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {stage03_declarations_and_progress}/cohort_dispatch_and_const_lookup.omg as decl_cohort;
@@ -1333,6 +1334,106 @@ public machine type_data_definition(
     }
 }
 
+// Rust reject_duplicate_result_overloads groups by source, module,
+// parent and spelling. For the ordinary signatures admitted by Stage 02
+// the result-domain set is empty. Plain return types do not distinguish
+// overloads. Canonical machine types with unit result therefore give
+// comparable parameter identities inside each modifier group.
+machine check_overload(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    slot: u64,
+    signature: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires slot < |rside|::MAX_SYMBOLS
+{
+    let identity: u32 = parameter_identity(signature, typed);
+    scan(resolved, parameters, slot, identity, typed, 0)
+
+    machine parameter_identity(
+        signature: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        let start: u32 = |tside|::type_data_a(@typed.pool, signature);
+        let count: u32 = |tside|::type_data_b(@typed.pool, signature);
+        |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start, count, |tside|::TYPE_UNIT)
+    }
+
+    machine scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        slot: u64,
+        identity: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        i: u64
+    )
+        requires i <= slot && slot < |rside|::MAX_SYMBOLS
+        terminates by slot - i
+    {
+        let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
+        let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
+        transition {
+            identity == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span.start, span.end, 0, 0),
+            i == slot -> {},
+            resolved.machine_overloads[i].group != item.group -> scan(resolved, parameters, slot, identity, typed, i + 1),
+            _ -> {
+                let prior: u32 = get_sym_type(typed, (i + 1) as u32);
+                let prior_id: u32 = parameter_identity(prior, typed);
+                let count: u64 = |tside|::type_data_b(@typed.pool, identity) as u64;
+                let entries: [|call_select|::OverloadGroupEntry; 2] = [
+                    |call_select|::OverloadGroupEntry {
+                        bucket_key: item.group,
+                        ordinal: i as u32,
+                        callable_identity: prior_id
+                    },
+                    |call_select|::OverloadGroupEntry {
+                        bucket_key: item.group,
+                        ordinal: slot as u32,
+                        callable_identity: identity
+                    }
+                ];
+                let collision: |call_select|::DuplicateOverloadResult = |call_select|::check_duplicate_result_overloads(@entries[..]);
+                transition {
+                    prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                    collision.found && same_modifiers(parameters, resolved.machine_overloads[i].parameters, item.parameters, count, 0) ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                            span.start,
+                            span.end,
+                            collision.callable_identity,
+                            collision.earliest_ordinal
+                        ),
+                    _ -> scan(resolved, parameters, slot, identity, typed, i + 1)
+                }
+            }
+        }
+    }
+
+    machine same_modifiers(
+        parameters: @|machines|::ParameterPage,
+        left: u32,
+        right: u32,
+        count: u64,
+        i: u64
+    ) -> bool
+        requires i <= count && count <= 4294967295u64
+        terminates by count - i
+    {
+        let a: u64 = (left as u64) + i;
+        let b: u64 = (right as u64) + i;
+        transition {
+            i == count -> true,
+            a == 0 || b == 0 || a > parameters.items.length || b > parameters.items.length -> false,
+            parameters.items[a - 1].is_const != parameters.items[b - 1].is_const || parameters.items[a - 1].is_mutable != parameters.items[b - 1].is_mutable ->
+                false,
+            _ -> same_modifiers(parameters, left, right, count, i + 1)
+        }
+    }
+}
+
 // Lowers parameter types and return type for a machine (and its nested machines)
 // into `TY_KIND_MACHINE` entries in `typed.sym_types`.
 public machine type_machine_signature(
@@ -1397,6 +1498,10 @@ public machine type_machine_signature(
                             true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                             false -> {
                                 set_sym_type(typed, machine_sym, ty);
+                                match |rside|::overloaded(resolved, machine_sym) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
+                                    true -> check_overload(resolved, parameters, (machine_sym - 1) as u64, ty, typed),
+                                    false -> {}
+                                };
                                 let sig_plan: |sig_life|::SignatureLoweringPlan = |sig_life|::plan_state_signature_fast_paths(
                                     0u64,
                                     0u64,
