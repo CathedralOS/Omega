@@ -2713,3 +2713,86 @@ public machine test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02(
         && bufs.selected_program.instructions[0u64].auxiliary_kind == 6u8 && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
         && bufs.selected_program.instructions[0u64].source_right_vreg == 1u64);
 }
+
+public machine test_folds_ri_and_zero_shift_identities_and_mul_ri_neg(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. Chain of RI/shift identities on v0:
+    //    ADD_RI(v0, 0) -> COPY(v0), SHL_RI(v1, 0) -> COPY(v0), AND_RI(v2, !0) -> COPY(v0), XOR_RI(v3, 0) -> COPY(v0)
+    //    All swept by DCE -> 0 instructions remain, RETURN_VALUE reads v0 directly!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 4u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 4u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        shift_amount: 0u8,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 3u64,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    let status_id: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_id == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].condition_vreg == 0u64);
+
+    // 2. MUL_RI(NEG(v0), 7) on x86-64 folds to single MUL_RI(v0, -7); dead NEG swept by DCE!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_NEG,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        immediate_value: 7u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RI
+        && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551609u64);
+}

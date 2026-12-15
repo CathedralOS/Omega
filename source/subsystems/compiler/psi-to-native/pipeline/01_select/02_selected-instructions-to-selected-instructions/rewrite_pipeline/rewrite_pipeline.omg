@@ -550,6 +550,27 @@ machine try_reassociate_imm_chain(
                         imm: 0u64,
                         shift: 0u8
                     },
+                op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_NEG && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
+                    let neg_imm: u64 = 0u64 -% c2;
+                    let neg_fits_x64: bool = is_x64 && (neg_imm <= 2147483647u64 || neg_imm >= 18446744071562067968u64);
+                    match {
+                        neg_imm == 1u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        neg_fits_x64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MUL_RI,
+                                src_vreg: base,
+                                imm: neg_imm,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
                 op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
                     let prod: u64 = c1 *% c2;
                     let prod_fits_x64: bool = is_x64 && (prod <= 2147483647u64 || prod >= 18446744071562067968u64);
@@ -1086,6 +1107,18 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
         op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 1u64 ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        (op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI) && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 0u64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        (op == |selected_ir|::SEL_OP_OR_RI || op == |selected_ir|::SEL_OP_XOR_RI) && inst.immediate_value == 0u64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        (op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI || op == |selected_ir|::SEL_OP_SHR_S_RI) && inst.shift_amount == 0u8 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == 0u64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == ALL_ONES_U64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        op == |selected_ir|::SEL_OP_OR_RI && inst.immediate_value == ALL_ONES_U64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         // 3. Absorbing and multiplicative/bitwise identities with one known constant.
         op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
@@ -1849,11 +1882,7 @@ machine rewrite_block_instructions_loop(
                                     };
                                     let mul_imm: u64 = match mul_rhs_const && mul_ri_cand.source_right_vreg < MAX_REWRITE_VREGS {
                                         true -> constants.values[mul_ri_cand.source_right_vreg],
-                                        false ->
-                                            match mul_ri_cand.source_left_vreg < MAX_REWRITE_VREGS {
-                                                true -> constants.values[mul_ri_cand.source_left_vreg],
-                                                false -> 0u64
-                                            }
+                                        false -> constants.values[mul_ri_cand.source_left_vreg]
                                     };
                                     match mul_imm <= 2147483647u64 || mul_imm >= 18446744071562067968u64 {
                                         true -> {
