@@ -7,6 +7,7 @@
 // and verifies closed-module custody and scalar inspection round-trips.
 
 use {psi_artifact_codec}/canonical_publish.omg;
+use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/module_psi_report.omg as report;
@@ -88,8 +89,8 @@ public data CanonicalPsiClosedVerification [copy] {
 public data CanonicalPsiPublishWorkspace {
     input: |canonical_publish|::CanonicalPublishInput;
     scratch: |canonical_publish|::CanonicalPublishScratch;
-    array_places: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
-    local_arrays: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
+    value_places: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
+    local_places: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];
     local_val: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
@@ -811,7 +812,14 @@ machine fixed_scalar_element(
     typed: @|typed_table|::TypedSyntaxSideTable,
     array: u32
 ) -> u32 {
-    let element: u32 = |typed_table|::type_data_a(@typed.pool, array);
+    fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
+}
+
+// A pointer-sized carrier can have the same value width as a fixed
+// integer but must retain its own identity in storage.
+machine fixed_storage_scalar(
+    element: u32
+) -> u32 {
     transition {
         element == |typed_table|::TYPE_BOOL || element == |typed_table|::TYPE_U8 || element == |typed_table|::TYPE_U16 || element == |typed_table|::TYPE_U32 || element == |typed_table|::TYPE_U64 || element == |typed_table|::TYPE_I8 || element == |typed_table|::TYPE_I16 || element == |typed_table|::TYPE_I32 || element == |typed_table|::TYPE_I64 ->
             element,
@@ -845,9 +853,9 @@ machine emit_array_elements(
     }
 }
 
-// A fixed array has a structural place instead of a scalar SSA result.
-// Only immutable local aliases can reuse that place without a move or write.
-machine emit_fixed_array(
+// Structural inputs and constructed arrays use places. A local alias
+// can reuse a place only without a move or write.
+machine emit_place(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -878,7 +886,7 @@ machine emit_fixed_array(
                     transition place > 0 {
                         false -> block_state_error(CANONICAL_PUB_CAPACITY),
                         true -> {
-                            workspace.array_places[slot] = place;
+                            workspace.value_places[slot] = place;
                             block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                         }
                     }
@@ -891,7 +899,7 @@ machine emit_fixed_array(
                 _ -> {
                     let collection: u32 = program.insts[a - 1].type_id;
                     let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
-                    let place: u64 = workspace.array_places[a - 1];
+                    let place: u64 = workspace.value_places[a - 1];
                     let in_bounds: bool = match |typed_table|::array_length(@typed.pool, collection) {
                         |typed_table|::FixedArrayLength::Literal { value } -> index.imm_u64 < value,
                         _ -> false
@@ -922,25 +930,28 @@ machine emit_fixed_array(
         _ -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[a - 1];
             transition {
-                local.is_param || local.is_mutable || local.type_id != inst.type_id -> invalid,
+                local.type_id != inst.type_id -> invalid,
+                inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
+                local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
+                !local.is_param && local.is_mutable -> invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {
                         b == 0 || b > slot -> invalid,
                         _ -> {
                             let source: u64 = b - 1;
-                            let place: u64 = workspace.array_places[source];
-                            transition program.insts[source].type_id == local.type_id && place != 0 && workspace.local_arrays[a - 1] == 0 {
+                            let place: u64 = workspace.value_places[source];
+                            transition program.insts[source].type_id == local.type_id && place != 0 && workspace.local_places[a - 1] == 0 {
                                 false -> invalid,
                                 true -> {
-                                    workspace.local_arrays[a - 1] = place;
+                                    workspace.local_places[a - 1] = place;
                                     state
                                 }
                             }
                         }
                     }
                 },
-                inst.op == |lowered_ir|::OP_LOAD_LOCAL && workspace.local_arrays[a - 1] != 0 -> {
-                    workspace.array_places[slot] = workspace.local_arrays[a - 1];
+                (inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL) && workspace.local_places[a - 1] != 0 -> {
+                    workspace.value_places[slot] = workspace.local_places[a - 1];
                     state
                 },
                 _ -> invalid
@@ -1048,9 +1059,9 @@ public machine publish_for_entry(
                                         true -> failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count),
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
-                                            reset_value_remap(@mutable workspace.array_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
+                                            reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             reset_local_bindings(
-                                                @mutable workspace.local_arrays,
+                                                @mutable workspace.local_places,
                                                 @mutable workspace.local_val,
                                                 @mutable workspace.local_types,
                                                 0u64
@@ -1145,9 +1156,12 @@ public machine publish_for_entry(
                         transition name_result.error_code != CANONICAL_PUB_OK {
                             true -> name_result.error_code,
                             false -> {
-                                reset_local_bindings(@mutable workspace.local_arrays, @mutable workspace.local_val, @mutable workspace.local_types, 0u64);
+                                reset_local_bindings(@mutable workspace.local_places, @mutable workspace.local_val, @mutable workspace.local_types, 0u64);
 
                                 let first_param: u64 = workspace.input.param_count;
+                                let first_place: u64 = workspace.input.structural_place_count;
+                                let first_storage: u64 = workspace.input.structural_param_count;
+                                let first_order: u64 = workspace.input.machine_param_order_count;
                                 let param_start: u64 = lowered_machine.param_start as u64;
                                 let param_count: u64 = lowered_machine.param_count as u64;
                                 let local_start: u64 = lowered_machine.local_start as u64;
@@ -1156,12 +1170,17 @@ public machine publish_for_entry(
                                     && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
                                     && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
                                 let params_error: u8 = match locals_valid {
-                                    true -> emit_params(typed, program, param_start, 0u64, param_count, workspace),
+                                    true -> emit_params(typed, program, param_start, 0, param_count, first_param, first_storage, workspace),
                                     false -> CANONICAL_PUB_CAPACITY
                                 };
-                                transition params_error != CANONICAL_PUB_OK {
-                                    true -> params_error,
-                                    false -> {
+                                transition {
+                                    params_error != CANONICAL_PUB_OK -> params_error,
+                                    workspace.input.param_count < first_param || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
+                                        CANONICAL_PUB_INVALID_OPERAND,
+                                    _ -> {
+                                        let scalars: u64 = workspace.input.param_count -| first_param;
+                                        let places: u64 = workspace.input.structural_param_count -| first_storage;
+                                        let order: u64 = workspace.input.machine_param_order_count -| first_order;
                                         let block_start: u64 = lowered_machine.block_start as u64;
                                         let block_count: u64 = lowered_machine.block_count as u64;
                                         let program_blocks: u64 = program.block_count as u64;
@@ -1176,11 +1195,10 @@ public machine publish_for_entry(
                                                 transition first_output_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_output_block {
                                                     true -> CANONICAL_PUB_CAPACITY,
                                                     false -> {
-                                                        let first_place: u64 = workspace.input.structural_place_count;
                                                         let initial_state: MachineBlockState = MachineBlockState {
                                                             error_code: CANONICAL_PUB_OK,
                                                             next_op_id: 1u64,
-                                                            next_value_id: param_count + 1u64,
+                                                            next_value_id: scalars +| 1u64,
                                                             next_edge_id: 1u64,
                                                             crash_mask: 0u8,
                                                             return_value_id: 0u64
@@ -1200,6 +1218,8 @@ public machine publish_for_entry(
                                                         );
                                                         transition {
                                                             final_state.error_code != CANONICAL_PUB_OK -> final_state.error_code,
+                                                            first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
+                                                                CANONICAL_PUB_CAPACITY,
                                                             workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
                                                                 CANONICAL_PUB_CAPACITY,
                                                             (final_state.crash_mask & declared_mask) != final_state.crash_mask -> CANONICAL_PUB_INVALID_CFG,
@@ -1224,9 +1244,13 @@ public machine publish_for_entry(
                                                                     name_start: name_result.start,
                                                                     name_len: name_result.len,
                                                                     first_param: first_param,
-                                                                    param_count: param_count,
+                                                                    param_count: scalars,
+                                                                    first_structural_param: first_storage as u32,
+                                                                    structural_param_count: places as u32,
+                                                                    first_param_order: first_order as u32,
+                                                                    param_order_count: order as u32,
                                                                     first_structural_place: first_place as u32,
-                                                                    structural_place_count: (workspace.input.structural_place_count - first_place) as u32,
+                                                                    structural_place_count: (workspace.input.structural_place_count -| first_place) as u32,
                                                                     first_block: first_output_block,
                                                                     block_count: block_count,
                                                                     entry_block: local_entry_block,
@@ -1257,39 +1281,108 @@ public machine publish_for_entry(
     machine emit_params(
         typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|lowered_ir|::LoweredProgram,
-        base_index: u64,
+        base: u64,
+        offset: u64,
+        count: u64,
+        first_scalar: u64,
+        first_storage: u64,
+        workspace: @mutable CanonicalPsiPublishWorkspace
+    ) -> u8
+        requires offset <= count && base <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base
+        terminates by count - offset
+    {
+        let slot: u64 = base + offset;
+        let at: u64 = workspace.input.param_count;
+        transition {
+            offset == count && workspace.input.structural_param_count == first_storage -> CANONICAL_PUB_OK,
+            offset == count -> emit_order(base, 0, count, workspace),
+            _ -> {
+                let local: |lowered_ir|::LoweredLocal = program.locals[slot];
+                let scalar: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, local.type_id);
+                let error: u8 = match {
+                    !is_value_scalar(scalar) -> storage_parameter(typed, local, slot, first_storage, workspace),
+                    at < first_scalar || at >= workspace.input.params.length -> CANONICAL_PUB_CAPACITY,
+                    _ -> {
+                        let value: u64 = at - first_scalar + 1;
+                        workspace.input.params[at] = |canonical_publish|::PublishedParameter {
+                            value: |scalar_body|::ScalarValue { id: value, scalar_type: scalar },
+                            is_mutable: local.is_mutable
+                        };
+                        workspace.input.param_count = at + 1;
+                        workspace.local_val[slot] = value;
+                        workspace.local_types[slot] = scalar;
+                        CANONICAL_PUB_OK
+                    }
+                };
+                transition error == CANONICAL_PUB_OK {
+                    true -> emit_params(typed, program, base, offset + 1, count, first_scalar, first_storage, workspace),
+                    false -> error
+                }
+            }
+        }
+    }
+
+    machine emit_order(
+        base: u64,
         offset: u64,
         count: u64,
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
-        requires offset <= count && base_index <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base_index
+        requires offset <= count && base <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base
         terminates by count - offset
     {
-        transition offset < count {
-            false -> CANONICAL_PUB_OK,
-            true -> {
-                let target_slot: u64 = workspace.input.param_count;
-                transition target_slot < |canonical_publish|::CANONICAL_MAX_PARAMS {
-                    false -> CANONICAL_PUB_CAPACITY,
-                    true -> {
-                        let local_slot: u64 = base_index + offset;
-                        let local_entry: |lowered_ir|::LoweredLocal = program.locals[local_slot];
-                        let param_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, local_entry.type_id);
-                        transition !is_value_scalar(param_scalar_type) {
-                            true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
-                            false -> {
-                                let value_id: u64 = offset + 1u64;
-                                workspace.input.params[target_slot] = |canonical_publish|::PublishedParameter {
-                                    value: |scalar_body|::ScalarValue { id: value_id, scalar_type: param_scalar_type },
-                                    is_mutable: local_entry.is_mutable
-                                };
-                                workspace.input.param_count = target_slot + 1u64;
-                                workspace.local_val[local_slot] = value_id;
-                                workspace.local_types[local_slot] = param_scalar_type;
-                                emit_params(typed, program, base_index, offset + 1u64, count, workspace)
-                            }
-                        }
-                    }
+        transition {
+            offset == count -> CANONICAL_PUB_OK,
+            _ -> {
+                let storage: bool = workspace.local_places[base + offset] != 0;
+                transition |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
+                    true -> emit_order(base, offset + 1, count, workspace),
+                    false -> CANONICAL_PUB_CAPACITY
+                }
+            }
+        }
+    }
+
+    machine storage_parameter(
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        local: |lowered_ir|::LoweredLocal,
+        slot: u64,
+        first: u64,
+        workspace: @mutable CanonicalPsiPublishWorkspace
+    ) -> u8
+        requires slot < |lowered_ir|::MAX_LOWERED_LOCALS
+    {
+        let reference: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE;
+        let ty: u32 = match reference {
+            true -> |typed_table|::type_data_a(@typed.pool, local.type_id),
+            false -> local.type_id
+        };
+        let borrow: u32 = |typed_table|::type_data_b(@typed.pool, local.type_id);
+        let access: u8 = match {
+            !reference -> |declaration|::ACCESS_OWNED,
+            borrow == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
+            borrow == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+            _ -> 0
+        };
+        let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
+        let element: u32 = match array {
+            true -> fixed_scalar_element(typed, ty),
+            false -> fixed_storage_scalar(ty)
+        };
+        let scalar: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, element);
+        let length: u64 = match |typed_table|::array_length(@typed.pool, ty) {
+            |typed_table|::FixedArrayLength::Literal { value } -> value,
+            _ -> 0
+        };
+        transition {
+            !local.is_param || access == 0 || (!array && !reference) || (array && length == 0) || !is_value_scalar(scalar) -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+            _ -> {
+                let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, scalar, array, length);
+                let place: u64 = |canonical_publish|::push_parameter_place(@mutable workspace.input, first, storage, access, local.is_mutable);
+                workspace.local_places[slot] = place;
+                match place == 0 {
+                    true -> CANONICAL_PUB_CAPACITY,
+                    false -> CANONICAL_PUB_OK
                 }
             }
         }
@@ -1649,8 +1742,8 @@ public machine publish_for_entry(
                     false -> 0u8
                 };
                 match {
-                    opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY) -> {
-                        let next: MachineBlockState = emit_fixed_array(typed, program, inst_slot, local_start, local_count, state, workspace);
+                    opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                        let next: MachineBlockState = emit_place(typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true -> emit_block_ops(typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),
                             false -> next

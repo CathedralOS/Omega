@@ -2444,6 +2444,77 @@ machine fixed_array_type(
     }
 }
 
+// Parameters and constructed values share the same storage identities.
+public machine scalar_storage_type(
+    input: @mutable CanonicalPublishInput,
+    scalar: |scalar|::ScalarType,
+    array: bool,
+    length: u64
+) -> u64 {
+    let element: u64 = fixed_array_type(input, scalar, 0, 0);
+    match array && element != 0 {
+        true -> fixed_array_type(input, scalar, element, length),
+        false -> element
+    }
+}
+
+// Scalar SSA values and structural places have independent positions.
+// Parameter order is present only for machines with structural inputs.
+public machine push_parameter_order(
+    input: @mutable CanonicalPublishInput,
+    structural: bool
+) -> bool {
+    let at: u64 = input.machine_param_order_count;
+    transition at < input.machine_param_order.length {
+        false -> false,
+        true -> {
+            input.machine_param_order[at] = match structural {
+                true -> |contract|::PARAM_KIND_STRUCTURAL,
+                false -> |contract|::PARAM_KIND_SCALAR
+            };
+            input.machine_param_order_count = at + 1;
+            true
+        }
+    }
+}
+
+public machine push_parameter_place(
+    input: @mutable CanonicalPublishInput,
+    first: u64,
+    storage: u64,
+    access: u8,
+    is_mutable: bool
+) -> u64 {
+    let place: u64 = input.structural_place_count;
+    let at: u64 = input.structural_param_count;
+    let slot: u64 = storage -| 1;
+    transition {
+        storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
+        input.structural_types[slot].id != storage -> 0,
+        first > at || at >= input.structural_params.length || place >= input.structural_places.length -> 0,
+        _ -> {
+            let position: u32 = (at -| first) as u32;
+            let multiplicity: u8 = input.structural_types[slot].multiplicity;
+            input.structural_places[place] = PublishedStructuralPlace {
+                place_id: place + 1,
+                kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: position, .. }
+            };
+            input.structural_params[at] = PublishedStructuralParam {
+                place_id: place + 1,
+                position: position,
+                structural_type: storage,
+                multiplicity: multiplicity,
+                access: access,
+                is_mutable: is_mutable,
+                ..
+            };
+            input.structural_place_count = place + 1;
+            input.structural_param_count = at + 1;
+            place + 1
+        }
+    }
+}
+
 // Elements already occupy the ordered struct_ids slice. Return the place
 // separately so a structural result never consumes a scalar value identity.
 public machine push_fixed_scalar_array(
@@ -2462,11 +2533,7 @@ public machine push_fixed_scalar_array(
         first > input.struct_id_count || count > input.struct_id_count - first || first > input.struct_ids.length || count > input.struct_ids.length - first ->
             0,
         _ -> {
-            let element: u64 = fixed_array_type(input, scalar, 0, 0);
-            let array: u64 = match element != 0 {
-                true -> fixed_array_type(input, scalar, element, count),
-                false -> 0
-            };
+            let array: u64 = scalar_storage_type(input, scalar, true, count);
             transition array != 0 {
                 false -> 0,
                 true -> {
@@ -2677,9 +2744,28 @@ machine mixed_parameter_coordinates(
                                                 true -> |identity|::append(output, writer, "yes"),
                                                 _ -> |identity|::append(output, writer, "no")
                                             };
-                                            |identity|::append(output, writer, "),const(no),named(name(");
+                                            |identity|::append(output, writer, "),const(no),");
+                                            match {
+                                                sp.access == |decl_tags|::ACCESS_SHARED_BORROW -> |identity|::append(output, writer, "ref("),
+                                                sp.access == |decl_tags|::ACCESS_MUTABLE_BORROW -> |identity|::append(output, writer, "ref-mut("),
+                                                sp.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> |identity|::append(output, writer, "ref-write("),
+                                                _ -> {}
+                                            };
+                                            // Primitive and array storage already carry a type coordinate.
+                                            let named: bool = ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                                            match named {
+                                                true -> |identity|::append(output, writer, "named(name("),
+                                                false -> {}
+                                            };
                                             |identity|::append(output, writer, @input.name_pool[ns..ns + nl]);
-                                            |identity|::append(output, writer, ")))");
+                                            match named {
+                                                true -> |identity|::append(output, writer, "))"),
+                                                false -> {}
+                                            };
+                                            match sp.access == |decl_tags|::ACCESS_OWNED {
+                                                true -> |identity|::append(output, writer, ")"),
+                                                false -> |identity|::append(output, writer, "))")
+                                            };
                                             mixed_parameter_coordinates(
                                                 input,
                                                 spec,
