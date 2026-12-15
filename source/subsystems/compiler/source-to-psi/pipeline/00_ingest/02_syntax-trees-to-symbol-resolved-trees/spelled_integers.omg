@@ -1,0 +1,240 @@
+// names/spelled_integers.rs. Discover additional builtin types on the
+// frozen syntax page, before declaration indexing. Value names alone
+// never request a type. The root namespace deduplicates across pages.
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/declaration-identity/builtin.omg as identity;
+use {compiler_foundation}/semantic-records/scalars.omg;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+
+machine builtin(
+    spelling: @[u8],
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) -> u32 {
+    let name: u32 = |side|::intern_name(@mutable resolved.names, spelling);
+    let known: u32 = |side|::find_direct_child_in_namespace(resolved, |side|::ROOT_SYMBOL, name, |side|::NS_TYPE);
+    transition {
+        name == 0 -> {
+            |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0);
+            |side|::SYMBOL_NONE
+        },
+        known != |side|::SYMBOL_NONE -> known,
+        _ -> |side|::insert_symbol_raw(resolved, |side|::KIND_BUILTIN_TYPE, |side|::ROOT_SYMBOL, name, true, |side|::NO_ROOT_DECLARATION, 0, 0)
+    }
+}
+
+machine record(
+    spelling: @[u8],
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
+    let width: u64 = parsed.carrier.width;
+    // The fixed root roster is present on every page.
+    transition parsed.some && width != 8 && width != 16 && width != 32 && width != 64 {
+        true -> {
+            _ = builtin(spelling, resolved);
+        },
+        false -> {}
+    }
+}
+
+machine names(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    path: @[|ids|::Identifier],
+    index: u64,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+)
+    requires index <= path.length
+    terminates by path.length - index
+{
+    transition index < path.length && |side|::is_ok(resolved) {
+        true -> {
+            let id: |ids|::Identifier = path[index];
+            let start: u64 = id.source_span.span.start;
+            let end: u64 = id.source_span.span.end;
+            let offset: u64 = id.owned_start;
+            match {
+                id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length -> record(@source[start..end], resolved),
+                id.kind == |ids|::IDENT_KIND_OWNED && offset <= arena.owned_bytes.length && id.owned_len <= arena.owned_bytes.length - offset ->
+                    record(@arena.owned_bytes[offset..(offset + id.owned_len)], resolved),
+                _ -> {}
+            };
+            names(source, arena, path, index + 1, resolved)
+        },
+        false -> {}
+    }
+}
+
+machine selection(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    path: |rel|::PageHandleSpan,
+    include_last: bool,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    let first: u64 = path.start.arena_index as u64;
+    let count: u64 = path.count as u64;
+    transition first > 0 && count > 0 && first <= table.path_members.length && count <= table.path_members.length - (first - 1) {
+        true -> {
+            let used: u64 = match include_last {
+                true -> count,
+                false -> count - 1
+            };
+            names(source, @table.path_text, @table.path_members[(first - 1)..(first - 1 + used)], 0, resolved);
+        },
+        false -> {}
+    }
+}
+
+public machine install(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    let used: u64 = tables.type_references.used;
+    match used <= tables.type_references.names.length {
+        true -> names(source, @tables.type_references.generated_names, @tables.type_references.names[0..used], 0, resolved),
+        false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
+    };
+    expressions(source, @tables.expressions, 0, resolved);
+    arguments(source, @tables.expressions, 0, resolved);
+
+    machine expressions(
+        source: @[u8],
+        table: @|values|::ExpressionTable,
+        index: u64,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable
+    )
+        requires index <= table.nodes.length
+        terminates by table.nodes.length - index
+    {
+        transition index < table.count && index < table.nodes.length && |side|::is_ok(resolved) {
+            true -> {
+                let node: |values|::ExpressionNode = table.nodes[index];
+                match node {
+                    |values|::ExpressionNode::Name { members, application,.. } ->
+                        selection(source, table, members, |values|::has_application(application) || application.member.arena_index != 0, resolved),
+                    |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
+                        let suffix: u64 = digits.end;
+                        match value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && suffix < spelling_end && spelling_end <= source.length {
+                            true -> record(@source[suffix..spelling_end], resolved),
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                expressions(source, table, index + 1, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine arguments(
+        source: @[u8],
+        table: @|values|::ExpressionTable,
+        index: u64,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable
+    )
+        requires index <= table.static_arguments.length
+        terminates by table.static_arguments.length - index
+    {
+        transition index < (table.static_count as u64) && index < table.static_arguments.length && |side|::is_ok(resolved) {
+            true -> {
+                let argument: |values|::StaticMachineArgument = table.static_arguments[index];
+                match argument {
+                    |values|::StaticMachineArgument::Name { path,.. } -> selection(source, table, path, true, resolved),
+                    _ -> {}
+                };
+                arguments(source, table, index + 1, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+// declarations/integer_widths.rs. Bind a literal-width application to the
+// decimal builtin itself. The parsed page remains immutable. A name or an
+// expression is not a literal and still needs ordinary lexical resolution.
+public machine literal_application(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    base: |types|::StaticName,
+    arguments: |rel|::PageHandleSpan,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) -> u32 {
+    let first: u64 = base.path.start.arena_index as u64;
+    let at: u64 = arguments.start.arena_index as u64;
+    transition {
+        base.qualifier.kind != |ids|::IDENT_KIND_MISSING || base.path.count != 1 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
+            0,
+        arguments.count != 1 || at == 0 || at > tables.type_references.argument_count || at > tables.type_references.arguments.length -> 0,
+        _ -> {
+            let head: |ids|::Identifier = tables.type_references.names[first - 1];
+            let start: u64 = head.source_span.span.start;
+            let end: u64 = head.source_span.span.end;
+            transition {
+                head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length || end - start != 1 -> 0,
+                source[start] != 117 && source[start] != 105 -> 0,
+                _ -> {
+                    let argument: |rel|::PageHandle = tables.type_references.arguments[at - 1];
+                    let width: u64 = literal_width(tables, argument);
+                    transition {
+                        width == 0 -> 0,
+                        width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
+                            |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, start, end, 0, 0);
+                            0
+                        },
+                        _ -> {
+                            let integer: |identity|::FixedInteger = |identity|::FixedInteger { signed: source[start] == 105, width: width as u16 };
+                            mutable text: [u8; 6];
+                            let size: u64 = |identity|::fixed_int_format_spelling(integer, @mutable text[..]);
+                            transition size > 1 && size <= text.length {
+                                true -> builtin(@text[..size], resolved),
+                                false -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine literal_width(
+        tables: @|trees|::SyntaxTreeTables,
+        argument: |rel|::PageHandle
+    ) -> u64 {
+        let index: u64 = argument.arena_index as u64;
+        transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+            false -> 0,
+            true -> {
+                let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+                transition node {
+                    |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                        let slot: u64 = expression.arena_index as u64;
+                        transition slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length {
+                            false -> 0,
+                            true -> {
+                                let literal: |values|::ExpressionNode = tables.expressions.nodes[slot - 1];
+                                match literal {
+                                    |values|::ExpressionNode::Integer { value,.. } ->
+                                        match value.has_landing {
+                                            true -> 0,
+                                            false -> |numbers|::int_lit_value_u64(value).value
+                                        },
+                                    _ -> 0
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+        }
+    }
+}

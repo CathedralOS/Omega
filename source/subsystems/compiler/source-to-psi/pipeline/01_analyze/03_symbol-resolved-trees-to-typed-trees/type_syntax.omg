@@ -13,6 +13,7 @@ use field_types.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/scalars.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/float_spelling.omg as floats;
@@ -440,25 +441,55 @@ machine lookup_identifier_name_id(
     }
 }
 
+// Names and explicit literal landings share the same carrier identity.
+// Width zero is reserved for address types. Check before narrowing to
+// the type pool's payload so an oversized width never aliases a small one.
+machine fixed_integer_type(
+    integer: |carrier|::FixedInteger,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let sign: u32 = match integer.sign == |carrier|::SIGN_SIGNED {
+        true -> 1,
+        false -> 0
+    };
+    let id: u32 = match integer.width > 0 && integer.width <= (|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) {
+        true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, sign, integer.width as u32, 0),
+        false -> |tside|::TYPE_NONE
+    };
+    match id == |tside|::TYPE_NONE {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        false -> {}
+    };
+    id
+}
+
 machine builtin_type_id_for_name(
     names: @|rside|::NamePool,
-    name_id: u32
+    name_id: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     match {
-        |rside|::name_equals(names, name_id, "u8") -> |tside|::TYPE_U8,
-        |rside|::name_equals(names, name_id, "u16") -> |tside|::TYPE_U16,
-        |rside|::name_equals(names, name_id, "u32") -> |tside|::TYPE_U32,
-        |rside|::name_equals(names, name_id, "u64") -> |tside|::TYPE_U64,
-        |rside|::name_equals(names, name_id, "i8") -> |tside|::TYPE_I8,
-        |rside|::name_equals(names, name_id, "i16") -> |tside|::TYPE_I16,
-        |rside|::name_equals(names, name_id, "i32") -> |tside|::TYPE_I32,
-        |rside|::name_equals(names, name_id, "i64") -> |tside|::TYPE_I64,
         |rside|::name_equals(names, name_id, "f32") -> |tside|::TYPE_F32,
         |rside|::name_equals(names, name_id, "f64") -> |tside|::TYPE_F64,
         |rside|::name_equals(names, name_id, "bool") -> |tside|::TYPE_BOOL,
         |rside|::name_equals(names, name_id, "address") -> |tside|::TYPE_ADDRESS,
         |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
         |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
+        name_id > 0 && name_id <= names.count && (name_id as u64) <= |rside|::MAX_NAMES -> {
+            let slot: u64 = (name_id - 1) as u64;
+            let start: u64 = names.starts[slot] as u64;
+            let end: u64 = start + (names.lengths[slot] as u64);
+            match start < end && end <= names.bytes.length {
+                true -> {
+                    let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(@names.bytes[start..end]);
+                    match parsed.some {
+                        true -> fixed_integer_type(parsed.carrier, typed),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                false -> |tside|::TYPE_NONE
+            }
+        },
         _ -> |tside|::TYPE_NONE
     }
 }
@@ -491,7 +522,7 @@ public machine init_typed_side_table(
                 let sym_id: u32 = (slot + 1u64) as u32;
                 match {
                     kind == |rside|::KIND_BUILTIN_TYPE -> {
-                        let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, resolved.symbol_name[slot]);
+                        let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, resolved.symbol_name[slot], typed);
                         typed.sym_types[slot] = builtin_ty;
                     },
                     kind == |rside|::KIND_DATA -> {
@@ -894,7 +925,12 @@ public machine lower_type_reference(
                                                             |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
                                                                 push_type_work(stack, TYPE_PHASE_EXPAND, element_type, typed),
                                                             |types|::TypeReferenceNode::Generic { arguments,.. } ->
-                                                                type_arguments(tables, arguments, TYPE_PHASE_EXPAND, stack, typed),
+                                                                // A literal width was consumed by resolution. Its
+                                                                // argument is a value, not a child type.
+                                                                match lookup_symbol_kind(resolved, resolved.type_syms[slot]) == |rside|::KIND_BUILTIN_TYPE {
+                                                                    true -> {},
+                                                                    false -> type_arguments(tables, arguments, TYPE_PHASE_EXPAND, stack, typed)
+                                                                },
                                                             |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
                                                                 push_type_work(stack, STATIC_EXPAND, selection, typed),
                                                             _ -> {}
@@ -1029,8 +1065,9 @@ public machine lower_type_reference(
                                                             map_symbol_kind_to_type_ref_kind(base_kind),
                                                             arguments.count as u64
                                                         );
-                                                        match base_sym == |rside|::SYMBOL_NONE {
-                                                            true -> {
+                                                        match {
+                                                            base_kind == |rside|::KIND_BUILTIN_TYPE -> get_sym_type(typed, base_sym),
+                                                            base_sym == |rside|::SYMBOL_NONE -> {
                                                                 |tside|::record_refusal(
                                                                     typed,
                                                                     |tside|::TYPE_REFUSAL_UNDECLARED_TYPE,
@@ -1041,7 +1078,7 @@ public machine lower_type_reference(
                                                                 );
                                                                 |tside|::TYPE_NONE
                                                             },
-                                                            false -> {
+                                                            _ -> {
                                                                 instance_type(tables, base_sym, arguments, TYPE_PHASE_FINISH, stack, typed)
                                                             }
                                                         }
@@ -1999,7 +2036,8 @@ machine push_match_children(
 }
 
 machine integer_literal_type(
-    literal: |numbers|::IntegerLiteral
+    literal: |numbers|::IntegerLiteral,
+    typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     transition !literal.has_landing {
         true -> |tside|::TYPE_UNTYPED_INT,
@@ -2007,21 +2045,7 @@ machine integer_literal_type(
             let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
             match {
                 landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_ADDRESS,
-                landed.kind == |numbers|::LANDED_FIXED -> {
-                    let is_signed: bool = landed.carrier.sign == |carrier|::SIGN_SIGNED;
-                    let width: u64 = landed.carrier.width;
-                    match {
-                        !is_signed && width == 8u64 -> |tside|::TYPE_U8,
-                        !is_signed && width == 16u64 -> |tside|::TYPE_U16,
-                        !is_signed && width == 32u64 -> |tside|::TYPE_U32,
-                        !is_signed && width == 64u64 -> |tside|::TYPE_U64,
-                        is_signed && width == 8u64 -> |tside|::TYPE_I8,
-                        is_signed && width == 16u64 -> |tside|::TYPE_I16,
-                        is_signed && width == 32u64 -> |tside|::TYPE_I32,
-                        is_signed && width == 64u64 -> |tside|::TYPE_I64,
-                        _ -> |tside|::TYPE_UNTYPED_INT
-                    }
-                },
+                landed.kind == |numbers|::LANDED_FIXED -> fixed_integer_type(landed.carrier, typed),
                 _ -> |tside|::TYPE_UNTYPED_INT
             }
         }
@@ -3008,7 +3032,7 @@ machine finish_expression_type(
                     let computed: u32 = match node {
                         |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
                         |exprs|::ExpressionNode::String { .. } -> |tside|::TYPE_STR,
-                        |exprs|::ExpressionNode::Integer { value,.. } -> integer_literal_type(value),
+                        |exprs|::ExpressionNode::Integer { value,.. } -> integer_literal_type(value, typed),
                         |exprs|::ExpressionNode::Float { spelling } ->
                             match spelling.format == |floats|::FLOAT_FMT_F32 {
                                 true -> |tside|::TYPE_F32,
