@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as targets;
 use package_selection_and_contracts.omg as sel;
 use generated_files_mount.omg as gen;
 
@@ -122,52 +123,22 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(sup_amb.status == |sel|::SUPPLIER_ERR_AMBIGUOUS);
 
     // 5. Entry contract seeding + partitioning + non-entry slot policy.
-    let defaults: [u8; 2] = [|sel|::CONTRACT_MACOS_ARM64, |sel|::CONTRACT_LINUX_X86_64];
-    let bindings: [|sel|::BindingSlotDescriptor; 3] = [
-        |sel|::BindingSlotDescriptor {
-            is_known_entry_slot: true,
-            has_physical_contract: true,
-            contract_kind: |sel|::CONTRACT_MACOS_ARM64
-        },
-        |sel|::BindingSlotDescriptor {
-            is_known_entry_slot: true,
-            has_physical_contract: true,
-            contract_kind: |sel|::CONTRACT_UEFI_X64
-        },
-        |sel|::BindingSlotDescriptor {
-            is_known_entry_slot: false,
-            has_physical_contract: false,
-            contract_kind: 0u8
-        }
-    ];
+    mutable selected: |sel|::EntryContractSelection;
+    let mac: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_MACOS_ARM64);
+    let linux: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+    let firmware: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_UEFI_X64);
+    require_true(|sel|::select_entry_slot(@mutable selected, mac, false) == |sel|::SEED_OK);
+    require_true(|sel|::select_entry_slot(@mutable selected, linux, false) == |sel|::SEED_OK);
+    require_true(|sel|::select_entry_slot(@mutable selected, mac, false) == |sel|::SEED_OK);
+    require_true(|sel|::select_entry_slot(@mutable selected, firmware, false) == |sel|::SEED_OK);
+    require_true(|sel|::select_entry_slot(@mutable selected, |targets|::entry_slot_none(), false) == |sel|::SEED_ERR_UNKNOWN_SLOT);
+    require_true(|sel|::select_entry_slot(@mutable selected, |targets|::entry_slot_none(), true) == |sel|::SEED_OK);
+    require_true(|sel|::select_entry_slot(@mutable selected, |targets|::profile_program_entry_slot(|targets|::PROFILE_LOCAL_UNCHECKED), false) == |sel|::SEED_OK);
     mutable suppliers: [u8; 12];
     suppliers[1u64] = |sel|::SUPPLIER_UNIQUE;
     mutable out_pkg: [u8; 12];
     mutable out_tc: [u8; 12];
-    let seed_reject: |sel|::SeedPlanOutcome = |sel|::collect_and_partition_seed_contracts(
-        true,
-        @defaults[..],
-        2u64,
-        @bindings[..],
-        3u64,
-        false,
-        @suppliers[..],
-        @mutable out_pkg[..],
-        @mutable out_tc[..]
-    );
-    require_true(seed_reject.status == |sel|::SEED_ERR_UNKNOWN_SLOT);
-
-    let seed_ok: |sel|::SeedPlanOutcome = |sel|::collect_and_partition_seed_contracts(
-        true,
-        @defaults[..],
-        2u64,
-        @bindings[..],
-        3u64,
-        true,
-        @suppliers[..],
-        @mutable out_pkg[..],
-        @mutable out_tc[..]
-    );
+    let seed_ok: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers, @mutable out_pkg[..], @mutable out_tc[..]);
     require_true(seed_ok.status == |sel|::SEED_OK);
     require_true(seed_ok.package_seeded_count == 1u64 && out_pkg[0u64] == |sel|::CONTRACT_MACOS_ARM64);
     require_true(seed_ok.toolchain_seeded_count == 2u64);
