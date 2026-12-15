@@ -1,6 +1,7 @@
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
 use entry_identity.omg as identity;
+use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
 use {build_inputs_build_execution_inputs}/installed_core.omg as core;
 use {build_inputs_import_resolution}/file_imports.omg as imports;
@@ -67,11 +68,13 @@ public machine project_installed_entry(
     workspace: @mutable |frontend|::Workspace,
     surface: @mutable |projection|::LocalSurface,
     calling_page: @mutable |syntax|::ParsedText,
+    helpers: @mutable |plans|::Shapes,
     storage: @mutable |storage_parent|::Page,
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
     crashes? Trap
 {
+    |plans|::clear_shapes(helpers);
     |identity|::clear(names);
     |storage_parent|::clear(storage);
     |vocabulary|::clear(surface, calling_page);
@@ -82,7 +85,8 @@ public machine project_installed_entry(
             let file: |driver|::EntryContractSourceFile = |seed|::installed_calling_file(sources, bytes, profile.entry_contract);
             let input: @[u8] = @bytes[..sources.byte_count];
             // Only UEFI has a target-specific helper closure without entry_shapes.omg.
-            let complete: bool = slot.owner == |targets|::PROFILE_UEFI_X64 || |seed|::installed_shapes_file(sources, bytes, profile.entry_contract).is_selected;
+            let shapes: |driver|::EntryContractSourceFile = |seed|::installed_shapes_file(sources, bytes, profile.entry_contract);
+            let complete: bool = slot.owner == |targets|::PROFILE_UEFI_X64 || shapes.is_selected;
             transition file.is_selected && complete {
                 false -> |vocabulary|::Binding::Refused,
                 true -> {
@@ -112,8 +116,18 @@ public machine project_installed_entry(
                             storage,
                             generation,
                             names
-                        ) {
+                        ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !|plans|::bind_shapes(
+                            input,
+                            sources.files[workspace.file_index],
+                            shapes,
+                            generation,
+                            names.plan,
+                            workspace,
+                            helpers
+                        ))) {
                         true -> {
+                            |plans|::clear_shapes(helpers);
+                            |identity|::clear(names);
                             |vocabulary|::clear(surface, calling_page);
                             |storage_parent|::clear(storage);
                             |vocabulary|::Binding::Refused

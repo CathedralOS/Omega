@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
 use {compiler_source_to_psi}/source-syntax/entry_realization.omg as realized;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
@@ -28,6 +29,7 @@ public data Storage {
     sources: |seed|::EntryContractSeeds;
     workspace: |frontend|::Workspace;
     calling_page: |syntax|::ParsedText;
+    shapes: |plans|::Shapes;
     storage_page: |storage_parent|::Page;
     names: |identity|::Names;
 }
@@ -83,6 +85,7 @@ public machine physical_and_cli_slots(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
+        @mutable storage.shapes,
         @mutable storage.storage_page,
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
@@ -162,6 +165,7 @@ public machine physical_and_cli_slots(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
+        @mutable storage.shapes,
         @mutable storage.storage_page,
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
@@ -273,6 +277,7 @@ public machine typed_parent_requirements(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
+        @mutable storage.shapes,
         @mutable storage.storage_page,
         @mutable storage.names
     );
@@ -317,6 +322,7 @@ public machine typed_parent_requirements(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
+        @mutable storage.shapes,
         @mutable storage.storage_page,
         @mutable storage.names
     );
@@ -469,6 +475,7 @@ machine refused(
         @mutable storage.workspace,
         surface,
         @mutable storage.calling_page,
+        @mutable storage.shapes,
         @mutable storage.storage_page,
         @mutable storage.names
     ) in |vocabulary|::Binding::Refused);
@@ -479,6 +486,7 @@ machine refused(
     require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
+    require_true(storage.shapes.generation == 0 && storage.shapes.scope == 0 && storage.shapes.parsed.roots.count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
@@ -780,7 +788,19 @@ machine check_plan(
     let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
     let argument: u32 = parameter(@typed.pool, machine_type, result);
     require_true(|symbols|::is_ok(table) && |typed|::is_ok(typed));
-    require_true(table.file_alias_count == 1 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
+    let shape_scope: u32 = storage.shapes.scope;
+    require_true(storage.shapes.generation == storage.names.generation && storage.shapes.source_id as u64 == storage.sources.files[2].source_id);
+    require_true(shape_scope > |symbols|::ROOT_SYMBOL && shape_scope != scope);
+    require_true(table.file_aliases[1].importer == table.file_aliases[0].importer && table.file_aliases[1].scope == shape_scope);
+    require_true(table.file_aliases[2].importer == storage.shapes.source_id as u64 && table.file_aliases[2].scope == scope);
+    require_true(|symbols|::name_equals(@table.names, table.file_aliases[1].name, "shapes"));
+    require_true(|symbols|::name_equals(@table.names, table.file_aliases[2].name, "abi"));
+    require_true(table.file_alias_count == 3 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
+    let name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_integer_shape");
+    let integer_shape: u32 = |symbols|::lookup_lexical(table, shape_scope, name, |symbols|::NS_VALUE);
+    require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
+    let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
+    require_true(named(table, nested as u64, integer_shape, "integer"));
     require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
     require_true(named(table, target as u64, |symbols|::ROOT_SYMBOL, helper));
     require_true(argument == parameter(@typed.pool, storage.names.plan.helper_type, result));
