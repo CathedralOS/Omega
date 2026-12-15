@@ -315,8 +315,8 @@ public machine test_constants_infer_from_typed_operands_and_earlier_constants()
     |rside|::init_side_table(@mutable resolved);
     let total_name: u32 = |rside|::intern_name(@mutable resolved.names, "total");
     let copy_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy");
-    let total: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, total_name, true, 0, 6, 11);
-    let copy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, copy_name, true, 1, 29, 33);
+    let total: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, total_name, true, 1, 6, 11);
+    let copy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, copy_name, true, 0, 29, 33);
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let landing: |numbers|::IntegerLanding = |numbers|::IntegerLanding {
@@ -349,6 +349,23 @@ public machine test_constants_infer_from_typed_operands_and_earlier_constants()
     require_ok(|tside|::is_ok(@typed) && |type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_U8);
     |typer|::type_const_declaration(source, @tables, @resolved, alias, copy, @mutable typed);
     require_ok(|tside|::is_ok(@typed) && |type_declarations|::get_sym_type(@typed, copy) == |tside|::TYPE_U8);
+
+    // Visit the dependent first, then reuse its already resolved dependency.
+    mutable pending: [|typer|::PendingConstant; 2];
+    pending[0] = |typer|::PendingConstant { symbol: copy, initializer: alias.initializer };
+    pending[1] = |typer|::PendingConstant { symbol: total, initializer: declaration.initializer };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::infer_unannotated_types_in_cohort(source, @tables, @resolved, @mutable pending[..], @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.metrics.typed_expressions == 4);
+    require_ok(|type_declarations|::get_sym_type(@typed, copy) == |tside|::TYPE_U8);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_U8);
+
+    // A different page can assign the same ordinal to a different symbol.
+    pending[0] = |typer|::PendingConstant { symbol: copy, initializer: alias.initializer };
+    pending[1] = |typer|::PendingConstant { symbol: copy, initializer: declaration.initializer };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::infer_unannotated_types_in_cohort(source, @tables, @resolved, @mutable pending[..], @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
 
     let anonymous: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(6, 11), initializer: make_handle(1), .. };
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
