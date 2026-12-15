@@ -270,6 +270,7 @@ impl Coverage {
             self.calls.is_some(),
             "final operands require visit evidence"
         );
+        self.calls.as_mut().unwrap().compare_registers = true;
         self.outputs = Some(Default::default());
     }
     fn visit(&mut self, visit: usize, target: usize, machine: u64, sites: &str) {

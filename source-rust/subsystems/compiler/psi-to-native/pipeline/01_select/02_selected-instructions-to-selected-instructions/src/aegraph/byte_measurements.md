@@ -357,11 +357,20 @@ correspondence verdict.
 Set `OMEGA_DAG_REQUIRE_FINAL_OPERANDS=1` with
 `OMEGA_DAG_REQUIRE_VISITS=1` on replay. Require one final operand
 stream for every output function. Compare the selected call records
-and declarations against that stream. For direct ARM64 calls compare
-the scalar register arguments with the last visit of the same machine.
+and declarations against that stream. For direct ARM64 and System V
+x86-64 calls compare the scalar register arguments with the last visit
+of the same machine. A visit with calls requires an operand stream.
 The call checks first establish the traversal position, inline path,
 argument order, placements and types. Check the declared producer at
 each observation using its own operand inventory.
+
+On x86-64, consume integer register operands in RDI, RSI, RDX, RCX, R8,
+R9 order, including indirect pointers. Check each fixed view and reject
+extra or missing operands. After those six registers, check consecutive
+eight-byte stack slots and report scalar and structural counts separately.
+`unchecked_stack_scalars` counts arguments whose values this check cannot
+verify. The retained-call gate still refuses scalar stack placements.
+This register audit does not cover Windows x64 or vector calling conventions.
 
 An argument with a known literal at the visit requires the same
 64-bit word at output. Follow at most 64 uniquely defined integer

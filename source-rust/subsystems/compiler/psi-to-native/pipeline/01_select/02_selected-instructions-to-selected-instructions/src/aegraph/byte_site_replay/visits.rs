@@ -10,8 +10,9 @@ pub(super) struct Visits {
     bypassed: usize,
     bypassed_calls: usize,
     pub(super) strict: bool,
-    x86_inputs: ArmInputs,
-    arm_inputs: ArmInputs,
+    pub(super) compare_registers: bool,
+    x86_inputs: RegisterInputs,
+    arm_inputs: RegisterInputs,
 }
 
 struct Visit {
@@ -101,11 +102,13 @@ struct Contract {
 }
 
 #[derive(Default)]
-struct ArmInputs {
+struct RegisterInputs {
     final_snapshot: bool,
     calls: usize,
     checked: usize,
     scalar_registers: usize,
+    stack_scalars: usize,
+    stack_structural: usize,
     vectors: usize,
     private: usize,
 }
@@ -150,9 +153,10 @@ pub(super) fn field<'a>(record: &'a str, name: &str) -> &'a str {
     value
 }
 
-impl ArmInputs {
+impl RegisterInputs {
     // SysV integer argument views in ABI order. A different convention,
-    // split scalar or stack input needs its own evidence before admission.
+    // split scalar or stack value needs separate evidence. Count stack
+    // slots without crediting them as verified register arguments.
     fn check_x86(
         &mut self,
         call: &Call,
@@ -160,6 +164,7 @@ impl ArmInputs {
         registers: &[&str],
         position: usize,
         scalars: &mut Vec<ScalarInput>,
+        strict: bool,
     ) {
         let mut inputs = call.input_views.iter();
         let mut placements = list(&contract.placements);
@@ -172,6 +177,8 @@ impl ArmInputs {
             ("X86R9", 40),
         ]
         .into_iter();
+        assert!(contract.target.starts_with("Machine("), "indirect x86 call");
+        let mut offset = 0u64;
         self.calls += 1;
         for argument in list(&contract.arguments) {
             let placement = placements.next().expect("missing x86 placement");
@@ -188,6 +195,39 @@ impl ArmInputs {
                 assert_eq!(list(locations).count(), 1, "split x86 scalar");
             }
             for location in list(locations) {
+                let storage = if location.starts_with("Indirect { ") {
+                    assert!(!scalar, "indirect x86 scalar");
+                    field(location, "pointer: ")
+                } else {
+                    location
+                };
+                if storage.starts_with("Stack { ") {
+                    assert!(!strict, "unsupported x86 stack input");
+                    assert_eq!(views.len(), 0, "premature x86 stack argument");
+                    assert_eq!(
+                        field(storage, "stack_byte_offset: "),
+                        offset.to_string(),
+                        "wrong x86 stack offset"
+                    );
+                    if scalar {
+                        assert_eq!(
+                            field(storage, "value_byte_offset: "),
+                            "0",
+                            "partial stack scalar"
+                        );
+                        assert!(
+                            matches!(field(storage, "byte_size: "), "1" | "2" | "4" | "8"),
+                            "unsupported stack scalar size"
+                        );
+                    }
+                    offset += 8;
+                    if scalar {
+                        self.stack_scalars += 1;
+                    } else {
+                        self.stack_structural += 1;
+                    }
+                    continue;
+                }
                 let register = if location.starts_with("Register { ") {
                     field(location, "register: ")
                 } else {
@@ -195,7 +235,7 @@ impl ArmInputs {
                         !scalar && location.starts_with("Indirect { "),
                         "unsupported x86 location"
                     );
-                    field(location, "pointer: ")
+                    storage
                         .strip_prefix("Register(")
                         .unwrap()
                         .strip_suffix(')')
@@ -564,6 +604,7 @@ impl Visits {
         let mut result = Self::default();
         result.arm_inputs.final_snapshot = true;
         result.x86_inputs.final_snapshot = true;
+        result.compare_registers = true;
         result
     }
 
@@ -671,7 +712,7 @@ impl Visits {
         );
         self.complete += 1;
         let bypass = bindings == "!!";
-        if self.strict {
+        if self.strict || self.compare_registers {
             assert!(!bypass || visit.calls.is_empty(), "unobserved call inputs");
         }
         let mut sections = bindings.split('!');
@@ -733,7 +774,7 @@ impl Visits {
                         "wrong call values or obligations"
                     );
                     call.check(opcode, reads, writes, &registers);
-                    if architecture == "Aarch64" || self.strict {
+                    if architecture == "Aarch64" || self.strict || self.compare_registers {
                         let index = visit
                             .contracts
                             .binary_search_by_key(&call.instruction, |row| row.instruction)
@@ -765,6 +806,7 @@ impl Visits {
                                 &registers,
                                 position,
                                 &mut scalars,
+                                self.strict,
                             );
                         } else if contract.target.starts_with("Machine(") {
                             self.arm_inputs.check(
@@ -818,16 +860,22 @@ impl Visits {
         assert!(self.pending.is_empty(), "orphan visit evidence");
         if self.x86_inputs.calls != 0 {
             eprintln!(
-                "DAG x86 direct inputs calls={} integer_views={} scalar_registers={}",
-                self.x86_inputs.calls, self.x86_inputs.checked, self.x86_inputs.scalar_registers
+                "DAG x86 direct inputs calls={} integer_views={} scalar_registers={} unchecked_stack_scalars={} stack_structural={}",
+                self.x86_inputs.calls,
+                self.x86_inputs.checked,
+                self.x86_inputs.scalar_registers,
+                self.x86_inputs.stack_scalars,
+                self.x86_inputs.stack_structural
             );
         }
         if self.arm_inputs.calls != 0 {
-            let ArmInputs {
+            let RegisterInputs {
                 calls,
                 checked,
                 scalar_registers,
                 final_snapshot: _,
+                stack_scalars: _,
+                stack_structural: _,
                 vectors,
                 private,
             } = self.arm_inputs;
@@ -878,9 +926,10 @@ mod tests {
             visits.arm_inputs.checked
         };
         assert_eq!(read(&call, &contract), 1);
-        let x86 = |view, register: &str, value| {
+        let x86 = |view, register: &str, value, strict| {
             let mut visits = Visits {
-                strict: true,
+                strict,
+                compare_registers: true,
                 ..Default::default()
             };
             visits.record(&call.replace("RegisterViewId(0)", &format!("RegisterViewId({view})")));
@@ -894,9 +943,12 @@ mod tests {
             let scalars = visits.bind(7, 5, "X86_64", "p47,b88.7,t92,", &input);
             assert_eq!(scalars.len(), 1);
         };
-        x86(24, "X86Rdi", 8);
-        for (view, register, value) in [(20, "X86Rdi", 8), (20, "X86Rsi", 8), (24, "X86Rdi", 9)] {
-            assert!(std::panic::catch_unwind(|| x86(view, register, value)).is_err());
+        for strict in [false, true] {
+            x86(24, "X86Rdi", 8, strict);
+            for (view, register, value) in [(20, "X86Rdi", 8), (20, "X86Rsi", 8), (24, "X86Rdi", 9)]
+            {
+                assert!(std::panic::catch_unwind(|| x86(view, register, value, strict)).is_err());
+            }
         }
         let check = |sites, rows: &str, call| {
             let input = input.replace("!CallUnit", &format!("!{rows}CallUnit"));
@@ -959,6 +1011,72 @@ mod tests {
     }
 
     #[test]
+    fn x86_stack_positions_are_accounted_separately_after_the_six_registers() {
+        let audit = |count: usize, offset: u32, size: u32, strict| {
+            let mut visits = Visits::default();
+            visits.record(CALL);
+            let call = &mut visits.pending[0].calls[0];
+            call.input_views.clear();
+            let mut arguments = Vec::new();
+            let mut placements = Vec::new();
+            for (name, view) in [
+                ("X86Rdi", 24),
+                ("X86Rsi", 20),
+                ("X86Rdx", 15),
+                ("X86Rcx", 10),
+                ("X86R8", 36),
+                ("X86R9", 40),
+            ]
+            .into_iter()
+            .take(count)
+            {
+                let placement = format!(
+                    "ValuePlacement {{ locations: [Indirect {{ pointer: Register({name}) }}] }}"
+                );
+                arguments.push(format!("Structural {{ target: TargetStructuralArgument {{ destination: {placement} }} }}"));
+                placements.push(placement);
+                call.input_views.push(super::InputView {
+                    register: 0,
+                    fixed: Some((0, view)),
+                });
+            }
+            let indirect = "ValuePlacement { locations: [Indirect { pointer: Stack { stack_byte_offset: 0, alignment: 8 } }] }";
+            arguments.push(format!(
+                "Structural {{ target: TargetStructuralArgument {{ destination: {indirect} }} }}"
+            ));
+            placements.push(indirect.to_owned());
+            let stack = format!(
+                "ValuePlacement {{ locations: [Stack {{ stack_byte_offset: {offset}, value_byte_offset: 0, byte_size: {size}, alignment: 4 }}] }}"
+            );
+            arguments.push(format!("Scalar {{ placement: {stack} }}"));
+            placements.push(stack);
+            let contract = super::Contract {
+                instruction: call.instruction,
+                target: "Machine(MachineId(2))".to_owned(),
+                arguments: format!("[{}]", arguments.join(", ")),
+                placements: format!("[{}]", placements.join(", ")),
+            };
+            let mut counts = super::RegisterInputs::default();
+            let mut scalars = Vec::new();
+            counts.check_x86(call, &contract, &[], 0, &mut scalars, strict);
+            assert!(scalars.is_empty());
+            assert_eq!(
+                (
+                    counts.checked,
+                    counts.stack_structural,
+                    counts.stack_scalars
+                ),
+                (6, 1, 1)
+            );
+        };
+        audit(6, 8, 4, false);
+        assert!(std::panic::catch_unwind(|| audit(6, 8, 4, true)).is_err());
+        for (count, offset, size) in [(5, 8, 4), (6, 0, 4), (6, 16, 4), (6, 8, 16)] {
+            assert!(std::panic::catch_unwind(|| audit(count, offset, size, false)).is_err());
+        }
+    }
+
+    #[test]
     fn mixed_arguments_use_distinct_lanes_in_register_order() {
         let check = |locations: &str, inputs: &[(u32, u32)]| {
             let placement = format!("ValuePlacement {{ locations: [{locations}] }}");
@@ -974,7 +1092,7 @@ mod tests {
                     fixed: Some(fixed),
                 })
                 .collect();
-            let mut counts = super::ArmInputs::default();
+            let mut counts = super::RegisterInputs::default();
             counts.check(
                 call,
                 &super::Contract {
