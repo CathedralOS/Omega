@@ -164,7 +164,32 @@ machine is_valid_utf8_from(
                                                 false -> false
                                             }
                                         },
-                                        false -> false
+                                        false ->
+                                            match b0 >= 240u8 && b0 <= 244u8 && idx2 < bytes.length {
+                                                true -> {
+                                                    let idx3: u64 = idx2 + 1u64;
+                                                    match idx3 < bytes.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            let b2: u8 = bytes[idx2];
+                                                            let b3: u8 = bytes[idx3];
+                                                            let b1_ok: bool = match b0 == 240u8 {
+                                                                true -> b1 >= 144u8 && b1 <= 191u8,
+                                                                false ->
+                                                                    match b0 == 244u8 {
+                                                                        true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                        false -> b1 >= 128u8 && b1 <= 191u8
+                                                                    }
+                                                            };
+                                                            match b1_ok && b2 >= 128u8 && b2 <= 191u8 && b3 >= 128u8 && b3 <= 191u8 {
+                                                                true -> is_valid_utf8_from(bytes, idx3 + 1u64),
+                                                                false -> false
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> false
+                                            }
                                     }
                             }
                         }
@@ -380,6 +405,42 @@ machine lookup_capture_entry(
     }
 }
 
+machine capture_entries_strictly_sorted_and_valid(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= entries.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true -> {
+            let cur: CaptureEntry = entries[idx];
+            match cur.obligation <= OBLIGATION_OPTIONAL && cur.path.start <= pool.length && cur.path.len <= pool.length - cur.path.start {
+                false -> false,
+                true ->
+                    match idx > 0u64 {
+                        false -> capture_entries_strictly_sorted_and_valid(pool, entries, len, idx + 1u64),
+                        true -> {
+                            let prev: PathSpan = entries[idx - 1u64].path;
+                            match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                                false -> false,
+                                true ->
+                                    match compare_path_spans_at(pool, prev, cur.path, 0u64) < 0i8 {
+                                        false -> false,
+                                        true -> capture_entries_strictly_sorted_and_valid(pool, entries, len, idx + 1u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine register_capture_entry(
     pool: @[u8],
     entries: @mutable [CaptureEntry],
@@ -391,7 +452,12 @@ public machine register_capture_entry(
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
 {
-    match !source_snapshot_path_is_canonical(@pool[path.start..path.start + path.len], false) {
+    match obligation > OBLIGATION_OPTIONAL || !source_snapshot_path_is_canonical(@pool[path.start..path.start + path.len], false) || !capture_entries_strictly_sorted_and_valid(
+            pool,
+            @entries[..],
+            len,
+            0u64
+        ) {
         true -> RequestInsertResult { status: REQ_ERR_NONCANONICAL, new_len: len },
         false -> {
             let search: PathSearchResult = lookup_capture_entry(pool, @entries[0u64..len], path);
@@ -609,12 +675,16 @@ public machine validate_no_nested_capture_entries(
 ) -> CaptureOverlap
     requires len <= entries.length
 {
-    match len == 0 {
-        true -> CaptureOverlap::Disjoint,
-        false -> {
-            mutable prefix_stack: [u64; 32];
-            check_no_nested_monotonic_loop(pool, @entries[0u64..len], 0u64, @mutable prefix_stack, 0u64)
-        }
+    match capture_entries_strictly_sorted_and_valid(pool, entries, len, 0u64) {
+        false -> CaptureOverlap::Invalid,
+        true ->
+            match len == 0 {
+                true -> CaptureOverlap::Disjoint,
+                false -> {
+                    mutable prefix_stack: [u64; 32];
+                    check_no_nested_monotonic_loop(pool, @entries[0u64..len], 0u64, @mutable prefix_stack, 0u64)
+                }
+            }
     }
 }
 

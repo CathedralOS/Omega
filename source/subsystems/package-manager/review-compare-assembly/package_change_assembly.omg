@@ -30,6 +30,53 @@ public data PackageChangeSummary [copy] {
     audit_recommended: bool;
 }
 
+machine snapshots_strictly_ascending(
+    pkgs: @[PackageSnapshotRow; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 16u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                true ->
+                    match pkgs[idx - 1u64].key_id < pkgs[idx].key_id {
+                        false -> false,
+                        true -> snapshots_strictly_ascending(pkgs, count, idx + 1u64)
+                    },
+                false -> snapshots_strictly_ascending(pkgs, count, idx + 1u64)
+            }
+    }
+}
+
+machine same_subject_rows_match(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    new_pkgs: @[PackageSnapshotRow; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 16u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let old_p: PackageSnapshotRow = old_pkgs[idx];
+            let new_p: PackageSnapshotRow = new_pkgs[idx];
+            match old_p.key_id == new_p.key_id && old_p.resolution_id == new_p.resolution_id && old_p.path_hash == new_p.path_hash && old_p.nav_hash == new_p.nav_hash
+                    && old_p.dep_proj_hash == new_p.dep_proj_hash {
+                false -> false,
+                true -> same_subject_rows_match(old_pkgs, new_pkgs, count, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine count_shared_loop(
     old_pkgs: @[PackageSnapshotRow; 16],
     oi: u64,
@@ -78,21 +125,28 @@ public machine count_shared_sorted_packages(
 ) -> UnionCountOutcome {
     transition (old_count <= 16u64 && new_count <= 16u64) {
         true -> {
-            let raw: UnionCountOutcome = count_shared_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, 0u64, 0u64);
-            let sum_both: u64 = old_count + new_count;
-            transition (raw.shared_count <= sum_both) {
-                true -> {
-                    UnionCountOutcome {
-                        shared_count: raw.shared_count,
-                        union_count: sum_both - raw.shared_count,
-                        comparisons: raw.comparisons
-                    }
-                },
+            transition (snapshots_strictly_ascending(old_pkgs, old_count, 0u64) && snapshots_strictly_ascending(new_pkgs, new_count, 0u64)) {
                 false -> {
-                    UnionCountOutcome {
-                        shared_count: 0u64,
-                        union_count: 0u64,
-                        comparisons: raw.comparisons
+                    UnionCountOutcome { shared_count: 0u64, union_count: 0u64, comparisons: 0u64 }
+                },
+                true -> {
+                    let raw: UnionCountOutcome = count_shared_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, 0u64, 0u64);
+                    let sum_both: u64 = old_count + new_count;
+                    transition (raw.shared_count <= sum_both) {
+                        true -> {
+                            UnionCountOutcome {
+                                shared_count: raw.shared_count,
+                                union_count: sum_both - raw.shared_count,
+                                comparisons: raw.comparisons
+                            }
+                        },
+                        false -> {
+                            UnionCountOutcome {
+                                shared_count: 0u64,
+                                union_count: 0u64,
+                                comparisons: raw.comparisons
+                            }
+                        }
                     }
                 }
             }
@@ -265,7 +319,21 @@ public machine assemble_package_changes(
     has_accepted_lock: bool,
     out: @mutable [PackageChangeSummary; 32]
 ) -> u64 {
-    assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64)
+    transition (old_count <= 16u64 && new_count <= 16u64) {
+        false -> {
+            0u64
+        },
+        true -> {
+            transition (snapshots_strictly_ascending(old_pkgs, old_count, 0u64) && snapshots_strictly_ascending(new_pkgs, new_count, 0u64)) {
+                false -> {
+                    0u64
+                },
+                true -> {
+                    assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64)
+                }
+            }
+        }
+    }
 }
 
 // Mirrors `assembly.rs`'s `same_source_subject` fast path when baseline and candidate
@@ -279,12 +347,31 @@ public machine assemble_package_changes_with_subject_fast_path(
     same_source_subject: bool,
     out: @mutable [PackageChangeSummary; 32]
 ) -> u64 {
-    transition (same_source_subject && has_accepted_lock && old_count == new_count && new_count <= 16u64) {
-        true -> {
-            assemble_same_subject_loop(old_pkgs, new_pkgs, 0u64, new_count, out)
-        },
+    transition (old_count <= 16u64 && new_count <= 16u64) {
         false -> {
-            assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64)
+            0u64
+        },
+        true -> {
+            transition (snapshots_strictly_ascending(old_pkgs, old_count, 0u64) && snapshots_strictly_ascending(new_pkgs, new_count, 0u64)) {
+                false -> {
+                    0u64
+                },
+                true -> {
+                    transition (same_source_subject && has_accepted_lock && old_count == new_count && same_subject_rows_match(
+                            old_pkgs,
+                            new_pkgs,
+                            new_count,
+                            0u64
+                        )) {
+                        true -> {
+                            assemble_same_subject_loop(old_pkgs, new_pkgs, 0u64, new_count, out)
+                        },
+                        false -> {
+                            assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64)
+                        }
+                    }
+                }
+            }
         }
     }
 }
