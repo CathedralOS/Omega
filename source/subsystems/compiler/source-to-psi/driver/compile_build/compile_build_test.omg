@@ -1,3 +1,7 @@
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg;
 use compile_build.omg as build_mod;
 
 public trait CompilerDriverCompileBuildTests {
@@ -19,44 +23,42 @@ machine require_true(
     }
 }
 
+machine source_file(
+    id: u64,
+    origin: u8,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        origin: origin,
+        path: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
 public machine test_build_subject_files_provider_conformances_and_frontier()
     satisfies CompilerDriverCompileBuildTests::run
     crashes? Trap
 {
-    let selected: [|build_mod|::BuildSelectedFile; 4] = [
-        |build_mod|::BuildSelectedFile {
-            source_id: 1u64,
-            dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
-            origin: |build_mod|::BUILD_ORIGIN_USER,
-            is_build_prelude: false
-        },
-        |build_mod|::BuildSelectedFile {
-            source_id: 2u64,
-            dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
-            origin: |build_mod|::BUILD_ORIGIN_USER,
-            is_build_prelude: false
-        },
-        |build_mod|::BuildSelectedFile {
-            source_id: 3u64,
-            dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
-            origin: |build_mod|::BUILD_ORIGIN_TOOLCHAIN,
-            is_build_prelude: true
-        },
-        |build_mod|::BuildSelectedFile {
-            source_id: 4u64,
-            dependency_scope: |build_mod|::BUILD_SCOPE_PRODUCT,
-            origin: |build_mod|::BUILD_ORIGIN_USER,
-            is_build_prelude: false
-        }
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let bytes: @[u8] = "build.omg<build-prelude>";
+    mutable selected: [|custody|::SourceFile; 4] = [
+        source_file(1, |custody|::SOURCE_ORIGIN_USER, 0, 9),
+        source_file(2, |custody|::SOURCE_ORIGIN_USER, 9, 15),
+        source_file(3, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9, 15),
+        source_file(4, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9, 15)
     ];
+    selected[3].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     mutable checked_subjects: |build_mod|::BuildIdList;
-    require_true(|build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, true, @mutable checked_subjects));
+    require_true(|build_mod|::collect_build_subject_files(@selected[..], bytes, @all, 1u64, true, @mutable checked_subjects) == |build_mod|::BUILD_INVOCATION_OK);
     require_true(checked_subjects.count == 2u64);
     require_true(checked_subjects.ids[0u64] == 1u64 && checked_subjects.ids[1u64] == 3u64);
 
     // Dependency activation (`check_entry_file == false`) only includes Build prelude
     mutable dep_subjects: |build_mod|::BuildIdList;
-    require_true(|build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, false, @mutable dep_subjects));
+    require_true(|build_mod|::collect_build_subject_files(@selected[..], bytes, @all, 1u64, false, @mutable dep_subjects) == |build_mod|::BUILD_INVOCATION_OK);
     require_true(dep_subjects.count == 1u64 && dep_subjects.ids[0u64] == 3u64);
 
     // Override suppresses default with same subject_id
@@ -76,6 +78,62 @@ public machine test_build_subject_files_provider_conformances_and_frontier()
     |build_mod|::canonicalize_frontier_build_sources(raw[0u64..4u64], @mutable frontier_sources);
     require_true(frontier_sources.count == 3u64);
     require_true(frontier_sources.ids[0u64] == 1u64 && frontier_sources.ids[1u64] == 3u64 && frontier_sources.ids[2u64] == 9u64);
+}
+
+public machine test_subjects_follow_explicit_selection_and_virtual_paths()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "build.omg<build-prelude><build-prelude>/Build/mod.omg<build-prelude>/RequiredOutput/mod.omg<build-prelude>/ProductTypeSchema/mod.omg<build-prelude>/ProductProviderRef/mod.omg<build-prelude>/TestGroup/mod.omg<build-prelude>/BuildLog/mod.omg<build-prelude>/BuildDeclarations/mod.omg<build-prelude>/Optimizations/mod.omg";
+    mutable files: [|custody|::SourceFile; 10] = [
+        source_file(0, |custody|::SOURCE_ORIGIN_USER, 0, 9),
+        source_file(1, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9, 15),
+        source_file(2, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 24, 29),
+        source_file(3, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 53, 38),
+        source_file(4, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 91, 41),
+        source_file(5, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 132, 42),
+        source_file(6, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 174, 33),
+        source_file(7, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 207, 32),
+        source_file(8, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 239, 41),
+        source_file(9, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 280, 37)
+    ];
+    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 10, .. };
+    selection.flags[0] = true;
+    selection.flags[1] = true;
+    selection.flags[2] = true;
+    selection.flags[3] = true;
+    selection.flags[4] = true;
+    selection.flags[5] = true;
+    selection.flags[6] = true;
+    selection.flags[7] = true;
+    selection.flags[8] = true;
+    selection.flags[9] = true;
+    mutable output: |build_mod|::BuildIdList;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 10 && output.ids[0] == 0 && output.ids[9] == 9);
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, false, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 9 && output.ids[0] == 1 && output.ids[8] == 9);
+
+    // Missing members, unrelated toolchain paths and other toolchain origins
+    // are excluded without changing the order of the remaining subjects.
+    selection.flags[0] = false;
+    selection.flags[2] = false;
+    files[3].path = files[0].path;
+    files[4].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    files[5].source_id.index = 4294967301u64;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 5 && output.ids[0] == 1 && output.ids[1] == 6 && output.ids[4] == 9);
+
+    // A bad selected path invalidates the entire result, even after valid rows.
+    files[9].path.len = 18446744073709551615u64;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_INVALID_SOURCE);
+    require_true(output.count == 0);
+    selection.flags[9] = false;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 4);
+    selection.flag_len = |sources|::SRC_MAX_FILES + 1;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_INVALID_SOURCE);
+    require_true(output.count == 0);
 }
 
 public machine test_build_invocation_roots_and_provider_production_guards()
@@ -125,14 +183,15 @@ public machine test_build_lists_refuse_overflow_after_filtering()
     require_true(|build_mod|::collect_build_invocation_roots(true, 81, @ids[..8], @ids[8..], @mutable output) == |build_mod|::BUILD_INVOCATION_CAPACITY);
     require_true(output.count == 0);
 
-    mutable files: [|build_mod|::BuildSelectedFile; 17];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable files: [|custody|::SourceFile; 17];
     mutable choices: [|build_mod|::BuildProviderChoice; 17];
     fill(@mutable files, @mutable choices, 0);
-    files[16].dependency_scope = |build_mod|::BUILD_SCOPE_PRODUCT;
-    require_true(|build_mod|::collect_build_subject_files(@files[..], 1, true, @mutable output));
+    files[16].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], @|custody|::BUILD_PRELUDE_ROOT[..], @all, 1, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
     require_true(output.count == 16 && output.ids[15] == 16);
-    files[16].dependency_scope = |build_mod|::BUILD_SCOPE_BUILD;
-    require_true(!|build_mod|::collect_build_subject_files(@files[..], 1, true, @mutable output));
+    files[16].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], @|custody|::BUILD_PRELUDE_ROOT[..], @all, 1, true, @mutable output) == |build_mod|::BUILD_INVOCATION_CAPACITY);
     require_true(output.count == 0);
     choices[16].subject_id = 1;
     require_true(|build_mod|::collect_build_provider_conformances(@choices[..1], @choices[1..], @mutable output));
@@ -144,7 +203,7 @@ public machine test_build_lists_refuse_overflow_after_filtering()
     require_true(output.count == 0);
 
     machine fill(
-        files: @mutable [|build_mod|::BuildSelectedFile; 17],
+        files: @mutable [|custody|::SourceFile; 17],
         choices: @mutable [|build_mod|::BuildProviderChoice; 17],
         index: u64
     )
@@ -154,12 +213,7 @@ public machine test_build_lists_refuse_overflow_after_filtering()
         match index < 17 {
             false -> {},
             true -> {
-                files[index] = |build_mod|::BuildSelectedFile {
-                    source_id: index + 1,
-                    dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
-                    origin: |build_mod|::BUILD_ORIGIN_TOOLCHAIN,
-                    is_build_prelude: true
-                };
+                files[index] = source_file(index + 1, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 0, 15);
                 choices[index] = |build_mod|::BuildProviderChoice { subject_id: index + 1, provider_symbol_id: index + 1 };
                 fill(files, choices, index + 1)
             }

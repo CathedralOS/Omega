@@ -9,11 +9,9 @@ provider production admission from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const BUILD_SCOPE_BUILD: u8 = 0u8;
-public const BUILD_SCOPE_PRODUCT: u8 = 1u8;
-
-public const BUILD_ORIGIN_USER: u8 = 0u8;
-public const BUILD_ORIGIN_TOOLCHAIN: u8 = 1u8;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 
 public const BUILD_PROVIDER_OK: u8 = 0u8;
 public const BUILD_PROVIDER_MISSING_PACKAGE: u8 = 1u8;
@@ -23,15 +21,9 @@ public const BUILD_INVOCATION_OK: u8 = 0u8;
 public const BUILD_INVOCATION_MISSING_ENTRY_SPAN: u8 = 1u8;
 
 public const BUILD_INVOCATION_CAPACITY: u8 = 2u8;
+public const BUILD_INVOCATION_INVALID_SOURCE: u8 = 3u8;
 
 public const MAX_BUILD_ITEMS: u64 = 16u64;
-
-public data BuildSelectedFile [copy] {
-    source_id: u64;
-    dependency_scope: u8;
-    origin: u8;
-    is_build_prelude: bool;
-}
 
 public data BuildProviderChoice [copy] {
     subject_id: u64;
@@ -63,40 +55,64 @@ machine append_build_id(
     }
 }
 
-// Mirrors `BuildStageSource::request` subject-file filtering:
-// Build-scoped user entry file (when `check_entry_file`) or Build-scoped toolchain prelude.
+// BuildStageSource::request iterates the selected files in source order.
+// Only an admitted toolchain file can supply a virtual prelude path.
 public machine collect_build_subject_files(
-    selected_files: @[BuildSelectedFile],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @|sources|::SourceSelection,
     entry_source_id: u64,
     check_entry_file: bool,
     output: @mutable BuildIdList
-) -> bool
+) -> u8
     reaches none
 {
-    output.count = 0u64;
-    scan(selected_files, 0u64, entry_source_id, check_entry_file, output)
+    output.count = 0;
+    let valid: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
+    transition valid {
+        false -> BUILD_INVOCATION_INVALID_SOURCE,
+        true -> scan(files, bytes, selection, entry_source_id, check_entry_file, output, 0)
+    }
 
     machine scan(
-        selected_files: @[BuildSelectedFile],
-        file_index: u64,
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        selection: @|sources|::SourceSelection,
         entry_source_id: u64,
         check_entry_file: bool,
-        output: @mutable BuildIdList
-    ) -> bool
+        output: @mutable BuildIdList,
+        index: u64
+    ) -> u8
         reaches none
-        requires file_index <= selected_files.length
-        terminates by selected_files.length - file_index
+        requires index <= files.length
+        terminates by files.length - index
     {
-        match file_index == selected_files.length {
-            true -> true,
-            false -> {
-                let file: BuildSelectedFile = selected_files[file_index];
-                let matches_entry: bool = file.origin == BUILD_ORIGIN_USER && check_entry_file && file.source_id == entry_source_id;
-                let matches_prelude: bool = file.origin == BUILD_ORIGIN_TOOLCHAIN && file.is_build_prelude;
-                let selected: bool = file.dependency_scope == BUILD_SCOPE_BUILD && (matches_entry || matches_prelude);
-                match (!selected || append_build_id(output, file.source_id)) {
-                    false -> false,
-                    true -> scan(selected_files, file_index + 1u64, entry_source_id, check_entry_file, output)
+        transition index < files.length {
+            false -> BUILD_INVOCATION_OK,
+            true -> {
+                let file: |custody|::SourceFile = files[index];
+                let id: u64 = file.source_id.index;
+                let selected: bool = match selection.kind == |sources|::SEL_ALL {
+                    true -> true,
+                    false -> id < |sources|::SRC_MAX_FILES && |sources|::source_selection_includes(selection, id as u32)
+                };
+                let in_scope: bool = selected && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
+                let toolchain: bool = in_scope && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+                let start: u64 = file.path.start;
+                let length: u64 = file.path.len;
+                transition toolchain && (start > bytes.length || length > bytes.length - start) {
+                    true -> {
+                        output.count = 0;
+                        BUILD_INVOCATION_INVALID_SOURCE
+                    },
+                    false -> {
+                        let entry: bool = in_scope && check_entry_file && file.origin == |custody|::SOURCE_ORIGIN_USER && id == entry_source_id;
+                        let prelude: bool = toolchain && start <= bytes.length && length <= bytes.length - start && |custody|::is_build_prelude_path(@bytes[start..start + length]);
+                        transition (entry || prelude) && !append_build_id(output, id) {
+                            true -> BUILD_INVOCATION_CAPACITY,
+                            false -> scan(files, bytes, selection, entry_source_id, check_entry_file, output, index + 1)
+                        }
+                    }
                 }
             }
         }
