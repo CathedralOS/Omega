@@ -119,9 +119,14 @@ machine validate_steps_loop(
                                     transition st.kind == STEP_OBSERVATION_VALID {
                                         true -> validate_steps_loop(steps, idx + 1u64, count, depth + 1u64),
                                         false -> {
-                                            transition depth < 2u64 {
-                                                true -> ERR_MISSING_OPERAND,
-                                                false -> validate_steps_loop(steps, idx + 1u64, count, depth - 1u64)
+                                            transition st.kind == STEP_BINARY_OP {
+                                                false -> ERR_MISSING_STEP,
+                                                true -> {
+                                                    transition depth < 2u64 {
+                                                        true -> ERR_MISSING_OPERAND,
+                                                        false -> validate_steps_loop(steps, idx + 1u64, count, depth - 1u64)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -142,7 +147,7 @@ public machine validate_range_condition_steps(
 ) -> u8
     requires count <= steps.length
 {
-    transition req.kind == REQ_FIXED && req.minimum > req.maximum {
+    transition (req.kind != REQ_FIXED && req.kind != REQ_ADDRESS_MODEL) || (req.kind == REQ_FIXED && req.minimum > req.maximum) {
         true -> ERR_INVERTED_REQ,
         false -> validate_steps_loop(steps, 0u64, count, 0u64)
     }
@@ -174,9 +179,14 @@ machine check_binary_kinds(
                     }
                 },
                 false -> {
-                    transition lk == VK_INT && rk == VK_INT {
-                        true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
-                        false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE }
+                    transition op_kind == PN_BIN_LT || op_kind == PN_BIN_LE || op_kind == PN_BIN_GE {
+                        false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE },
+                        true -> {
+                            transition lk == VK_INT && rk == VK_INT {
+                                true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
+                                false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE }
+                            }
+                        }
                     }
                 }
             }
