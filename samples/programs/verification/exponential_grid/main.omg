@@ -1,0 +1,45 @@
+use arithmetic.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine main()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let valid: bool = |arithmetic|::complete(256, true);
+    transition valid {
+        true -> emit(256),
+        _ -> fail()
+    }
+    machine fail() {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}
+
+machine emit(
+    remaining: u64
+)
+    requires remaining <= 256
+    terminates by remaining
+    reaches |process_authority|::StandardOutput
+{
+    let value: u64 = |arithmetic|::exponential(256 - remaining);
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10) % 10));
+    |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1) % 10));
+    |console|::Console::write_byte(10);
+    transition {
+        remaining == 0 -> done(),
+        _ -> emit(remaining - 1)
+    }
+    machine done() {
+    }
+}
