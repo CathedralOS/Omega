@@ -12,6 +12,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/integer_term_leaves.omg as leaves;
 use {psi_declaration_encoding}/integer_values.omg as integers;
 use {psi_declaration_encoding}/terms_table_and_fields.omg as term_table;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
@@ -8745,6 +8746,162 @@ machine write_case_successors_debug(
     }
 }
 
+// A crash site stores a list of proposition tables. Accept leaf comparisons
+// only when the proposition and both scalar terms each have a single row.
+machine write_crash_operand(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let tag: |wire|::ReadU8Result = |leaves|::read_leaf_tag(reader, bytes);
+    match {
+        tag.status != |codec|::CODEC_OK -> {
+            cursor.ok = false;
+        },
+        tag.value == 1u8 -> {
+            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+            match value.status == |codec|::CODEC_OK && scalar.status == |codec|::CODEC_OK {
+                true -> {
+                    write_slice(cursor, out, "Value { id: ValueId(");
+                    write_u64(cursor, out, value.value);
+                    write_slice(cursor, out, "), scalar_type: ");
+                    write_scalar_type(cursor, out, scalar.value);
+                    write_slice(cursor, out, " }");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        tag.value == 2u8 -> {
+            let value: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            match value.status == |codec|::CODEC_OK {
+                true -> {
+                    write_slice(cursor, out, "Boolean(");
+                    write_bool(cursor, out, value.value);
+                    write_slice(cursor, out, ")");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        tag.value == |leaves|::LITERAL -> {
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+            mutable integer: |integers|::IntegerValue;
+            let status: u8 = |integers|::read_value(reader, bytes, @mutable integer);
+            match scalar.status == |codec|::CODEC_OK && status == |codec|::CODEC_OK {
+                true -> {
+                    write_slice(cursor, out, "Integer { scalar_type: ");
+                    write_integer_type(cursor, out, scalar.value);
+                    write_slice(cursor, out, ", value: ");
+                    write_integer_value(cursor, out, integer);
+                    write_slice(cursor, out, " }");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_crash_guards(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining > 0u64 && cursor.ok {
+        false -> {},
+        true -> {
+            let tag: |wire|::ReadU8Result = |leaves|::read_leaf_tag(reader, bytes);
+            transition tag.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, "CrashPredicateTerm(");
+                    match {
+                        tag.value == 1u8 -> write_slice(cursor, out, "Truth"),
+                        tag.value == 2u8 -> write_slice(cursor, out, "Falsehood"),
+                        tag.value == 4u8 || tag.value == 5u8 || tag.value == 6u8 -> {
+                            let operator: @[u8] = match tag.value {
+                                4u8 -> "Equal(",
+                                5u8 -> "LessThan(",
+                                _ -> "LessOrEqual("
+                            };
+                            write_slice(cursor, out, operator);
+                            write_crash_operand(cursor, out, reader, bytes);
+                            match cursor.ok {
+                                true -> {
+                                    write_slice(cursor, out, ", ");
+                                    write_crash_operand(cursor, out, reader, bytes);
+                                },
+                                false -> {}
+                            };
+                            write_slice(cursor, out, ")");
+                        },
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    write_slice(cursor, out, ")");
+                    match remaining > 1u64 {
+                        true -> write_slice(cursor, out, ", "),
+                        false -> {}
+                    };
+                    write_crash_guards(cursor, out, reader, bytes, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_crash_terminator(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let edge: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let cause: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let guards: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+    match edge.status == |codec|::CODEC_OK && cause.status == |codec|::CODEC_OK && guards.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            write_slice(cursor, out, "Crash { edge: EdgeId(");
+            write_u64(cursor, out, edge.value);
+            write_slice(cursor, out, "), cause: ");
+            match cause.value {
+                |tags|::CRASH_CAUSE_TRAP -> write_slice(cursor, out, "Trap"),
+                |tags|::CRASH_CAUSE_ABORT -> write_slice(cursor, out, "Abort"),
+                _ -> {
+                    cursor.ok = false;
+                }
+            };
+            write_slice(cursor, out, ", site_guard: [");
+            write_crash_guards(cursor, out, reader, bytes, guards.value);
+            write_slice(cursor, out, "], frontier_lower_bound: ");
+            match cursor.ok {
+                true -> write_prefixed_id_list_debug(cursor, out, reader, bytes, "ClaimId("),
+                false -> {}
+            };
+            write_slice(cursor, out, " }");
+        }
+    }
+}
+
 machine write_block_terminator(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -8786,6 +8943,7 @@ machine write_block_terminator(
                         }
                     };
                 },
+                4u8 -> write_crash_terminator(cursor, out, reader, bytes),
                 13u8 -> {
                     let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     match edge_id.status == |codec|::CODEC_OK {
