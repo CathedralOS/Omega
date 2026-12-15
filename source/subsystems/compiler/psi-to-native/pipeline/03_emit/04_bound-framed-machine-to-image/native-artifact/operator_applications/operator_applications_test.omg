@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -160,4 +159,26 @@ public machine test_comparison_interval_and_span_bytes()
     assert_true(|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @patched[..], @call_win[..]));
     assert_true(!|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @corrupted[..], @call_win[..]));
     assert_true(!|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @patched[..], @oob_win[..]));
+
+    // Fail-closed: empty span, object_offset + byte_count overflow, and zero-width relocation windows are rejected.
+    let zero_win: [|oa|::RelocationWindow; 1] = [|oa|::RelocationWindow { offset: 11u64, width: 0u64 }];
+    assert_true(!|oa|::verify_span_bytes(10u64, 0u64, @orig[0u64..0u64], @orig[0u64..0u64], @orig[0u64..0u64], @call_win[0u64..0u64]));
+    assert_true(!|oa|::verify_span_bytes(|oa|::MAX_U64 - 2u64, 5u64, @orig[..], @orig[..], @orig[..], @call_win[0u64..0u64]));
+    assert_true(!|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @orig[..], @zero_win[..]));
+
+    // Fail-closed: mismatched object_end vs object_offset + byte_count and misaligned AArch64 relocation are rejected.
+    let valid_reloc: |oa|::RelocationRecord = sample_relocation();
+    assert_true(!|oa|::validate_checked_call_relocation(2u64, 2u64, 6u64, |oa|::ARCH_X86_64, 1u64, 2u64, 3u64, 10u64, 20u64, valid_reloc));
+    let arm_unaligned_reloc: |oa|::RelocationRecord = |oa|::RelocationRecord {
+        origin_kind: |oa|::ORIGIN_SEMANTIC_OPERATION,
+        origin_function_symbol: 1u64,
+        origin_operation_id: 3u64,
+        section: |oa|::SECTION_TEXT,
+        offset: 14u64,
+        byte_width: 4u64,
+        symbol_handle: 2u64,
+        addend: 0i64,
+        kind: |oa|::RELOC_AARCH64_BRANCH26
+    };
+    assert_true(!|oa|::validate_checked_call_relocation(2u64, 2u64, 6u64, |oa|::ARCH_AARCH64, 1u64, 2u64, 3u64, 12u64, 18u64, arm_unaligned_reloc));
 }

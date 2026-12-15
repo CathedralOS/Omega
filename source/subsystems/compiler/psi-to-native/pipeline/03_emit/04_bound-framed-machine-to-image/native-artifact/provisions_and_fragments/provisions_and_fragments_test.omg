@@ -255,6 +255,10 @@ public machine test_runtime_provisions_and_component_imports()
     mutable bad_rcpts: [|paf|::ComponentReceiptRow; 16] = receipts;
     bad_rcpts[0u64].product.receiver_psi = 99u64;
     require_true(|paf|::record_component_publications(false, @bad_rcpts, 1u64, @components, 1u64) == |paf|::ERR_COMPONENT_ROSTER_MISMATCH);
+    // Receipt with invalid on-disk contents is rejected even when product fields match.
+    mutable invalid_rcpts: [|paf|::ComponentReceiptRow; 16] = receipts;
+    invalid_rcpts[0u64].contents_valid = false;
+    require_true(|paf|::record_component_publications(false, @invalid_rcpts, 1u64, @components, 1u64) == |paf|::ERR_RECEIPT_MISMATCH);
 
     // Component imports & foreign calls match uniquely.
     let imports: [u64; 16] = [

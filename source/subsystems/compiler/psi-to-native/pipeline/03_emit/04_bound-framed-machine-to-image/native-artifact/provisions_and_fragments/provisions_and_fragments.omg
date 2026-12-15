@@ -335,12 +335,18 @@ machine check_receipts_match_loop(
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            let r: ComponentProductRow = receipts[idx].product;
-            let c: ComponentProductRow = components[idx];
-            match (r.locator != c.locator || r.receiver_psi != c.receiver_psi || r.selection_id != c.selection_id || r.application_id != c.application_id
-                    || r.artifact_id != c.artifact_id || r.authority_id != c.authority_id) {
-                true -> ERR_COMPONENT_ROSTER_MISMATCH,
-                _ -> check_receipts_match_loop(receipts, components, idx)
+            let receipt: ComponentReceiptRow = receipts[idx];
+            match !receipt.contents_valid {
+                true -> ERR_RECEIPT_MISMATCH,
+                _ -> {
+                    let r: ComponentProductRow = receipt.product;
+                    let c: ComponentProductRow = components[idx];
+                    match (r.locator != c.locator || r.receiver_psi != c.receiver_psi || r.selection_id != c.selection_id || r.application_id != c.application_id
+                            || r.artifact_id != c.artifact_id || r.authority_id != c.authority_id) {
+                        true -> ERR_COMPONENT_ROSTER_MISMATCH,
+                        _ -> check_receipts_match_loop(receipts, components, idx)
+                    }
+                }
             }
         }
     }
