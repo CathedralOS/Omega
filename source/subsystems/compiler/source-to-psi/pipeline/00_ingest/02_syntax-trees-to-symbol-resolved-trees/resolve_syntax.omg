@@ -99,6 +99,7 @@ data WorkItem [copy] {
 }
 
 data WorkStack {
+    postcondition_owner: u32;
     lexicographic: bool;
     items: [WorkItem; WORKLIST_CAP];
     len: u64;
@@ -3327,9 +3328,25 @@ machine drain_worklist(
                                 // spelling through the same visible owner as a constructor.
                                 let start: u64 = name.source_span.span.start;
                                 let imported: bool = pattern_head && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
-                                resolved.expr_syms[slot] = match imported {
-                                    false -> resolve_name_expression(source, tables, name, members, scope_symbol, stack.lexicographic, resolved),
+                                let owner: u32 = stack.postcondition_owner;
+                                let subject: bool = match owner != 0 && !imported && members.count == 0 {
+                                    false -> false,
                                     true -> {
+                                        let key: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                                        let visible: u32 = candidate(resolved, owner, name.source_span.source_id, key).symbol;
+                                        let shadow: bool = visible > 0 && (visible as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(visible - 1) as u64] == KIND_PARAMETER
+                                            && resolved.symbol_parent[(visible - 1) as u64] == owner;
+                                        !shadow && |rside|::name_equals(@resolved.names, key, "result")
+                                    }
+                                };
+                                resolved.result_owner[slot] = match subject {
+                                    true -> owner,
+                                    false -> 0
+                                };
+                                resolved.expr_syms[slot] = match {
+                                    subject -> owner,
+                                    !imported -> resolve_name_expression(source, tables, name, members, scope_symbol, stack.lexicographic, resolved),
+                                    _ -> {
                                         let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                                         let selected: u32 = |declarations|::resolve_named_path(
                                             resolved,
@@ -4123,6 +4140,11 @@ machine resolve_preconditions(
                 |machines|::Precondition::Invalid -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                 |machines|::Precondition::Requires { facts } ->
                     resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, owner, 0, 0, stack, resolved),
+                |machines|::Precondition::Ensures { facts } -> {
+                    stack.postcondition_owner = owner;
+                    resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, owner, 0, 0, stack, resolved);
+                    stack.postcondition_owner = 0;
+                },
                 |machines|::Precondition::Other -> {}
             };
             resolve_preconditions(source, tables, signatures, parameters, clauses, span, owner, offset + 1, stack, resolved)

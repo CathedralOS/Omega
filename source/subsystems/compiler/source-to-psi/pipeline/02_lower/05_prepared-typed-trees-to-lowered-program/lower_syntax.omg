@@ -2589,7 +2589,13 @@ machine lower_instance(
                 match clause.kind {
                     |machines|::ClauseKind::Requires -> {
                         match machine_id > 0 {
-                            true -> |parameter_bounds|::lower(tables, resolved, typed, prepared, page, clause.facts, (machine_id - 1) as u64, program),
+                            true -> |parameter_bounds|::lower(tables, resolved, typed, prepared, page, clause.facts, (machine_id - 1) as u64, false, program),
+                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                        };
+                    },
+                    |machines|::ClauseKind::Ensures -> {
+                        match machine_id > 0 {
+                            true -> |parameter_bounds|::lower(tables, resolved, typed, prepared, page, clause.facts, (machine_id - 1) as u64, true, program),
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },

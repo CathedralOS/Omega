@@ -216,6 +216,8 @@ public data ResolvedSyntaxSideTable {
     // Local declarations belong to the active statement page. Their
     // symbols live in the shared module, like the uses in expr_syms.
     local_syms: [u32; MAX_LOCAL_SYMS];
+    // A result reference belongs to the enclosing callable, never to a local.
+    result_owner: [u32; MAX_EXPR_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
     // Overload visibility and designated operands follow this page.
     call_routes: [CallRoute; MAX_EXPR_SYMS];
@@ -816,6 +818,7 @@ public machine init_side_table(
     clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
     clear_syms(@mutable resolved.local_syms[..], 0u64);
+    clear_syms(@mutable resolved.result_owner[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
     mutable routes: [CallRoute; MAX_EXPR_SYMS];
     resolved.call_routes = routes;

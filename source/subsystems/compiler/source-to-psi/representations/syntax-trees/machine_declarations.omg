@@ -63,6 +63,7 @@ public data ClausePage {
 public data Precondition [copy] {
     case Invalid;
     case Other;
+    case Ensures(facts: |spans|::PageHandleSpan);
     case Requires(facts: |spans|::PageHandleSpan);
 }
 
@@ -85,9 +86,10 @@ public machine precondition_at(
                     let facts: |spans|::PageHandleSpan = clause.facts;
                     let start: u64 = facts.start.arena_index as u64;
                     transition {
-                        !(clause.kind in ClauseKind::Requires) -> Precondition::Other,
+                        !(clause.kind in ClauseKind::Requires) && !(clause.kind in ClauseKind::Ensures) -> Precondition::Other,
                         facts.count == 0 || start == 0 || facts.start.generation != generation || (page.fact_count as u64) > page.facts.length || start - 1 + (facts.count as u64) >(page.fact_count as u64) ->
                             Precondition::Invalid,
+                        clause.kind in ClauseKind::Ensures -> Precondition::Ensures { facts: facts },
                         _ -> Precondition::Requires { facts: facts }
                     }
                 }

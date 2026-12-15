@@ -2617,9 +2617,11 @@ machine finish_expression_type(
                                     generation: 1u32
                                 }
                             );
-                            let sym_ty: u32 = match local_lookup.found {
-                                true -> local_lookup.type_ref,
-                                false -> |type_declarations|::get_sym_type(typed, sym)
+                            let sym_ty: u32 = match {
+                                resolved.result_owner[slot] != 0 ->
+                                    |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, resolved.result_owner[slot])),
+                                local_lookup.found -> local_lookup.type_ref,
+                                _ -> |type_declarations|::get_sym_type(typed, sym)
                             };
                             match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
                                 true -> {
@@ -3986,6 +3988,7 @@ public machine type_machine_body(
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                     |machines|::Precondition::Invalid -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     |machines|::Precondition::Requires { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
+                    |machines|::Precondition::Ensures { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
                     |machines|::Precondition::Other -> {}
                 };
                 type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, typed)
