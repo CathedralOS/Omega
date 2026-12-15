@@ -280,3 +280,51 @@ public machine product(
         _ -> (|real|::project(output))
     }
 }
+
+// Both orders choose the same sample index even though precision depends
+// on the first sample of each input.
+machine maximum_symmetric(
+    left: |nat|::Nat,
+    right: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|metric|::nat_max(left, right), |metric|::nat_max(right, left))
+{
+    _ = |metric|::le_max_left(left, right);
+    _ = |metric|::le_max_right(left, right);
+    _ = |metric|::le_max_left(right, left);
+    _ = |metric|::le_max_right(right, left);
+    _ = |metric|::nat_max_le(left, right, |metric|::nat_max(right, left));
+    _ = |metric|::nat_max_le(right, left, |metric|::nat_max(left, right));
+    _ = |nat|::le_antisymm(|metric|::nat_max(left, right), |metric|::nat_max(right, left));
+}
+
+machine same_precision(
+    pair: |sequences|::PackedPair,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(precision(pair, index), precision(|sequences|::swapped(pair), index))
+{
+    maximum_symmetric(first_size(pair.left), first_size(pair.right));
+}
+
+machine swapped_samples(
+    left: |cauchy|::Samples,
+    right: |cauchy|::Samples,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(first, second)
+    ensures |proof|::Identity::<|rat|::Rat>(|rat|::rat_mul(|cauchy|::sample(left, first), |cauchy|::sample(right, first)), |rat|::rat_mul(|cauchy|::sample(right, second), |cauchy|::sample(left, second)))
+{
+    |rat|::rat_mul_comm(|cauchy|::sample(left, first), |cauchy|::sample(right, first));
+}
+
+public machine packed_commutative(
+    pair: |sequences|::PackedPair,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::sample(|sequences|::source(multiplied(pair)), index), |cauchy|::sample(|sequences|::source(multiplied(|sequences|::swapped(pair))), index))
+{
+    same_precision(pair, index);
+    swapped_samples(pair.left, pair.right, precision(pair, index), precision(|sequences|::swapped(pair), index));
+}

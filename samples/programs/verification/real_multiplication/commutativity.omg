@@ -1,0 +1,10 @@
+use {omega}/language/core/math/real.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+public machine product_commutativity(
+    left: |real|::Regular,
+    right: |real|::Regular
+)
+    ensures |proof|::Identity::<|real|::Real>(|real|::product_representative(left, right) as |real|::Real, |real|::product_representative(right, left) as |real|::Real)
+{
+    |real|::product_classes(left, right);
+}

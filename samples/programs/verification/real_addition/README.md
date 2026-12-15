@@ -72,3 +72,16 @@ timeout 200 omega --check --verify samples/programs/verification/real_addition/d
 
 In a copy of the library, change only `pos: value.num.neg` in `negative`
 to `pos: |nat|::add(value.num.neg, value.num.neg)`. The proof of `negative_within` must fail.
+
+## Commutativity on representatives
+
+[The commutativity example](commutativity.omg) proves equality in `Real`
+after projecting the two sums. The inputs can be any two regular sequences.
+At each positive index their sums have equal rational samples, so they
+meet the convergence bound. The proof then applies quotient soundness.
+The theorem takes representatives. It does not extract representatives
+from opaque values of type `Real`.
+
+```sh
+timeout 240 omega --check --verify samples/programs/verification/real_addition/commutativity.omg </dev/null
+```
