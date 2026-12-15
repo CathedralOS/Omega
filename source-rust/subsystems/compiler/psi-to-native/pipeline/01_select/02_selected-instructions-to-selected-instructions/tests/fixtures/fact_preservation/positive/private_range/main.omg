@@ -1,0 +1,122 @@
+// Each helper gets the result of a call or a literal through a tail call.
+// Only the first helper sees a byte on every incoming path.
+machine bounded(
+    word: u64
+) -> u64
+    ensures result <= 255
+{
+    transition word <= 255 {
+        true -> word,
+        false -> 0
+    }
+}
+
+machine wider(
+    word: u64
+) -> u64
+    ensures result <= 256
+{
+    transition word <= 256 {
+        true -> word,
+        false -> 0
+    }
+}
+
+machine mix(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    let returned: u64 = bounded(word);
+    transition word < 10 {
+        true -> byte_merge(7, salt),
+        false -> byte_merge(returned, salt)
+    }
+    machine byte_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine control(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    let returned: u64 = wider(word);
+    transition word < 10 {
+        true -> wide_merge(7, salt),
+        false -> wide_merge(returned, salt)
+    }
+    machine wide_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine extra(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    let returned: u64 = bounded(word);
+    transition word {
+        9 -> extra_merge(7, salt),
+        10 -> extra_merge(256, salt),
+        _ -> extra_merge(returned, salt)
+    }
+    machine extra_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+public trait PrivateRangeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies PrivateRangeTests::run
+    crashes? Trap
+{
+    transition extra(9, 1) == 1 && extra(10, 1) == 257 && extra(256, 1) == 1 && mix(9, 1) == 1 && control(9, 1) == 1 && mix(255, 23) == 23 && mix(256, 1) == 1
+            && control(256, 1) == 257 && control(255, 23) == 23 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}
