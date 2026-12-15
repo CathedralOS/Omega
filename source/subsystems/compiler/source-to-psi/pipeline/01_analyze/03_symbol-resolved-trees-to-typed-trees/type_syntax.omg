@@ -10,6 +10,7 @@
 //   non-boolean conditions, non-callable/non-indexable targets, invalid operators, or capacity overflow.
 
 use field_types.omg;
+use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use mathematical_predicates.omg as predicates;
 use saved_subjects.omg;
@@ -4939,6 +4940,97 @@ machine type_predicates(
     }
 }
 
+// Rust lowers a sealed Identity call in fact position. Its two subjects
+// have the written carrier as their destination. The claim itself has a
+// proof sort and still needs a proof at each use.
+machine identity_fact(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+    transition {
+        resolved.first_fixed_core == 0 || !identity.found || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+            false,
+        _ -> {
+            let slot: u64 = index - 1;
+            let symbol: u32 = resolved.expr_syms[slot];
+            transition {
+                (symbol as u64) != (resolved.first_fixed_core as u64) +| identity.ordinal || lookup_symbol_kind(resolved, symbol) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
+                    false,
+                _ ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Call { value } -> {
+                            check_call(tables, resolved, handle, value, symbol, stack, typed);
+                            true
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+
+    machine check_call(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        call: |exprs|::TableCallExpression,
+        symbol: u32,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let index: u64 = handle.arena_index as u64;
+        let head: u64 = call.callee.arena_index as u64;
+        let argument: u64 = call.machine_arguments.start.arena_index as u64;
+        let first: u64 = call.arguments.start.arena_index as u64;
+        let start: u64 = expr_span_start(tables, handle);
+        let end: u64 = expr_span_end(tables, handle);
+        transition {
+            call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
+            index == 0 || index > typed.expr_types.length || index > typed.call_targets.length || head == 0 || head > resolved.expr_syms.length || resolved.expr_syms[head - 1] != symbol || argument == 0 || argument >(tables.expressions.static_count as u64) || argument > tables.expressions.static_arguments.length || argument > resolved.static_syms.length || argument > typed.static_types.length || first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+            _ -> {
+                // Plain data and builtin carriers live in Type 0. Do not
+                // erase a higher application to its base declaration.
+                let owner: u32 = resolved.static_syms[argument - 1];
+                let kind: u8 = lookup_symbol_kind(resolved, owner);
+                let carrier: u32 = match tables.expressions.static_arguments[argument - 1] {
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (kind == |rside|::KIND_DATA
+                                || kind == |rside|::KIND_BUILTIN_TYPE) {
+                            true -> get_sym_type(typed, owner),
+                            false -> |tside|::TYPE_NONE
+                        },
+                    _ -> |tside|::TYPE_NONE
+                };
+                let universe: u32 = resolved.first_fixed_core +| (|builtin|::CORE_TYPE as u32);
+                transition {
+                    carrier == |tside|::TYPE_NONE || lookup_symbol_kind(resolved, universe) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
+                    _ -> {
+                        let sort: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_SORT, universe, 0, 0);
+                        transition sort == |tside|::TYPE_NONE {
+                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                            false -> {
+                                typed.expr_types[index - 1] = sort;
+                                typed.call_targets[index - 1] = symbol;
+                                typed.static_types[argument - 1] = carrier;
+                                push_expr_work(stack, WORK_CHECK_RETURN, tables.expressions.expression_handles[first], carrier, 0, typed);
+                                push_expr_work(stack, WORK_CHECK_RETURN, tables.expressions.expression_handles[first - 1], carrier, 0, typed);
+                                push_expr_handle_span(tables, call.arguments, stack, typed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine type_predicate_facts(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4969,7 +5061,6 @@ machine type_predicate_facts(
                     let value: |rel|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> {
                             typed.fact_indices[slot] = |rel|::PageHandleSpan { .. };
-                            push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
                             value
                         },
                         |machines|::ProofFact::Membership { test } -> {
@@ -4979,8 +5070,18 @@ machine type_predicate_facts(
                         }
                     };
                     typed.fact_values[slot] = value;
-                    match value.arena_index != previous {
-                        true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                    let proof: bool = fact in |machines|::ProofFact::Expression && identity_fact(tables, resolved, value, stack, typed);
+                    match !proof {
+                        true -> {
+                            match fact in |machines|::ProofFact::Expression {
+                                true -> push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed),
+                                false -> {}
+                            };
+                            match value.arena_index != previous {
+                                true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
                     drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
