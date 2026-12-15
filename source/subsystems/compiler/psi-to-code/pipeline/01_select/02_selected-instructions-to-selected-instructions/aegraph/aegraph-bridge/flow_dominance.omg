@@ -995,9 +995,9 @@ machine eval_upper_stack_loop(
     rows: @[SumRowInfo],
     regs: @[SumRegInfo],
     flags: u32,
-    tasks: @mutable [SumEvalTask; 64],
+    tasks: @mutable [SumEvalTask],
     task_len: u64,
-    vals: @mutable [u64; 64],
+    vals: @mutable [u64],
     val_len: u64,
     budget_left: u64,
     ws: @mutable FlowWorkspace
@@ -1007,8 +1007,8 @@ machine eval_upper_stack_loop(
     blocks.length
     requires block_count <= guards.length
     requires block_count + 1u64 <= block_starts.length
-    requires task_len <= 64u64
-    requires val_len <= 64u64
+    requires task_len <= tasks.length
+    requires val_len <= vals.length
     terminates by budget_left
 {
     let none: UpperOpt = UpperOpt { found: false, value: 0u64 };
@@ -1070,7 +1070,7 @@ machine eval_upper_stack_loop(
                                     let row: SumRowInfo = rows[reach.writer];
                                     match reg.has_literal && row.read_count == 0u8 {
                                         true -> {
-                                            transition val_len < 64u64 {
+                                            transition val_len < vals.length {
                                                 false -> none,
                                                 true -> {
                                                     vals[val_len] = reg.literal;
@@ -1117,7 +1117,7 @@ machine eval_upper_stack_loop(
                                             };
                                             match guard_hit.found {
                                                 true -> {
-                                                    transition val_len < 64u64 {
+                                                    transition val_len < vals.length {
                                                         false -> none,
                                                         true -> {
                                                             vals[val_len] = guard_hit.value;
@@ -1166,7 +1166,7 @@ machine eval_upper_stack_loop(
                                                                     || row.op_kind == SUM_OP_EXACT_MUL_I64) {
                                                                 false -> none,
                                                                 true -> {
-                                                                    transition top_idx + 2u64 < 64u64 {
+                                                                    transition tasks.length >= 3u64 && top_idx < tasks.length - 2u64 {
                                                                         false -> none,
                                                                         true -> {
                                                                             let comb_kind: u8 = match row.op_kind == SUM_OP_EXACT_ADD_I64 {
@@ -1240,7 +1240,7 @@ machine eval_upper_at(
     mutable tasks: [SumEvalTask; 64];
     mutable vals: [u64; 64];
     tasks[0u64] = SumEvalTask { kind: 0u8, source: source, consumer: consumer };
-    eval_upper_stack_loop(entry, block_count, blocks, guards, block_starts, rows, regs, flags, @mutable tasks, 1u64, @mutable vals, 0u64, 128u64, ws)
+    eval_upper_stack_loop(entry, block_count, blocks, guards, block_starts, rows, regs, flags, @mutable tasks[..], 1u64, @mutable vals[..], 0u64, 128u64, ws)
 }
 
 machine find_kept_decrement_loop(

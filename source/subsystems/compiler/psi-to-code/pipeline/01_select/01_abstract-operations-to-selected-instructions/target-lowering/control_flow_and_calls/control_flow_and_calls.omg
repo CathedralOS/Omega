@@ -165,16 +165,6 @@ machine contains_edge_loop(
     }
 }
 
-machine row_contains_edge(
-    row: @[u64; 8],
-    count: u64,
-    target_pos: u64
-) -> bool
-    requires count <= MAX_EDGES_PER_BLOCK
-{
-    contains_edge_loop(@row[..], count, target_pos, 0u64)
-}
-
 machine add_block_edges_loop(
     blocks: @[BlockTermSpec],
     src_pos: u64,
@@ -201,7 +191,7 @@ machine add_block_edges_loop(
                     match oc <= MAX_EDGES_PER_BLOCK {
                         false -> ERR_EDGE_CAPACITY_EXCEEDED,
                         true ->
-                            match row_contains_edge(@out.outgoing[src_pos], oc, tpos) {
+                            match contains_edge_loop(@out.outgoing[src_pos][..], oc, tpos, 0u64) {
                                 true -> add_block_edges_loop(blocks, src_pos, targets, tidx + 1u64, out),
                                 false -> {
                                     let ic: u64 = out.in_counts[tpos];

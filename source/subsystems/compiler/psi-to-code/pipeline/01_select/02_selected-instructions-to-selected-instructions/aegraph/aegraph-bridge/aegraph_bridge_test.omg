@@ -6492,24 +6492,25 @@ machine test_byte_sites_and_invocations(
 
 machine check_foreign_site_mutations(
     expected_return: |ba|::ForeignReturnContract,
-    sites_ok: [|ba|::BindingSite; 3],
+    sites_ok: @[|ba|::BindingSite],
     operations: @[u64],
     regs_ok: @[|ba|::BindingRegister],
     origins_ok: @[|ba|::RegisterOriginMeta]
 )
+    requires sites_ok.length == 3u64
     crashes? Trap
 {
     // Matching registers cannot turn arithmetic into a foreign call.
-    mutable replaced: [|ba|::BindingSite; 3] = sites_ok;
+    mutable replaced: [|ba|::BindingSite; 3] = [sites_ok[0u64], sites_ok[1u64], sites_ok[2u64]];
     replaced[0u64].kind = |ba|::BIND_SITE_SIGN_EXTEND_I32;
     require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @replaced[..], operations, regs_ok, origins_ok).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
 
     replaced[0u64].kind = |ba|::BIND_SITE_OTHER;
     require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @replaced[..], operations, regs_ok, origins_ok).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
-    replaced = sites_ok;
+    replaced = [sites_ok[0u64], sites_ok[1u64], sites_ok[2u64]];
     replaced[2u64].kind = |ba|::BIND_SITE_OTHER;
     require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @replaced[..], operations, regs_ok, origins_ok).status == |ba|::BIND_STATUS_FOREIGN_BAD_TERMINATOR);
-    replaced = sites_ok;
+    replaced = [sites_ok[0u64], sites_ok[1u64], sites_ok[2u64]];
     replaced[0u64].operation_len = 0u32;
     require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @replaced[..], operations, regs_ok, origins_ok).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
     replaced[0u64].operation_len = 2u32;
@@ -6751,7 +6752,7 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     changed.operation.kind = |operation_result|::RESULT_STRUCTURAL;
     require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @direct[..], @operations[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
 
-    check_foreign_site_mutations(expected_return, sites_ok, @operations[..], @regs_ok[..], @origins_ok[..]);
+    check_foreign_site_mutations(expected_return, @sites_ok[..], @operations[..], @regs_ok[..], @origins_ok[..]);
 
     // Redirected return (terminator reads r0 instead of r1) rejected.
     mutable redir_sites: [|ba|::BindingSite; 3] = sites_ok;
