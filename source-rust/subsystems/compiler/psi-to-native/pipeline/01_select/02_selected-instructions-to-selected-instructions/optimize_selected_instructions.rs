@@ -80,9 +80,6 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    // SIMD inlining can renumber registers before if-conversion reads
-    // the selector's block and register IDs.
-    invalidate_selected_value_ranges_since(&mut program.plan, &initial_plan);
     let after_simd = body
         .retains_stage_inputs()
         .then(|| std::sync::Arc::clone(&program.plan));
@@ -92,7 +89,6 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    invalidate_selected_value_ranges_since(&mut program.plan, &initial_plan);
     let post_baseline_plan = std::sync::Arc::clone(&program.plan);
     let mut record = SelectedOptimizationRecord::default();
     if let Some(plan) =
@@ -104,7 +100,6 @@ pub fn optimize_selected_instructions(
         );
         program.plan = plan;
     }
-    invalidate_selected_value_ranges_since(&mut program.plan, &post_baseline_plan);
     selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     let verified_input_plan = std::sync::Arc::clone(&program.plan);
@@ -233,33 +228,49 @@ impl RewrittenProgram<'_> {
     }
 }
 
-fn invalidate_selected_value_ranges_since(
-    plan: &mut std::sync::Arc<selected_instructions::SelectedInstructionPlan>,
-    baseline: &selected_instructions::SelectedInstructionPlan,
-) {
-    if plan.contracts.all_selected_value_ranges().is_empty() {
-        return;
-    }
-    let mut changed_machines = Vec::new();
-    let _ = plan.functions.try_for_each_changed_since(
-        &baseline.functions,
-        |function| -> Result<(), ()> {
-            changed_machines.push(function.machine);
-            Ok(())
-        },
-    );
-    if changed_machines.is_empty() {
-        return;
-    }
-    changed_machines.sort_unstable();
-    changed_machines.dedup();
-    let updated_contracts = std::sync::Arc::new(
-        plan.contracts
-            .without_selected_value_ranges_for(&changed_machines),
-    );
-    std::sync::Arc::make_mut(plan).contracts = updated_contracts;
-}
+/// Rebuilding the function list detaches even untouched bodies. Register and
+/// block IDs belong to the machine's contents, not its allocation address.
+/// Compare against the immediately preceding plan so a later rewrite cannot
+/// resurrect facts that an earlier rewrite invalidated.
+fn rewritten_plan(
+    input: &selected_instructions::SelectedInstructionPlan,
+    functions: Vec<selected_instructions::SelectedFunction>,
+) -> selected_instructions::SelectedInstructionPlan {
+    use std::sync::Arc;
 
+    let mut contracts = Arc::clone(&input.contracts);
+    if !contracts.all_selected_value_ranges().is_empty() {
+        let mut changed = Vec::new();
+        for (position, before) in input.functions.iter().enumerate() {
+            // Baseline rewrites preserve positions. Inlining may remove
+            // bodies and publishes the remaining functions in machine order.
+            let after = functions
+                .get(position)
+                .filter(|after| after.machine == before.machine)
+                .or_else(|| {
+                    functions
+                        .binary_search_by_key(&before.machine, |body| body.machine)
+                        .ok()
+                        .map(|index| &functions[index])
+                });
+            if after != Some(before) {
+                changed.push(before.machine);
+            }
+        }
+        if !changed.is_empty() {
+            changed.sort_unstable();
+            contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
+        }
+    }
+    selected_instructions::SelectedInstructionPlan {
+        contracts,
+        psi: input.psi,
+        work_schedule: input.work_schedule,
+        target: input.target,
+        entry: input.entry,
+        functions: functions.into(),
+    }
+}
 fn slice_executes_at_stage(rows: SelectedStageRuleRows) -> bool {
     matches!(
         rows,

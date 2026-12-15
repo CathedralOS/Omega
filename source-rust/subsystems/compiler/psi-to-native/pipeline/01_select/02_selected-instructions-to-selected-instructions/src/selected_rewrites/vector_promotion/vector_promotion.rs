@@ -3249,15 +3249,7 @@ pub(crate) fn normalize_baseline_addressing(
     if !any_changed {
         return Ok(());
     }
-    let plan = std::sync::Arc::make_mut(&mut program.plan);
-    *plan = selected_instructions::SelectedInstructionPlan {
-        contracts: std::sync::Arc::clone(&plan.contracts),
-        psi: plan.psi,
-        work_schedule: plan.work_schedule,
-        target: plan.target,
-        entry: plan.entry,
-        functions: functions.into(),
-    };
+    program.plan = std::sync::Arc::new(crate::rewritten_plan(&program.plan, functions));
     Ok(())
 }
 
