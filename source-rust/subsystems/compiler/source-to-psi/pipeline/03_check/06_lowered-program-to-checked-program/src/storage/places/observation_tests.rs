@@ -99,7 +99,7 @@ fn operation_writes_match_the_complete_log_in_order() {
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    let storage = Storage::new(
+    let mut storage = Storage::new(
         machine.id,
         machine,
         module,
@@ -128,6 +128,49 @@ fn operation_writes_match_the_complete_log_in_order() {
     }
     assert!(counts.contains(&0));
     assert!(counts.iter().any(|&count| count > 1));
+
+    check_root_replacements(&mut storage, machine);
+}
+
+fn check_root_replacements(storage: &mut Storage<'_>, machine: &TerminalMachine) {
+    // Compare both phases of backing resolution on the same logical binding.
+    // A later field write and a vacancy must not move the replacement point.
+    let first = &storage.log[0];
+    let root = first.destination.root;
+    let block = first.block;
+    let operation = first.operation;
+    let binding = Lineage {
+        root,
+        segments: Vec::new(),
+    };
+    let write = |position, segments, stored| Logged {
+        block,
+        operation,
+        position,
+        destination: Lineage { root, segments },
+        backing: Backing::direct(binding.clone()),
+        stored,
+    };
+    storage.forming().last_root_writes = None;
+    storage.forming().log = vec![
+        write(1, vec![], Stored::Established),
+        write(3, vec![], Stored::Established),
+        write(4, vec![Segment::FixedIndex(0)], Stored::Established),
+        write(5, vec![], Stored::Vacated),
+    ];
+    let check = |storage: &Storage<'_>| {
+        for other in &machine.blocks {
+            for after in 0..=5 {
+                assert_eq!(
+                    storage.root_replaced_after(other.id, root, after),
+                    other.id == block && after < 3,
+                );
+            }
+        }
+    };
+    check(storage);
+    storage.index_reaching_writes();
+    check(storage);
 }
 
 #[test]

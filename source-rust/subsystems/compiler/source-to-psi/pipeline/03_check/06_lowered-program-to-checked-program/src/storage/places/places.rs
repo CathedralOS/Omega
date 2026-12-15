@@ -424,6 +424,8 @@ pub(crate) struct Storage<'a> {
     arrivals: Vec<Vec<structure::arrivals::Arrival>>,
 }
 
+type LastRootWrites = std::collections::BTreeMap<(BlockId, PlaceId), usize>;
+
 /// All indices depend on instructions, places, write frames and layout.
 /// Scalar entry requirements and result guarantees can change between phases.
 pub(crate) struct StoragePlan {
@@ -437,6 +439,8 @@ pub(crate) struct StoragePlan {
     writes_by_block: log::BlockWriteIndex,
     /// Per-block `[begin..end)` ranges in `self.log` for multi-root queries.
     block_log_ranges: Vec<std::ops::Range<usize>>,
+    /// Only the completed log can cache the last write to each logical root.
+    last_root_writes: Option<std::sync::OnceLock<LastRootWrites>>,
     cleanup_writes: Vec<crate::owned_cleanup::Write>,
     observations: Vec<BlockObservations>,
     default_operations: IdTable<
@@ -622,6 +626,7 @@ impl<'a> Storage<'a> {
             fixed_write_indices: IdTable::default(),
             writes_by_block: log::BlockWriteIndex::default(),
             block_log_ranges: Vec::new(),
+            last_root_writes: None,
             cleanup_writes: Vec::new(),
             observations: (0..graph.block_count())
                 .map(|_| BlockObservations::default())
