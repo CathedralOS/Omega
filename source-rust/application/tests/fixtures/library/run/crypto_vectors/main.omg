@@ -1,0 +1,423 @@
+// RFC 8032 section 7.1, tests 1 and 2. Public test inputs only.
+use {omega}/language/core/cryptography/ed25519.omg as ed;
+use {omega}/language/core/cryptography/sha512.omg as sha;
+use {omega}/language/core/encoding/base64.omg;
+
+machine equal32(
+    actual: @[u8; 32],
+    expected: @[u8; 32],
+    index: u64
+) -> bool
+    terminates?
+{
+    transition (index < 32u64 && actual[index] == expected[index]) {
+        true -> equal32(actual, expected, index + 1u64),
+        false -> index == 32u64
+    }
+}
+machine equal64(
+    actual: @[u8; 64],
+    expected: @[u8; 64],
+    index: u64
+) -> bool
+    terminates?
+{
+    transition (index < 64u64 && actual[index] == expected[index]) {
+        true -> equal64(actual, expected, index + 1u64),
+        false -> index == 64u64
+    }
+}
+
+machine vector1(
+) -> bool
+    terminates?
+{
+    let seed: [u8; 32] = [
+        157,
+        97,
+        177,
+        157,
+        239,
+        253,
+        90,
+        96,
+        186,
+        132,
+        74,
+        244,
+        146,
+        236,
+        44,
+        196,
+        68,
+        73,
+        197,
+        105,
+        123,
+        50,
+        105,
+        25,
+        112,
+        59,
+        172,
+        3,
+        28,
+        174,
+        127,
+        96
+    ];
+    let message: [u8; 0] = [];
+    let expected_key: [u8; 32] = [
+        215,
+        90,
+        152,
+        1,
+        130,
+        177,
+        10,
+        183,
+        213,
+        75,
+        254,
+        211,
+        201,
+        100,
+        7,
+        58,
+        14,
+        225,
+        114,
+        243,
+        218,
+        166,
+        35,
+        37,
+        175,
+        2,
+        26,
+        104,
+        247,
+        7,
+        81,
+        26
+    ];
+    let expected_signature: [u8; 64] = [
+        229,
+        86,
+        67,
+        0,
+        195,
+        96,
+        172,
+        114,
+        144,
+        134,
+        226,
+        204,
+        128,
+        110,
+        130,
+        138,
+        132,
+        135,
+        127,
+        30,
+        184,
+        229,
+        217,
+        116,
+        216,
+        115,
+        224,
+        101,
+        34,
+        73,
+        1,
+        85,
+        95,
+        184,
+        130,
+        21,
+        144,
+        163,
+        59,
+        172,
+        198,
+        30,
+        57,
+        112,
+        28,
+        249,
+        180,
+        107,
+        210,
+        91,
+        245,
+        240,
+        89,
+        91,
+        190,
+        36,
+        101,
+        81,
+        65,
+        67,
+        142,
+        122,
+        16,
+        11
+    ];
+    mutable key: [u8; 32];
+    mutable signature: [u8; 64];
+    |ed|::ed25519_pubkey(@seed, @mutable key);
+    |ed|::ed25519_sign(@seed, @message[..], @mutable signature);
+    let valid: bool = equal32(@key, @expected_key, 0u64) && equal64(@signature, @expected_signature, 0u64);
+    signature[0] = signature[0] ^ 1u8;
+    valid && !equal64(@signature, @expected_signature, 0u64)
+}
+
+machine vector2(
+) -> bool
+    terminates?
+{
+    let seed: [u8; 32] = [
+        76,
+        205,
+        8,
+        155,
+        40,
+        255,
+        150,
+        218,
+        157,
+        182,
+        195,
+        70,
+        236,
+        17,
+        78,
+        15,
+        91,
+        138,
+        49,
+        159,
+        53,
+        171,
+        166,
+        36,
+        218,
+        140,
+        246,
+        237,
+        79,
+        184,
+        166,
+        251
+    ];
+    let message: [u8; 1] = [114];
+    let expected_key: [u8; 32] = [
+        61,
+        64,
+        23,
+        195,
+        232,
+        67,
+        137,
+        90,
+        146,
+        183,
+        10,
+        167,
+        77,
+        27,
+        126,
+        188,
+        156,
+        152,
+        44,
+        207,
+        46,
+        196,
+        150,
+        140,
+        192,
+        205,
+        85,
+        241,
+        42,
+        244,
+        102,
+        12
+    ];
+    let expected_signature: [u8; 64] = [
+        146,
+        160,
+        9,
+        169,
+        240,
+        212,
+        202,
+        184,
+        114,
+        14,
+        130,
+        11,
+        95,
+        100,
+        37,
+        64,
+        162,
+        178,
+        123,
+        84,
+        22,
+        80,
+        63,
+        143,
+        179,
+        118,
+        34,
+        35,
+        235,
+        219,
+        105,
+        218,
+        8,
+        90,
+        193,
+        228,
+        62,
+        21,
+        153,
+        110,
+        69,
+        143,
+        54,
+        19,
+        208,
+        241,
+        29,
+        140,
+        56,
+        123,
+        46,
+        174,
+        180,
+        48,
+        42,
+        238,
+        176,
+        13,
+        41,
+        22,
+        18,
+        187,
+        12,
+        0
+    ];
+    mutable key: [u8; 32];
+    mutable signature: [u8; 64];
+    |ed|::ed25519_pubkey(@seed, @mutable key);
+    |ed|::ed25519_sign(@seed, @message[..], @mutable signature);
+    let valid: bool = equal32(@key, @expected_key, 0u64) && equal64(@signature, @expected_signature, 0u64);
+    signature[0] = signature[0] ^ 1u8;
+    valid && !equal64(@signature, @expected_signature, 0u64)
+}
+
+// FIPS 180-4 SHA-512 and RFC 4648 padded and URL-safe encodings.
+machine encodings(
+) -> bool
+    terminates?
+{
+    let expected: [u8; 64] = [
+        221,
+        175,
+        53,
+        161,
+        147,
+        97,
+        122,
+        186,
+        204,
+        65,
+        115,
+        73,
+        174,
+        32,
+        65,
+        49,
+        18,
+        230,
+        250,
+        78,
+        137,
+        169,
+        126,
+        162,
+        10,
+        158,
+        238,
+        230,
+        75,
+        85,
+        211,
+        154,
+        33,
+        146,
+        153,
+        42,
+        39,
+        79,
+        193,
+        168,
+        54,
+        186,
+        60,
+        35,
+        163,
+        254,
+        235,
+        189,
+        69,
+        77,
+        68,
+        35,
+        100,
+        60,
+        232,
+        14,
+        42,
+        154,
+        201,
+        79,
+        165,
+        76,
+        164,
+        159
+    ];
+    mutable hash: [u8; 64];
+    |sha|::digest(@"abc" [..], @mutable hash);
+    mutable dst: [u8; 2048];
+    let count: u64 = |base64|::encode(@"fo" [..], @mutable dst, false, true);
+    let padded: bool = count == 4u64 && dst[0] == 90u8 && dst[1] == 109u8 && dst[2] == 56u8 && dst[3] == 61u8;
+    let binary: [u8; 2] = [251, 255];
+    let length: u64 = |base64|::encode(@binary[..], @mutable dst, true, false);
+    equal64(@hash, @expected, 0u64) && padded && length == 3u64 && dst[0] == 45u8 && dst[1] == 95u8 && dst[2] == 56u8
+}
+
+public machine main()
+    crashes? Trap
+    terminates?
+{
+    transition (encodings() && vector1() && vector2()) {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
