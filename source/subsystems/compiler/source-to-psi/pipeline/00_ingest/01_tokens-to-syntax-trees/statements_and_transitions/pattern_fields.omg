@@ -8,7 +8,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/identifiers.omg as ids;
-use {syntax_trees_text}/relocation.omg as spans;
+use {source_parser_patterns}/fields.omg as pattern;
 use {syntax_trees_text}/expressions/values.omg;
 
 public data Issue [copy] {
@@ -29,16 +29,6 @@ public data Result [copy] {
     case ExpectedIdentifier(site: |input|::ParserCursor);
     case Refused(issue: Issue, site: |input|::ParserCursor);
     case Incomplete;
-}
-
-machine location(
-    source_id: u32,
-    written: |tokens|::TokenSpan
-) -> |spans|::SyntaxSourceSpan {
-    |spans|::SyntaxSourceSpan {
-        source_id: source_id as u64,
-        span: |spans|::SyntaxSpan { start: written.start as u64, end: written.end as u64 }
-    }
 }
 
 machine append(
@@ -70,18 +60,29 @@ public machine positional(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Result {
-    mutable rows: [|pos|::PositionalFieldRow; 128];
-    transition stream.finished && opening.pos <= opening.end && opening.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    let first: u64 = table.match_field_count as u64;
+    transition first <= table.match_fields.length && stream.finished && opening.pos <= opening.end && opening.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> Result::Incomplete,
         true -> {
-            let parsed: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(stream, source, opening.pos, opening.end, @mutable rows[..]);
+            let parsed: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
+                stream,
+                source,
+                opening.pos,
+                opening.end,
+                opening.source_id,
+                generation,
+                @mutable table.match_fields[first..]
+            );
             mutable site: |input|::ParserCursor = opening;
             site.pos = parsed.next_pos;
             transition parsed.status {
                 |pos|::POS_OK -> {
-                    transition parsed.row_len <= rows.length && publish(@rows[..parsed.row_len], 0, site.source_id, generation, table) {
-                        true -> Result::Parsed { rest: site },
-                        false -> Result::Incomplete
+                    transition parsed.row_len <= table.match_fields.length - first && parsed.row_len <= 4294967295u64 - first {
+                        false -> Result::Incomplete,
+                        true -> {
+                            table.match_field_count = (first + parsed.row_len) as u32;
+                            Result::Parsed { rest: site }
+                        }
                     }
                 },
                 |pos|::POS_ERR_TOO_MANY_COMPONENTS -> Result::Incomplete,
@@ -96,39 +97,6 @@ public machine positional(
                     };
                     Result::Refused { issue: issue, site: site }
                 }
-            }
-        }
-    }
-}
-
-machine publish(
-    rows: @[|pos|::PositionalFieldRow],
-    index: u64,
-    source_id: u32,
-    generation: u32,
-    table: @mutable |values|::ExpressionTable
-) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index
-{
-    transition index < rows.length {
-        false -> true,
-        true -> {
-            let row: |pos|::PositionalFieldRow = rows[index];
-            let span: |spans|::SyntaxSourceSpan = location(source_id, row.written);
-            let written: |ids|::Identifier = |ids|::ident_source_backed(generation, span);
-            // A position has a source extent but no member name.
-            let member: |ids|::Identifier = match row.selector.tag == |semantics|::PATTERN_SELECTOR_REST {
-                true -> written,
-                false -> |ids|::Identifier { kind: |ids|::IDENT_KIND_OWNED, source_span: span, .. }
-            };
-            let action: |values|::MatchFieldAction = match row.action_kind == |pos|::ACTION_BIND {
-                true -> |values|::MatchFieldAction::Bind { binding: written },
-                false -> |values|::MatchFieldAction::Waive
-            };
-            transition append(table, row.selector, member, action) {
-                true -> publish(rows, index + 1, source_id, generation, table),
-                false -> false
             }
         }
     }
@@ -169,7 +137,10 @@ machine fields(
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
             };
-            let marker: |ids|::Identifier = |ids|::ident_source_backed(generation, location(cursor.source_id, |tokens|::stream_span(stream, cursor.pos)));
+            let marker: |ids|::Identifier = |ids|::ident_source_backed(
+                generation,
+                |pattern|::location(cursor.source_id, |tokens|::stream_span(stream, cursor.pos))
+            );
             let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, .. };
             transition {
                 |input|::cursor_code(stream, close) != |input|::PUNCT_RIGHT_BRACE -> Result::Refused { issue: Issue::FieldRest, site: close },
@@ -189,38 +160,6 @@ machine fields(
                     }
                 },
                 _ -> parsed
-            }
-        }
-    }
-}
-
-// patterns/fields.rs::check_pattern_binding. Only bindings written since
-// this pattern's opening brace introduce names. A waiver has no binding.
-machine has_duplicate_binding(
-    source: @[u8],
-    earlier: @[|values|::TableMatchField],
-    name: |tokens|::TokenSpan
-) -> bool
-    terminates by earlier.length
-{
-    transition earlier.length == 0 {
-        true -> false,
-        false -> {
-            let action: |values|::MatchFieldAction = earlier[0].action;
-            let duplicate: bool = match action {
-                |values|::MatchFieldAction::Bind { binding } -> {
-                    let span: |spans|::SyntaxSpan = binding.source_span.span;
-                    span.start < span.end && span.end <= 4294967295 && |tokens|::same_spelling(
-                        source,
-                        |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 },
-                        name
-                    )
-                },
-                _ -> false
-            };
-            transition duplicate {
-                true -> true,
-                false -> has_duplicate_binding(source, @earlier[1..], name)
             }
         }
     }
@@ -250,14 +189,14 @@ machine field(
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Refused { issue: Issue::FieldTest, site: rest },
                 rename && !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) -> Result::ExpectedIdentifier { site: binding },
                 first > end || end > table.match_fields.length -> Result::Incomplete,
-                binds && first < end && has_duplicate_binding(source, @table.match_fields[first..end], name) ->
+                binds && first < end && |pattern|::has_duplicate_binding(source, @table.match_fields[first..end], name) ->
                     Result::Refused { issue: Issue::Duplicate { name: name }, site: cursor },
                 _ -> {
                     let action: |values|::MatchFieldAction = match {
                         !rename -> |values|::MatchFieldAction::Bind { binding: member },
                         !binds -> |values|::MatchFieldAction::Waive,
                         _ -> |values|::MatchFieldAction::Bind {
-                                binding: |ids|::ident_source_backed(generation, location(cursor.source_id, name))
+                                binding: |ids|::ident_source_backed(generation, |pattern|::location(cursor.source_id, name))
                             }
                     };
                     let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, .. };

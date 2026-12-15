@@ -6,14 +6,14 @@ use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/delimiters.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use fields.omg;
 
 public const KW_IF: u8 = |cm|::KEYWORD_BASE + |keywords|::KW_IF;
 public const PUNCT_ARROW: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
 public const PUNCT_DOT_DOT: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
-
-// MatchFieldAction kinds.
-public const ACTION_WAIVE: u8 = 0u8;
-public const ACTION_BIND: u8 = 1u8;
 
 // Positional parse status codes.
 public const POS_OK: u8 = 0u8;
@@ -26,40 +26,12 @@ public const POS_ERR_EXPECTED_COMMA_OR_CLOSE: u8 = 6u8;
 public const POS_ERR_EXPECTED_CLOSE: u8 = 7u8;
 public const POS_ERR_TOO_MANY_COMPONENTS: u8 = 8u8;
 
-public data PositionalFieldRow [copy] {
-    selector: |semantics|::PatternSelector;
-    action_kind: u8;
-    // Source extent of the written name, underscore or rest marker.
-    written: |cm|::TokenSpan;
-}
-
 public data PositionalPatternResult [copy] {
     status: u8;
     // First semantic token after the pattern on success, refusal site otherwise.
     next_pos: u64;
     has_rest: bool;
     row_len: u64;
-}
-
-machine has_duplicate_binding(
-    source: @[u8],
-    rows: @[PositionalFieldRow],
-    index: u64,
-    written: |cm|::TokenSpan
-) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index
-{
-    transition index < rows.length {
-        false -> false,
-        true -> {
-            let row: PositionalFieldRow = rows[index];
-            transition row.action_kind == ACTION_BIND && |cm|::same_spelling(source, row.written, written) {
-                true -> true,
-                false -> has_duplicate_binding(source, rows, index + 1u64, written)
-            }
-        }
-    }
 }
 
 machine is_opener_code(
@@ -144,14 +116,16 @@ public machine parse_positional_pattern(
     source: @[u8],
     start: u64,
     end: u64,
-    rows: @mutable [PositionalFieldRow]
+    source_id: u32,
+    generation: u32,
+    rows: @mutable [|values|::TableMatchField]
 ) -> PositionalPatternResult
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
 {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let opening: u64 = |cm|::next_semantic(kinds, start);
     transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
-        true -> parse_components(stream, source, kinds, opening, opening + 1u64, rows, 0u64),
+        true -> parse_components(stream, source, kinds, opening, opening + 1u64, source_id, generation, rows, 0u64),
         false -> refuse(POS_ERR_EXPECTED_OPEN, opening)
     }
 
@@ -161,7 +135,9 @@ public machine parse_positional_pattern(
         kinds: @[u8],
         opening: u64,
         start: u64,
-        rows: @mutable [PositionalFieldRow],
+        source_id: u32,
+        generation: u32,
+        rows: @mutable [|values|::TableMatchField],
         count: u64
     ) -> PositionalPatternResult
         requires start <= kinds.length && count <= rows.length && count <= start && kinds.length <= |cm|::COMPACT_MAX_TOKENS
@@ -183,10 +159,11 @@ public machine parse_positional_pattern(
                             following == kinds.length || kinds[following] != |delimiters|::RIGHT_PAREN -> refuse(POS_ERR_REST_NOT_LAST, following),
                             count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
                             _ -> {
-                                rows[count] = PositionalFieldRow {
-                                    selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, position: 0u32 },
-                                    action_kind: ACTION_WAIVE,
-                                    written: written
+                                rows[count] = |values|::TableMatchField {
+                                    component: |semantics|::PATTERN_COMPONENT_FIELDS,
+                                    selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, .. },
+                                    member: |ids|::ident_source_backed(generation, |fields|::location(source_id, written)),
+                                    action: |values|::MatchFieldAction::Waive
                                 };
                                 finish(|cm|::next_semantic(kinds, following + 1u64), count + 1u64, true)
                             }
@@ -205,23 +182,27 @@ public machine parse_positional_pattern(
                                     true -> refuse(POS_ERR_EXPECTED_COMMA_OR_CLOSE, following),
                                     false -> refuse(POS_ERR_INVALID_COMPONENT, position)
                                 },
-                            !waived && has_duplicate_binding(source, @rows[0u64..count], 0u64, written) -> refuse(POS_ERR_DUPLICATE_BINDING, position),
+                            !waived && count > 0u64 && |fields|::has_duplicate_binding(source, @rows[..count], written) ->
+                                refuse(POS_ERR_DUPLICATE_BINDING, position),
                             close && count == 0u64 -> refuse(POS_ERR_SINGLE_NAME_NO_COMMA, opening),
                             count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
                             _ -> {
-                                rows[count] = PositionalFieldRow {
+                                let span: |spans|::SyntaxSourceSpan = |fields|::location(source_id, written);
+                                rows[count] = |values|::TableMatchField {
+                                    component: |semantics|::PATTERN_COMPONENT_FIELDS,
                                     selector: |semantics|::PatternSelector {
                                         tag: |semantics|::PATTERN_SELECTOR_POSITION,
                                         position: count as u32
                                     },
-                                    action_kind: match waived {
-                                        true -> ACTION_WAIVE,
-                                        false -> ACTION_BIND
-                                    },
-                                    written: written
+                                    // The binding has a spelling. The position has only a source extent.
+                                    member: |ids|::Identifier { kind: |ids|::IDENT_KIND_OWNED, source_span: span, .. },
+                                    action: match waived {
+                                        true -> |values|::MatchFieldAction::Waive,
+                                        false -> |values|::MatchFieldAction::Bind { binding: |ids|::ident_source_backed(generation, span) }
+                                    }
                                 };
                                 transition comma {
-                                    true -> parse_components(stream, source, kinds, opening, following + 1u64, rows, count + 1u64),
+                                    true -> parse_components(stream, source, kinds, opening, following + 1u64, source_id, generation, rows, count + 1u64),
                                     false -> finish(|cm|::next_semantic(kinds, following + 1u64), count + 1u64, false)
                                 }
                             }
