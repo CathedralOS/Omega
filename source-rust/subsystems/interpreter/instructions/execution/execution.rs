@@ -220,7 +220,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 && let Some(machine) = program.catalogs.machines.get(m_idx)
                 && machine.id == machine_id
             {
-                let compiled_machine = cp.machine(&program, m_idx);
+                let compiled_machine = program.compiled_machine(m_idx)?;
                 if let Some(b_idx) = compiled_machine.block_index(machine, block_id) {
                     return Ok((
                         Some((machine, compiled_machine)),
@@ -245,7 +245,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             }
             while let Some(operation) = block.operations.get(self.next_operation) {
                 let mut already_charged = false;
-                if let (Some(cp), Some(cb)) = (compiled, compiled_block)
+                if let Some(cb) = compiled_block
                     && !self.retired_storage_dirty
                     && self.account.is_none()
                     && self.awaiting_effect.is_none()
@@ -259,7 +259,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         return meter_status(error);
                     }
                     already_charged = true;
-                    if let Some(flow) = self.try_execute_compiled_op(compiled_op, cp)? {
+                    if let Some(flow) = self.try_execute_compiled_op(compiled_op)? {
                         match flow {
                             OperationFlow::Advance => {}
                             OperationFlow::Redispatch => {
@@ -315,12 +315,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                     {
                         return meter_status(error);
                     }
-                    if let (Some(cp), Some(cb)) = (compiled, compiled_block)
+                    if let Some(cb) = compiled_block
                         && let Some(compiled_op) = cb.ops.get(self.next_operation)
                         && self.call_observations.is_none()
                         && self.awaiting_effect.is_none()
                         && self.owned_step.is_none()
-                        && let Some(flow) = self.try_execute_compiled_op(compiled_op, cp)?
+                        && let Some(flow) = self.try_execute_compiled_op(compiled_op)?
                     {
                         match flow {
                             OperationFlow::Advance => {
