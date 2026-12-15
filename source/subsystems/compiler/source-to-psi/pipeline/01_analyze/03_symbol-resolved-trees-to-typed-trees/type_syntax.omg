@@ -1103,7 +1103,8 @@ public machine type_domain_declaration(
                 transition slot < (tables.generics.type_count as u64) && slot < tables.generics.types.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     true -> {
-                        match tables.generics.types[slot].kind {
+                        let node: |decl|::TypeParameterKind = tables.generics.types[slot].kind;
+                        match node {
                             |decl|::TypeParameterKind::Const { type_reference } -> {
                                 let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_GENERIC_PARAM);
                                 let value_type: u32 = lower_type_reference(tables, resolved, type_reference, typed);
@@ -2305,7 +2306,8 @@ machine push_index_values(
             transition index > 0 && index <= page.nodes.length {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 true -> {
-                    match page.nodes[index - 1] {
+                    let node: |types|::TypeReferenceNode = page.nodes[index - 1];
+                    match node {
                         |types|::TypeReferenceNode::ConstExpression { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0, 0, typed),
                         _ -> {}
                     };
@@ -2357,7 +2359,8 @@ machine check_domain_indices(
                     match const_parameter(@tables.generics, resolved, binder) {
                         true -> {
                             let expected: u32 = get_sym_type(typed, binder);
-                            let actual: u32 = match tables.type_references.nodes[argument - 1] {
+                            let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
+                            let actual: u32 = match node {
                                 |types|::TypeReferenceNode::ConstExpression { expression } -> get_expr_type(typed, expression),
                                 |types|::TypeReferenceNode::Named { .. } -> {
                                     let target: u32 = resolved.type_syms[argument - 1];

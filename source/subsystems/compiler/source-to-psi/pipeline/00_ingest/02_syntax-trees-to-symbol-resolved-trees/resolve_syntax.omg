@@ -2531,7 +2531,8 @@ public machine resolve_domain_declaration(
                 transition slot < (page.type_count as u64) && slot < page.types.length {
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
                     true -> {
-                        match page.types[slot].kind {
+                        let node: |decl|::TypeParameterKind = page.types[slot].kind;
+                        match node {
                             |decl|::TypeParameterKind::Const { type_reference } ->
                                 match type_reference.arena_index == 0 {
                                     true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
