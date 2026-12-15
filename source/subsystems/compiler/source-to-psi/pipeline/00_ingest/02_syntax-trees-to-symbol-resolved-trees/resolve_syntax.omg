@@ -4231,28 +4231,16 @@ machine resolve_preconditions(
     requires offset <= span.count
     terminates by span.count - offset
 {
-    transition {
-        offset == span.count || !is_ok(resolved) -> {},
-        span.start.arena_index == 0 || span.start.generation != tables.text.sources[0].generation || (clauses.used as u64) > clauses.items.length ->
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-        _ -> {
-            let slot: u64 = ((span.start.arena_index - 1) as u64) + (offset as u64);
-            transition {
-                slot >= (clauses.used as u64) || slot >= clauses.items.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                _ -> {
-                    let clause: |machines|::OperationalClause = clauses.items[slot];
-                    match clause.kind {
-                        |machines|::ClauseKind::Requires -> {
-                            match clause.facts.count == 0 {
-                                true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                                false -> resolve_predicate_facts(source, tables, signatures, parameters, clauses, clause.facts, owner, 0, 0, stack, resolved)
-                            };
-                        },
-                        _ -> {}
-                    };
-                    resolve_preconditions(source, tables, signatures, parameters, clauses, span, owner, offset + 1, stack, resolved)
-                }
-            }
+    transition offset < span.count && is_ok(resolved) {
+        false -> {},
+        true -> {
+            match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
+                |machines|::Precondition::Invalid -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                |machines|::Precondition::Requires { facts } ->
+                    resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, owner, 0, 0, stack, resolved),
+                |machines|::Precondition::Other -> {}
+            };
+            resolve_preconditions(source, tables, signatures, parameters, clauses, span, owner, offset + 1, stack, resolved)
         }
     }
 }

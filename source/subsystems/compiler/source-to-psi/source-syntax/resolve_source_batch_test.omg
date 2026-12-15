@@ -397,6 +397,12 @@ public machine test_requires_facts_bind_before_machine_locals()
     check(symbols.expr_syms[0] == a && symbols.expr_syms[3] == a);
     check(symbols.expr_syms[7] == b && symbols.expr_syms[10] == b);
 
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|typed_side|::is_ok(@typed));
+    check(typed.expr_types[0] == |typed_side|::TYPE_U64 && typed.expr_types[6] == |typed_side|::TYPE_BOOL);
+    check(typed.fact_values[0].arena_index == 7 && typed.fact_values[1].arena_index == 10 && typed.fact_values[2].arena_index == 13);
+
     file.roots.clauses.items[0].facts.start.generation = 0;
     |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
@@ -407,4 +413,11 @@ public machine test_requires_facts_bind_before_machine_locals()
     file.roots.clauses.used = 0;
     |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+
+    let invalid: @[u8] = "machine outer() { machine inner(x: u64) requires x {} }";
+    check(|syntax|::parse_text(invalid, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(invalid, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |envelope|::type_resolved_file(invalid, @file.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_NON_BOOL_CONDITION);
 }

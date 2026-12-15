@@ -4628,6 +4628,19 @@ public machine type_domain_predicates(
     facts: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let empty: [|machines|::StateParameterNode; 0] = [];
+    type_predicates(source, tables, resolved, @empty[..], clauses, facts, typed);
+}
+
+machine type_predicates(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
     transition facts.count > 0 {
         true -> {
             mutable stack: ExprWorkStack;
@@ -4636,16 +4649,17 @@ public machine type_domain_predicates(
             init_local_type_context(@mutable local_ctx);
             mutable expr_index_ctx: LoweredExprIndexContext;
             init_lowered_expr_index_context(@mutable expr_index_ctx);
-            type_domain_facts(source, tables, resolved, clauses, facts, 0, 0, @mutable stack, @mutable local_ctx, @mutable expr_index_ctx, typed);
+            type_predicate_facts(source, tables, resolved, parameters, clauses, facts, 0, 0, @mutable stack, @mutable local_ctx, @mutable expr_index_ctx, typed);
         },
         false -> {}
     }
 }
 
-machine type_domain_facts(
+machine type_predicate_facts(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
     offset: u32,
@@ -4685,8 +4699,7 @@ machine type_domain_facts(
                         true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
                         false -> {}
                     };
-                    let empty: [|machines|::StateParameterNode; 0] = [];
-                    drain_expr_worklist(source, tables, resolved, @empty[..], stack, local_ctx, expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
+                    drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
                     match fact {
                         |machines|::ProofFact::Membership { test } -> {
                             let selected: u32 = membership_target(
@@ -4702,7 +4715,20 @@ machine type_domain_facts(
                         },
                         _ -> {}
                     };
-                    type_domain_facts(source, tables, resolved, clauses, facts, offset + 1, value.arena_index, stack, local_ctx, expr_index_ctx, typed)
+                    type_predicate_facts(
+                        source,
+                        tables,
+                        resolved,
+                        parameters,
+                        clauses,
+                        facts,
+                        offset + 1,
+                        value.arena_index,
+                        stack,
+                        local_ctx,
+                        expr_index_ctx,
+                        typed
+                    )
                 }
             }
         }
@@ -4806,6 +4832,7 @@ public machine type_machine_body(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -4817,12 +4844,38 @@ public machine type_machine_body(
         _ -> {
             let fn_ty: u32 = get_sym_type(typed, machine_sym);
             let expected_ret: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
-            check_body(source, tables, resolved, @parameters.items[..count], declaration.statements, expected_ret, typed);
+            check_body(source, tables, resolved, @parameters.items[..count], clauses, declaration, expected_ret, typed);
 
             mutable body_stack: MachineBodyStack;
             body_stack.len = 0u64;
             enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable body_stack, typed);
-            drain_nested_bodies(source, tables, resolved, @parameters.items[..count], @mutable body_stack, typed, TYPE_WORKLIST_FUEL);
+            drain_nested_bodies(source, tables, resolved, @parameters.items[..count], clauses, @mutable body_stack, typed, TYPE_WORKLIST_FUEL);
+        }
+    }
+
+    machine type_preconditions(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @[|machines|::StateParameterNode],
+        clauses: @|machines|::ClausePage,
+        span: |rel|::PageHandleSpan,
+        offset: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= span.count
+        terminates by span.count - offset
+    {
+        transition offset < span.count && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
+                    |machines|::Precondition::Invalid -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    |machines|::Precondition::Requires { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, typed),
+                    |machines|::Precondition::Other -> {}
+                };
+                type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, typed)
+            }
         }
     }
 
@@ -4831,10 +4884,13 @@ public machine type_machine_body(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],
-        statements: |rel|::PageHandleSpan,
+        clauses: @|machines|::ClausePage,
+        declaration: |machines|::Machine,
         expected_ret: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
+        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
+        let statements: |rel|::PageHandleSpan = declaration.statements;
         mutable stack: ExprWorkStack;
         stack.len = 0u64;
         // If the final statement is an expression statement, check its type against the return type.
@@ -4880,6 +4936,7 @@ public machine type_machine_body(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],
+        clauses: @|machines|::ClausePage,
         body_stack: @mutable MachineBodyStack,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
@@ -4900,7 +4957,7 @@ public machine type_machine_body(
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
                                 let nested_fn_ty: u32 = get_sym_type(typed, item.machine_sym);
                                 let nested_ret: u32 = |tside|::type_data_c(@typed.pool, nested_fn_ty);
-                                check_body(source, tables, resolved, parameters, nested_decl.statements, nested_ret, typed);
+                                check_body(source, tables, resolved, parameters, clauses, nested_decl, nested_ret, typed);
                                 enqueue_nested_machines(tables, resolved, nested_decl.nested_machines, item.machine_sym, body_stack, typed);
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
@@ -4908,7 +4965,7 @@ public machine type_machine_body(
                     },
                     false -> {}
                 };
-                drain_nested_bodies(source, tables, resolved, parameters, body_stack, typed, fuel - 1u64)
+                drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, typed, fuel - 1u64)
             }
         }
     }

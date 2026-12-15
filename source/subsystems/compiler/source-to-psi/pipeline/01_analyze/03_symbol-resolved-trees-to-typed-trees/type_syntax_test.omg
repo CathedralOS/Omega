@@ -432,7 +432,8 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
                 typed.sym_types[a - 1] = lhs;
                 typed.sym_types[b - 1] = rhs;
                 let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
-                |typer|::type_machine_body("compare a b", tables, resolved, parameters, declaration, owner, @mutable typed);
+                mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+                |typer|::type_machine_body("compare a b", tables, resolved, parameters, @clauses, declaration, owner, @mutable typed);
                 require_ok(typed.expr_types[0] == lhs && typed.expr_types[1] == rhs);
                 match accepted {
                     true -> require_ok(|typer|::is_ok(@typed) && typed.expr_types[2] == |tside|::TYPE_BOOL),
@@ -484,25 +485,26 @@ public machine test_dispatch_subjects_are_expression_handles()
     |typer|::init_typed_side_table(@resolved, @mutable typed);
     mutable parameters: |machines|::ParameterPage;
     parameters.used = 0;
-    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(|typer|::is_ok(@typed));
     require_ok(typed.expr_types[0] == |tside|::TYPE_NONE);
     require_ok(typed.expr_types[1] == |tside|::TYPE_BOOL && typed.expr_types[2] == |tside|::TYPE_BOOL);
 
     tables.statements.dispatches.subjects[1] = |rel|::PageHandle { .. };
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 
     tables.statements.dispatches.subjects[1] = make_handle(3);
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 
     tables.statements.dispatches.subjects[1] = make_handle(2);
     tables.statements.dispatches.used.subjects = 1;
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
@@ -638,7 +640,8 @@ public machine test_local_types_lowered_index_and_typing_queries_twins()
     |typer|::init_typed_side_table(@resolved, @mutable typed);
     mutable parameters: |machines|::ParameterPage;
     parameters.used = 0;
-    |typer|::type_machine_body(source, @tables, @resolved, @parameters, decl_machine, step_sym, @mutable typed);
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    |typer|::type_machine_body(source, @tables, @resolved, @parameters, @clauses, decl_machine, step_sym, @mutable typed);
     require_ok(|typer|::is_ok(@typed));
     require_ok(typed.metrics.local_bindings_indexed == 1u32);
     require_ok(typed.metrics.lowered_expressions_indexed == 2u32);

@@ -129,8 +129,7 @@ machine type_signatures(
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         transition {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
-            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation
-                || at == 0 || at > (roots.signatures.used as u64) ->
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.signatures.used as u64) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
                 let slot: u64 = at - 1;
@@ -171,7 +170,7 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
                 },
                 _ -> {}
             };

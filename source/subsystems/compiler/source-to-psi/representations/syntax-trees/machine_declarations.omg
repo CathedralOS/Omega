@@ -58,6 +58,44 @@ public data ClausePage {
     used: u32;
 }
 
+// Machine clauses interleave entry predicates with guarantees and effects.
+// The offset is relative to the declaration, not the file's shared fact page.
+public data Precondition [copy] {
+    case Invalid;
+    case Other;
+    case Requires(facts: |spans|::PageHandleSpan);
+}
+
+public machine precondition_at(
+    page: @ClausePage,
+    span: |spans|::PageHandleSpan,
+    generation: u32,
+    offset: u32
+) -> Precondition {
+    let first: u64 = span.start.arena_index as u64;
+    transition {
+        first == 0 || generation == 0 || span.start.generation != generation || offset >= span.count || (page.used as u64) > page.items.length ->
+            Precondition::Invalid,
+        _ -> {
+            let slot: u64 = first - 1 + (offset as u64);
+            transition {
+                slot >= (page.used as u64) || slot >= page.items.length -> Precondition::Invalid,
+                _ -> {
+                    let clause: OperationalClause = page.items[slot];
+                    let facts: |spans|::PageHandleSpan = clause.facts;
+                    let start: u64 = facts.start.arena_index as u64;
+                    transition {
+                        !(clause.kind in ClauseKind::Requires) -> Precondition::Other,
+                        facts.count == 0 || start == 0 || facts.start.generation != generation || (page.fact_count as u64) > page.facts.length || start - 1 + (facts.count as u64) >(page.fact_count as u64) ->
+                            Precondition::Invalid,
+                        _ -> Precondition::Requires { facts: facts }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public data StateParameterNode [copy] {
     name: |ids|::Identifier;
     type_reference: |spans|::PageHandle;
