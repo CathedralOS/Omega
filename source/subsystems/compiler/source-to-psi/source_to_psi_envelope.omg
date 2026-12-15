@@ -660,7 +660,7 @@ machine supported_statements(
     terminates by roots.tables.statements.statements.length - index
 {
     transition {
-        index == roots.tables.statements.count as u64 -> supported_expressions(roots, @workspace.typed, @workspace.prepared, 0),
+        index == roots.tables.statements.count as u64 -> supported_expressions(roots, @workspace.resolved, @workspace.typed, @workspace.prepared, 0),
         index >= roots.tables.statements.statements.length -> false,
         _ -> {
             let statement: |flow|::StatementNode = roots.tables.statements.statements[index];
@@ -832,6 +832,7 @@ machine supported_domain(
 }
 
 machine supported_membership(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     index: u64,
@@ -841,8 +842,11 @@ machine supported_membership(
     transition {
         index >= typed.membership_domains.length -> false,
         subject == 0 || subject > typed.expr_types.length -> false,
+        // Stage 05 uses the resolved variant symbol for a case test.
+        // Check its owner before emitting a tag.
+        typed.membership_domains[index] == 0 && index < resolved.expr_syms.length ->
+            expression.domain_arguments.count == 0 && |tside|::case_matches_subject(typed, resolved.expr_syms[index], typed.expr_types[subject - 1]),
         _ -> {
-            // Only declared domains have a selection here. Variant tests require a tag operation.
             let selected: u32 = typed.membership_domains[index];
             let indices: |rel|::PageHandleSpan = expression.domain_arguments;
             transition selected > 0 && (selected as u64) <= typed.sym_types.length && |tside|::domain_arity_matches(typed, selected, indices.count)
@@ -911,6 +915,7 @@ machine scalar_value(
 
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     index: u64
@@ -963,7 +968,7 @@ machine supported_expressions(
                     value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS && id > 0 && id <= typed.expr_types.length
                         && scalar_value(typed.expr_types[id - 1])
                 },
-                |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, prepared, index, expression),
+                |values|::ExpressionNode::Membership { expression } -> supported_membership(resolved, typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
                         || supported_integer_operation(typed, typed.expr_types[index], expression)),
@@ -982,7 +987,7 @@ machine supported_expressions(
                 _ -> false
             };
             transition supported {
-                true -> supported_expressions(roots, typed, prepared, index + 1),
+                true -> supported_expressions(roots, resolved, typed, prepared, index + 1),
                 false -> false
             }
         }

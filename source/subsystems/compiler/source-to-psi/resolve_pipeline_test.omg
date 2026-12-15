@@ -3538,3 +3538,31 @@ public machine test_source_publishes_trapping_division_and_remainder()
         }
     }
 }
+
+public machine test_application_publishes_sum_membership_with_both_cleanups()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() crashes? Trap { let item: Item = Item::Count { n: 42 }; let hit: bool = item in Item::Empty; transition hit { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    // StructuralCaseMembership reads the original whole place and tests
+    // Empty, not the constructed Count. Both exits retire that same place.
+    require_ok(publication.publication.input.struct_op_count == 2);
+    require_ok(publication.publication.input.struct_ops[1].op_tag == 66 && publication.publication.input.struct_ops[1].count_a == 0);
+    let subject: u64 = publication.publication.input.struct_ops[1].id_a;
+    require_ok(subject != 0 && subject == publication.publication.input.struct_op_results[0].place_id);
+    require_ok(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_cases[0].id);
+    require_ok(publication.publication.input.block_ext_count == 1);
+    require_ok(publication.publication.input.block_exts[0].cleanup_count == 1 && publication.publication.input.block_exts[0].cleanup_count_false == 1);
+    require_ok(publication.publication.input.block_exts[0].first_cleanup == publication.publication.input.block_exts[0].first_cleanup_false);
+    require_ok(publication.publication.input.cleanup_action_count == 1 && publication.publication.input.cleanup_actions[0].place_id == subject);
+    let wrong: @[u8] = "data A { case One; } data B { case One; } machine main() { let x: A = A::One; let hit: bool = x in B::One; }";
+    require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!stale.ok && stale.written == 0);
+}
