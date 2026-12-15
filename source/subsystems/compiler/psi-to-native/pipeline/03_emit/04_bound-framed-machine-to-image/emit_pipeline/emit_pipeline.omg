@@ -10,6 +10,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {backend_target_x86_64}/form_effects.omg as x86_effects;
 use {backend_isa_x86_64}/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
 use {backend_isa_aarch64}/immediate_offset.omg as arm64_offset;
@@ -2003,8 +2004,11 @@ machine encode_x86_trapping_shift(
         _ -> {
             let first: u64 = append_x86_shift_input(lhs, 10, shape.value_bits, shape.value_signed, cursor.text_len, workspace);
             let second: u64 = append_x86_shift_input(rhs, 1, shape.count_bits, shape.count_signed, first, workspace);
-            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trapping_shift(
-                shape.left,
+            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trapping_binary(
+                match shape.left {
+                    true -> |x86_effects|::TRAP_OP_SHIFT_LEFT,
+                    false -> |x86_effects|::TRAP_OP_SHIFT_RIGHT
+                },
                 shape.value_signed,
                 shape.value_bits,
                 10,
