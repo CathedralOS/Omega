@@ -56,27 +56,66 @@ fn passing<'a>(output: &'a str, required: &[&str]) -> Result<BTreeSet<&'a str>, 
     Ok(names)
 }
 
+fn single_report<'log>(log: &'log str, prefix: &str) -> Result<&'log str, String> {
+    let mut rows = log.lines().filter_map(|line| line.strip_prefix(prefix));
+    let row = rows.next().ok_or_else(|| format!("missing {prefix}"))?;
+    if rows.next().is_some() {
+        return Err(format!("duplicate {prefix}"));
+    }
+    Ok(row)
+}
+
+fn counter(row: &str, key: &str) -> Result<usize, String> {
+    let mut values = row
+        .split_whitespace()
+        .filter_map(|field| field.strip_prefix(key));
+    let value = values.next().and_then(|value| value.parse().ok());
+    match (value, values.next()) {
+        (Some(number), None) => Ok(number),
+        _ => Err(format!("invalid or missing {key} in {row}")),
+    }
+}
+
+fn complete_visits(row: &str) -> Result<usize, String> {
+    let count = counter(row, "captured=")?;
+    let minimum = counter(row, "minimum_bytes=")?;
+    // A successful process alone can still report partial or suboptimal coverage.
+    let expected = format!(
+        "captured={count} uncaptured=0 solved={count}/{count} optimal={count}/{count} minimum_bytes={minimum} excess_bytes=0"
+    );
+    if row != expected {
+        return Err(format!("incomplete optimizer visits: {row}"));
+    }
+    Ok(count)
+}
+
 fn check_reports(log: &str) -> Result<(), String> {
-    // These are the lower bounds established by the checked-in dot product
-    // and the bounded scalar generator. Reject vacuous success on either ISA.
-    for (prefix, min) in [
-        ("DAG proof_coverage observed=", 8),
-        ("DAG correspondence checked=", 186),
-    ] {
-        let count = log
-            .lines()
-            .find_map(|line| line.strip_prefix(prefix))
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|value| value.parse::<usize>().ok());
-        if count.is_none_or(|count| count < min) {
-            return Err(format!("incomplete evidence for {prefix}"));
-        }
+    let proofs = single_report(log, "DAG proof_coverage ")?;
+    let observed = counter(proofs, "observed=")?;
+    if observed < 8
+        || counter(proofs, "checked=")? != observed
+        || counter(proofs, "unchecked=")? != 0
+        || counter(proofs, "unresolved_checked=")? != 0
+        || counter(proofs, "retained=")?.checked_add(counter(proofs, "discharged=")?)
+            != Some(observed)
+    {
+        return Err(format!("incomplete optimizer proofs: {proofs}"));
+    }
+    let regions = single_report(log, "DAG correspondence ")?;
+    if counter(regions, "checked=")? != 186
+        || counter(regions, "scalar=")?.checked_add(counter(regions, "packed=")?) != Some(186)
+        || counter(regions, "unsupported=")? != 0
+        || counter(regions, "rejected=")? != 0
+        || counter(regions, "missing=")? != 0
+    {
+        return Err(format!("incomplete optimizer correspondence: {regions}"));
+    }
+    if single_report(log, "DAG lineage ")?
+        != "regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2"
+    {
+        return Err("incomplete optimizer lineage".into());
     }
     for (prefix, expected) in [
-        (
-            "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2",
-            1,
-        ),
         (
             "DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0",
             2,
@@ -97,23 +136,19 @@ fn check_reports(log: &str) -> Result<(), String> {
         }
     }
     for isa in ["x86_64", "arm64"] {
-        let completed = format!("DAG matrix {isa} replayed=64 ");
-        if !log.lines().any(|line| line.starts_with(&completed)) {
+        let matrix = single_report(log, &format!("DAG matrix {isa} replayed="))?;
+        if !matrix.starts_with("64 ") {
             return Err(format!("missing scalar matrix for {isa}"));
         }
         for kind in ["proposal", "region"] {
-            let prefix = format!("DAG {kind} {isa} visits captured=");
+            let prefix = format!("DAG {kind} {isa} visits ");
             let mut counts = log
                 .lines()
                 .filter_map(|line| line.strip_prefix(&prefix))
-                .map(|rest| {
-                    rest.split_whitespace()
-                        .next()
-                        .and_then(|value| value.parse::<usize>().ok())
-                })
-                .collect::<Vec<_>>();
+                .map(complete_visits)
+                .collect::<Result<Vec<_>, _>>()?;
             counts.sort_unstable();
-            if !matches!(counts.as_slice(), [Some(64), Some(93..)]) {
+            if counts != [64, 93] {
                 return Err(format!("missing or duplicate {kind} coverage for {isa}"));
             }
         }
@@ -215,7 +250,7 @@ mod tests {
     #[test]
     fn qualification_requires_both_populations_on_each_isa() {
         let mut log = String::from(
-            "DAG proof_coverage observed=8 checked=8\nDAG correspondence checked=186 scalar=186\n",
+            "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG correspondence checked=186 scalar=186 packed=0 unsupported=0 rejected=0 missing=0\n",
         );
         log.push_str(
             "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2\n",
@@ -234,6 +269,28 @@ mod tests {
         assert!(check_reports(&log).is_ok());
         for change in [
             log.replace("observed=8", "observed=0"),
+            format!(
+                "{log}DAG lineage regions=186 indexed_regions=0 legacy_regions=186 checked_transports=0\n"
+            ),
+            format!("{log}DAG matrix arm64 replayed=0 elapsed=1s\n"),
+            format!("{log}DAG proof_coverage observed=1\n"),
+            format!("{log}DAG correspondence checked=0\n"),
+            log.replace("checked=8 ", "checked=7 "),
+            log.replace("unchecked=0", "unchecked=1"),
+            log.replace("unresolved_checked=0", "unresolved_checked=1"),
+            log.replace("retained=6", "retained=5"),
+            log.replace("discharged=2", "discharged=2 discharged=2"),
+            log.replace("discharged=2", "discharged=18446744073709551615"),
+            log.replace("packed=0", "packed=1"),
+            log.replace("unsupported=0", "unsupported=1"),
+            log.replace("rejected=0", "rejected=1"),
+            log.replace("missing=0", "missing=1"),
+            log.replacen("solved=93/93", "solved=93/94", 1),
+            log.replacen("optimal=64/64", "optimal=64/63", 1),
+            log.replacen("solved=93/93", "solved=92/93", 1),
+            log.replacen("optimal=64/64", "optimal=63/64", 1),
+            log.replacen("uncaptured=0", "uncaptured=1", 1),
+            log.replacen("excess_bytes=0", "excess_bytes=1", 1),
             log.replace("legacy_regions=0", "legacy_regions=1"),
             log.replace("checked_transports=2", "checked_transports=0"),
             log.replace("checked_transports=2", "checked_transports=20"),
