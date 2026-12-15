@@ -3330,7 +3330,11 @@ public machine prepare_machine_body(
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                     |machines|::Precondition::Invalid -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                     |machines|::Precondition::Requires { facts } -> prepare_predicates(tables, resolved, typed, facts, false, prepared),
-                    |machines|::Precondition::Ensures { facts } -> prepare_predicates(tables, resolved, typed, facts, false, prepared),
+                    |machines|::Precondition::Ensures { facts } ->
+                        match |rside|::scalar_guarantee(resolved, facts) {
+                            true -> prepare_predicates(tables, resolved, typed, facts, false, prepared),
+                            false -> {}
+                        },
                     |machines|::Precondition::Other -> {}
                 };
                 prep_preconditions(tables, resolved, typed, clauses, span, offset + 1, prepared)

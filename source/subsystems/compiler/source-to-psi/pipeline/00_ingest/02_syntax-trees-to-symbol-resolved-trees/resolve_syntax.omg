@@ -100,6 +100,7 @@ data WorkItem [copy] {
 
 data WorkStack {
     postcondition_owner: u32;
+    deferred_guarantee: bool;
     lexicographic: bool;
     items: [WorkItem; WORKLIST_CAP];
     len: u64;
@@ -3114,6 +3115,9 @@ machine drain_worklist(
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
+                            item.kind == WORK_EXPR && stack.postcondition_owner != 0 && !scalar_contract_node(tables, item.handle) -> {
+                                stack.deferred_guarantee = true;
+                            },
                             item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD ->
                                 process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_PATTERN_HEAD, stack, resolved),
                             item.kind == WORK_STMT || item.kind == WORK_BLOCK_STMT ->
@@ -3292,6 +3296,27 @@ machine drain_worklist(
         }
     }
 
+    // Complex guarantees (including old values and proof calls) need
+    // contract-specific resolution. Never bind them as ordinary body calls.
+    machine scalar_contract_node(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle
+    ) -> bool {
+        let index: u64 = handle.arena_index as u64;
+        transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
+            false -> false,
+            true ->
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
+                    |exprs|::ExpressionNode::Binary { .. } -> true,
+                    |exprs|::ExpressionNode::Integer { .. } -> true,
+                    |exprs|::ExpressionNode::Boolean { .. } -> true,
+                    _ -> false
+                }
+        }
+    }
+
     machine process_expr_item(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -3329,8 +3354,7 @@ machine drain_worklist(
                                 let start: u64 = name.source_span.span.start;
                                 let imported: bool = pattern_head && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
                                 let owner: u32 = stack.postcondition_owner;
-                                let subject: bool = match owner != 0 && !imported && members.count <= 1 && !|exprs|::has_application(application)
-                                        && application.member.arena_index == 0 {
+                                let subject: bool = match owner != 0 && !imported {
                                     false -> false,
                                     true -> {
                                         let key: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
@@ -4003,8 +4027,15 @@ machine resolve_predicate_facts(
                     let value: |rel|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> value,
                         |machines|::ProofFact::Membership { test } -> {
-                            resolved.fact_syms[slot] = |declarations|::select_membership(source, tables, test.domain, resolved);
-                            enqueue_handle_slice(@tables.type_references.arguments[..], test.domain_arguments, WORK_TYPE, sym, stack, resolved);
+                            match stack.postcondition_owner != 0 {
+                                true -> {
+                                    stack.deferred_guarantee = true;
+                                },
+                                false -> {
+                                    resolved.fact_syms[slot] = |declarations|::select_membership(source, tables, test.domain, resolved);
+                                    enqueue_handle_slice(@tables.type_references.arguments[..], test.domain_arguments, WORK_TYPE, sym, stack, resolved);
+                                }
+                            };
                             test.value
                         }
                     };
@@ -4012,7 +4043,8 @@ machine resolve_predicate_facts(
                     match {
                         value.arena_index == 0 || value.generation != facts.start.generation ->
                             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
-                        value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
+                        value.arena_index != previous && (stack.postcondition_owner == 0 || !stack.deferred_guarantee) ->
+                            push_work(stack, WORK_EXPR, value, sym, resolved),
                         _ -> {}
                     };
                     drain_worklist(source, tables, signatures, parameters, stack, resolved);
@@ -4143,8 +4175,19 @@ machine resolve_preconditions(
                     resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, owner, 0, 0, stack, resolved),
                 |machines|::Precondition::Ensures { facts } -> {
                     stack.postcondition_owner = owner;
+                    stack.deferred_guarantee = false;
                     resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, owner, 0, 0, stack, resolved);
                     stack.postcondition_owner = 0;
+                    let first: u64 = facts.start.arena_index as u64;
+                    match first > 0 && first <= resolved.scalar_guarantee_owner.length {
+                        true -> {
+                            resolved.scalar_guarantee_owner[first - 1] = match stack.deferred_guarantee {
+                                true -> 0,
+                                false -> owner
+                            };
+                        },
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+                    };
                 },
                 |machines|::Precondition::Other -> {}
             };

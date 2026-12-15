@@ -29,6 +29,9 @@ public machine lower(
     transition {
         first == 0 || count == 0 || facts.start.generation != tables.text.sources[0].generation || owner >= (program.machine_count as u64) || owner >= program.machines.length || (page.fact_count as u64) > page.facts.length || first - 1 + count >(page.fact_count as u64) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        postcondition && (first > resolved.scalar_guarantee_owner.length || resolved.scalar_guarantee_owner[first - 1] == 0 || resolved.scalar_guarantee_owner[first - 1] != program.machines[owner].sym_id) -> {
+            program.residual_ensures[owner] = true;
+        },
         _ -> visit(tables, resolved, typed, prepared, page, first - 1, count, owner, postcondition, program)
     }
 

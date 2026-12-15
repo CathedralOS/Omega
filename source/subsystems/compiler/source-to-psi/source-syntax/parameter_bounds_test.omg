@@ -364,3 +364,11 @@ public machine test_result_caller_exceeds_limit()
         @mutable workspace
     );
 }
+
+public machine test_result_unproved_call()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine promised() -> bool { false } machine pick() -> u64 ensures promised() { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}

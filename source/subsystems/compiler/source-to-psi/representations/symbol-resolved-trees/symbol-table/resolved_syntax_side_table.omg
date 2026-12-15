@@ -222,8 +222,18 @@ public data ResolvedSyntaxSideTable {
     // Overload visibility and designated operands follow this page.
     call_routes: [CallRoute; MAX_EXPR_SYMS];
     // A single subject expression can serve several membership facts.
+    // The first fact of a resolved scalar guarantee names its owning machine.
+    scalar_guarantee_owner: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
+}
+
+public machine scalar_guarantee(
+    resolved: @ResolvedSyntaxSideTable,
+    facts: |rel|::PageHandleSpan
+) -> bool {
+    let first: u64 = facts.start.arena_index as u64;
+    first > 0 && first <= resolved.scalar_guarantee_owner.length && resolved.scalar_guarantee_owner[first - 1] != 0
 }
 
 public machine is_ok(
@@ -822,6 +832,7 @@ public machine init_side_table(
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
     mutable routes: [CallRoute; MAX_EXPR_SYMS];
     resolved.call_routes = routes;
+    clear_syms(@mutable resolved.scalar_guarantee_owner[..], 0u64);
     clear_syms(@mutable resolved.fact_syms[..], 0u64);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");

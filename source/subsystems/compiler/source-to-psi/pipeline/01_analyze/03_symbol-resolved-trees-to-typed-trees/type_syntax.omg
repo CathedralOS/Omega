@@ -3988,7 +3988,11 @@ public machine type_machine_body(
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                     |machines|::Precondition::Invalid -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     |machines|::Precondition::Requires { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
-                    |machines|::Precondition::Ensures { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
+                    |machines|::Precondition::Ensures { facts } ->
+                        match |rside|::scalar_guarantee(resolved, facts) {
+                            true -> type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
+                            false -> {}
+                        },
                     |machines|::Precondition::Other -> {}
                 };
                 type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, typed)
