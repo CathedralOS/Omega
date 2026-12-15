@@ -1465,4 +1465,26 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
     require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @ok_add_terms[..], @bad_add_cmps[..], 0u16, 1u16) == |kdr|::KERNEL_DECIDE_LIMIT);
     let oob_bit_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 0u8, right: 0u8, state_bit: 16u16 }];
     require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @ok_add_terms[..], @oob_bit_cmps[..], 0u16, 1u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+
+    // 6. float_meaning_and_denotation: unknown target_fmt, malformed FloatMeaningNode, unknown SubTermNode.kind.
+    require_true(!|fmd|::check_integer_to_float_exact(16u16, false, false, 0u64, 9u8));
+    let bad_fm_nodes: [|fmd|::FloatMeaningNode; 1] = [|fmd|::FloatMeaningNode { kind: |fmd|::FM_VAL_APP, fmt: |fmd|::FMT_F32, op: |fmd|::FM_OP_CONVERT, a: 5u16, b: 0u16, c: 0u16, lit_bits: 0u64 }];
+    let empty_fm_prems: [|fmd|::FloatMeaningEq; 1] = [|fmd|::FloatMeaningEq { left: 0u16, right: 0u16 }];
+    let fm_goal: |fmd|::FloatMeaningEq = |fmd|::FloatMeaningEq { left: 0u16, right: 0u16 };
+    require_true(|fmd|::check_float_meaning_congruence(@bad_fm_nodes[..], @empty_fm_prems[0u64..0u64], fm_goal) == |fmd|::FM_ERR_LIMIT);
+    let bad_fm_op_nodes: [|fmd|::FloatMeaningNode; 1] = [|fmd|::FloatMeaningNode { kind: |fmd|::FM_VAL_APP, fmt: |fmd|::FMT_F32, op: 9u8, a: 0u16, b: 0u16, c: 0u16, lit_bits: 0u64 }];
+    require_true(|fmd|::check_float_meaning_congruence(@bad_fm_op_nodes[..], @empty_fm_prems[0u64..0u64], fm_goal) == |fmd|::FM_ERR_LIMIT);
+
+    let bad_sub_nodes: [|fmd|::SubTermNode; 2] = [
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_LIT,
+            val_id: 0u16,
+            left: 0u16,
+            right: 0u16,
+            lit: 7i64
+        },
+        |fmd|::SubTermNode { kind: 99u8, val_id: 0u16, left: 0u16, right: 0u16, lit: 0i64 }
+    ];
+    let empty_defs: [|fmd|::ValueDefEq; 1] = [|fmd|::ValueDefEq { val_id: 0u16, rhs_node: 0u16 }];
+    require_true(|fmd|::evaluate_value_equality_substitution(@bad_sub_nodes[..], @empty_defs[0u64..0u64], 1u16, 16u32).status == |fmd|::DENOTE_ERR_INVALID);
 }

@@ -174,8 +174,7 @@ machine init_heads_loop(
     terminates by 32u32 - idx
 {
     match idx >= 32u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let i: u64 = idx as u64;
             g.parents[i] = idx;
@@ -292,8 +291,7 @@ machine egraph_queue_node(
     reaches none
 {
     match id >= 32u32 || g.queued[id as u64] || g.q_tail >= 128u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             g.queued[id as u64] = true;
             let tail: u32 = g.q_tail;
@@ -311,15 +309,13 @@ machine queue_users_loop(
     terminates by cursor
 {
     match cursor == INVALID_U32 || cursor >= 64u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let entry: UserNode = g.users[cursor as u64];
             egraph_queue_node(g, entry.user_id);
             match entry.next < cursor {
                 true -> queue_users_loop(g, entry.next),
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -333,8 +329,7 @@ machine add_user_link(
     reaches none
 {
     match class_root >= 32u32 || g.user_count >= 64u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let slot: u32 = g.user_count;
             let prev: u32 = g.user_heads[class_root as u64];
@@ -354,16 +349,14 @@ machine move_users_loop(
     terminates by cursor
 {
     match cursor == INVALID_U32 || cursor >= 64u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let entry: UserNode = g.users[cursor as u64];
             egraph_queue_node(g, entry.user_id);
             add_user_link(g, dst_root, entry.user_id);
             match entry.next < cursor {
                 true -> move_users_loop(g, dst_root, entry.next),
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -378,8 +371,7 @@ machine add_adj_edge(
     reaches none
 {
     match from >= 32u32 || g.adj_count >= 128u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let slot: u32 = g.adj_count;
             let prev: u32 = g.adj_heads[from as u64];
@@ -400,14 +392,12 @@ public machine egraph_join(
     reaches none
 {
     match a >= g.node_count || b >= g.node_count || g.edge_count >= 64u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let ra: u32 = egraph_root(g, a);
             let rb: u32 = egraph_root(g, b);
-            match ra == rb || ra >= 32u32 || rb >= 32u32 {
-                true -> {
-                },
+            match ra == rb || ra >= 32u32 || rb >= 32u32 || g.values[ra as u64].format != g.values[rb as u64].format {
+                true -> {},
                 _ -> {
                     let edge_idx: u32 = g.edge_count;
                     g.proof_edges[edge_idx as u64] = ProofEdge { left: a, right: b, reason: reason, extra: extra };
@@ -435,16 +425,14 @@ public machine egraph_join(
                             g.lit_bits[left as u64] = g.lit_bits[right as u64];
                             g.lit_node[left as u64] = g.lit_node[right as u64];
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     g.represented[left as u64] = g.represented[left as u64] || g.represented[right as u64];
 
                     let left_users: u32 = g.user_heads[left as u64];
                     match gains_lit || gains_rep {
                         true -> queue_users_loop(g, left_users),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let right_users: u32 = g.user_heads[right as u64];
                     g.user_heads[right as u64] = INVALID_U32;
@@ -474,96 +462,114 @@ machine find_raw_loop(
     }
 }
 
+machine raw_value_valid(
+    g: @FloatEGraphState,
+    val: RawFloatValue
+) -> bool
+    reaches none
+{
+    match val.kind > VAL_APPLICATION || val.format > FMT_F64 {
+        true -> false,
+        _ ->
+            match val.kind == VAL_APPLICATION {
+                false -> true,
+                true ->
+                    val.contract <= OP_NEGATE && val.arg_count <= 3u8 && (val.arg_count < 1u8 || val.arg0 < g.node_count) && (val.arg_count < 2u8
+                        || val.arg1 < g.node_count) && (val.arg_count < 3u8 || val.arg2 < g.node_count)
+            }
+    }
+}
+
 public machine egraph_intern(
     g: @mutable FloatEGraphState,
     val: RawFloatValue
 ) -> u32
     reaches none
 {
-    let existing: u32 = find_raw_loop(g, val, 0u32);
-    match existing != INVALID_U32 {
-        true -> existing,
-        _ ->
-            match g.node_count >= 32u32 {
-                true -> INVALID_U32,
-                _ -> {
-                    let id: u32 = g.node_count;
-                    g.node_count = id + 1u32;
-                    g.values[id as u64] = val;
-                    g.parents[id as u64] = id;
-                    g.sizes[id as u64] = 1u32;
-                    let is_lit: bool = val.kind == VAL_LITERAL;
-                    let is_rep: bool = val.kind == VAL_LITERAL || val.kind == VAL_PROJECTION;
-                    g.has_literal[id as u64] = is_lit;
-                    g.lit_bits[id as u64] = match is_lit {
-                        true -> val.lit_bits,
-                        _ -> 0u64
-                    };
-                    g.lit_node[id as u64] = match is_lit {
-                        true -> id,
-                        _ -> INVALID_U32
-                    };
-                    g.represented[id as u64] = is_rep;
+    match !raw_value_valid(g, val) {
+        true -> INVALID_U32,
+        _ -> {
+            let existing: u32 = find_raw_loop(g, val, 0u32);
+            match existing != INVALID_U32 {
+                true -> existing,
+                _ ->
+                    match g.node_count >= 32u32 {
+                        true -> INVALID_U32,
+                        _ -> {
+                            let id: u32 = g.node_count;
+                            g.node_count = id + 1u32;
+                            g.values[id as u64] = val;
+                            g.parents[id as u64] = id;
+                            g.sizes[id as u64] = 1u32;
+                            let is_lit: bool = val.kind == VAL_LITERAL;
+                            let is_rep: bool = val.kind == VAL_LITERAL || val.kind == VAL_PROJECTION;
+                            g.has_literal[id as u64] = is_lit;
+                            g.lit_bits[id as u64] = match is_lit {
+                                true -> val.lit_bits,
+                                _ -> 0u64
+                            };
+                            g.lit_node[id as u64] = match is_lit {
+                                true -> id,
+                                _ -> INVALID_U32
+                            };
+                            g.represented[id as u64] = is_rep;
 
-                    match val.kind {
-                        2u8 -> {
-                            match val.arg_count >= 1u8 {
-                                true -> {
-                                    let r0: u32 = egraph_root(g, val.arg0);
-                                    add_user_link(g, r0, id);
-                                },
-                                _ -> {
-                                }
-                            };
-                            match val.arg_count >= 2u8 {
-                                true -> {
-                                    let r1: u32 = egraph_root(g, val.arg1);
-                                    add_user_link(g, r1, id);
-                                },
-                                _ -> {
-                                }
-                            };
-                            match val.arg_count >= 3u8 {
-                                true -> {
-                                    let r2: u32 = egraph_root(g, val.arg2);
-                                    add_user_link(g, r2, id);
-                                },
-                                _ -> {
-                                }
-                            };
-                            egraph_queue_node(g, id);
-                            id
-                        },
-                        1u8 -> {
-                            match val.symbol_or_has_lit == 1u32 {
-                                true -> {
-                                    let lit_val: RawFloatValue = RawFloatValue {
-                                        kind: VAL_LITERAL,
-                                        format: val.format,
-                                        contract: 0u8,
-                                        arg_count: 0u8,
-                                        symbol_or_has_lit: 0u32,
-                                        lit_bits: val.lit_bits,
-                                        arg0: 0u32,
-                                        arg1: 0u32,
-                                        arg2: 0u32
+                            match val.kind {
+                                2u8 -> {
+                                    match val.arg_count >= 1u8 {
+                                        true -> {
+                                            let r0: u32 = egraph_root(g, val.arg0);
+                                            add_user_link(g, r0, id);
+                                        },
+                                        _ -> {}
                                     };
-                                    let lit_id: u32 = egraph_intern_literal_direct(g, lit_val);
-                                    match lit_id != INVALID_U32 {
-                                        true -> egraph_join(g, id, lit_id, REASON_LITERAL_PROJECTION, 0u32),
-                                        _ -> {
-                                        }
+                                    match val.arg_count >= 2u8 {
+                                        true -> {
+                                            let r1: u32 = egraph_root(g, val.arg1);
+                                            add_user_link(g, r1, id);
+                                        },
+                                        _ -> {}
                                     };
+                                    match val.arg_count >= 3u8 {
+                                        true -> {
+                                            let r2: u32 = egraph_root(g, val.arg2);
+                                            add_user_link(g, r2, id);
+                                        },
+                                        _ -> {}
+                                    };
+                                    egraph_queue_node(g, id);
+                                    id
                                 },
-                                _ -> {
-                                }
-                            };
-                            id
-                        },
-                        _ -> id
+                                1u8 -> {
+                                    match val.symbol_or_has_lit == 1u32 {
+                                        true -> {
+                                            let lit_val: RawFloatValue = RawFloatValue {
+                                                kind: VAL_LITERAL,
+                                                format: val.format,
+                                                contract: 0u8,
+                                                arg_count: 0u8,
+                                                symbol_or_has_lit: 0u32,
+                                                lit_bits: val.lit_bits,
+                                                arg0: 0u32,
+                                                arg1: 0u32,
+                                                arg2: 0u32
+                                            };
+                                            let lit_id: u32 = egraph_intern_literal_direct(g, lit_val);
+                                            match lit_id != INVALID_U32 {
+                                                true -> egraph_join(g, id, lit_id, REASON_LITERAL_PROJECTION, 0u32),
+                                                _ -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                    id
+                                },
+                                _ -> id
+                            }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -653,8 +659,7 @@ machine finish_worklist_loop(
     terminates by 128u32 - head
 {
     match head >= g.q_tail || head >= 128u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let id: u32 = g.pending_queue[head as u64];
             g.q_head = head + 1u32;
@@ -672,12 +677,10 @@ machine finish_worklist_loop(
                                     let other: u32 = find_other_canon_key_loop(g, id, key, 0u32);
                                     match other != INVALID_U32 {
                                         true -> egraph_join(g, id, other, REASON_CONGRUENCE, 0u32),
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
 
                             // 2. MultiplyThenAdd decomposition: fma_seq(f, l, r, a) == add(f, mul(f, l, r), a).
@@ -715,16 +718,13 @@ machine finish_worklist_loop(
                                             );
                                             match sum_id != INVALID_U32 {
                                                 true -> egraph_join(g, id, sum_id, REASON_MULTIPLY_THEN_ADD, 0u32),
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             }
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
 
                             // 3. WidenNarrowRoundtrip: convert(src_fmt, convert(wide_fmt, src)) == src
@@ -751,16 +751,13 @@ machine finish_worklist_loop(
                                             );
                                             match inv_id != INVALID_U32 {
                                                 true -> egraph_join(g, inv_id, v.arg0, REASON_WIDEN_NARROW_ROUNDTRIP, v.arg0),
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             }
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
 
                             // 4. ClosedEval (pre-checked literal availability before creating literal).
@@ -787,24 +784,19 @@ machine finish_worklist_loop(
                                             let src_lit_node: u32 = g.lit_node[r0 as u64];
                                             match lit_id != INVALID_U32 {
                                                 true -> egraph_join(g, id, lit_id, REASON_CLOSED_EVAL, src_lit_node),
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             }
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             finish_worklist_loop(g, head + 1u32)
         }
@@ -819,8 +811,7 @@ public machine egraph_finish(
     let start: u32 = g.q_head;
     match start <= 128u32 {
         true -> finish_worklist_loop(g, start),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -860,8 +851,7 @@ machine bfs_scan_adj_loop(
                                     queue[tail as u64] = v;
                                     q_tail[0u64] = tail + 1u32;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             match adj.next < cursor {
                                 true -> bfs_scan_adj_loop(g, u, to, max_time, adj.next, visited, parent_node, parent_edge, queue, q_tail),
@@ -952,8 +942,7 @@ machine reverse_path_loop(
     terminates by total - idx
 {
     match idx >= total {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let src_idx: u64 = (total - 1u32 - idx) as u64;
             let dst_idx: u64 = idx as u64;
@@ -961,8 +950,7 @@ machine reverse_path_loop(
                 true -> {
                     out_steps[dst_idx] = rev_steps[src_idx];
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             reverse_path_loop(rev_steps, out_steps, total, idx + 1u32)
         }
@@ -978,11 +966,11 @@ public machine egraph_find_path(
 ) -> PathResult
     reaches none
 {
-    match from == to {
-        true -> PathResult { found: true, step_count: 0u32 },
+    match from >= g.node_count || to >= g.node_count || from >= 32u32 || to >= 32u32 {
+        true -> PathResult { found: false, step_count: 0u32 },
         _ ->
-            match from >= 32u32 || to >= 32u32 {
-                true -> PathResult { found: false, step_count: 0u32 },
+            match from == to {
+                true -> PathResult { found: true, step_count: 0u32 },
                 _ -> {
                     mutable visited: [bool; 32];
                     mutable parent_node: [u32; 32];
@@ -1009,8 +997,13 @@ public machine egraph_find_path(
                         _ -> {
                             mutable rev_steps: [PathStep; 32];
                             let n: u32 = collect_path_rev(g, from, to, @parent_node[..], @parent_edge[..], @mutable rev_steps[..], 0u32);
-                            reverse_path_loop(@rev_steps[..], out_steps, n, 0u32);
-                            PathResult { found: true, step_count: n }
+                            match (n as u64) > out_steps.length {
+                                true -> PathResult { found: false, step_count: 0u32 },
+                                _ -> {
+                                    reverse_path_loop(@rev_steps[..], out_steps, n, 0u32);
+                                    PathResult { found: true, step_count: n }
+                                }
+                            }
                         }
                     }
                 }

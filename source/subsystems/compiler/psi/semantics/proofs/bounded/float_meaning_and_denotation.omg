@@ -159,30 +159,35 @@ public machine check_integer_to_float_exact(
     literal_magnitude: u64,
     target_fmt: u8
 ) -> bool {
-    let precision: u64 = match target_fmt == FMT_F32 {
-        true -> 24u64,
-        _ -> 53u64
-    };
-    let max_exp: u64 = match target_fmt == FMT_F32 {
-        true -> 127u64,
-        _ -> 1023u64
-    };
-    match carrier_width == 0u16 {
+    match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
         true -> false,
         _ -> {
-            let sign_bit: u64 = match signed {
-                true -> 1u64,
-                _ -> 0u64
+            let precision: u64 = match target_fmt == FMT_F32 {
+                true -> 24u64,
+                _ -> 53u64
             };
-            let w: u64 = carrier_width as u64;
-            let all_values: bool = (w - sign_bit) <= precision && (w - 1u64) <= max_exp;
-            match all_values {
-                true -> true,
-                _ ->
-                    match is_literal {
-                        true -> integer_magnitude_exact(literal_magnitude, precision, max_exp),
-                        _ -> false
+            let max_exp: u64 = match target_fmt == FMT_F32 {
+                true -> 127u64,
+                _ -> 1023u64
+            };
+            match carrier_width == 0u16 {
+                true -> false,
+                _ -> {
+                    let sign_bit: u64 = match signed {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    let w: u64 = carrier_width as u64;
+                    let all_values: bool = (w - sign_bit) <= precision && (w - 1u64) <= max_exp;
+                    match all_values {
+                        true -> true,
+                        _ ->
+                            match is_literal {
+                                true -> integer_magnitude_exact(literal_magnitude, precision, max_exp),
+                                _ -> false
+                            }
                     }
+                }
             }
         }
     }
@@ -379,7 +384,7 @@ public machine check_float_meaning_congruence(
     match init_nodes.length == 0u64 || init_nodes.length > 64u64 {
         true -> FM_ERR_LIMIT,
         _ ->
-            match (goal.left as u64) >= init_nodes.length || (goal.right as u64) >= init_nodes.length {
+            match (goal.left as u64) >= init_nodes.length || (goal.right as u64) >= init_nodes.length || !nodes_valid(init_nodes, 0u64) {
                 true -> FM_ERR_LIMIT,
                 _ -> {
                     mutable nodes: [FloatMeaningNode; 64];
@@ -407,6 +412,40 @@ public machine check_float_meaning_congruence(
                     }
                 }
             }
+    }
+
+    machine nodes_valid(
+        src: @[FloatMeaningNode],
+        i: u64
+    ) -> bool
+        requires i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                let n: FloatMeaningNode = src[i];
+                let ok: bool = match n.kind > FM_VAL_APP || n.fmt > FMT_F64 {
+                    true -> false,
+                    _ ->
+                        match n.kind == FM_VAL_APP {
+                            false -> true,
+                            true ->
+                                match n.op {
+                                    0u8 -> (n.a as u64) < src.length,
+                                    1u8 -> (n.a as u64) < src.length && (n.b as u64) < src.length,
+                                    2u8 -> (n.a as u64) < src.length && (n.b as u64) < src.length,
+                                    3u8 -> (n.a as u64) < src.length && (n.b as u64) < src.length && (n.c as u64) < src.length,
+                                    _ -> false
+                                }
+                        }
+                };
+                match ok {
+                    true -> nodes_valid(src, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 
     machine empty_node(
@@ -451,8 +490,7 @@ public machine check_float_meaning_congruence(
                 sz[i] = 1u16;
                 copy_init(src, dst, parent, sz, repr, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -511,8 +549,7 @@ public machine check_float_meaning_congruence(
                             true -> {
                                 sz[keep] = sz[keep] + sz[drop];
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         repr[keep] = repr[keep] || repr[drop];
                         FM_OK
@@ -787,7 +824,7 @@ public machine check_float_meaning_congruence(
                         }
                 }
             },
-            _ -> FM_OK
+            _ -> FM_ERR_LIMIT
         }
     }
 }
@@ -854,8 +891,7 @@ public machine evaluate_value_equality_substitution(
                 buf[i] = v;
                 fill_u16(buf, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -872,8 +908,7 @@ public machine evaluate_value_equality_substitution(
                 buf[i] = v;
                 fill_u8(buf, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -890,8 +925,7 @@ public machine evaluate_value_equality_substitution(
                 buf[i] = v;
                 fill_bool(buf, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -908,8 +942,7 @@ public machine evaluate_value_equality_substitution(
                 buf[i] = v;
                 fill_i64(buf, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -930,13 +963,11 @@ public machine evaluate_value_equality_substitution(
                     true -> {
                         def_rhs[vi] = d.rhs_node;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 index_defs(defs, nlen, def_rhs, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -996,8 +1027,7 @@ public machine evaluate_value_equality_substitution(
                                                                 closed[slot] = closed[r];
                                                                 vals[slot] = vals[r];
                                                             },
-                                                            _ -> {
-                                                            }
+                                                            _ -> {}
                                                         }
                                                     },
                                                     _ -> {
@@ -1010,20 +1040,17 @@ public machine evaluate_value_equality_substitution(
                                                 closed[slot] = true;
                                                 vals[slot] = node.lit;
                                             },
-                                            _ -> {
+                                            2u8 -> {
                                                 let li: u64 = node.left as u64;
                                                 let ri: u64 = node.right as u64;
-                                                match li < 64u64 && ri < 64u64 && closed[li] && closed[ri] {
+                                                match li < nodes.length && ri < nodes.length && closed[li] && closed[ri] {
                                                     true -> {
                                                         let lv: i64 = vals[li];
                                                         let rv: i64 = vals[ri];
                                                         match lv >= -1000000000000i64 && lv <= 1000000000000i64 && rv >= -1000000000000i64 && rv <= 1000000000000i64 {
                                                             true -> {
                                                                 closed[slot] = true;
-                                                                vals[slot] = match node.kind == SUB_ADD {
-                                                                    true -> lv + rv,
-                                                                    _ -> lv - rv
-                                                                };
+                                                                vals[slot] = lv + rv;
                                                             },
                                                             _ -> {
                                                                 closed[slot] = false;
@@ -1034,6 +1061,31 @@ public machine evaluate_value_equality_substitution(
                                                         closed[slot] = false;
                                                     }
                                                 }
+                                            },
+                                            3u8 -> {
+                                                let li: u64 = node.left as u64;
+                                                let ri: u64 = node.right as u64;
+                                                match li < nodes.length && ri < nodes.length && closed[li] && closed[ri] {
+                                                    true -> {
+                                                        let lv: i64 = vals[li];
+                                                        let rv: i64 = vals[ri];
+                                                        match lv >= -1000000000000i64 && lv <= 1000000000000i64 && rv >= -1000000000000i64 && rv <= 1000000000000i64 {
+                                                            true -> {
+                                                                closed[slot] = true;
+                                                                vals[slot] = lv - rv;
+                                                            },
+                                                            _ -> {
+                                                                closed[slot] = false;
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        closed[slot] = false;
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
+                                                closed[slot] = false;
                                             }
                                         };
                                         run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
@@ -1096,7 +1148,7 @@ public machine evaluate_value_equality_substitution(
                                                         vals[slot] = node.lit;
                                                         run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
                                                     },
-                                                    _ ->
+                                                    2u8 ->
                                                         match idx + 3u64 > 64u64 {
                                                             true ->
                                                                 DenoteEvalResult {
@@ -1127,6 +1179,44 @@ public machine evaluate_value_equality_substitution(
                                                                     budget
                                                                 )
                                                             }
+                                                        },
+                                                    3u8 ->
+                                                        match idx + 3u64 > 64u64 {
+                                                            true ->
+                                                                DenoteEvalResult {
+                                                                    status: DENOTE_ERR_BUDGET,
+                                                                    is_closed: false,
+                                                                    value: 0i64,
+                                                                    steps_used: next_steps
+                                                                },
+                                                            _ -> {
+                                                                state [slot] = 1u8;
+                                                                stk_node[idx] = h;
+                                                                stk_leave[idx] = true;
+                                                                stk_node[idx + 1u64] = node.right;
+                                                                stk_leave[idx + 1u64] = false;
+                                                                stk_node[idx + 2u64] = node.left;
+                                                                stk_leave[idx + 2u64] = false;
+                                                                run(
+                                                                    nodes,
+                                                                    def_rhs,
+                                                                    root,
+                                                                    state,
+                                                                    closed,
+                                                                    vals,
+                                                                    stk_node,
+                                                                    stk_leave,
+                                                                    idx + 3u64,
+                                                                    next_steps,
+                                                                    budget
+                                                                )
+                                                            }
+                                                        },
+                                                    _ -> DenoteEvalResult {
+                                                            status: DENOTE_ERR_INVALID,
+                                                            is_closed: false,
+                                                            value: 0i64,
+                                                            steps_used: next_steps
                                                         }
                                                 }
                                         }
