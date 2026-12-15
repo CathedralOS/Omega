@@ -1,0 +1,301 @@
+//! Evidence for closed, single-participant protocols. Recompute from checked
+//! operations at each selected entry, including installation of a saved image.
+use crate::{
+    CheckedBoundaryExecution, Operation, OperationKind, OperationResult, StructuralAccess,
+    TargetMachineCallable, TerminalActivationOrigin, TerminalModule, TerminalSuspensionCallTarget,
+};
+use language_core::sealed_intrinsics::ActivationOperation;
+use semantic_vocabulary::{BoundaryMachineId, IntegerValue, MachineId, PlaceId, ValueId};
+
+impl TerminalModule {
+    pub fn activation_operation(&self, boundary: BoundaryMachineId) -> Option<ActivationOperation> {
+        let declaration = self.boundary_machine(boundary)?;
+        if !declaration.published_synchronous_entries.is_empty() {
+            return None;
+        }
+        match declaration.declaration.as_ref()?.execution {
+            CheckedBoundaryExecution::OwnedActivation(action) => Some(action),
+            _ => None,
+        }
+    }
+
+    /// Stepping an owned frame is a synchronous call. Its park returns to
+    /// that step, never to a scheduler. Only direct parks in the prepared
+    /// entry are covered. The ordinary loan and backing checks still apply.
+    pub fn caller_owned_transfers(&self, root: MachineId) -> bool {
+        let execution = &self.execution;
+        let demands = &execution.task_activation_demands;
+        if demands.is_empty()
+            || !self.interfaces.callback_applications.is_empty()
+            || !self.interfaces.installed_interrupt_registrations.is_empty()
+            || !self.interfaces.provider_candidates.is_empty()
+            || !execution.callables.descriptors.is_empty()
+        {
+            return false;
+        }
+        let mut owners = Vec::with_capacity(demands.len());
+        for demand in demands {
+            let TerminalActivationOrigin::Caller(entry) = demand.origin else {
+                return false;
+            };
+            if entry.entry_machine == root
+                || entry.selected_body(self).is_none()
+                || demand.may_block
+                || !demand.may_suspend
+                || demand.cancellation_required
+                || demand.crossings.is_empty()
+                || demand
+                    .frames
+                    .iter()
+                    .any(|frame| !frame.unresolved_calls.is_empty())
+                || !demand
+                    .frames
+                    .iter()
+                    .any(|frame| frame.identity == demand.root_frame && frame.may_suspend)
+            {
+                return false;
+            }
+            owners.push((entry.entry_machine, demand.crossings.len()));
+        }
+        let plans = &execution.suspension_call_plans;
+        if plans.len() != execution.suspension_call_plan_count as usize
+            || plans.len() != execution.suspension_call_sites.len()
+        {
+            return false;
+        }
+        let mut covered = vec![false; plans.len()];
+        for machine in &self.machines {
+            let worker = owners.iter().any(|&(owner, _)| owner == machine.id);
+            if worker != machine.published_may_suspend
+                || (worker && machine.published_may_block)
+                || machine.declared_must_block
+                || machine.declared_must_suspend
+                || machine
+                    .module_invocations()
+                    .any(|call| owners.iter().any(|&(owner, _)| call.inputs.callee == owner))
+            {
+                return false;
+            }
+            if machine.blocks.iter().any(|block| {
+                matches!(
+                    block.terminator,
+                    crate::Terminator::ExternalCompletion { .. }
+                )
+            }) {
+                return false;
+            }
+            let mut parks = 0;
+            for operation in machine.operations() {
+                let OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
+                    if operation.suspension_crossing.is_some()
+                        || matches!(
+                            operation.kind,
+                            OperationKind::CallMachine { .. } | OperationKind::AtomicAccess { .. }
+                        )
+                    {
+                        return false;
+                    }
+                    continue;
+                };
+                use ActivationOperation::*;
+                let Some(action) = self.activation_operation(boundary) else {
+                    return false;
+                };
+                let park = match action {
+                    Park | ParkShared | ParkMutable => true,
+                    Prepare | StepFixed | StepFixedProgress | StepSplit | StepSplitProgress
+                    | Resume | OpenLease | LeaseGet | LeaseGetMutable | ResumeLease => false,
+                };
+                if worker != park || park != operation.suspension_crossing.is_some() {
+                    return false;
+                }
+                if let Some(crossing) = operation.suspension_crossing {
+                    let target = TerminalSuspensionCallTarget::Boundary(boundary);
+                    let Some(index) = plans.iter().position(|plan| plan.crossing == crossing)
+                    else {
+                        return false;
+                    };
+                    let plan = &plans[index];
+                    if covered[index]
+                        || plan.target != target
+                        || plan.operation != operation.id
+                        || !execution.suspension_call_sites.iter().any(|site| {
+                            site.crossing == crossing
+                                && site.operation == operation.id
+                                && site.target == target
+                        })
+                    {
+                        return false;
+                    }
+                    covered[index] = true;
+                    parks += 1;
+                }
+            }
+            if owners
+                .iter()
+                .any(|&(owner, count)| owner == machine.id && count != parks)
+            {
+                return false;
+            }
+        }
+        covered.into_iter().all(|present| present)
+    }
+
+    /// A raw wait is immediate only if every way to reach it supplies
+    /// unequal words. A provider may forward an unchanged shared argument
+    /// and expected scalar. Reject alternate entry paths or unknown callers.
+    pub fn wait_is_immediate(&self, root: MachineId, slot: BoundaryMachineId, bits: u32) -> bool {
+        if !matches!(bits, 32 | 64)
+            || !self.execution.task_activation_demands.is_empty()
+            || !self.interfaces.callback_applications.is_empty()
+            || !self.interfaces.installed_interrupt_registrations.is_empty()
+            || !self.execution.callables.descriptors.is_empty()
+            || !self.machines.iter().any(|machine| machine.id == root)
+            || self.machines.iter().any(|machine| {
+                machine.blocks.iter().any(|block| {
+                    matches!(
+                        block.terminator,
+                        crate::Terminator::ExternalCompletion { .. }
+                    )
+                })
+            })
+        {
+            return false;
+        }
+        let mut seen = false;
+        for (machine, block, prefix, arguments, borrowed) in self.serial_call_sites(slot) {
+            seen = true;
+            let ([expected, _], [word]) = (arguments, borrowed) else {
+                return false;
+            };
+            if word.access != StructuralAccess::SharedBorrow || !word.path.is_empty() {
+                return false;
+            }
+            if different_words(prefix, word.place, *expected, bits) {
+                continue;
+            }
+            let ([scalar], [parameter]) = (
+                machine.parameters.as_slice(),
+                machine.structural_parameters.as_slice(),
+            ) else {
+                return false;
+            };
+            if machine.id == root
+                || self.entry == Some(TargetMachineCallable::Machine(machine.id))
+                || machine.entry != block.id
+                || machine.blocks.iter().any(|other| {
+                    other
+                        .terminator
+                        .successor_target_iter()
+                        .any(|target| target == block.id)
+                })
+                || scalar.id != *expected
+                || parameter.place != word.place
+                || parameter.access != StructuralAccess::SharedBorrow
+                || prefix
+                    .iter()
+                    .any(|item| !matches!(item.kind, OperationKind::IntegerConstant { .. }))
+                || self.machines.iter().any(|body| {
+                    body.module_invocations()
+                        .any(|call| call.inputs.callee == machine.id)
+                })
+                || !self.forwarded_wait_is_immediate(machine.id, bits)
+            {
+                return false;
+            }
+        }
+        seen
+    }
+
+    fn forwarded_wait_is_immediate(&self, provider: MachineId, bits: u32) -> bool {
+        let mut called = false;
+        for offer in self
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|offer| offer.candidate == provider)
+        {
+            for (_, _, prefix, arguments, borrowed) in self.serial_call_sites(offer.boundary) {
+                let ([value], [borrow]) = (arguments, borrowed) else {
+                    return false;
+                };
+                if borrow.access != StructuralAccess::SharedBorrow
+                    || !borrow.path.is_empty()
+                    || !different_words(prefix, borrow.place, *value, bits)
+                {
+                    return false;
+                }
+                called = true;
+            }
+        }
+        called
+    }
+
+    fn serial_call_sites(&self, slot: BoundaryMachineId) -> impl Iterator<Item = CallSite<'_>> {
+        self.machines.iter().flat_map(move |machine| {
+            machine.blocks.iter().flat_map(move |block| {
+                block
+                    .operations
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, operation)| {
+                        let OperationKind::BoundaryCall {
+                            boundary,
+                            arguments,
+                            structural_arguments,
+                            ..
+                        } = &operation.kind
+                        else {
+                            return None;
+                        };
+                        (*boundary == slot).then_some((
+                            machine,
+                            block,
+                            &block.operations[..index],
+                            arguments.as_slice(),
+                            structural_arguments.as_slice(),
+                        ))
+                    })
+            })
+        })
+    }
+}
+
+type CallSite<'module> = (
+    &'module crate::TerminalMachine,
+    &'module crate::Block,
+    &'module [Operation],
+    &'module [ValueId],
+    &'module [crate::StructuralArgument],
+);
+
+// Walk only the straight-line constant suffix. No intervening operation
+// can publish an alias, write the word, call another body or suspend.
+fn different_words(prefix: &[Operation], word: PlaceId, expected: ValueId, bits: u32) -> bool {
+    let mut initial = None;
+    let mut stored = None;
+    let mut compared = None;
+    for operation in prefix.iter().rev() {
+        match (&operation.kind, &operation.result) {
+            (
+                OperationKind::EstablishPrimitiveLocal { value, .. },
+                OperationResult::Structural(place),
+            ) if place.place == word && initial.is_none() => initial = Some(*value),
+            (
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(value),
+                },
+                OperationResult::Scalar(scalar),
+            ) => {
+                if Some(scalar.id) == initial {
+                    stored = Some(*value);
+                }
+                if scalar.id == expected {
+                    compared = Some(*value);
+                }
+            }
+            _ => break,
+        }
+    }
+    matches!((stored, compared), (Some(left), Some(right)) if left != right && left < (1u128 << bits) && right < (1u128 << bits))
+}

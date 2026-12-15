@@ -443,7 +443,96 @@ pub(in crate::execution::host_imports) struct WasmImportAdapter<'host> {
     state: Rc<RefCell<WasmHostState<'host>>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Synchronization {
+    Local,
+    Descriptor,
+    Timer,
+}
+
+impl WasmImportKind {
+    // Reads can use the host's stdin reader. Never infer non-blocking
+    // behavior from the absence of a timer or from a particular test input.
+    fn synchronization(&self) -> Synchronization {
+        use wasi_p1::WasiP1Op::*;
+        use wasi_p2::WasiP2Op::*;
+        match self {
+            Self::WasiP1(PollOneoff) | Self::WasiP2(PollableBlock) => Synchronization::Timer,
+            Self::WasiP1(ArgsSizesGet | ArgsGet | ClockTimeGet)
+            | Self::WasiP2(
+                CabiReadU32
+                | CabiCopyBytes
+                | CliGetStdout
+                | CliGetStderr
+                | CliGetStdin
+                | CliGetArguments
+                | StreamDropOutput
+                | StreamDropInput
+                | ErrorDrop
+                | MonotonicNow
+                | MonotonicSubscribeDuration
+                | WallNow
+                | PollableDrop,
+            ) => Synchronization::Local,
+            Self::WasiP1(
+                FdWrite | FdRead | FdPread | FdPwrite | FdClose | FdSync | FdDatasync
+                | FdFilestatGet | FdFilestatSetSize | FdFilestatSetTimes | FdReaddir | PathOpen
+                | PathFilestatGet | PathCreateDirectory | PathUnlinkFile | PathRemoveDirectory
+                | PathRename | PathSymlink | PathReadlink | PathLink,
+            )
+            | Self::WasiP2(
+                StreamBlockingWriteAndFlush
+                | StreamBlockingRead
+                | FsGetDirectories
+                | FsDropDescriptor
+                | FsDropDirStream
+                | FsOpenAt
+                | FsRead
+                | FsWrite
+                | FsSync
+                | FsSyncData
+                | FsSetSize
+                | FsStat
+                | FsStatAt
+                | FsCreateDirectoryAt
+                | FsUnlinkFileAt
+                | FsRemoveDirectoryAt
+                | FsRenameAt
+                | FsSymlinkAt
+                | FsLinkAt
+                | FsReadlinkAt
+                | FsSetTimes
+                | FsReadDirectory
+                | FsReadDirectoryEntry,
+            ) => Synchronization::Descriptor,
+        }
+    }
+}
+
+#[test]
+fn stdin_uses_the_descriptor_contract_in_both_wasi_versions() {
+    use WasmImportKind::{WasiP1, WasiP2};
+    for operation in [
+        WasiP1(wasi_p1::WasiP1Op::FdRead),
+        WasiP2(wasi_p2::WasiP2Op::StreamBlockingRead),
+    ] {
+        assert_eq!(operation.synchronization(), Synchronization::Descriptor);
+    }
+    assert_eq!(
+        WasiP1(wasi_p1::WasiP1Op::ArgsGet).synchronization(),
+        Synchronization::Local
+    );
+    assert_eq!(
+        WasiP2(wasi_p2::WasiP2Op::PollableBlock).synchronization(),
+        Synchronization::Timer
+    );
+}
+
 impl<'host> WasmImportAdapter<'host> {
+    pub(super) fn synchronization(&self) -> Synchronization {
+        self.kind.synchronization()
+    }
+
     pub(in crate::execution::host_imports) fn admit(
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
@@ -685,8 +774,8 @@ pub(super) fn wasi_clock_now(
 ) -> Result<(u64, u64), TerminalEffectRejection> {
     if let Some(clock) = clock {
         let guard = clock
-            .lock()
-            .map_err(|_| TerminalEffectRejection::new("clock lock poisoned"))?;
+            .try_lock()
+            .map_err(|_| TerminalEffectRejection::new("WASI clock busy or poisoned"))?;
         match &*guard {
             TerminalClockEnvironment::Snapshot(snap) => {
                 return Ok((snap.monotonic_nanoseconds, snap.unix_nanoseconds));
@@ -711,8 +800,8 @@ pub(super) fn wasi_sleep_ns(
 ) -> Result<(), TerminalEffectRejection> {
     if let Some(clock) = clock {
         let mut guard = clock
-            .lock()
-            .map_err(|_| TerminalEffectRejection::new("clock lock poisoned"))?;
+            .try_lock()
+            .map_err(|_| TerminalEffectRejection::new("WASI clock busy or poisoned"))?;
         return guard.wait(ns);
     }
     if ns > 0 {
@@ -736,6 +825,14 @@ pub(super) fn read_guest_utf8(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_wasi_clock_rejects_before_read_or_wait() {
+        let clock = Arc::new(Mutex::new(TerminalClockEnvironment::Host));
+        let _held = clock.lock().unwrap();
+        assert!(wasi_clock_now(Some(&clock), 0).is_err());
+        assert!(wasi_sleep_ns(Some(&clock), 0).is_err());
+    }
 
     #[test]
     fn normalize_rel_path_collapses_dots_and_refuses_escapes() {

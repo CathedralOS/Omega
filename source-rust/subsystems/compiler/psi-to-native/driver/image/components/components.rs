@@ -179,6 +179,7 @@ pub(crate) fn emit<'a>(
         crate::driver::synchronization::admit(
             artifact.semantic_module(),
             execution.scope().reach().machines(),
+            provider_admission::ExecutionEngine::Native,
         )?;
         // A diamond can reach the same receiving slot and provider export more than once.
         // Rejoin its checked occurrence only when the existing receipt also covers

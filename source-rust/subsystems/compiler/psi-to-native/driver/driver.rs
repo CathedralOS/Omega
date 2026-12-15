@@ -366,6 +366,7 @@ fn produce_inner(
     synchronization::admit(
         artifact.semantic_module(),
         execution.scope().reach().machines(),
+        engine,
     )?;
     let exports = image::components::bind(
         proposal,

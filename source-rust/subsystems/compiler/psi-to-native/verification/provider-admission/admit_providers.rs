@@ -352,6 +352,23 @@ pub fn admit_native_providers<'request>(
     for settlement in &settlements {
         if let AdmittedBoundaryExecution::CompilerBuiltin(builtin) = settlement.execution
             && !serial_builtin(builtin.execution())
+            && !{
+                use target_vocabulary::CompilerBuiltinExecution::*;
+                let module = artifact.semantic_module();
+                let root = input.plan().entry;
+                match builtin.execution() {
+                    FixedActivation(binding) => {
+                        binding.boundary == settlement.boundary
+                            && module.activation_operation(binding.boundary)
+                                == Some(binding.operation)
+                            && module.caller_owned_transfers(root)
+                    }
+                    WasmAtomicNotify => true, // notify never waits for a participant
+                    WasmAtomicWait32 => module.wait_is_immediate(root, settlement.boundary, 32),
+                    WasmAtomicWait64 => module.wait_is_immediate(root, settlement.boundary, 64),
+                    _ => false,
+                }
+            }
         {
             return Err(realization_error(
                 "synchronization admission",

@@ -23,14 +23,36 @@ from that entry even when another test used the same bytes earlier.
 
 The gate checks every row against the installed provider graph. It
 accepts neutral computation, declarations of possible blocking, local
-providers, bound descriptor adapters, built-in numeric imports and
-finite timer polls and isolated process exit. A timer poll requires
-zero descriptors and a nonnegative duration representable in nanoseconds.
-It refuses a busy clock. Other clock operations have separate contracts
-and remain unsupported by the serial check. The host contract requires
-descriptor waits to be external and forbids reentry. A numeric slot must be bound to the checked arithmetic adapter
-that returns a result, traps or rejects the operation. The gate refuses
-conflicting classifications.
+providers, built-in numeric imports, finite timer polls/waits and isolated
+process exit. Descriptor operations (fact `4`) include filesystem access,
+streamed output and WASI preview1/preview2 I/O. These may wait on the
+external environment. Both versions of WASI can read host stdin.
+Fact `11` covers captured output, invocation-owned allocation and virtual
+memory, local WASI operations and `WasmMemory::grow_pages`. Fact `12`
+requires a generated field accessor in a checked access-view plan or a
+placement operation with a matching resolved lifecycle plan. Neither can
+have an installed provider or host binding. Other unbound slots retain
+fact `253` and cannot occur in a live body. A timer poll
+or wait requires zero descriptors and a nonnegative duration
+representable in nanoseconds. It refuses a busy clock.
+The v6.4 host also checks Wasm wait sites. Notify completes locally. A
+wait needs unequal in-range constants on fresh storage at every site,
+including every incoming call to a forwarding provider. Unknown values,
+intervening writes and alternate entry paths fail this check. A matching
+word cannot earn fact `11` even when another call would return immediately.
+
+Caller-owned activation calls use fact `13`. A checked direct park
+returns control to the stepping caller. The checker pairs each crossing
+with its suspension site and plan and records local transfers as tag
+`127`, fact `14`. Scheduled workers, nested suspension and missing
+plans remain outside this profile.
+
+Other clock operations, process
+launching, GUI/network adapters, and external native sponsors remain
+unsupported by the serial check (fact `252`). The host contract requires descriptor waits to be external and
+forbids reentry. A numeric slot must be bound to the checked arithmetic
+adapter that returns a result, traps or rejects the operation. The gate
+refuses conflicting classifications.
 An uninstalled import is permitted only in a body outside a closed set
 containing the installed entry. A shared test image may retain a host
 selection for a different test. The slot must have no current demand

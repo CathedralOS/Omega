@@ -7,6 +7,7 @@ mod declarations;
 mod dynamic_dispatch;
 mod packages;
 pub mod roots;
+mod serial_protocol;
 pub mod static_reach;
 mod suspension;
 pub mod task_activation;

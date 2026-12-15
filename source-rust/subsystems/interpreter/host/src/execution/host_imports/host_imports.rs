@@ -563,6 +563,9 @@ impl<'host> HostContext<'host> {
 }
 
 pub(super) trait HostBindingTarget<'host> {
+    fn execution_root(&self) -> Option<semantic_vocabulary::MachineId> {
+        None
+    }
     fn bind_storage_resolver(
         &mut self,
         resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
@@ -575,6 +578,9 @@ pub(super) trait HostBindingTarget<'host> {
     ) -> Result<(), TerminalRuntimeError>;
 }
 impl<'host> HostBindingTarget<'host> for TerminalInstance<'host, '_> {
+    fn execution_root(&self) -> Option<semantic_vocabulary::MachineId> {
+        Some(self.selected_entry_machine())
+    }
     fn bind_storage_resolver(
         &mut self,
         resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
@@ -655,6 +661,7 @@ pub(super) struct InstalledAdapters {
     pub(super) descriptors: Vec<BoundaryMachineId>,
     pub(super) numeric: Vec<BoundaryMachineId>,
     pub(super) timers: Vec<BoundaryMachineId>,
+    pub(super) synchronous: Vec<BoundaryMachineId>,
 }
 
 pub(super) fn bind<'host>(
@@ -767,7 +774,12 @@ pub(super) fn bind<'host>(
                     wasm_is_32bit,
                     std::rc::Rc::clone(&wasm_state),
                 )?;
+                let synchronous =
+                    adapter.completes_locally(program.module(), instance.execution_root(), *slot);
                 instance.bind_import(*slot, adapter)?;
+                if synchronous {
+                    installed.synchronous.push(*slot);
+                }
                 continue;
             }
             BoundarySettlementRealization::NormalizedForeignCall(ref binding) => {
@@ -795,6 +807,15 @@ pub(super) fn bind<'host>(
                     ($admission:expr) => {
                         if let Some(adapter) = $admission? {
                             instance.bind_import(*slot, adapter)?;
+                            continue;
+                        }
+                    };
+                }
+                macro_rules! bind_reviewed {
+                    ($class:ident, $admission:expr) => {
+                        if let Some(adapter) = $admission? {
+                            instance.bind_import(*slot, adapter)?;
+                            installed.$class.push(*slot);
                             continue;
                         }
                     };
@@ -827,20 +848,26 @@ pub(super) fn bind<'host>(
                     layouts,
                     std::sync::Arc::clone(&linux_topology_files),
                 ));
-                bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
-                bind_admitted!(filesystem::private_posix::PrivatePosixLibcImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::linux::LinuxFilesystemImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::private_posix::PrivatePosixLibcImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
                     program,
                     declaration,
@@ -851,13 +878,16 @@ pub(super) fn bind<'host>(
                     std::sync::Arc::clone(&windows_stdio_last_error),
                     false,
                 ));
-                bind_admitted!(filesystem::WindowsFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::WindowsFilesystemImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
                     program,
                     declaration,
@@ -868,13 +898,16 @@ pub(super) fn bind<'host>(
                     std::sync::Arc::clone(&windows_stdio_last_error),
                     true,
                 ));
-                bind_admitted!(filesystem::DarwinFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::DarwinFilesystemImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 let filesystem =
                     context
                         .filesystem
@@ -905,20 +938,26 @@ pub(super) fn bind<'host>(
                     binding,
                     application,
                 ));
-                bind_admitted!(allocation::AllocationImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    application,
-                    std::sync::Arc::clone(allocations),
-                    emulates_allocation,
-                ));
-                bind_admitted!(virtual_memory::VirtualMemoryImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    std::sync::Arc::clone(allocations),
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    allocation::AllocationImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        application,
+                        std::sync::Arc::clone(allocations),
+                        emulates_allocation,
+                    )
+                );
+                bind_reviewed!(
+                    synchronous,
+                    virtual_memory::VirtualMemoryImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        std::sync::Arc::clone(allocations),
+                    )
+                );
                 if let Some(adapter) = clock::ClockImport::admit(
                     program,
                     declaration,
@@ -1016,11 +1055,20 @@ pub(super) fn bind<'host>(
                     layouts,
                     &context.guest_arguments,
                 ));
-                bind_admitted!(wasm::WasmImportAdapter::admit(
+                if let Some(adapter) = wasm::WasmImportAdapter::admit(
                     declaration,
                     binding,
                     std::rc::Rc::clone(&wasm_state),
-                ));
+                )? {
+                    let synchronization = adapter.synchronization();
+                    instance.bind_import(*slot, adapter)?;
+                    match synchronization {
+                        wasm::Synchronization::Timer => installed.timers.push(*slot),
+                        wasm::Synchronization::Descriptor => installed.descriptors.push(*slot),
+                        wasm::Synchronization::Local => installed.synchronous.push(*slot),
+                    }
+                    continue;
+                }
                 bind_admitted!(native_provider::NativeImport::admit(
                     program,
                     declaration,
@@ -1088,6 +1136,11 @@ pub(super) fn bind<'host>(
             *slot,
             buffered_output::BufferedOutput::new(signature, kind, output.clone()),
         )?;
+        if output.writes_host_descriptor() {
+            installed.descriptors.push(*slot);
+        } else {
+            installed.synchronous.push(*slot);
+        }
     }
     Ok(installed)
 }

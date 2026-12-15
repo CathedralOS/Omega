@@ -125,6 +125,10 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         }
     }
 
+    pub fn selected_entry_machine(&self) -> semantic_vocabulary::MachineId {
+        self.entry
+    }
+
     pub fn program(&self) -> &TerminalProgram<'artifact> {
         &self.program
     }
@@ -138,6 +142,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         descriptors: &[BoundaryMachineId],
         numeric: &[BoundaryMachineId],
         timers: &[BoundaryMachineId],
+        synchronous: &[BoundaryMachineId],
         mut record: impl FnMut(
             Option<&terminal_psi::TerminalMachine>,
             u8,
@@ -150,6 +155,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             descriptors,
             numeric,
             timers,
+            synchronous,
             |owner, row, fact, provider| {
                 record(owner, row.tag(), fact, provider);
             },
@@ -163,6 +169,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         descriptors: &[BoundaryMachineId],
         numeric: &[BoundaryMachineId],
         timers: &[BoundaryMachineId],
+        synchronous: &[BoundaryMachineId],
         mut record: impl FnMut(
             Option<&terminal_psi::TerminalMachine>,
             terminal_codec::SynchronizationRow,
@@ -187,12 +194,14 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         {
             return None;
         }
+        let caller = std::cell::LazyCell::new(|| module.caller_owned_transfers(self.entry));
         terminal_codec::visit_synchronization_rows_at(module, entry, |owner, row| {
             let mut provider = None;
             let fact = match row {
                 Row::Other(0) => 0,
                 Row::Other(_) => 255,
                 Row::MayBlock => 1,
+                Row::CallerTransfer => 14,
                 Row::Atomic(_) => 9,
                 Row::CatalogCall => 10,
                 Row::BoundaryCall(id) | Row::ProcessExit(id) => {
@@ -203,6 +212,18 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         .is_some_and(|decl| decl.published_synchronous_entries.is_empty())
                     {
                         254
+                    } else if module.activation_operation(id).is_some() {
+                        if !exit
+                            && supply.is_none()
+                            && !self.bindings.contains_key(&id)
+                            && !execution.external_bindings.contains_key(&id)
+                            && !contains_sorted_boundary_id(&self.required_imports, id)
+                            && *caller
+                        {
+                            13
+                        } else {
+                            252
+                        }
                     } else if let Some(Supply::CheckedProvider(machine)) = supply {
                         provider = Some(machine);
                         if exit { 3 } else { 2 }
@@ -232,10 +253,12 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                             descriptors.contains(&id),
                             numeric.contains(&id),
                             timers.contains(&id),
+                            synchronous.contains(&id),
                         ) {
-                            (true, false, false) => 4,
-                            (false, true, false) => 6,
-                            (false, false, true) => 8,
+                            (true, false, false, false) => 4,
+                            (false, true, false, false) => 6,
+                            (false, false, true, false) => 8,
+                            (false, false, false, true) => 11,
                             _ => 252,
                         }
                     } else if matches!(supply, None | Some(Supply::HostImport))
@@ -244,13 +267,36 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         && !descriptors.contains(&id)
                         && !numeric.contains(&id)
                         && !timers.contains(&id)
+                        && !synchronous.contains(&id)
                         && !execution.external_bindings.contains_key(&id)
                     {
-                        // A cohort can retain a host selection for a different
-                        // root. A selection without a demand or any installed
-                        // adapter is still unbound. The closed graph must also
-                        // exclude every body that uses the slot.
-                        253
+                        // Placement calls are dispatched directly by the interpreter
+                        // before provider resolution. Require the same selected plan.
+                        let placement = declaration
+                            .and_then(|boundary| boundary.declaration.as_ref())
+                            .and_then(|callable| callable.execution.placement_operation());
+                        let accessor = declaration
+                            .is_some_and(|boundary| boundary.declaration.is_none())
+                            && !self.program.program.has_provider(&id)
+                            && terminal_semantics::static_reach::is_generated_accessor_boundary(
+                                module, id,
+                            );
+                        if supply.is_none()
+                            && (accessor
+                                || placement.is_some_and(|operation| {
+                                    self.program
+                                        .program
+                                        .access_lifecycle_plans()
+                                        .iter()
+                                        .find(|plan| plan.boundary == id)
+                                        .is_some_and(|plan| plan.operation == operation)
+                                }))
+                        {
+                            12
+                        } else {
+                            // Unbound imports remain legal only in dormant bodies.
+                            253
+                        }
                     } else {
                         // Keep conflicting origins and non-host supplies
                         // distinct from a bound but unreviewed host adapter.

@@ -852,8 +852,27 @@ public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput c
     );
 }
 
+// Build only. A regression must never execute a matching indefinite wait.
+fn assert_wasm_protocol_refused(build: &str, main: &str, reason: &str) {
+    let directory = TemporaryDirectory::create("wasm32-protocol-refusal", false).unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("build.omg"), build).unwrap();
+    std::fs::write(root.join("main.omg"), main).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["build", "--target", "wasm32_wasi", "build.omg"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && report.contains(reason),
+        "{report}"
+    );
+}
+
 #[test]
-fn wasm32_wasi_fixed_activation_park_step_split_lease_and_simd_atomics_agree() {
+fn wasm32_wasi_simd_and_atomics_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -921,7 +940,15 @@ public machine entry() reaches |core_wait|::WaitWake blocks? crashes? Trap crash
         &output,
         &["run_simd_and_atomics"],
     );
+    let matching = main.replace("wait_word: u64 = 9u64", "wait_word: u64 = 7u64");
+    assert_wasm_protocol_refused(build, &matching, "unreviewed builtin WasmAtomicWait64");
+    let mixed = main.replace("let woken: u64", "let another: u64 = 7u64;\n    _ = blocks? |core_wait|::WaitWake::wait(@another, 7u64);\n    let woken: u64");
+    assert_wasm_protocol_refused(build, &mixed, "unreviewed builtin WasmAtomicWait64");
+}
 
+#[test]
+fn wasm32_wasi_fixed_activation_park_step_split_lease_agrees() {
+    let _wt = require_wasmtime();
     // Verify source-level `FixedActivation` (`prepare`, `step_fixed`, `park_mutable`, `open_lease`,
     // `resume_lease`, `step_split`, `park_shared`, `lease_get`, `lease_get_mutable`, `park`, `resume`,
     // and `Activation::try_claim`) agrees end-to-end between Psi and native Wasmtime.
@@ -1200,6 +1227,14 @@ public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates?
             "run_act_try_claim",
         ],
     );
+    let nested = act_main.replace(
+        "machine worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {",
+        "machine worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {
+            suspends? nested_worker(move w)
+        }
+        machine nested_worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {",
+    );
+    assert_wasm_protocol_refused(act_build, &nested, "tag 122");
     assert_omega_run_agrees_with_wasmtime(
         "wasm32-fixed-activation-run",
         act_build,
