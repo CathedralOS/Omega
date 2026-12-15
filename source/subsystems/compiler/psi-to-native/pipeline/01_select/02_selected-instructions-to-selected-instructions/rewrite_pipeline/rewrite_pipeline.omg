@@ -1758,6 +1758,29 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    // 2d2. Strength-reduce wrapping `ADD_RR(x, x)` to `SHL_RI(x, 1)` (enabling shift chaining
+                    //      and AArch64 shifted-ALU fusion) and canonicalize `CMP_RI(x, 0)` to `CMP_ZERO(x)`.
+                    let self_add_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    match !folded_in_step0 && !self_add_cand.writes_flags && self_add_cand.opcode == |selected_ir|::SEL_OP_ADD_RR && self_add_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
+                            && self_add_cand.source_left_vreg == self_add_cand.source_right_vreg {
+                        true -> {
+                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHL_RI;
+                            program.instructions[cursor].source_right_vreg = 0u64;
+                            program.instructions[cursor].immediate_value = 0u64;
+                            program.instructions[cursor].shift_amount = 1u8;
+                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                        },
+                        false -> {}
+                    };
+                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_CMP_RI && program.instructions[cursor].immediate_value == 0u64 {
+                        true -> {
+                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
+                            program.instructions[cursor].source_right_vreg = 0u64;
+                            program.instructions[cursor].immediate_value = 0u64;
+                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                        },
+                        false -> {}
+                    };
                     // 2e. Fold RR ALU and CMP_RR with an encodable constant operand into RI / CMP_ZERO forms.
                     let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     let is_x64_arch: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64;
@@ -1912,6 +1935,35 @@ machine rewrite_block_instructions_loop(
                             program.instructions[cursor].shift_amount = reassoc.shift;
                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                         },
+                        false -> {}
+                    };
+                    // 2f1. Strength-reduce wrapping `MUL_RI(x, -1)` -> `NEG(x)` and `MUL_RI(x, 2^k)` -> `SHL_RI(x, k)`
+                    //      (catches both direct `MUL_RI` inputs and products formed by `try_reassociate_imm_chain`).
+                    let mul_ri_sr: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    match !mul_ri_sr.writes_flags && mul_ri_sr.opcode == |selected_ir|::SEL_OP_MUL_RI && mul_ri_sr.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
+                        true ->
+                            match mul_ri_sr.immediate_value == ALL_ONES_U64 {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NEG;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].immediate_value = 0u64;
+                                    program.instructions[cursor].shift_amount = 0u8;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false -> {
+                                    let mul_pow_shift: u8 = power_of_two_shift(mul_ri_sr.immediate_value);
+                                    match mul_pow_shift > 0u8 && mul_pow_shift < 64u8 {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHL_RI;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.instructions[cursor].shift_amount = mul_pow_shift;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            },
                         false -> {}
                     };
                     // 2f2. Eliminate redundant ZEXT/SEXT and low-bit AND_RI masks via tracked clean_bits/signed_bits (`cleanup_passes`).

@@ -2796,3 +2796,103 @@ public machine test_folds_ri_and_zero_shift_identities_and_mul_ri_neg(
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RI
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551609u64);
 }
+
+public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. `(v0 << 2) + (v0 << 2)`: ADD_RR(v1, v1) -> SHL_RI(v1, 1) -> chains with SHL_RI(v0, 2) -> single SHL_RI(v0, 3)!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        shift_amount: 2u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let status_add_self: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_add_self == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI
+        && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].shift_amount == 3u8);
+
+    // 2. MUL_RI(v0, 16) -> SHL_RI(v0, 4), MUL_RI(v1, -1) -> NEG(v1), and CMP_RI(v2, 0) -> CMP_ZERO(v2).
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        immediate_value: 16u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 0u64,
+        source_left_vreg: 2u64,
+        immediate_value: 0u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let status_mul_cmp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_mul_cmp == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI && bufs.selected_program.instructions[0u64].shift_amount == 4u8);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_NEG && bufs.selected_program.instructions[1u64].source_left_vreg == 1u64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO && bufs.selected_program.instructions[2u64].source_left_vreg == 2u64);
+
+    // 3. Negative twin: saturating ADD_RR(v0, v0) MUST NOT be reduced to SHL_RI(v0, 1).
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 1u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 1u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 0u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1u64,
+        ..
+    };
+    let status_sat: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_sat == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+}
