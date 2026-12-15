@@ -1,5 +1,9 @@
 # Checking lowered programs
 
+## Exact arithmetic
+
+[Instruction checking](check_lowered.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
+
 ## Fixed array returns
 
 [Return checking](check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.

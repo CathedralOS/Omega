@@ -2072,6 +2072,24 @@ public machine test_signed_complement_keeps_the_carrier()
     require_ok(|envelope|::parse_through_prepare_text("const BAD: i8 = ~128i8;", @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
 }
 
+public machine test_check_only_rejects_unproved_exact_arithmetic()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable ws: |envelope|::Stage06Workspace;
+    let source: @[u8] = "public machine calc(x: i64) -> i64 { let up: i64 = x + 1i64; let down: i64 = x - 1i64; x * 2i64 }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(!ws.verdict.admitted && ws.verdict.unproved_obligations == 3 && ws.verdict.refusal.machine_index == 1);
+    let at: u64 = ws.verdict.refusal.inst_index as u64;
+    require_ok(at > 0 && at <= ws.lowered.insts.length && ws.lowered.insts[at - 1].op == |lpir|::OP_ADD);
+    // A repeated check of the frozen input must see the same obligations.
+    require_ok(|envelope|::check_parsed_text(source, @mutable ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(ws.verdict.unproved_obligations == 3 && ws.verdict.refusal.inst_index as u64 == at);
+    let policies: @[u8] = "public machine calc(x: i64) -> i64 { let up: i64 = x +% 1i64; let down: i64 = x -| 1i64; x *% 2i64 }";
+    require_ok(|envelope|::parse_through_check_text(policies, @mutable ws) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(ws.verdict.admitted && ws.verdict.unproved_obligations == 0);
+}
+
 public machine test_integer_widening_preserves_checked_bounds()
     satisfies ResolvePipelineTests::run
     crashes? Trap

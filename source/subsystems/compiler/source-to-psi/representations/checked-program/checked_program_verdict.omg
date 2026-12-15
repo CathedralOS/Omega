@@ -30,6 +30,9 @@ public const CHECK_REFUSAL_NORMAL_RETURN: u8 = 17;
 public const CHECK_REFUSAL_PRECONDITION: u8 = 18;
 public const CHECK_REFUSAL_POSTCONDITION: u8 = 19;
 
+// A missing operation proof is distinct from a demonstrated overflow.
+public const CHECK_REFUSAL_UNPROVED_ARITHMETIC: u8 = 20;
+
 public data CheckRefusal [copy] {
     kind: u8;
     machine_index: u32;
@@ -44,6 +47,7 @@ public data CheckedProgramVerdict {
     checked_block_count: u32;
     checked_inst_count: u32;
     discharged_obligations: u32;
+    unproved_obligations: u64;
     value_min: [u64; MAX_CHECKED_VALUES];
     value_max: [u64; MAX_CHECKED_VALUES];
     value_has_bounds: [bool; MAX_CHECKED_VALUES];
@@ -114,6 +118,7 @@ public machine init_checked_verdict(
     verdict.checked_block_count = 0u32;
     verdict.checked_inst_count = 0u32;
     verdict.discharged_obligations = 0u32;
+    verdict.unproved_obligations = 0;
     clear_bounds(verdict, 0u64);
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
