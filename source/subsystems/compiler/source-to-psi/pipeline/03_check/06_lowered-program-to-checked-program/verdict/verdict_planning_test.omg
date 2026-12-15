@@ -96,6 +96,11 @@ public machine test_reference_end_reasons_and_affine_reduction()
     expect_true(s2.decided && s2.decided_kind == |vp|::AFFINE_REFUSED);
     expect_true(s2.decided_machine == 2u32 && s2.decided_code == 99u32);
     expect_true(s2.claim_count == 1u64 && s2.verified_borrow_count == 0u64);
+
+    // 4. Empty notes scratch slice MUST still fail closed with AFFINE_UNSUPPORTED instead of AFFINE_OK.
+    let s_empty: |vp|::AffineSummary = |vp|::reduce_affine_outcomes(@outcomes_unsup[..], @mutable notes2[0u64..0u64]);
+    expect_true(s_empty.decided && s_empty.decided_kind == |vp|::AFFINE_UNSUPPORTED);
+    expect_true(s_empty.decided_machine == 2u32 && s_empty.decided_code == 10u32 && s_empty.unsupported_count > 0u64);
 }
 
 public machine test_witness_bucketing_and_template_partition()

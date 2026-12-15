@@ -127,11 +127,19 @@ machine reduce_affine_loop(
     notes: @mutable [UnsupportedNote],
     i: u64,
     unsup_count: u64,
+    has_unsup: bool,
+    first_unsup_machine: u32,
+    first_unsup_code: u32,
+    unsup_total: u64,
     borrow_count: u64,
     claim_count: u64
 ) -> AffineSummary
     requires i <=
-    outcomes.length, unsup_count <= notes.length
+    outcomes.length
+    requires unsup_count <= notes.length
+    requires unsup_total <= i
+    requires borrow_count <= i
+    requires claim_count <= i
     terminates by
     outcomes.length - i
 {
@@ -140,20 +148,48 @@ machine reduce_affine_loop(
             let item: AffineOutcome = outcomes[i];
             transition {
                 item.kind == AFFINE_OK -> {
-                    let next_claims: u64 = match claim_count < 0xffffffffffffffffu64 {
-                        true -> claim_count + 1u64,
-                        _ -> claim_count
-                    };
-                    let next_borrows: u64 = match !item.has_unavailable && item.has_borrow_ends && borrow_count < 0xffffffffffffffffu64 {
+                    let next_claims: u64 = claim_count + 1u64;
+                    let next_borrows: u64 = match !item.has_unavailable && item.has_borrow_ends {
                         true -> borrow_count + 1u64,
                         _ -> borrow_count
                     };
-                    reduce_affine_loop(outcomes, notes, i + 1u64, unsup_count, next_borrows, next_claims)
+                    reduce_affine_loop(
+                        outcomes,
+                        notes,
+                        i + 1u64,
+                        unsup_count,
+                        has_unsup,
+                        first_unsup_machine,
+                        first_unsup_code,
+                        unsup_total,
+                        next_borrows,
+                        next_claims
+                    )
                 },
                 item.kind == AFFINE_UNSUPPORTED -> {
                     let next_unsup: u64 = unsupported_note(notes, unsup_count, item.machine_id, item.refusal_code);
+                    let next_first_m: u32 = match has_unsup {
+                        true -> first_unsup_machine,
+                        _ -> item.machine_id
+                    };
+                    let next_first_c: u32 = match has_unsup {
+                        true -> first_unsup_code,
+                        _ -> item.refusal_code
+                    };
                     transition next_unsup <= notes.length {
-                        true -> reduce_affine_loop(outcomes, notes, i + 1u64, next_unsup, borrow_count, claim_count),
+                        true ->
+                            reduce_affine_loop(
+                                outcomes,
+                                notes,
+                                i + 1u64,
+                                next_unsup,
+                                true,
+                                next_first_m,
+                                next_first_c,
+                                unsup_total + 1u64,
+                                borrow_count,
+                                claim_count
+                            ),
                         _ ->
                             AffineSummary {
                                 decided: true,
@@ -179,17 +215,22 @@ machine reduce_affine_loop(
             }
         },
         _ -> {
-            transition unsup_count > 0u64 {
-                true ->
+            transition has_unsup {
+                true -> {
+                    let reported_unsup: u64 = match unsup_count > 0u64 {
+                        true -> unsup_count,
+                        _ -> unsup_total
+                    };
                     AffineSummary {
                         decided: true,
                         decided_kind: AFFINE_UNSUPPORTED,
-                        decided_machine: notes[0].machine_id,
-                        decided_code: notes[0].refusal_code,
-                        unsupported_count: unsup_count,
+                        decided_machine: first_unsup_machine,
+                        decided_code: first_unsup_code,
+                        unsupported_count: reported_unsup,
                         verified_borrow_count: borrow_count,
                         claim_count: claim_count
-                    },
+                    }
+                },
                 _ ->
                     AffineSummary {
                         decided: false,
@@ -212,7 +253,7 @@ public machine reduce_affine_outcomes(
     outcomes: @[AffineOutcome],
     notes: @mutable [UnsupportedNote]
 ) -> AffineSummary {
-    reduce_affine_loop(outcomes, notes, 0u64, 0u64, 0u64, 0u64)
+    reduce_affine_loop(outcomes, notes, 0u64, 0u64, false, 0u32, 0u32, 0u64, 0u64, 0u64)
 }
 
 machine witness_task_precedes(

@@ -321,4 +321,37 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         1u64
     );
     fail_if(bad_bounds != |sreach|::STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH);
+
+    // Negative twin: out-of-bounds child_count fails closed instead of silently dropping children.
+    let oob_args: [|sreach|::StaticAppArgRow; 2] = [
+        |sreach|::StaticAppArgRow {
+            caller: 1u64,
+            requirement: 10u64,
+            selected: 2u64,
+            conformance_idx: 0u64,
+            child_start: 1u64,
+            child_count: 5u64
+        },
+        app_args[1u64]
+    ];
+    let oob_res: u64 = |sreach|::validate_static_reach_module(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @oob_args[..],
+        2u64,
+        @conformances[..],
+        2u64,
+        @generic_decls[..],
+        1u64
+    );
+    fail_if(oob_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
 }
