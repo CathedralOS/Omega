@@ -154,27 +154,63 @@ pub(crate) fn run<'tokens, 'source>(
     })
 }
 
-// Parenthesized ranking subjects and view arguments share pending values
-// with calls and arrays. Nested lists finish above the preceding siblings.
+// Only lexicographic measures allow an empty list or a trailing comma.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListKind {
+    Subject,
+    Tuple,
+    Computed,
+    Lexicographic,
+}
+
+// Nested calls and arrays finish above the preceding operands. Keep the
+// final value local so a single operand needs no pending storage.
 pub(crate) fn parse_ranking_list<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
+    kind: ListKind,
 ) -> ParseResult<'tokens, 'source, HandleSpan<ExpressionHandle>> {
-    let mut input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
+    let (mut input, context) = match kind {
+        ListKind::Subject => (input, ExpressionContext::NoStructLiteralOrMembership),
+        ListKind::Tuple => (
+            input.take_punctuation(PunctuationKind::LeftParen, "(")?,
+            ExpressionContext::NoStructLiteral,
+        ),
+        ListKind::Computed | ListKind::Lexicographic => (
+            input.take_punctuation(PunctuationKind::LeftBrace, "{")?,
+            ExpressionContext::Default,
+        ),
+    };
+    if kind == ListKind::Lexicographic && input.at_punctuation(PunctuationKind::RightBrace) {
+        return Ok((
+            HandleSpan::empty(),
+            input.take_punctuation(PunctuationKind::RightBrace, "}")?,
+        ));
+    }
     with_machine(input, |machine| {
         loop {
-            let goal = Goal::Expression(ExpressionContext::NoStructLiteral);
-            let (Parsed::Expression(value), rest) =
-                run_with_machine(machine, syntax_trees, input, goal)?
+            let (Parsed::Expression(value), mut rest) =
+                run_with_machine(machine, syntax_trees, input, Goal::Expression(context))?
             else {
                 unreachable!("a ranking operand is an expression");
             };
-            if rest.at_punctuation(PunctuationKind::Comma) {
-                machine.pending_values.push(value);
-                input = rest.take_punctuation(PunctuationKind::Comma, ",")?;
-                continue;
+            if matches!(kind, ListKind::Tuple | ListKind::Lexicographic)
+                && let Some(next) = rest.take_comma()?
+            {
+                if kind == ListKind::Tuple || !next.at_punctuation(PunctuationKind::RightBrace) {
+                    machine.pending_values.push(value);
+                    input = next;
+                    continue;
+                }
+                rest = next;
             }
-            let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
+            let rest = match kind {
+                ListKind::Subject => rest,
+                ListKind::Tuple => rest.take_punctuation(PunctuationKind::RightParen, ")")?,
+                ListKind::Computed | ListKind::Lexicographic => {
+                    rest.take_punctuation(PunctuationKind::RightBrace, "}")?
+                }
+            };
             let handles = syntax_trees
                 .expressions
                 .insert_expression_handles(machine.pending_values.drain(..).chain([value]));

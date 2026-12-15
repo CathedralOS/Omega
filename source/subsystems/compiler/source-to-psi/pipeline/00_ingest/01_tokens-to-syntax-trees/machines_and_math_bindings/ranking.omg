@@ -109,18 +109,20 @@ public machine expression_list(
     table: @mutable |trees|::SyntaxTreeTables,
     result_span: @mutable |spans|::PageHandleSpan
 ) -> Result {
-    mutable parser: |refs|::Stack;
-    parser.expressions.goal = match kind {
-        ListKind::Tuple -> |expressions|::Goal::NoStructLiteral { logical: false },
-        ListKind::Subject -> |expressions|::Goal::NoStructLiteralOrMembership,
-        _ -> |expressions|::Goal::Expression
-    };
     transition (kind in ListKind::Lexicographic) && |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE {
         true -> {
             $result_span = |spans|::PageHandleSpan { .. };
             Result::Parsed { rest: |input|::cursor_advance(stream, cursor) }
         },
-        false -> collect(source, stream, cursor, generation, kind, table, result_span, @mutable parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+        false -> {
+            mutable parser: |refs|::Stack;
+            parser.expressions.goal = match kind {
+                ListKind::Tuple -> |expressions|::Goal::NoStructLiteral { logical: false },
+                ListKind::Subject -> |expressions|::Goal::NoStructLiteralOrMembership,
+                _ -> |expressions|::Goal::Expression
+            };
+            collect(source, stream, cursor, generation, kind, table, result_span, @mutable parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+        }
     }
 }
 
@@ -156,18 +158,22 @@ machine collect(
         |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-            let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
-            let stop: |input|::ParserCursor = match comma && (kind in ListKind::Lexicographic) {
+            let separator: u8 = |input|::cursor_code(stream, rest);
+            let separated: bool = separator == |input|::PUNCT_COMMA && ((kind in ListKind::Tuple) || (kind in ListKind::Lexicographic));
+            let stop: |input|::ParserCursor = match separated {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
-            let code: u8 = |input|::cursor_code(stream, stop);
+            let code: u8 = match separated {
+                true -> |input|::cursor_code(stream, stop),
+                false -> separator
+            };
             transition {
                 !|expressions|::push_value(@mutable parser.expressions.lists, @mutable parser.expressions.pending[..], handle) -> Result::Incomplete,
-                comma && ((kind in ListKind::Tuple) || ((kind in ListKind::Lexicographic) && code != |input|::PUNCT_RIGHT_BRACE)) -> {
+                separated && ((kind in ListKind::Tuple) || code != |input|::PUNCT_RIGHT_BRACE) -> {
                     transition remaining > 1 {
                         false -> Result::Incomplete,
-                        true -> collect(source, stream, |input|::cursor_advance(stream, rest), generation, kind, table, result_span, parser, remaining - 1)
+                        true -> collect(source, stream, stop, generation, kind, table, result_span, parser, remaining - 1)
                     }
                 },
                 (kind in ListKind::Tuple) && code != |input|::PUNCT_RIGHT_PAREN -> Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest },
@@ -180,18 +186,15 @@ machine collect(
                             && count <= 4294967295u64 - used {
                         false -> Result::Incomplete,
                         true -> {
-                            mutable lists: |expressions|::ExpressionLists = |expressions|::ExpressionLists {
-                                pending_count: count,
-                                page_used: table.expressions.handle_count
-                            };
+                            parser.expressions.lists.page_used = table.expressions.handle_count;
                             $result_span = |expressions|::finish_values(
-                                @mutable lists,
+                                @mutable parser.expressions.lists,
                                 @parser.expressions.pending[..],
                                 0,
                                 @mutable table.expressions.expression_handles[..],
                                 generation
                             );
-                            table.expressions.handle_count = lists.page_used;
+                            table.expressions.handle_count = parser.expressions.lists.page_used;
                             let after: |input|::ParserCursor = match kind {
                                 ListKind::Subject -> rest,
                                 _ -> |input|::cursor_advance(stream, stop)
