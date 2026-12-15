@@ -549,6 +549,93 @@ public machine test_conversions_switch_storage_and_feed_arithmetic(
     check_unknown(buffers, word, round_trip);
 }
 
+public machine test_exact_wide_products_accumulate_cross_limb_carries(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
+    let maximum: u64 = 0xffffffffffffffffu64;
+    let factor: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, maximum, maximum);
+    // (2^128 - 1)^2 = 2^256 - 2^129 + 1.
+    let square: [u64; 4] = [1u64, 0u64, 0xfffffffffffffffeu64, maximum];
+    let expected: u16 = push_limbs(@mutable buffers.scalars_a, carrier, false, @square[..]);
+    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, factor, factor);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, product, expected, true);
+    let two: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(2u64));
+    let overflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, two, product);
+    check_unknown(buffers, carrier, overflow);
+    let word: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(maximum));
+    let word_square: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, word, word);
+    let pair: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0xfffffffffffffffeu64, 1u64);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, word_square, pair, true);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, product, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
+    check_unknown(buffers, carrier, overflow);
+}
+
+public machine test_exact_wide_products_check_signed_range_before_cancellation(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
+    let positive: u16 = push_wide(@mutable buffers.scalars_a, signed, false, 1u64 << 36u64, 0u64);
+    let negative: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64 << 36u64, 0u64);
+    let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
+    let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
+    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, negative, positive);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, product, minimum, true);
+    let opposite: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, negative, negative);
+    check_unknown(buffers, signed, opposite);
+    let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
+    let cancelled: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, product, zero);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, cancelled, zero, true);
+    let invalid: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, opposite, zero);
+    check_unknown(buffers, signed, invalid);
+}
+
+public machine test_exact_product_requires_space_for_the_final_carry(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    let maximum: [u64; 2] = [0xffffffffffffffffu64, 0xffffffffffffffffu64];
+    let one: [u64; 1] = [1u64];
+    let two: [u64; 1] = [2u64];
+    buffers.scalars_a.limbs[0u64] = 7u64;
+    buffers.scalars_a.limbs[1u64] = 11u64;
+    let exact: |integer_types|::MagnitudeResult = |integer_types|::multiply_signed_magnitudes(
+        false,
+        @one[..],
+        false,
+        @maximum[..],
+        @mutable buffers.scalars_a.limbs[0u64..2u64]
+    );
+    require_true(exact.length == 2u64 && buffers.scalars_a.limbs[0u64] == maximum[0u64] && buffers.scalars_a.limbs[1u64] == maximum[1u64]);
+    let carry: |integer_types|::MagnitudeResult = |integer_types|::multiply_signed_magnitudes(
+        false,
+        @maximum[..],
+        false,
+        @two[..],
+        @mutable buffers.scalars_a.limbs[0u64..2u64]
+    );
+    require_true(carry.length == 0u64);
+    let excess: |integer_types|::MagnitudeResult = |integer_types|::multiply_signed_magnitudes(
+        false,
+        @maximum[..],
+        false,
+        @maximum[..],
+        @mutable buffers.scalars_a.limbs[0u64..2u64]
+    );
+    require_true(excess.length == 0u64);
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )
@@ -655,6 +742,9 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     require_true(buffers.scalars_a.nodes[index].kind == |scalar_terms|::SCALAR_KIND_EXACT_ADD);
     require_true(buffers.scalars_a.limb_len == |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, maximum, true);
+    // The sum and product each use 64 words of evaluation storage.
+    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, unsigned, sum, one);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, product, maximum, true);
 
     machine fill_maximum(
         limbs: @mutable [u64; 64],

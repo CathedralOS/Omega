@@ -762,6 +762,36 @@ fn exact_sub_rejects_differences_outside_the_declared_carrier() {
 }
 
 #[test]
+fn exact_wide_products_preserve_cross_limb_carries_and_signed_endpoints() {
+    use bignum::BigInt;
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+    let factor = ScalarTerm::integer_literal(unsigned, BigInt::from_u128(u128::MAX)).unwrap();
+    let square = ScalarTerm::exact_integer_multiply(unsigned, factor.clone(), factor).unwrap();
+    let one = BigInt::from_u64(1);
+    let expected = one.shl_bits(256).sub(&one.shl_bits(129)).add(&one);
+    assert_eq!(square.integer_big(), Some((unsigned, expected)));
+    let two = ScalarTerm::integer(unsigned, IntegerValue::Unsigned(2)).unwrap();
+    let overflow = ScalarTerm::exact_integer_multiply(unsigned, two, square).unwrap();
+    assert_eq!(overflow.integer_big(), None);
+
+    let signed = IntegerType::new(IntegerSign::Signed, 201).unwrap();
+    let magnitude = one.shl_bits(100);
+    let positive = ScalarTerm::integer_literal(signed, magnitude.clone()).unwrap();
+    let negative = ScalarTerm::integer_literal(signed, magnitude.negate()).unwrap();
+    let minimum = ScalarTerm::exact_integer_multiply(signed, negative.clone(), positive).unwrap();
+    assert_eq!(
+        minimum.integer_big(),
+        Some((signed, one.shl_bits(200).negate()))
+    );
+    let opposite = ScalarTerm::exact_integer_multiply(signed, negative.clone(), negative).unwrap();
+    assert_eq!(opposite.integer_big(), None);
+    let zero = ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap();
+    let invalid = ScalarTerm::exact_integer_multiply(signed, opposite, zero).unwrap();
+    assert_eq!(invalid.integer_big(), None);
+}
+
+#[test]
 fn exact_mul_rejects_products_outside_the_declared_carrier() {
     let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     assert_eq!(
