@@ -613,7 +613,12 @@ public machine allocate_selected_instructions(
                         scan_block_uses(src, istart, 0u64, ilen, state);
                         let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
                         let term_point: u64 = istart + ilen + 1u64;
-                        record_vreg_last_use(state, term.condition_vreg, term_point);
+                        match term.terminator_kind != |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                            true -> {
+                                record_vreg_last_use(state, term.condition_vreg, term_point);
+                            },
+                            false -> {}
+                        };
                         compute_function_liveness(src, bstart, boffset + 1u64, blen, state)
                     }
                 }
@@ -738,7 +743,14 @@ public machine allocate_selected_instructions(
                             true -> ires,
                             false -> {
                                 let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
-                                let cond_bind: OperandBinding = resolve_operand_vreg(state, term.condition_vreg);
+                                let cond_bind: OperandBinding = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                                    true -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        },
+                                    false -> resolve_operand_vreg(state, term.condition_vreg)
+                                };
                                 transition !cond_bind.ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: bslot },
                                     false -> {

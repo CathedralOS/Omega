@@ -385,3 +385,214 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     require_ok(!bad_res.admitted && bad_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(bad_res.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 }
+
+public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pipeline(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    // Publish a 3-block branching sealed PSIART v4 artifact:
+    //   block 1: v1 = 10u64; v2 = 20u64; v3 = (v1 < v2); branch v3 ? block 2 : block 3
+    //   block 2: v4 = 42u64; return v4
+    //   block 3: v5 = 7u64; return v5
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 10u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 20u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_ty },
+        kind: |scalar_body|::INTEGER_LESS_THAN,
+        constant: 0u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 1u64,
+        right: 2u64
+    };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 42u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.publish_input.op_count = 5u64;
+
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 3u64,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: 3u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
+    };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 3u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 3u64, value: 4u64 }
+    };
+    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 4u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 4u64, value: 5u64 }
+    };
+    bufs.publish_input.blocks.count = 3u64;
+
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: [
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8,
+            2u8
+        ],
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: name_start,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 3u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty },
+        ..
+    };
+    bufs.publish_input.machine_count = 1u64;
+
+    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
+
+    // 1. Multi-block branching sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages.
+    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_res.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
+    require_ok(elf_res.abstract_operation_count == 5u64);
+    require_ok(elf_res.encoded_instruction_count > 0u64 && elf_res.text_byte_length > 0u64);
+    require_ok(elf_res.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. Multi-block branching sealed PSIART v4 -> macOS ARM64 signed Mach-O through all 5 canonical stages.
+    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_res.written],
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(macho_res.admitted && macho_res.failed_stage == |driver|::STAGE_NONE);
+    require_ok(macho_res.abstract_operation_count == 5u64);
+    require_ok(macho_res.encoded_instruction_count > 0u64 && macho_res.text_byte_length > 0u64);
+    require_ok(macho_res.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+
+    // 3. Negative twin: unsupported target profile fails closed at bridge decode.
+    let bad_prof: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_res.written],
+        255u8,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_prof.admitted && bad_prof.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_ok(bad_prof.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+}
