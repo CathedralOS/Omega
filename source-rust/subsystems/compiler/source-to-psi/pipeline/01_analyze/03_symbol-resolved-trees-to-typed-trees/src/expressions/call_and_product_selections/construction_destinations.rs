@@ -1556,17 +1556,12 @@ impl<'a> DestinationPreparation<'a> {
             }
             return Ok(landed);
         }
-        let was_string = matches!(
-            program.expression_table.expression(value),
-            ExpressionNode::String(_)
-        );
-        crate::types::typing_queries::land_owned_fixed_byte_literal(program, value, destination)?;
-        if was_string
-            && !matches!(
-                program.expression_table.expression(value),
-                ExpressionNode::String(_)
-            )
-        {
+        if crate::types::typing_queries::land_owned_fixed_byte_literal(
+            program,
+            value,
+            destination,
+            carrier,
+        )? {
             self.mutated_expressions.push(value);
         }
         Ok(true)

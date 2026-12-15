@@ -122,37 +122,11 @@ public machine test_domain_cast_run_extraction_and_accounting()
     require_true(pol_err.offending_atom == 4u32);
 }
 
-public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic()
+public machine test_typing_queries_match_join_and_arithmetic()
     satisfies DomainCastsAndQueriesTests::run
     crashes? Trap
 {
-    // 1. Fixed byte-array literal landing validation.
-    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
-        is_string_literal: true,
-        dest_is_fixed_array: false,
-        elem_is_u8: false,
-        has_closed_width: false,
-        expected_width: 0u64,
-        actual_bytes: 5u64
-    }) == 0u8);
-    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
-        is_string_literal: true,
-        dest_is_fixed_array: true,
-        elem_is_u8: true,
-        has_closed_width: true,
-        expected_width: 4u64,
-        actual_bytes: 4u64
-    }) == 1u8);
-    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
-        is_string_literal: true,
-        dest_is_fixed_array: true,
-        elem_is_u8: true,
-        has_closed_width: true,
-        expected_width: 4u64,
-        actual_bytes: 3u64
-    }) == 4u8);
-
-    // 2. Match arm type join with anonymous numeric literal adoption.
+    // Match arm type join with anonymous numeric literal adoption.
     let ok_arms: [|tq|::MatchArmType; 3] = [
         |tq|::MatchArmType {
             is_anonymous_numeric: true,
@@ -193,7 +167,7 @@ public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic(
     ];
     require_true(!|tq|::join_match_arm_types(@bad_anon_arms[..]).valid);
 
-    // 3. Arithmetic binary typing: shift returns left type; bitwise/policy preserves type parameter; exact rejects it.
+    // Shifts return the left type. Bitwise operations preserve the type parameter and exact arithmetic rejects it.
     let left_u64: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
         is_anonymous: false,
         has_type: true,

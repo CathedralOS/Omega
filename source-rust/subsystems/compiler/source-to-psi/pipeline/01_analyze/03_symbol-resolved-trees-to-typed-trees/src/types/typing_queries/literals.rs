@@ -4,23 +4,15 @@ pub(crate) fn land_owned_fixed_byte_literal(
     program: &mut TypedTrees,
     value: ExpressionHandle,
     destination: TypeReferenceHandle,
-) -> Result<(), Diagnostic> {
-    if !matches!(
-        program.expression_table.expression(value),
-        ExpressionNode::String(_)
-    ) {
-        return Ok(());
-    }
-    let mut carrier = destination;
-    while let TypeReferenceNode::Constrained { base_type, .. } =
-        program.type_reference_table.type_reference(carrier)
-    {
-        carrier = *base_type;
-    }
+    carrier: TypeReferenceHandle,
+) -> Result<bool, Diagnostic> {
+    let ExpressionNode::String(bytes) = program.expression_table.expression(value) else {
+        return Ok(false);
+    };
     let TypeReferenceNode::FixedArray { element_type, .. } =
         *program.type_reference_table.type_reference(carrier)
     else {
-        return Ok(());
+        return Ok(false);
     };
 
     if program.primitive_type_reference(element_type) != Some(PrimitiveType::U8) {
@@ -37,35 +29,35 @@ pub(crate) fn land_owned_fixed_byte_literal(
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     };
-    let actual = match program.expression_table.expression(value) {
-        ExpressionNode::String(bytes) => bytes.len(),
-        _ => unreachable!("checked string literal above"),
-    };
-    if actual != width {
+    let byte_count = bytes.len();
+    if byte_count != width {
         return Err(Diagnostic::error(format!(
-            "byte literal has {actual} byte(s), but fixed array `{}` requires exactly {width}",
+            "byte literal has {byte_count} byte(s), but fixed array `{}` requires exactly {width}",
             program.display_type_reference(destination),
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     }
 
-    let ExpressionNode::String(bytes) = program.expression_table.expression(value).clone() else {
+    let count = u32::try_from(byte_count).map_err(|_| {
+        Diagnostic::error("byte literal exceeds the expression handle span capacity")
+            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral)
+    })?;
+    let expressions = &mut program.expression_table;
+    let elements = expressions.reserve_expression_handles(count);
+    let ExpressionNode::String(bytes) = std::mem::replace(
+        expressions.expression_mut(value),
+        ExpressionNode::ArrayLiteral(elements),
+    ) else {
         unreachable!("checked string literal above");
     };
-    let elements = bytes
-        .iter()
-        .map(|byte| {
-            program.expression_table.insert(ExpressionNode::Integer(
-                numeric_literals::IntegerLiteral::from_value(i64::from(*byte)),
-            ))
-        })
-        .collect::<Vec<_>>();
-    let elements = program.expression_table.insert_expression_handles(elements);
-    *program.expression_table.expression_mut(value) = ExpressionNode::ArrayLiteral(elements);
-    program
-        .expression_table
-        .set_constructed_value_type_reference(value, carrier);
-    Ok(())
+    for (offset, &byte) in (0..count).zip(bytes.iter()) {
+        let element = expressions.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(i64::from(byte)),
+        ));
+        expressions.set_expression_handle_at_offset(elements, offset, element);
+    }
+    expressions.set_constructed_value_type_reference(value, carrier);
+    Ok(true)
 }
 
 pub(super) fn static_namespace(program: &TypedTrees, symbol: SymbolHandle) -> bool {

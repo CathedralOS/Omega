@@ -1,16 +1,5 @@
-// Stage 03 typing queries: fixed byte-array literal landing, match-arm type joining,
-// and arithmetic binary expression typing.
-// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/types/typing_queries/{literals,expression_types}.rs`
-// ByteLiteralLanding status:
-// 0 = NotApplicable, 1 = Landed, 2 = NonU8Element, 3 = UnknownWidth, 4 = LengthMismatch
-public data ByteLiteralQuery [copy] {
-    is_string_literal: bool;
-    dest_is_fixed_array: bool;
-    elem_is_u8: bool;
-    has_closed_width: bool;
-    expected_width: u64;
-    actual_bytes: u64;
-}
+// Stage 03 match-arm type joining and arithmetic binary expression typing.
+// Mirrors `03_symbol-resolved-trees-to-typed-trees/src/types/typing_queries/expression_types.rs`.
 
 public data MatchArmType [copy] {
     is_anonymous_numeric: bool;
@@ -31,27 +20,6 @@ public data BinaryOperandInfo [copy] {
     symbol_id: u32;
     type_id: u32;
     kind: u8;
-}
-
-public machine validate_fixed_byte_literal(
-    q: ByteLiteralQuery
-) -> u8 {
-    match q.is_string_literal && q.dest_is_fixed_array {
-        false -> 0u8,
-        true ->
-            match q.elem_is_u8 {
-                false -> 2u8,
-                true ->
-                    match q.has_closed_width {
-                        false -> 3u8,
-                        true ->
-                            match q.actual_bytes == q.expected_width {
-                                true -> 1u8,
-                                false -> 4u8
-                            }
-                    }
-            }
-    }
 }
 
 public machine join_match_arm_types(

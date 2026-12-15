@@ -27,7 +27,7 @@ use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {stage03_declarations_and_progress}/traits_providers_and_escapes.omg as decl_trait;
 use {domain_casts_and_queries}/cast_operand_and_view_accounting.omg as cast_view;
 use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
-use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
+use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {domain_constraints_and_aliases}/carrier_qualifications.omg as dom_qual;
 use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
 use {domain_constraints_and_aliases}/domain_constraints_and_qualifications.omg as dom_cons;
@@ -1315,32 +1315,29 @@ public machine test_domains_casts_exhaustiveness_and_patterns_twins()
     // Fixed byte literal landing: positive vs length mismatch negative twin.
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(|dom_pat|::validate_byte_literal_landing(
-        |dom_queries|::ByteLiteralQuery {
-            is_string_literal: true,
-            dest_is_fixed_array: true,
-            elem_is_u8: true,
+        |call_queries|::ByteLiteralQuery {
+            element_is_u8: true,
             has_closed_width: true,
             expected_width: 4u64,
-            actual_bytes: 4u64
+            byte_count: 4u64
         },
         0u64,
         4u64,
         @mutable typed
     ));
     require_ok(!|dom_pat|::validate_byte_literal_landing(
-        |dom_queries|::ByteLiteralQuery {
-            is_string_literal: true,
-            dest_is_fixed_array: true,
-            elem_is_u8: true,
+        |call_queries|::ByteLiteralQuery {
+            element_is_u8: true,
             has_closed_width: true,
             expected_width: 4u64,
-            actual_bytes: 5u64
+            byte_count: 5u64
         },
         0u64,
         4u64,
         @mutable typed
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    require_ok(typed.refusal.expected_type == 4 && typed.refusal.found_type == 5);
 
     // 3. `exhaustiveness`: uncovered variant bit & uncovered matrix cell fail closed.
     let partial_arms: [|exh_arm|::GuardArm; 1] = [|exh_arm|::GuardArm { kind: 1u8, may_change_storage: false, subject_id: 1u32, rhs_id: 0u32, subject_unchanged: true, rhs_unchanged: true, negated: false, variant_mask: 1u64 }];
