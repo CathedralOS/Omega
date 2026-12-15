@@ -1492,6 +1492,38 @@ def verify_entry_units(native: Path, rebuilt: Path) -> None:
         check_resolution(native, rebuilt, packet, status, value, f"entry={entry} first={first!r}")
 
 
+def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
+    # The first argument must survive a call with no arguments of its own,
+    # even when short-circuiting skips the call on one of the two paths.
+    helpers = """
+machine test() -> bool { let n: u64 = 6 * 7; n == 42 }
+machine take(n: u8, ok: bool) -> u8 { transition ok { true -> n, _ -> 7 } }
+"""
+    for expression in (
+        "take(42, test())",
+        "take(42, true || test())",
+        "take(42, false || test())",
+        "take(42, !(false && test()))",
+        "take(42, true && test())",
+        "take(42, (6 * 7 == 42) && (4 + 5 == 9))",
+        "take(take(42, test()), take(1, test()) == 1)",
+    ):
+        source = helpers + f"machine main() -> u8 {{ {expression} }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, expression)
+
+    # A leaf binary expression needs a store and load, but no motion
+    # of the temporary stack pointer (register 253).
+    source = b"machine main() -> u8 { 40 + 2 }"
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    for compiler in (native, rebuilt):
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+        assert result.returncode == 0 and not result.stderr
+        assert run_alpha_native(result.stdout) == (42, b"")
+        for opcode in (3, 4):
+            assert bytes((opcode, 253, 252)) not in result.stdout
+
+
 def verify_shared_offsets(native: Path, rebuilt: Path) -> None:
     """Use the full register range and larger offsets on both sides of calls."""
     def packet(arity: int) -> bytes:
@@ -1860,6 +1892,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_default_locals(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
+        verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_stream_limit(binary, g2_exe)
         verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
