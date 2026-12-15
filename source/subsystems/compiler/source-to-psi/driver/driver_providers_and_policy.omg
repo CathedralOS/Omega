@@ -83,7 +83,7 @@ public data ProviderPolicyOutcome [copy] {
     status: u64;
     detail_code: u64;
     harvested_default_count: u64;
-    admitted_root_binding_count: u64;
+    admitted_roots: |root_bindings|::AdmittedRootBindingTable;
     resolved_provider_symbol_id: u64;
     formation_author_count: u64;
     settled_selection_count: u64;
@@ -197,8 +197,8 @@ public machine settle_providers_bindings_and_policy(
                                         PROVIDER_POLICY_ERR_PROVIDER_DECLARATION,
                                         (form_outcome.status as u64) + ((request_status as u64) * 16u64) + ((rejoin_status as u64) * 256u64)
                                     ),
-                                false ->
-                                    settle_provider_choices_and_layouts(
+                                false -> {
+                                    mutable result: ProviderPolicyOutcome = settle_provider_choices_and_layouts(
                                         summary,
                                         declared_provider_requests,
                                         selection_occurrences,
@@ -238,9 +238,16 @@ public machine settle_providers_bindings_and_policy(
                                         left_usage_advisories,
                                         right_usage_advisories,
                                         harvested_defaults.count,
-                                        admitted_roots.count,
                                         form_outcome.resolved_provider_symbol_id
-                                    )
+                                    );
+                                    match result.status == PROVIDER_POLICY_OK {
+                                        true -> {
+                                            result.admitted_roots = admitted_roots;
+                                        },
+                                        false -> {}
+                                    };
+                                    result
+                                }
                             }
                         }
                     }
@@ -290,7 +297,6 @@ machine settle_provider_choices_and_layouts(
     left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     harvested_default_count: u64,
-    admitted_root_binding_count: u64,
     resolved_provider_symbol_id: u64
 ) -> ProviderPolicyOutcome
     reaches none
@@ -385,7 +391,6 @@ machine settle_provider_choices_and_layouts(
                                                 left_usage_advisories,
                                                 right_usage_advisories,
                                                 harvested_default_count,
-                                                admitted_root_binding_count,
                                                 resolved_provider_symbol_id,
                                                 formation_authors.count,
                                                 settled_batch.selected_count,
@@ -428,7 +433,6 @@ machine admit_native_bindings_exports_and_policy(
     left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     harvested_default_count: u64,
-    admitted_root_binding_count: u64,
     resolved_provider_symbol_id: u64,
     formation_author_count: u64,
     settled_selection_count: u64,
@@ -501,7 +505,6 @@ machine admit_native_bindings_exports_and_policy(
                         left_usage_advisories,
                         right_usage_advisories,
                         harvested_default_count,
-                        admitted_root_binding_count,
                         resolved_provider_symbol_id,
                         formation_author_count,
                         settled_selection_count,
@@ -534,7 +537,6 @@ machine validate_exports_grants_and_policy_tail(
     left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     harvested_default_count: u64,
-    admitted_root_binding_count: u64,
     resolved_provider_symbol_id: u64,
     formation_author_count: u64,
     settled_selection_count: u64,
@@ -636,7 +638,6 @@ machine validate_exports_grants_and_policy_tail(
                                                                 status: PROVIDER_POLICY_OK,
                                                                 detail_code: 0u64,
                                                                 harvested_default_count: harvested_default_count,
-                                                                admitted_root_binding_count: admitted_root_binding_count,
                                                                 resolved_provider_symbol_id: resolved_provider_symbol_id,
                                                                 formation_author_count: formation_author_count,
                                                                 settled_selection_count: settled_selection_count,
@@ -693,7 +694,6 @@ machine validate_exports_grants_and_exclusions(
     left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     harvested_default_count: u64,
-    admitted_root_binding_count: u64,
     resolved_provider_symbol_id: u64,
     formation_author_count: u64,
     settled_selection_count: u64,
@@ -752,7 +752,6 @@ machine validate_exports_grants_and_exclusions(
                 left_usage_advisories,
                 right_usage_advisories,
                 harvested_default_count,
-                admitted_root_binding_count,
                 resolved_provider_symbol_id,
                 formation_author_count,
                 settled_selection_count,

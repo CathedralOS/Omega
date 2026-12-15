@@ -971,7 +971,8 @@ public machine test_phase2_providers_native_bindings_exports_grants_and_policy()
     );
     require_ok(ok_outcome.status == |policy_phase|::PROVIDER_POLICY_OK);
     require_ok(ok_outcome.harvested_default_count == 2u64);
-    require_ok(ok_outcome.admitted_root_binding_count == 1u64);
+    require_ok(ok_outcome.admitted_roots.count == 1u64);
+    require_ok(ok_outcome.admitted_roots.rows[0].slot_id == 200 && ok_outcome.admitted_roots.rows[0].implementation_symbol_id == 7);
     require_ok(ok_outcome.resolved_provider_symbol_id == 30u64);
     require_ok(ok_outcome.formation_author_count == 1u64);
     require_ok(ok_outcome.settled_selection_count == 1u64);
@@ -1018,6 +1019,7 @@ public machine test_phase2_providers_native_bindings_exports_grants_and_policy()
         10u64
     );
     require_ok(bad_root_bind.status == |policy_phase|::PROVIDER_POLICY_ERR_ROOT_BINDING);
+    require_ok(bad_root_bind.admitted_roots.count == 0);
 
     // Negative twin 3: out-of-context provider declaration refused fail-closed.
     let bad_prov_decl: |policy_phase|::ProviderPolicyOutcome = run_policy_phase_fixture(
@@ -1130,6 +1132,7 @@ public machine test_phase2_providers_native_bindings_exports_grants_and_policy()
         10u64
     );
     require_ok(bad_grant.status == |policy_phase|::PROVIDER_POLICY_ERR_ROOT_GRANT);
+    require_ok(bad_grant.admitted_roots.count == 0);
 
     // Negative twin 10: unauthorized behavior exclusion author refused fail-closed.
     let bad_excl: |policy_phase|::ProviderPolicyOutcome = run_policy_phase_fixture(
