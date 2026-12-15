@@ -15,6 +15,29 @@ use source-syntax/resolve_source_batch.omg as resolve;
 use source-syntax/type_source_batch.omg as typing;
 use source-syntax/prepare_source_batch.omg as prepare;
 
+// The direct application path can publish plain records and explicit
+// cases. Case layout evidence does not grant a sum a default value.
+public machine direct_storage(
+    roots: @|parser|::ParsedRootItems,
+    index: u32,
+    item: |records|::DataItem,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lpir|::LoweredProgram
+) -> bool {
+    let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
+    match item {
+        |records|::DataItem::Definition { definition } ->
+            |lpir|::can_zero_record(program, owner) || (|lpir|::record_for(program, owner) in |lpir|::SourceRecord::Cases && |record_storage|::plain_storage(
+                @roots.tables,
+                resolved,
+                typed,
+                definition
+            )),
+        _ -> false
+    }
+}
+
 // A body can use a data declaration from a later root or selected file.
 // Keep machine order stable while collecting record layouts first.
 data Pass [copy] {

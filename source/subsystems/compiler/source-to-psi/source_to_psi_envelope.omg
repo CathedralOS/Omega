@@ -2,7 +2,6 @@ use source-syntax/source_syntax.omg as syntax;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 use source-syntax/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
@@ -459,13 +458,8 @@ machine direct_application(
         _ -> {
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
-                |parser|::Root::Data { item } -> {
-                    let owner: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index as u32, |rside|::KIND_DATA);
-                    match item {
-                        |records|::DataItem::Definition { .. } -> |lpir|::can_zero_record(@workspace.lowered, owner),
-                        _ -> false
-                    }
-                },
+                |parser|::Root::Data { item } ->
+                    |lower_batch|::direct_storage(roots, index as u32, item, @workspace.resolved, @workspace.typed, @workspace.lowered),
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
@@ -912,6 +906,10 @@ machine supported_expressions(
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
                 |values|::ExpressionNode::Member { value } -> index < typed.expr_types.length && direct_field(roots, typed, value, typed.expr_types[index]),
+                // Stage 05 orders operands and Stage 07 binds the exact case or
+                // record fields. The declaration gate admits only plain storage.
+                |values|::ExpressionNode::StructLiteral { .. } ->
+                    index < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA,
                 // Only primitive fixed arrays have an array producer here.
                 // Stage 07 also requires a constant projection and an immutable place.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
