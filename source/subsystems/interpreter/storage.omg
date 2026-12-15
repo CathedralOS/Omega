@@ -60,6 +60,9 @@ public data ScalarViewLayout [copy] {
     // Keep the original array shape across further scalar conversions.
     array_type: u64;
     cells_per_element: u64;
+    // A packed record is indexed by declaration order, then by byte within a field.
+    record_start: u64;
+    record_bytes: u64;
     byte_origin: u64;
     writable: bool;
     backing_bytes: u8;
@@ -73,6 +76,8 @@ public machine plain_layout(
     ScalarViewLayout {
         array_type: 0u64,
         cells_per_element: 1u64,
+        record_start: 0u64,
+        record_bytes: 0u64,
         byte_origin: 0u64,
         writable: false,
         backing_bytes: 0u8,
@@ -149,6 +154,7 @@ public data InterpreterState {
     field_ids: [u64; 2048];
     field_identities: [u32; 2048];
     field_target_types: [u64; 2048];
+    field_widths: [u64; 2048];
     field_map_count: u64;
 
     array_type_ids: [u64; 512];
@@ -1006,6 +1012,63 @@ public machine stage_place_bytes_to_out(
     }
 }
 
+// Field registration keeps each record contiguous and in declaration order.
+// The packed layout aligns every field and rounds the size to its maximum
+// alignment. A representation view cannot expose either kind of padding.
+machine packed_layout_loop(
+    vm: @InterpreterState,
+    owner: u64,
+    idx: u64,
+    first: u64,
+    size: u64,
+    alignment: u64
+) -> ScalarViewLayout
+    requires idx <= MAX_FIELD_MAP
+    terminates by MAX_FIELD_MAP - idx
+{
+    transition {
+        idx >= MAX_FIELD_MAP || idx >= vm.field_map_count || (size != 0u64 && vm.field_owner_types[idx] != owner) -> {
+            transition size == 0u64 || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
+                true -> plain_layout(),
+                false -> {
+                    mutable layout: ScalarViewLayout = plain_layout();
+                    layout.record_start = first;
+                    layout.record_bytes = size;
+                    layout.backing_bytes = 1u8;
+                    layout.element_bytes = alignment as u8;
+                    layout
+                }
+            }
+        },
+        vm.field_owner_types[idx] != owner -> packed_layout_loop(vm, owner, idx + 1u64, idx + 1u64, 0u64, 1u64),
+        _ -> {
+            let width: u64 = vm.field_widths[idx];
+            transition {
+                width == 0u64 || width > 8u64 || size % width != 0u64 || size > |bs_store|::U64_MAX_VALUE - width -> plain_layout(),
+                _ ->
+                    packed_layout_loop(
+                        vm,
+                        owner,
+                        idx + 1u64,
+                        first,
+                        size + width,
+                        match width > alignment {
+                            true -> width,
+                            false -> alignment
+                        }
+                    )
+            }
+        }
+    }
+}
+
+public machine packed_record_layout(
+    vm: @InterpreterState,
+    owner: u64
+) -> ScalarViewLayout {
+    packed_layout_loop(vm, owner, 0u64, 0u64, 0u64, 1u64)
+}
+
 // Each descent consumes one array index. A valid cell path always
 // includes at least the outer collection index, so empty means failure.
 machine representation_path(
@@ -1102,6 +1165,40 @@ public machine read_scalar_representation(
     }
 }
 
+machine read_record_byte(
+    vm: @InterpreterState,
+    root: u64,
+    record: PathKey,
+    idx: u64,
+    offset: u64
+) -> ScalarLookupResult
+    terminates by offset
+{
+    let missing: ScalarLookupResult = ScalarLookupResult { found: false, val: |vals|::zero_val() };
+    transition {
+        idx >= vm.field_map_count || idx >= MAX_FIELD_MAP || record.len == 0u8 || record.len as u64 >= MAX_PATH_DEPTH -> missing,
+        _ -> {
+            let width: u64 = vm.field_widths[idx];
+            transition {
+                width == 0u64 || width > 8u64 -> missing,
+                offset >= width -> read_record_byte(vm, root, record, idx + 1u64, offset - width),
+                _ -> {
+                    let path: PathKey = path_append(record, SEG_KIND_FIELD, vm.field_identities[idx] as u64);
+                    let cell: ScalarLookupResult = cell_get(vm, root, path);
+                    transition {
+                        !cell.found -> ScalarLookupResult { found: true, val: |vals|::u8_val(0u8) },
+                        cell.val.width_bits as u64 != width * 8u64 -> missing,
+                        _ -> {
+                            let bits: u64 = |vals|::wshr64(cell.val.lo, ((offset * 8u64) & 63u64) as u8);
+                            ScalarLookupResult { found: true, val: |vals|::u8_val((bits & 255u64) as u8) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine read_place_byte_at(
     semantic: @[u8],
     vm: @InterpreterState,
@@ -1128,6 +1225,24 @@ public machine read_place_byte_at(
                                 found: true,
                                 val: |vals|::u8_val(vm.byte_arena[binding.offset + idx])
                             }
+                    }
+                },
+                binding.layout.record_bytes != 0u64 -> {
+                    let layout: ScalarViewLayout = binding.layout;
+                    transition layout.element_bytes == 1u8 && layout.record_bytes > 0u64 && binding.offset <= |bs_store|::U64_MAX_VALUE - idx {
+                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                        true -> {
+                            let position: u64 = binding.offset + idx;
+                            let path: PathKey = representation_path(
+                                vm,
+                                binding.path,
+                                layout.array_type,
+                                layout.cells_per_element,
+                                position / layout.record_bytes,
+                                MAX_PATH_DEPTH
+                            );
+                            read_record_byte(vm, binding.root_id, path, layout.record_start, position % layout.record_bytes)
+                        }
                     }
                 },
                 binding.layout.backing_bytes != 0u8 -> {
@@ -1186,7 +1301,8 @@ public machine register_field_map(
     owner_type_id: u64,
     field_id: u64,
     identity: u32,
-    target_type: u64
+    target_type: u64,
+    width: u64
 ) -> bool {
     let cnt: u64 = vm.field_map_count;
     transition cnt < MAX_FIELD_MAP {
@@ -1196,6 +1312,7 @@ public machine register_field_map(
             vm.field_ids[cnt] = field_id;
             vm.field_identities[cnt] = identity;
             vm.field_target_types[cnt] = target_type;
+            vm.field_widths[cnt] = width;
             vm.field_map_count = cnt + 1u64;
             true
         }
@@ -1557,7 +1674,7 @@ machine read_le_bytes_loop(
     }
 }
 
-// Convert one absolute element position to a plain view of its backing
+// Convert one absolute element position to a byte view of its backing
 // bytes. Keep the original root and path so writes reach the same cells.
 machine representation_lane(
     binding: PlaceBinding,
@@ -1572,7 +1689,14 @@ machine representation_lane(
         position >= (|bs_store|::U64_MAX_VALUE - origin) / width -> missing,
         _ -> {
             mutable bytes: PlaceBinding = binding;
-            bytes.layout = plain_layout();
+            match binding.layout.record_bytes == 0u64 {
+                true -> {
+                    bytes.layout = plain_layout();
+                },
+                false -> {
+                    bytes.layout.element_bytes = 1u8;
+                }
+            };
             bytes.offset = |vals|::wadd64(origin, |vals|::wmul64(position, width));
             bytes.len = width;
             bytes.cap = width;
@@ -1587,7 +1711,7 @@ public machine read_view_scalar(
     binding: PlaceBinding,
     position: u64
 ) -> ScalarLookupResult {
-    transition binding.layout.backing_bytes == 1u8 && binding.layout.array_type == 0u64 {
+    transition binding.layout.backing_bytes == 1u8 && (binding.layout.array_type == 0u64 || binding.layout.record_bytes != 0u64) {
         false -> read_scalar_representation(vm, binding, position),
         true -> {
             let lane: PlaceLookupResult = representation_lane(binding, position);

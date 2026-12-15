@@ -429,6 +429,40 @@ machine index_all_machines(
 // Structural type metadata indexing (field ID -> identity & fixed array extent)
 // ============================================================================
 
+machine scalar_representation_width(
+    scalar: |places|::ScalarTypeWire
+) -> u64 {
+    let kind: u8 = match {
+        scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED) ->
+            |representation|::CLOSED_SCALAR_INT,
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY32 -> |representation|::CLOSED_SCALAR_FLOAT32,
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY64 -> |representation|::CLOSED_SCALAR_FLOAT64,
+        _ -> |representation|::CLOSED_SCALAR_OTHER
+    };
+    |representation|::rep_scalar_width(kind, scalar.width_bits as u64, false)
+}
+
+machine field_representation_width(
+    field: @|sfield|::FieldDeclaration
+) -> u64 {
+    // An optional inline carrier presents the same field as a place.
+    // Its presence does not change the field's storage.
+    match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
+        false -> 0u64,
+        true ->
+            match field.field_type {
+                |sfield|::FieldType::Scalar { value } -> scalar_representation_width(value),
+                |sfield|::FieldType::IeeeFloat { format } ->
+                    match format {
+                        |places|::FLOAT_BINARY32 -> 4u64,
+                        |places|::FLOAT_BINARY64 -> 8u64,
+                        _ -> 0u64
+                    },
+                _ -> 0u64
+            }
+    }
+}
+
 machine index_field_list_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -451,7 +485,7 @@ machine index_field_list_loop(
                         _ -> 0u64
                     };
                     reader.offset = f.end;
-                    match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty) {
+                    match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_width(@f)) {
                         false -> INIT_ERR_CAPACITY,
                         true -> index_field_list_loop(reader, semantic, owner_type_id, vm, remaining - 1u64)
                     }
@@ -4284,20 +4318,15 @@ machine scalar_view_layout(
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: stypes[row.index].header.shape.offset };
             let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
             let scalar: |places|::ScalarTypeWire = decoded.value;
-            let kind: u8 = match {
-                scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED) ->
-                    |representation|::CLOSED_SCALAR_INT,
-                scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY32 -> |representation|::CLOSED_SCALAR_FLOAT32,
-                scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY64 -> |representation|::CLOSED_SCALAR_FLOAT64,
-                _ -> |representation|::CLOSED_SCALAR_OTHER
-            };
-            let width: u64 = |representation|::rep_scalar_width(kind, scalar.width_bits as u64, false);
+            let width: u64 = scalar_representation_width(scalar);
             transition {
                 decoded.status != |codec|::CODEC_OK || width > 8u64 -> |st|::plain_layout(),
                 _ ->
                     |st|::ScalarViewLayout {
                         array_type: 0u64,
                         cells_per_element: 1u64,
+                        record_start: 0u64,
+                        record_bytes: 0u64,
                         byte_origin: 0u64,
                         writable: false,
                         backing_bytes: width as u8,
@@ -4310,7 +4339,22 @@ machine scalar_view_layout(
     }
 }
 
-// Fixed arrays of identical scalar leaves have no inter-element padding.
+machine representation_leaf_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    element: u64,
+    remaining: u64
+) -> |st|::ScalarViewLayout {
+    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, element, 0u64);
+    transition {
+        !row.found || row.index >= stypes.length || stypes[row.index].header.shape.declares_requires -> |st|::plain_layout(),
+        remaining > 1u64 && stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED -> |st|::packed_record_layout(vm, element),
+        _ -> scalar_view_layout(semantic, stypes, element)
+    }
+}
+
+// Fixed arrays of tightly tiled elements have no inter-element padding.
 // Reserve a path segment for the collection and for each nested index.
 machine representation_backing_layout(
     semantic: @[u8],
@@ -4329,7 +4373,7 @@ machine representation_backing_layout(
             let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, element);
             transition {
                 shape.element == 0u64 -> {
-                    mutable leaf: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, element);
+                    mutable leaf: |st|::ScalarViewLayout = representation_leaf_layout(semantic, stypes, vm, element, remaining);
                     leaf.array_type = match outer == element {
                         true -> 0u64,
                         false -> outer
@@ -4378,8 +4422,8 @@ machine bind_whole_representation(
                 false -> yield_op(RunEvent::Malformed { code: 145u8 })
             },
         source.kind != |st|::PLACE_HOME && source.kind != |st|::PLACE_ELEM_VIEW -> yield_op(RunEvent::Unavailable),
-        original.tag == 0u8 || target.tag == 0u8 -> yield_op(RunEvent::Unavailable),
-        // A target must tile each leaf, even when it tiles the larger array.
+        (original.tag == 0u8 && original.record_bytes == 0u64) || target.tag == 0u8 -> yield_op(RunEvent::Unavailable),
+        // Packed records use their maximum field alignment. A scalar uses its own width.
         target_width == 0u64 || source_width % target_width != 0u64 -> yield_op(RunEvent::Malformed { code: 144u8 }),
         _ -> {
             // A converted view already counts scalar elements.
@@ -4387,7 +4431,11 @@ machine bind_whole_representation(
                 true -> original.cells_per_element,
                 false -> 1u64
             };
-            let stride: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, source_width, 1u64);
+            let size: u64 = match source.layout.backing_bytes == 0u8 && original.record_bytes != 0u64 {
+                true -> original.record_bytes,
+                false -> source_width
+            };
+            let stride: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, size, 1u64);
             let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(stride.ok, whole.len, stride.value, target_width);
             let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(stride.ok, whole.offset, stride.value, target_width);
             transition {
@@ -4399,6 +4447,8 @@ machine bind_whole_representation(
                     view.layout.byte_origin = original.byte_origin;
                     view.layout.array_type = original.array_type;
                     view.layout.cells_per_element = original.cells_per_element;
+                    view.layout.record_start = original.record_start;
+                    view.layout.record_bytes = original.record_bytes;
                     view.offset = start.value;
                     view.len = count.value;
                     view.cap = count.value;
