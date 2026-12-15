@@ -33,8 +33,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -361,4 +360,91 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
     require_true(bufs.insts[1u64].kind == |fs|::INST_MAT_I64);
     require_true(bufs.insts[2u64].kind == |fs|::INST_CMP_PAIR);
     require_true(bufs.use_counts[0u64] == 2u64 && bufs.use_counts[1u64] == 2u64);
+}
+
+public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds vreg (99 >= use_counts.length) and ACCESS_USE_DEF operand must
+    //    NOT be deleted during backward DCE after a duplicate compare is elided.
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[1u64] = make_cmp_pair(0u64, 1u64);
+    // Defines out-of-range vreg 99: cannot be assumed single-def / zero-use!
+    bufs.insts[2u64] = make_mat_i64(99u64, 7u64);
+    // Copy with ACCESS_USE_DEF on op0 and ACCESS_DEF on op1 (two writes): must stay!
+    bufs.insts[3u64] = |fs|::InstRec {
+        kind: |fs|::INST_COPY_I64,
+        cond: |fs|::COND_NONE,
+        imm_val: 0u64,
+        op_count: 2u8,
+        op0: 4u64,
+        op0_access: |fs|::ACCESS_USE_DEF,
+        op1: 5u64,
+        op1_access: |fs|::ACCESS_DEF,
+        op2: 0u64,
+        op2_access: |fs|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: false,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    };
+    bufs.use_counts[0u64] = 2u64;
+    bufs.use_counts[1u64] = 2u64;
+    let res1: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        4u64,
+        |fs|::term_other(false),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res1.changed && res1.kept_len == 3u64);
+    require_true(bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
+    require_true(bufs.insts[1u64].kind == |fs|::INST_MAT_I64 && bufs.insts[1u64].op0 == 99u64);
+    require_true(bufs.insts[2u64].kind == |fs|::INST_COPY_I64 && bufs.insts[2u64].op1 == 5u64);
+
+    // 2. Invalid condition tag (99u8) on INST_MAT_BOOL must NOT record a boolean producer.
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[1u64] = make_mat_bool(2u64, 99u8);
+    bufs.insts[2u64] = make_cmp_zero(2u64);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.use_counts[2u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+    let res2: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        4u64,
+        |fs|::term_other(false),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!res2.changed && res2.kept_len == 4u64);
+
+    // 3. Oversized inst_count > delete_flags.length must fail closed without mutating the block.
+    let res3: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        20u64,
+        |fs|::term_other(false),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!res3.changed && res3.kept_len == 20u64);
 }
