@@ -222,18 +222,16 @@ public machine test_boundary_receiver_in_a_closed_caller()
         match target {
             |prepared|::CallTarget::Boundary { application } -> {
                 let id: u64 = application as u64;
-                check(id > 0 && id <= workspace.typed.boundary_applications.length);
-                let receiver: u32 = workspace.typed.boundary_applications[id - 1].receiver;
-                let first: u64 = |types|::type_data_b(@workspace.typed.pool, receiver) as u64;
-                check(first < workspace.typed.pool.args.length);
-                let argument: u32 = workspace.typed.pool.args[first];
+                let receiver: u32 = match id > 0 && id <= |types|::MAX_TYPES {
+                    true -> workspace.typed.boundary_applications[id - 1].receiver,
+                    false -> {
+                        crash Trap;
+                    }
+                };
+                let argument: u32 = argument_of(@workspace.typed.pool, receiver);
                 check(|types|::type_kind(@workspace.typed.pool, argument) == kind);
                 let scalar: u32 = match kind == |types|::TY_KIND_GENERIC_INSTANCE {
-                    true -> {
-                        let nested: u64 = |types|::type_data_b(@workspace.typed.pool, argument) as u64;
-                        check(nested < workspace.typed.pool.args.length);
-                        workspace.typed.pool.args[nested]
-                    },
+                    true -> argument_of(@workspace.typed.pool, argument),
                     false -> argument
                 };
                 check(scalar == |types|::TYPE_U64);
@@ -242,5 +240,20 @@ public machine test_boundary_receiver_in_a_closed_caller()
                 crash Trap;
             }
         };
+    }
+
+    machine argument_of(
+        pool: @|types|::TypePool,
+        receiver: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let first: u64 = |types|::type_data_b(pool, receiver) as u64;
+        transition |types|::type_data_c(pool, receiver) == 1 && first < |types|::MAX_TYPE_ARGS && first < (pool.args_count as u64) {
+            true -> pool.args[first],
+            false -> {
+                crash Trap;
+            }
+        }
     }
 }
