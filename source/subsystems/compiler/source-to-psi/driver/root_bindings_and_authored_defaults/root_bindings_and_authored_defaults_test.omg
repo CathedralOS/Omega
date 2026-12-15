@@ -13,8 +13,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -54,6 +53,8 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
         |bindings|::RootBindingRequest {
             slot_id: 1u64,
             mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
+            candidate_start: 0,
+            candidate_count: 3,
             described_slot_id: 0u64,
             described_rejoin_ok: false,
             described_symbol_id: 0u64,
@@ -65,6 +66,8 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
         |bindings|::RootBindingRequest {
             slot_id: 2u64,
             mode: |bindings|::BINDING_MODE_DESCRIBED,
+            candidate_start: 0,
+            candidate_count: 0,
             described_slot_id: 2u64,
             described_rejoin_ok: true,
             described_symbol_id: 10u64,
@@ -86,7 +89,7 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
     require_true(|bindings|::collect_root_bindings(dup_reqs[0u64..2u64], candidates[0u64..3u64], @mutable dup_table) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
 
     // Negative twin 2: out-of-scope existing machine yields package-visibility error
-    let invisible_req: [|bindings|::RootBindingRequest; 1] = [|bindings|::RootBindingRequest { slot_id: 3u64, mode: |bindings|::BINDING_MODE_AUTHORED_PATH, described_slot_id: 0u64, described_rejoin_ok: false, described_symbol_id: 0u64, has_non_empty_span: true, occurrence_source_selected: true, scope_path_id: 300u64, probe_id: 60u64 }];
+    let invisible_req: [|bindings|::RootBindingRequest; 1] = [|bindings|::RootBindingRequest { candidate_start: 0, candidate_count: 1, slot_id: 3u64, mode: |bindings|::BINDING_MODE_AUTHORED_PATH, described_slot_id: 0u64, described_rejoin_ok: false, described_symbol_id: 0u64, has_non_empty_span: true, occurrence_source_selected: true, scope_path_id: 300u64, probe_id: 60u64 }];
     mutable inv_table: |bindings|::AdmittedRootBindingTable;
     require_true(|bindings|::collect_root_bindings(invisible_req[0u64..1u64], candidates[2u64..3u64], @mutable inv_table) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
 }
@@ -151,4 +154,67 @@ public machine test_authored_defaults_harvest_and_conflict_refusals()
     mutable explicit_mode: |defaults|::AuthoredDefaultStatement = good_stmts[0u64];
     explicit_mode.value_argument_count = 2u64;
     require_true(|defaults|::validate_authored_default_statement(explicit_mode) == |defaults|::DEFAULT_EXPLICIT_COMPOSITION_MODE);
+}
+
+public machine test_authored_bindings_use_their_own_visibility()
+    satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
+    crashes? Trap
+{
+    // Two file aliases expose identically named machines. Each occurrence
+    // sees one machine. The last row keeps the hidden name for diagnostics.
+    let rows: [|bindings|::MachineBindingCandidate; 3] = [
+        |bindings|::MachineBindingCandidate {
+            symbol_id: 11,
+            is_selected: true,
+            in_scope: true,
+            display_path_id: 70,
+            name_id: 7
+        },
+        |bindings|::MachineBindingCandidate {
+            symbol_id: 22,
+            is_selected: true,
+            in_scope: true,
+            display_path_id: 70,
+            name_id: 7
+        },
+        |bindings|::MachineBindingCandidate {
+            symbol_id: 11,
+            is_selected: true,
+            in_scope: false,
+            display_path_id: 70,
+            name_id: 7
+        }
+    ];
+    mutable requests: [|bindings|::RootBindingRequest; 2];
+    requests[0] = |bindings|::RootBindingRequest {
+        slot_id: 1,
+        mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
+        candidate_count: 1,
+        has_non_empty_span: true,
+        occurrence_source_selected: true,
+        scope_path_id: 70,
+        probe_id: 7,
+        ..
+    };
+    requests[1] = requests[0];
+    requests[1].slot_id = 2;
+    requests[1].candidate_start = 1;
+    mutable admitted: |bindings|::AdmittedRootBindingTable;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_OK);
+    require_true(admitted.count == 2 && admitted.rows[0].implementation_symbol_id == 11 && admitted.rows[1].implementation_symbol_id == 22);
+    requests[1].candidate_start = 2;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    require_true(admitted.count == 0);
+    requests[1].candidate_start = 3;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_INVALID_RANGE);
+    requests[1].candidate_count = 0;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    requests[1].candidate_start = 0;
+    requests[1].candidate_count = 2;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_TARGET_AMBIGUOUS);
+    requests[1].candidate_count = 1;
+    requests[1].occurrence_source_selected = false;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_SOURCE_UNSELECTED);
+    requests[1].mode = 255u8;
+    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_INVALID_MODE);
 }

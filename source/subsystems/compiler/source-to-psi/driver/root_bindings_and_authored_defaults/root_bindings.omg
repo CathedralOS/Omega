@@ -19,6 +19,8 @@ public const ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE: u8 = 4u8;
 public const ROOT_BIND_TARGET_AMBIGUOUS: u8 = 5u8;
 public const ROOT_BIND_DUPLICATE_SLOT: u8 = 6u8;
 public const ROOT_BIND_CAPACITY_EXCEEDED: u8 = 7u8;
+public const ROOT_BIND_INVALID_RANGE: u8 = 8u8;
+public const ROOT_BIND_INVALID_MODE: u8 = 9u8;
 
 public const MAX_ROOT_BINDINGS: u64 = 16u64;
 
@@ -38,6 +40,10 @@ public data RootBindingRequest [copy] {
     described_rejoin_ok: bool;
     described_symbol_id: u64;
     // For BINDING_MODE_AUTHORED_PATH:
+    // Visibility belongs to the binding occurrence. Its rows include hidden
+    // candidates for diagnostics and can be shared only for identical scopes.
+    candidate_start: u64;
+    candidate_count: u64;
     has_non_empty_span: bool;
     occurrence_source_selected: bool;
     scope_path_id: u64;
@@ -61,6 +67,28 @@ public data SingleRootBindingResolution [copy] {
 }
 
 public machine resolve_authored_root_binding(
+    request: RootBindingRequest,
+    candidates: @[MachineBindingCandidate]
+) -> SingleRootBindingResolution
+    reaches none
+{
+    let start: u64 = request.candidate_start;
+    let count: u64 = request.candidate_count;
+    transition {
+        request.mode != BINDING_MODE_AUTHORED_PATH -> SingleRootBindingResolution {
+                status: ROOT_BIND_INVALID_MODE,
+                implementation_symbol_id: 0u64
+            },
+        start > candidates.length || count > candidates.length - start ->
+            SingleRootBindingResolution {
+                status: ROOT_BIND_INVALID_RANGE,
+                implementation_symbol_id: 0u64
+            },
+        _ -> resolve_visible_candidates(request, @candidates[start..start + count])
+    }
+}
+
+machine resolve_visible_candidates(
     request: RootBindingRequest,
     candidates: @[MachineBindingCandidate]
 ) -> SingleRootBindingResolution
@@ -236,6 +264,12 @@ public machine collect_root_bindings(
     output.status = ROOT_BIND_OK;
     output.count = 0u64;
     let final_status: u8 = walk_requests(requests, candidates, 0u64, output);
+    match final_status != ROOT_BIND_OK {
+        true -> {
+            output.count = 0u64;
+        },
+        false -> {}
+    };
     output.status = final_status;
     final_status
 

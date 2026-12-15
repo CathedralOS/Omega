@@ -61,6 +61,7 @@ public data SourceToPsiDriverEnvelopeResult [copy] {
 }
 
 public data SourceToPsiDriverOutcome [copy] {
+    admitted_roots: |root_bindings|::AdmittedRootBindingTable;
     status: u64;
     failed_phase: u64;
     phase_status: u64;
@@ -137,6 +138,7 @@ public machine combine_source_to_psi_driver_phases(
                                         wired_subpackage_count: TOTAL_CANONICAL_DRIVER_SUBPACKAGES,
                                         staged_file_count: request_outcome.staged_file_count,
                                         settled_selection_count: policy_outcome.settled_selection_count,
+                                        admitted_roots: policy_outcome.admitted_roots,
                                         admitted_native_binding_count: policy_outcome.admitted_native_binding_count,
                                         admitted_exclusion_count: policy_outcome.admitted_exclusion_count,
                                         advisory_unsatisfied_warnings: compile_outcome.advisory_unsatisfied_warnings,
