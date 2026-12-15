@@ -366,26 +366,30 @@ public machine validate_tuple_destructure_bindings(
     entries: @[BindingSubjectEntry]
 ) -> BindingCheck {
     transition entries.length > 1u64 && !same_subject(entries[0u64].subject, entries[entries.length - 1u64].subject) {
-        true -> scan(source, entries, 1u64),
+        true -> scan(source, entries, 1u64, 0u64),
         false -> BindingCheck::Valid
     }
 
     machine scan(
         source: @[u8],
         entries: @[BindingSubjectEntry],
-        index: u64
+        index: u64,
+        subject_start: u64
     ) -> BindingCheck
-        requires index <= entries.length
+        requires subject_start < index && index <= entries.length
         terminates by entries.length - index
     {
         transition index < entries.length {
             false -> BindingCheck::Valid,
             true -> {
                 let entry: BindingSubjectEntry = entries[index];
-                let earlier: u64 = find_subject_entry(source, entries, index, 0u64, entry.name);
-                transition earlier < index && !same_subject(entries[earlier].subject, entry.subject) {
+                let prefix_count: u64 = match same_subject(entries[subject_start].subject, entry.subject) {
+                    true -> subject_start,
+                    false -> index
+                };
+                transition prefix_count != 0 && find_subject_entry(source, entries, prefix_count, 0u64, entry.name) < prefix_count {
                     true -> BindingCheck::DuplicateAcrossTupleSubjects { name: entry.name },
-                    false -> scan(source, entries, index + 1u64)
+                    false -> scan(source, entries, index + 1u64, prefix_count)
                 }
             }
         }

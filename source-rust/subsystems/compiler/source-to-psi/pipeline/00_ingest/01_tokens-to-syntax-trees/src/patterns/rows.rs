@@ -181,6 +181,7 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
     let pattern_base = patterns.len();
     reserve_row(patterns, subject_count);
     let binding_base = bindings.len();
+    let mut last_subject_start = binding_base;
     while !cursor.at_punctuation(PunctuationKind::RightParen) {
         let Some(subject) = subjects.next() else {
             return Err(cursor.error_here(format!(
@@ -196,6 +197,9 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
                 &decomposition.pattern,
             ));
             let pattern = decomposition.into_pattern(syntax_trees, cursor, &bindings[start..])?;
+            if bindings.len() > start {
+                last_subject_start = start;
+            }
             if !pattern.proof_selectors().is_empty() {
                 return Err(cursor.error_here(
                     "outcome proof selectors are only allowed on a single exact result-case arm",
@@ -221,15 +225,19 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         )));
     }
 
-    // Each subject appended its bindings as one run.
+    // Each subject already checked its own run. The last run only needs
+    // to look up earlier names, even when a wildcard follows it.
     let fields = &bindings[binding_base..];
-    if let [first, .., last] = fields
-        && first.subject != last.subject
-    {
-        let mut binding_subjects = FlatBindingSubjectSet::new(fields.len());
-        for field in fields {
+    let prefix_count = last_subject_start - binding_base;
+    if prefix_count != 0 {
+        let mut binding_subjects = FlatBindingSubjectSet::new(prefix_count);
+        for (index, field) in fields.iter().enumerate() {
             let name = field.name(syntax_trees);
-            let existing = binding_subjects.record(name, field.subject);
+            let existing = if index < prefix_count {
+                binding_subjects.record(name, field.subject)
+            } else {
+                binding_subjects.lookup(name)
+            };
             if existing.is_valid() && existing != field.subject {
                 return Err(input.error_here(format!(
                     "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
@@ -243,7 +251,11 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
 
 const INLINE_BINDING_CAPACITY: usize = 8;
 
-type BindingSubjectSlot<'a> = Option<(&'a str, ExpressionHandle)>;
+#[derive(Clone, Copy, Default)]
+struct BindingSubjectSlot<'a> {
+    name: &'a str,
+    subject: ExpressionHandle,
+}
 
 enum FlatBindingSubjectSet<'a> {
     Inline([BindingSubjectSlot<'a>; INLINE_BINDING_CAPACITY]),
@@ -253,11 +265,11 @@ enum FlatBindingSubjectSet<'a> {
 impl<'a> FlatBindingSubjectSet<'a> {
     fn new(binding_count: usize) -> Self {
         if binding_count <= INLINE_BINDING_CAPACITY {
-            Self::Inline([None; INLINE_BINDING_CAPACITY])
+            Self::Inline([BindingSubjectSlot::default(); INLINE_BINDING_CAPACITY])
         } else {
             // The row is already parsed. Reserve once for at most two-thirds occupancy.
             let capacity = (binding_count + binding_count.div_ceil(2)).next_power_of_two();
-            Self::Hashed(vec![None; capacity].into_boxed_slice())
+            Self::Hashed(vec![BindingSubjectSlot::default(); capacity].into_boxed_slice())
         }
     }
 
@@ -270,26 +282,40 @@ impl<'a> FlatBindingSubjectSet<'a> {
         (hash ^ (hash >> 32)) as usize
     }
 
+    fn lookup(&self, name: &str) -> ExpressionHandle {
+        self.probe(name).1
+    }
+
     fn record(&mut self, name: &'a str, subject: ExpressionHandle) -> ExpressionHandle {
+        debug_assert!(subject.is_valid());
+        let (index, previous) = self.probe(name);
+        if !previous.is_valid() {
+            let slots = match self {
+                Self::Inline(slots) => slots.as_mut_slice(),
+                Self::Hashed(slots) => slots.as_mut(),
+            };
+            slots[index] = BindingSubjectSlot { name, subject };
+        }
+        previous
+    }
+
+    // A default subject marks a free slot. Only a read can miss when
+    // every inline slot is occupied, in which case the index is one past it.
+    fn probe(&self, name: &str) -> (usize, ExpressionHandle) {
         let (slots, start) = match self {
-            Self::Inline(slots) => (slots.as_mut_slice(), 0),
+            Self::Inline(slots) => (slots.as_slice(), 0),
             Self::Hashed(slots) => {
                 let start = Self::hash_name(name) & (slots.len() - 1);
-                (slots.as_mut(), start)
+                (slots.as_ref(), start)
             }
         };
-        let (before, after) = slots.split_at_mut(start);
-        for slot in after.iter_mut().chain(before) {
-            match slot {
-                Some((existing, previous)) if *existing == name => return *previous,
-                Some(_) => {}
-                None => {
-                    *slot = Some((name, subject));
-                    return ExpressionHandle::invalid();
-                }
+        for index in (start..slots.len()).chain(0..start) {
+            let slot = &slots[index];
+            if !slot.subject.is_valid() || slot.name == name {
+                return (index, slot.subject);
             }
         }
-        unreachable!("the row's field count bounds the number of distinct bindings")
+        (slots.len(), ExpressionHandle::invalid())
     }
 }
 
@@ -529,6 +555,38 @@ mod tests {
         }
         assert_eq!(subjects.record("nameX", subject(2)), subject(0));
         assert_eq!(subjects.record("center", subject(0)), subject(7));
+        assert!(!subjects.lookup("missing").is_valid());
+        assert_eq!(subjects.lookup("nameX"), subject(0));
+        assert_eq!(subjects.lookup("center"), subject(7));
+    }
+
+    #[test]
+    fn tuple_conflicts_keep_subject_and_field_order() {
+        crate::tests::parse_source(
+            "machine choose() { transition (packet, metadata, flag) { (Packet { source, destination, sequence, priority, length, checksum, version, payload }, Metadata { timestamp, owner, label }, _) -> payload, _ -> 0 } }",
+        );
+        for (source, name) in [
+            (
+                "machine choose() { transition (packet, metadata, flag) { (Packet { source, destination, sequence, priority, length, checksum, version, payload }, Metadata { timestamp, payload, source }, _) -> 0 } }",
+                "payload",
+            ),
+            (
+                "machine choose() { transition (packet, metadata, route) { (Packet { source, payload }, Metadata { timestamp, payload }, Route { source }) -> 0 } }",
+                "payload",
+            ),
+            (
+                "machine choose() { transition (packet, metadata) { (Packet { source, destination, sequence, priority, length, checksum, version, payload, signature }, Metadata { timestamp, signature }) -> 0 } }",
+                "signature",
+            ),
+        ] {
+            let error = crate::tests::parse_error(source);
+            assert_eq!(
+                error.message,
+                format!(
+                    "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
+                )
+            );
+        }
     }
 
     #[test]
@@ -544,5 +602,8 @@ mod tests {
         }
         assert_eq!(subjects.record("field94", subject(0)), subject(2));
         assert_eq!(subjects.record("field32", subject(1)), subject(0));
+        assert!(!subjects.lookup("missing").is_valid());
+        assert_eq!(subjects.lookup("field94"), subject(2));
+        assert!(!subjects.record("missing", subject(3)).is_valid());
     }
 }
