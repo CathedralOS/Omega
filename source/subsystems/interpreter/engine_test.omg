@@ -857,10 +857,15 @@ public machine test_c_numeric_boundaries_positive_and_negative(
 // Test 3: Byte sequences (95, 104, 105, 113, 151, 152, 58, 59, 60, 86)
 // ============================================================================
 
-public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
-    bufs: @mutable EngineTestBufs
-)
-    satisfies EngineTests::run
+machine run_byte_access(
+    bufs: @mutable EngineTestBufs,
+    length_type: |places|::ScalarTypeWire,
+    length: u64,
+    write_index_type: |places|::ScalarTypeWire,
+    read_index_type: |places|::ScalarTypeWire,
+    field_id: u64,
+    field_length_id: u64
+) -> |eng|::RunEvent
     terminates?
     crashes? Trap
 {
@@ -868,7 +873,7 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_off: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 19u32);
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 20u32);
 
     // 1-2: p1 = "hello" (5), p2 = "!" (1)
     let hello_lit: [u8; 5] = "hello";
@@ -917,9 +922,9 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 998u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
-    // 9-10: p5 = "ello", v5 = 4u64
+    // 9-10: p5 = "ello", v5 = claimed equality length
     write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 408u64, 5u64, 20u64, @ello_lit[..]);
-    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 409u64, 5u64, scalar_u64_type(), 4u64, 0u64);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 409u64, 5u64, length_type, length, 0u64);
 
     // 11: Tag 105 ByteSequenceEqual(p4, p5) -> v6 == true
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 410u64, 6u64, scalar_bool_type());
@@ -933,7 +938,7 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
     // 12-14: v7 = 0u64, v8 = 0x04030201u32, Tag 152 ByteSequenceWrite(p3, idx=0, val=v8, len=v3)
-    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 411u64, 7u64, scalar_u64_type(), 0u64, 0u64);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 411u64, 7u64, write_index_type, 0u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 412u64, 8u64, scalar_u32_type(), 0x04030201u64, 0u64);
     write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 413u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 152u8);
@@ -944,8 +949,8 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 997u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
-    // 15: Tag 151 ByteSequenceRead(p3, idx=2 (val 0x03), len=v3) -> v9
-    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 414u64, 10u64, scalar_u64_type(), 2u64, 0u64);
+    // 15-16: Tag 151 ByteSequenceRead(p3, idx=2 (val 0x03), len=v3) -> v9
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 414u64, 10u64, read_index_type, 2u64, 0u64);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 415u64, 9u64, scalar_u8_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 151u8);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3u64, 2u8);
@@ -954,7 +959,7 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 996u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
-    // 16-18: EstablishStructuralLocal p6, StructuralByteSequenceFieldStore(p6, field=77, src=p3, len=v3),
+    // 17-19: EstablishStructuralLocal p6, StructuralByteSequenceFieldStore(p6, field=77, src=p3, len=v3),
     // StructuralByteSequenceFieldLength(p6, field=77) -> v11 == 6
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 416u64, 6u64, 21u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
@@ -977,21 +982,74 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 77u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
+    // Compare the stored field with its source using the observed field length.
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 419u64, 12u64, scalar_bool_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 105u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 6u64, 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], field_id);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], field_length_id);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3u64, 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 920u64);
     let end_off: u64 = writer.offset;
     require_ok(end_off <= 4096u64);
     register_entry_machine(bufs, empty_off, blocks_off, end_off);
 
-    require_ok(is_complete_unit(run_module(bufs, end_off, 0u64, 0u64)));
+    run_module(bufs, end_off, 0u64, 0u64)
+}
+
+public machine test_byte_operand_lengths(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let count: |places|::ScalarTypeWire = scalar_u64_type();
+    // Both operands have four bytes. A shared wrong length must not truncate both.
+    require_ok(is_malformed(run_byte_access(bufs, count, 3u64, count, count, 77u64, 11u64)));
+    require_ok(is_malformed(run_byte_access(bufs, scalar_i64_type(), 4u64, count, count, 77u64, 11u64)));
+    // v5 is four, but field 77 holds six bytes (v11).
+    require_ok(is_malformed(run_byte_access(bufs, count, 4u64, count, count, 77u64, 5u64)));
+    // A matching count cannot supply a missing field.
+    require_ok(is_malformed(run_byte_access(bufs, count, 4u64, count, count, 78u64, 11u64)));
+}
+
+public machine test_byte_access_index_types(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let count: |places|::ScalarTypeWire = scalar_u64_type();
+    require_ok(is_malformed(run_byte_access(bufs, count, 4u64, scalar_u32_type(), count, 77u64, 11u64)));
+    require_ok(is_malformed(run_byte_access(bufs, count, 4u64, count, scalar_i64_type(), 77u64, 11u64)));
+}
+
+public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let count: |places|::ScalarTypeWire = scalar_u64_type();
+    require_ok(is_complete_unit(run_byte_access(bufs, count, 4u64, count, count, 77u64, 11u64)));
     // v3=6 (slot 2), v4=true (slot 3), v6=true (slot 5), v9=3u8 (slot 9), v11=6 (slot 10)
     require_ok(bufs.vm.scalar_vals[2u64].lo == 6u64);
     require_ok(bufs.vm.scalar_vals[3u64].lo == 1u64);
     require_ok(bufs.vm.scalar_vals[5u64].lo == 1u64);
     require_ok(bufs.vm.scalar_vals[9u64].lo == 3u64);
     require_ok(bufs.vm.scalar_vals[10u64].lo == 6u64);
+    require_ok(bufs.vm.scalar_vals[11u64].lo == 1u64);
 
     // Negative twin 1: invalid UTF-8 + NUL byte predicate checks return false
-    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off_2: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_off_2: u64 = writer.offset;
