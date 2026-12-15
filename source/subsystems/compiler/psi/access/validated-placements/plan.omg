@@ -264,6 +264,34 @@ machine validate_observation_rows(
     }
 }
 
+machine governed_fields_strictly_ascending_step(
+    fields: @[GovernedFieldRef],
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    transition idx == fields.length {
+        true -> true,
+        false -> {
+            transition fields[idx - 1u64].handle < fields[idx].handle {
+                false -> false,
+                true -> governed_fields_strictly_ascending_step(fields, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine governed_fields_strictly_ascending(
+    fields: @[GovernedFieldRef]
+) -> bool {
+    transition fields.length <= 1u64 {
+        true -> true,
+        false -> governed_fields_strictly_ascending_step(fields, 1u64)
+    }
+}
+
 // Mirrors `plan.rs::normalize_access_plan` validation rules 1:1.
 public machine validate_access_plan_rules(
     plan: AccessPlanSummary,
@@ -283,19 +311,23 @@ public machine validate_access_plan_rules(
     };
     match !issuance_ok {
         true -> PLAN_ERR_BAD_CALLER,
-        false -> {
-            let r_status: u8 = validate_caller_rows(readers, plan.root_handle, fields, callers, 0u64);
-            match r_status != PLAN_OK {
-                true -> r_status,
+        false ->
+            match !governed_fields_strictly_ascending(fields) {
+                true -> PLAN_ERR_MISSING_REGION,
                 false -> {
-                    let w_status: u8 = validate_caller_rows(writers, plan.root_handle, fields, callers, 0u64);
-                    match w_status != PLAN_OK {
-                        true -> w_status,
-                        false -> validate_observation_rows(observations, fields, 0u64)
+                    let r_status: u8 = validate_caller_rows(readers, plan.root_handle, fields, callers, 0u64);
+                    match r_status != PLAN_OK {
+                        true -> r_status,
+                        false -> {
+                            let w_status: u8 = validate_caller_rows(writers, plan.root_handle, fields, callers, 0u64);
+                            match w_status != PLAN_OK {
+                                true -> w_status,
+                                false -> validate_observation_rows(observations, fields, 0u64)
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 

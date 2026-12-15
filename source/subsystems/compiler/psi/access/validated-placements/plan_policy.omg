@@ -49,8 +49,9 @@ public machine validate_region_access_spec(
 ) -> u8
     reaches none
 {
-    let perms_bad: bool = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation == |af|::OBS_ATOMIC
-        || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read && spec.permissions.take)));
+    let perms_bad: bool = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |af|::OBS_ATOMIC
+        || spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read
+        && spec.permissions.take)));
     transition perms_bad {
         true -> |af|::ADM_INVALID_REGION_PERMISSIONS,
         _ -> {
@@ -82,93 +83,8 @@ public machine validate_entry_policy(
         swap: false,
         atomic_mask: 0u16
     };
-    transition {
-        spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE ->
-            PolicyValidationResult {
-                status: |af|::ADM_OK,
-                is_accessible: false,
-                transfer_width_bits: 0u16,
-                observation: |af|::OBS_STABLE,
-                permissions: zero_perms,
-                exposure: spec.exposure
-            },
-        spec.kind == |af|::FIELD_ACCESS_REGION ->
-            PolicyValidationResult {
-                status: |af|::ADM_INVALID_REGION_PERMISSIONS,
-                is_accessible: false,
-                transfer_width_bits: 0u16,
-                observation: |af|::OBS_STABLE,
-                permissions: zero_perms,
-                exposure: spec.exposure
-            },
-        spec.kind == |af|::FIELD_ACCESS_STABLE -> {
-            let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
-                read: spec.permissions.read,
-                write: spec.permissions.write,
-                take: spec.permissions.take,
-                swap: spec.permissions.swap,
-                atomic_mask: 0u16
-            };
-            transition |af|::permissions_any(perms) {
-                false ->
-                    PolicyValidationResult {
-                        status: |af|::ADM_NO_OPERATION,
-                        is_accessible: false,
-                        transfer_width_bits: 0u16,
-                        observation: |af|::OBS_STABLE,
-                        permissions: zero_perms,
-                        exposure: spec.exposure
-                    },
-                true -> check_transfer_width(spec.transfer_width_bits, |af|::OBS_STABLE, perms, spec.exposure)
-            }
-        },
-        spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
-            transition spec.external_read == |af|::EXTERNAL_READ_NONE && !spec.external_write {
-                true ->
-                    PolicyValidationResult {
-                        status: |af|::ADM_NO_OPERATION,
-                        is_accessible: false,
-                        transfer_width_bits: 0u16,
-                        observation: |af|::OBS_EXTERNAL,
-                        permissions: zero_perms,
-                        exposure: spec.exposure
-                    },
-                _ -> {
-                    let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
-                        read: spec.external_read == |af|::EXTERNAL_READ_READ,
-                        write: spec.external_write,
-                        take: spec.external_read == |af|::EXTERNAL_READ_TAKE,
-                        swap: false,
-                        atomic_mask: 0u16
-                    };
-                    check_transfer_width(spec.transfer_width_bits, |af|::OBS_EXTERNAL, perms, spec.exposure)
-                }
-            }
-        },
-        spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
-            transition spec.permissions.atomic_mask == 0u16 {
-                true ->
-                    PolicyValidationResult {
-                        status: |af|::ADM_NO_OPERATION,
-                        is_accessible: false,
-                        transfer_width_bits: 0u16,
-                        observation: |af|::OBS_ATOMIC,
-                        permissions: zero_perms,
-                        exposure: spec.exposure
-                    },
-                _ -> {
-                    let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
-                        read: false,
-                        write: false,
-                        take: false,
-                        swap: false,
-                        atomic_mask: spec.permissions.atomic_mask
-                    };
-                    check_transfer_width(spec.transfer_width_bits, |af|::OBS_ATOMIC, perms, spec.exposure)
-                }
-            }
-        },
-        _ ->
+    transition spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE {
+        true ->
             PolicyValidationResult {
                 status: |af|::ADM_NO_OPERATION,
                 is_accessible: false,
@@ -176,7 +92,106 @@ public machine validate_entry_policy(
                 observation: |af|::OBS_STABLE,
                 permissions: zero_perms,
                 exposure: spec.exposure
+            },
+        false -> {
+            transition {
+                spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE ->
+                    PolicyValidationResult {
+                        status: |af|::ADM_OK,
+                        is_accessible: false,
+                        transfer_width_bits: 0u16,
+                        observation: |af|::OBS_STABLE,
+                        permissions: zero_perms,
+                        exposure: spec.exposure
+                    },
+                spec.kind == |af|::FIELD_ACCESS_REGION ->
+                    PolicyValidationResult {
+                        status: |af|::ADM_INVALID_REGION_PERMISSIONS,
+                        is_accessible: false,
+                        transfer_width_bits: 0u16,
+                        observation: |af|::OBS_STABLE,
+                        permissions: zero_perms,
+                        exposure: spec.exposure
+                    },
+                spec.kind == |af|::FIELD_ACCESS_STABLE -> {
+                    let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                        read: spec.permissions.read,
+                        write: spec.permissions.write,
+                        take: spec.permissions.take,
+                        swap: spec.permissions.swap,
+                        atomic_mask: 0u16
+                    };
+                    transition spec.permissions.atomic_mask == 0u16 && |af|::permissions_any(perms) {
+                        false ->
+                            PolicyValidationResult {
+                                status: |af|::ADM_NO_OPERATION,
+                                is_accessible: false,
+                                transfer_width_bits: 0u16,
+                                observation: |af|::OBS_STABLE,
+                                permissions: zero_perms,
+                                exposure: spec.exposure
+                            },
+                        true -> check_transfer_width(spec.transfer_width_bits, |af|::OBS_STABLE, perms, spec.exposure)
+                    }
+                },
+                spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
+                    transition spec.external_read > |af|::EXTERNAL_READ_TAKE || (spec.external_read == |af|::EXTERNAL_READ_NONE && !spec.external_write) {
+                        true ->
+                            PolicyValidationResult {
+                                status: |af|::ADM_NO_OPERATION,
+                                is_accessible: false,
+                                transfer_width_bits: 0u16,
+                                observation: |af|::OBS_EXTERNAL,
+                                permissions: zero_perms,
+                                exposure: spec.exposure
+                            },
+                        _ -> {
+                            let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                                read: spec.external_read == |af|::EXTERNAL_READ_READ,
+                                write: spec.external_write,
+                                take: spec.external_read == |af|::EXTERNAL_READ_TAKE,
+                                swap: false,
+                                atomic_mask: 0u16
+                            };
+                            check_transfer_width(spec.transfer_width_bits, |af|::OBS_EXTERNAL, perms, spec.exposure)
+                        }
+                    }
+                },
+                spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
+                    transition spec.permissions.atomic_mask == 0u16 || spec.permissions.read || spec.permissions.write || spec.permissions.take
+                            || spec.permissions.swap {
+                        true ->
+                            PolicyValidationResult {
+                                status: |af|::ADM_NO_OPERATION,
+                                is_accessible: false,
+                                transfer_width_bits: 0u16,
+                                observation: |af|::OBS_ATOMIC,
+                                permissions: zero_perms,
+                                exposure: spec.exposure
+                            },
+                        _ -> {
+                            let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                                read: false,
+                                write: false,
+                                take: false,
+                                swap: false,
+                                atomic_mask: spec.permissions.atomic_mask
+                            };
+                            check_transfer_width(spec.transfer_width_bits, |af|::OBS_ATOMIC, perms, spec.exposure)
+                        }
+                    }
+                },
+                _ ->
+                    PolicyValidationResult {
+                        status: |af|::ADM_NO_OPERATION,
+                        is_accessible: false,
+                        transfer_width_bits: 0u16,
+                        observation: |af|::OBS_STABLE,
+                        permissions: zero_perms,
+                        exposure: spec.exposure
+                    }
             }
+        }
     }
 
     machine check_transfer_width(
@@ -245,7 +260,8 @@ public machine logical_extent_covers_effect(
                                             transition fragments.length == 1u64 {
                                                 true -> {
                                                     let f: |af|::LogicalFieldFragment = fragments[0];
-                                                    f.layout_bit_offset == effect_start_bits && f.source_bit_offset == 0u64 && f.width_bits == total_bits
+                                                    f.width_bits > 0u64 && f.layout_bit_offset == effect_start_bits && f.source_bit_offset == 0u64
+                                                        && f.width_bits == total_bits
                                                 },
                                                 _ -> {
                                                     transition covers_sorted_linear(fragments, effect_start_bits, effect_end_bits, 0u64, 0u64) {

@@ -311,7 +311,76 @@ public machine test_target_context_and_admission_lookups()
         },
         |tl|::LifecyclePlanView { boundary: 5u32, has_target: true, target: make_match_input() }
     ];
-    mutable dup_bounds: [u32; 2] = [0u32, 0u32];
+    mutable dup_bounds: [u32; 2] = [99u32, 99u32];
     let adm_dup: |tl|::LifecycleAdmissionResult = |tl|::admit_lifecycle_plans(@dup_plans[..], @target, @pool[..], @mutable dup_bounds[..]);
-    require_true(adm_dup.status == |tl|::LAYOUT_ERR_INVALID_LIFECYCLE && adm_dup.duplicate_boundary && adm_dup.failed_boundary == 5u32);
+    require_true(adm_dup.status == |tl|::LAYOUT_ERR_INVALID_LIFECYCLE && adm_dup.duplicate_boundary && adm_dup.failed_boundary == 5u32 && adm_dup.admitted_count == 0u64
+        && dup_bounds[0u64] == 99u32 && dup_bounds[1u64] == 99u32);
+
+    // Non-adjacent duplicate lifecycle boundaries [1, 2, 1] fail closed without mutating out_boundaries.
+    let nonadj_dup_plans: [|tl|::LifecyclePlanView; 3] = [
+        |tl|::LifecyclePlanView {
+            boundary: 1u32,
+            has_target: false,
+            target: make_match_input()
+        },
+        |tl|::LifecyclePlanView { boundary: 2u32, has_target: true, target: make_match_input() },
+        |tl|::LifecyclePlanView { boundary: 1u32, has_target: true, target: make_match_input() }
+    ];
+    mutable nonadj_bounds: [u32; 3] = [77u32, 77u32, 77u32];
+    let adm_nonadj: |tl|::LifecycleAdmissionResult = |tl|::admit_lifecycle_plans(@nonadj_dup_plans[..], @target, @pool[..], @mutable nonadj_bounds[..]);
+    require_true(adm_nonadj.status == |tl|::LAYOUT_ERR_INVALID_LIFECYCLE && adm_nonadj.duplicate_boundary && adm_nonadj.failed_boundary == 1u32
+        && adm_nonadj.admitted_count == 0u64 && nonadj_bounds[0u64] == 77u32 && nonadj_bounds[1u64] == 77u32 && nonadj_bounds[2u64] == 77u32);
+
+    // Mid-stream invalid lifecycle target fails closed without mutating out_boundaries.
+    mutable bad_target_input: |tl|::TargetLayoutInput = make_match_input();
+    bad_target_input.pointer_size = 4u64;
+    let mid_fail_plans: [|tl|::LifecyclePlanView; 2] = [
+        |tl|::LifecyclePlanView {
+            boundary: 1u32,
+            has_target: false,
+            target: make_match_input()
+        },
+        |tl|::LifecyclePlanView { boundary: 2u32, has_target: true, target: bad_target_input }
+    ];
+    mutable mid_fail_bounds: [u32; 2] = [88u32, 88u32];
+    let adm_mid_fail: |tl|::LifecycleAdmissionResult = |tl|::admit_lifecycle_plans(@mid_fail_plans[..], @target, @pool[..], @mutable mid_fail_bounds[..]);
+    require_true(adm_mid_fail.status == |tl|::LAYOUT_ERR_INVALID_LIFECYCLE && !adm_mid_fail.duplicate_boundary && adm_mid_fail.failed_boundary == 2u32
+        && adm_mid_fail.lifecycle_reason == |tl|::LIFECYCLE_ERR_POINTER_GEOMETRY && adm_mid_fail.admitted_count == 0u64 && mid_fail_bounds[0u64] == 88u32
+        && mid_fail_bounds[1u64] == 88u32);
+
+    // OOB head/tail and unsorted realizations fail closed instead of falling through into binary search.
+    mutable oob_realizations: [|tl|::RealizationFacts; 3] = realizations;
+    oob_realizations[0u64].target_start = 100u64;
+    let oob_head_res: |tl|::OptU64 = |tl|::find_realization_for_target(@oob_realizations[..], 11u64, 12u64, @pool[..]);
+    let unsorted_realizations: [|tl|::RealizationFacts; 2] = [
+        |tl|::RealizationFacts {
+            target_start: 23u64,
+            target_len: 11u64,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true,
+            is_tagged: true
+        },
+        |tl|::RealizationFacts {
+            target_start: 0u64,
+            target_len: 11u64,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true,
+            is_tagged: false
+        }
+    ];
+    let unsorted_real_res: |tl|::OptU64 = |tl|::find_realization_for_target(@unsorted_realizations[..], 0u64, 11u64, @pool[..]);
+    require_true(!oob_head_res.found && !unsorted_real_res.found);
+
+    // Unsorted or duplicate resolved record IDs fail closed even when dense probe would match.
+    let dup_rec_ids: [u32; 3] = [2u32, 2u32, 3u32];
+    let unsorted_rec_ids: [u32; 3] = [3u32, 2u32, 1u32];
+    let dup_rec_res: |tl|::OptU64 = |tl|::find_resolved_record(@dup_rec_ids[..], 2u32);
+    let unsorted_rec_res: |tl|::OptU64 = |tl|::find_resolved_record(@unsorted_rec_ids[..], 2u32);
+    require_true(!dup_rec_res.found && !unsorted_rec_res.found);
 }
