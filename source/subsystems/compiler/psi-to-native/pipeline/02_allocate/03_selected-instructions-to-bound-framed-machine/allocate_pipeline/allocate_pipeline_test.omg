@@ -432,6 +432,67 @@ public machine test_parameter_survives_a_call(
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0u8);
 }
 
+// Six values span six separate calls. SysV has five saved slots, but
+// these lifetimes do not overlap. Counting the crossing bits alone would
+// incorrectly force the spill path.
+public machine test_disjoint_call_crossings_share_one_saved_register(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+    bufs.selected.functions[0].parameter_count = 0u64;
+    bufs.selected.blocks[0].instructions_len = 18u64;
+    bufs.selected.instruction_count = 18u64;
+    bufs.selected.vreg_count = 18u64;
+    bufs.selected.terminators[0].condition_vreg = 18u64;
+    fill_calls(@mutable bufs.selected, 0u64);
+    let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.spilled_vreg_count == 0u64 && bufs.bound.callee_saved_count == 1u64);
+    require_ok(bufs.bound.instructions[0].destination_preg == bufs.bound.instructions[15].destination_preg);
+    require_ok(bufs.bound.instructions[17].source_left_preg == bufs.bound.instructions[15].destination_preg);
+    require_ok(bufs.bound.instructions[17].source_left_preg != bufs.bound.instructions[17].source_right_preg);
+
+    machine fill_calls(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        start: u64
+    )
+        requires start <= 18u64
+        terminates by 18u64 - start
+    {
+        transition start <= 15u64 {
+            false -> {},
+            true -> {
+                program.instructions[start] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    immediate_value: start + 1u64,
+                    destination_vreg: start + 1u64,
+                    ..
+                };
+                program.instructions[start + 1u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    call_target_id: 2u64,
+                    destination_vreg: start + 2u64,
+                    ..
+                };
+                program.instructions[start + 2u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_ADD_RR,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    source_left_vreg: start + 1u64,
+                    source_right_vreg: start + 2u64,
+                    destination_vreg: start + 3u64,
+                    ..
+                };
+                fill_calls(program, start + 3u64)
+            }
+        }
+    }
+}
+
 public machine test_second_liveness_word_and_call_result(
     bufs: @mutable AllocateTestBuffers
 )
