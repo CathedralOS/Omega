@@ -1705,7 +1705,14 @@ machine omega_identifier_end(source: @[u8], first: i32) -> i32 {
         transition index < source.len { true -> classify(index) _ -> return index }
     }
     machine classify(index: i32) {
-        transition omega_is_identifier_continue(source[index]) { 1 -> scan(index + 1) _ -> return index }
+        let byte: i32 = source[index];
+        transition (byte >= 'a') && (byte <= 'z') {
+            true -> scan(index + 1)
+            _ -> other(index, byte)
+        }
+    }
+    machine other(index: i32, byte: i32) {
+        transition omega_is_identifier_continue(byte) { 1 -> scan(index + 1) _ -> return index }
     }
 }
 
@@ -1715,6 +1722,13 @@ machine omega_whitespace_end(source: @[u8], first: i32) -> i32 {
         transition index < source.len { true -> classify(index) _ -> return index }
     }
     machine classify(index: i32) {
-        transition omega_is_whitespace(source[index]) { 1 -> scan(index + 1) _ -> return index }
+        let byte: i32 = source[index];
+        transition byte == ' ' {
+            true -> scan(index + 1)
+            _ -> other(index, byte)
+        }
+    }
+    machine other(index: i32, byte: i32) {
+        transition omega_is_whitespace(byte) { 1 -> scan(index + 1) _ -> return index }
     }
 }
