@@ -201,7 +201,7 @@ machine check_boundary_catalog_loop(
             match c.boundary == boundary {
                 false -> check_boundary_catalog_loop(boundary, candidates, index + 1u64, found_any, req_id),
                 true ->
-                    match c.req_id == 0u64 {
+                    match c.req_id == 0u64 || c.decl_id == 0u64 || c.provider_id == 0u64 || c.machine_id == 0u64 {
                         true -> CatalogCheck { valid: false, found_any: true, req_id: 0u64 },
                         false ->
                             match !found_any {
@@ -258,13 +258,18 @@ public machine select_candidate_for_boundary(
     candidates: @[CandidateRow],
     selected: @[SelectedRow]
 ) -> CandidateMatchResult {
-    let cat: CatalogCheck = check_boundary_catalog_loop(boundary, candidates, 0u64, false, 0u64);
-    match cat.valid {
-        false -> CandidateMatchResult { status: MATCH_INVALID_CATALOG, machine_id: 0u64 },
-        true ->
-            match has_selected_req_loop(selected, cat.req_id, 0u64) {
-                false -> CandidateMatchResult { status: MATCH_MISSING_SELECTED, machine_id: 0u64 },
-                true -> find_exact_candidate_loop(boundary, candidates, selected, 0u64, 0u64, 0u64)
+    match boundary == 0u64 {
+        true -> CandidateMatchResult { status: MATCH_INVALID_CATALOG, machine_id: 0u64 },
+        false -> {
+            let cat: CatalogCheck = check_boundary_catalog_loop(boundary, candidates, 0u64, false, 0u64);
+            match cat.valid {
+                false -> CandidateMatchResult { status: MATCH_INVALID_CATALOG, machine_id: 0u64 },
+                true ->
+                    match has_selected_req_loop(selected, cat.req_id, 0u64) {
+                        false -> CandidateMatchResult { status: MATCH_MISSING_SELECTED, machine_id: 0u64 },
+                        true -> find_exact_candidate_loop(boundary, candidates, selected, 0u64, 0u64, 0u64)
+                    }
             }
+        }
     }
 }
