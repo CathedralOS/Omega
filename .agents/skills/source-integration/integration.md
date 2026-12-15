@@ -50,6 +50,14 @@ assignment. Keep exact signed publication closed until those checks pass.
 For unsuffixed comparisons include a literal outside the carrier range.
 The same value with a wider explicit suffix tests mixed order instead.
 
+When exact subtraction crosses zero, follow the result through another
+store, multiply and add. Stage 06 records `exact_arithmetic_proved` for
+publication separately from `value_has_bounds`. A known negative word can
+carry a proof without an unsigned interval. Check `0i8 - 64i8` multiplied
+by two, then subtract one or multiply by negative one to require refusal.
+Check zero multiplication, cancellation, and the i64 minimum independently.
+Use the full checker test manifest before the two scoped application builds.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
