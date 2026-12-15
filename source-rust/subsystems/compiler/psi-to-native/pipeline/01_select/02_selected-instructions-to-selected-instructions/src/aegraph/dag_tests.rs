@@ -1118,3 +1118,74 @@ fn removing_a_body_preserves_shifted_ranges_without_restoring_obsolete_facts() {
     let restored = crate::rewritten_plan(&shortened, vec![first, second]);
     assert_eq!(restored.contracts, shortened.contracts);
 }
+
+#[test]
+fn packed_promotion_tracks_entry_words_across_dead_register_compaction() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    use std::sync::Arc;
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (register, upper, redundant) in [(1, 255, true), (1, 256, false), (0, 255, false)] {
+            let (mut program, environment) =
+                byte_extension_program(target, true, selected_input_range(register, upper));
+            let plan = Arc::make_mut(&mut program.plan);
+            let function = &mut plan.functions[0];
+            // Both extensions read entry word 1. The unused byte in 0 is
+            // always bounded by 255. Pruning it gives its ID to the input.
+            function.virtual_registers.swap(0, 1);
+            function.virtual_registers[0].id = VirtualRegisterId(0);
+            function.virtual_registers[1].id = VirtualRegisterId(1);
+            let rows = &mut function.blocks[0].instructions;
+            let mut dead = rows[1].clone();
+            dead.id = rows[0].id;
+            dead.operands[1].virtual_register = VirtualRegisterId(0);
+            rows[0] = dead;
+            selected_instructions::verify_selected_function_invariants(function).unwrap();
+            crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
+                std::slice::from_mut(function),
+                &environment,
+                Some(&plan.contracts),
+            )
+            .unwrap();
+            selected_instructions::verify_selected_function_invariants(function).unwrap();
+            assert!(matches!(
+                function.virtual_registers[0].origin,
+                selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+            ));
+            let kinds = function.blocks[0]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>();
+            if redundant {
+                assert_eq!(kinds, [Kind::BitwiseNotI64]);
+            } else {
+                assert_eq!(kinds, [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+            }
+        }
+    }
+}
+
+#[test]
+fn entry_remap_rejects_a_different_source_and_drops_block_refinements() {
+    use selected_instructions::{SelectedBlockId, VirtualRegisterOrigin};
+    use std::sync::Arc;
+
+    let (mut function, _, _, _) = extend_byte_then_invert(NativeTarget::linux_x64(), false);
+    let original = Arc::clone(&function.contracts);
+    let mut selected = selected_input_range(0, 256);
+    selected.block_offsets = Arc::from([0, 1]);
+    selected.block_entries = selected_input_range(0, 255).register_ranges;
+    let entry = EntryRanges::with_selected(&selected);
+    let remapped = entry.remap_parameters(&original, &function).unwrap();
+    assert_eq!(
+        remapped.range_at_block(VirtualRegisterId(0), SelectedBlockId(0)),
+        selected.register_range(VirtualRegisterId(0))
+    );
+
+    function.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        parameter_index: 0,
+        source_value: semantic_vocabulary::ValueId::new(900).unwrap(),
+    };
+    assert!(entry.remap_parameters(&original, &function).is_none());
+}
