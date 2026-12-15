@@ -41,18 +41,25 @@ public machine take_integer_literal(
 ) -> IntegerResult {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
-        true -> parse_integer_literal(source, stream, cursor, |tokens|::decode_integer_literal_kind(code)),
+        true ->
+            parse_integer_literal(
+                source,
+                |tokens|::stream_span(stream, cursor.pos),
+                |tokens|::decode_integer_literal_kind(code),
+                |input|::cursor_advance(stream, cursor)
+            ),
         false -> IntegerResult::Invalid
     }
 }
 
-machine parse_integer_literal(
+// A static argument may have already located its delimiter. Reuse that
+// cursor so comments following the number are skipped only once.
+public machine parse_integer_literal(
     source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    kind: |tokens|::IntegerLiteralKind
+    span: |tokens|::TokenSpan,
+    kind: |tokens|::IntegerLiteralKind,
+    rest: |input|::ParserCursor
 ) -> IntegerResult {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
     let radix: u8 = match kind.base {
         |tokens|::NUM_BASE_BINARY -> |numbers|::RADIX_BINARY,
@@ -97,7 +104,7 @@ machine parse_integer_literal(
                                     start: (span.start as u64) + prefix,
                                     end: (span.start as u64) + prefix + end
                                 },
-                                rest: |input|::cursor_advance(stream, cursor)
+                                rest: rest
                             }
                         }
                     }

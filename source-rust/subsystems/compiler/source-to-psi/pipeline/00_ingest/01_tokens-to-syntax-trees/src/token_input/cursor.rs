@@ -516,6 +516,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     fn take_parsed_integer(self, expected: &str) -> Result<(IntegerLiteral, Self), ParseError> {
+        let literal = self.current_integer(expected)?;
+        Ok((literal, self.advanced_range(self.start + 1, self.end)))
+    }
+
+    /// Decode without advancing when the caller already located the next token.
+    pub(crate) fn current_integer(self, expected: &str) -> Result<IntegerLiteral, ParseError> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
@@ -528,14 +534,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return Err(diagnostics::expected(self, token, expected));
         };
         let integer_spelling = self.stream.spelling(self.start as usize);
-        let literal = parse_integer_literal(integer_spelling, integer_kind).map_err(|message| {
+        parse_integer_literal(integer_spelling, integer_kind).map_err(|message| {
             ParseError::with_kind(
                 crate::ParseRefusalKind::InvalidIntegerLiteral,
                 message,
                 SourceSpan::new(self.source_id, self.stream.span(self.start as usize)),
             )
-        })?;
-        Ok((literal, self.advanced_range(self.start + 1, self.end)))
+        })
     }
 
     pub(crate) fn take_integer(self) -> Result<(i64, Self), ParseError> {

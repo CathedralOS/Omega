@@ -234,6 +234,34 @@ machine test_static_integers_fit_a_full_expression_page()
     };
 }
 
+machine test_invalid_static_integer_rejects_the_list_without_requesting_an_expression()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "::<42,0xffu0>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
+    let hexadecimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, decimal, 3u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 5u32));
+    check(|tokens|::stream_push_raw(@mutable stream, hexadecimal, 6u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 12u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 13u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 14u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable table: |values|::ExpressionTable;
+    mutable pending: |static_calls|::Pending;
+    pending.count = 1;
+    table.static_count = 1u32;
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) in |static_calls|::Result::Invalid);
+    check(pending.count == 1 && pending.depth == 0 && table.static_count == 1 && table.count == 0);
+}
+
 machine test_evidence_projection_fits_a_full_path_page()
     satisfies ExpressionListTests::run
     crashes? Trap

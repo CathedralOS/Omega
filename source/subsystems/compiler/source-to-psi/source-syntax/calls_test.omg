@@ -1123,6 +1123,26 @@ public machine test_static_addition_keeps_both_operands_and_the_operator()
         _ -> check(false)
     };
     check_static_addition(@file, 42, 1);
+    check(|syntax|::parse_text("machine prepare_buffer() { reserve_bytes::<0xffu32 /* gap */ + 1u32>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check_static_addition(@file, 255, 1);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
+            check(value.has_landing && digits.start == 45 && digits.end == 47);
+            check(spelling_end == 50);
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_invalid_integer_arguments_rewind_the_entire_call()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine prepare_buffer() { reserve_bytes::<42,0xffu0 /* gap */>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine prepare_buffer() { reserve_bytes::<42,0xffu0 + 1>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
 }
 
 public machine test_static_integer_values_rewind_the_expression_probe()
