@@ -3,6 +3,8 @@
 // Machine signatures and bodies use the same nested machine traversal.
 
 use mathematical_predicates.omg as predicates;
+use {typed_trees_static_operand_binding}/static_operand_binding.omg as binding;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars.omg;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -561,6 +563,96 @@ public machine lower_type_reference(
     lower_type_or_application(tables, resolved, handle, 0, |rel|::PageHandleSpan { .. }, typed)
 }
 
+// Source syntax and static operand binding use different encodings.
+machine binding_multiplicity(
+    value: u8
+) -> u8 {
+    match {
+        value == |semantics|::MULTIPLICITY_UNRESTRICTED -> |binding|::MULT_UNRESTRICTED,
+        value == |semantics|::MULTIPLICITY_LINEAR -> |binding|::MULT_LINEAR,
+        _ -> |binding|::MULT_AFFINE
+    }
+}
+
+machine stored_multiplicity(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    ty: u32,
+    fuel: u32
+) -> u8
+    terminates by fuel
+{
+    let kind: u8 = |tside|::type_kind(pool, ty);
+    let inner: u32 = |tside|::type_data_a(pool, ty);
+    transition {
+        fuel == 0 -> |binding|::MULT_AFFINE,
+        kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE || kind == |tside|::TY_KIND_GENERIC_PARAM ->
+            match inner > 0 && (inner as u64) <= resolved.multiplicity.length {
+                true -> binding_multiplicity(resolved.multiplicity[(inner - 1) as u64]),
+                false -> |binding|::MULT_AFFINE
+            },
+        kind == |tside|::TY_KIND_ARRAY -> stored_multiplicity(resolved, pool, inner, fuel - 1),
+        kind == |tside|::TY_KIND_REFERENCE ->
+            match |tside|::type_data_b(pool, ty) == |tside|::REF_ACCESS_SHARED {
+                true -> |binding|::MULT_UNRESTRICTED,
+                false -> |binding|::MULT_AFFINE
+            },
+        kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_MACHINE ->
+            |binding|::MULT_UNRESTRICTED,
+        _ -> |binding|::MULT_AFFINE
+    }
+}
+
+machine bound_argument_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    index: u64
+) -> u32 {
+    transition index > 0 && index <= typed.static_types.length {
+        true -> typed.static_types[index - 1],
+        false -> |tside|::TYPE_NONE
+    }
+}
+
+machine check_type_bounds(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    formals: |rel|::PageHandleSpan,
+    arguments: |rel|::PageHandleSpan,
+    offset: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= arguments.count
+    terminates by arguments.count - offset
+{
+    transition offset < arguments.count && |tside|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let formal: u64 = (formals.start.arena_index as u64) + (offset as u64);
+            let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
+            let ty: u32 = bound_argument_type(typed, index);
+            transition {
+                formal == 0 || formal > 4294967295u64 || ty == |tside|::TYPE_NONE || formals.count != arguments.count ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                _ -> {
+                    let binder: u64 = |rside|::find_child_by_decl_and_kind(resolved, owner, (formal - 1) as u32, |rside|::KIND_GENERIC_PARAM) as u64;
+                    transition binder > 0 && binder <= resolved.multiplicity.length {
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                        true -> {
+                            let parameter: u32 = typed.sym_types[binder - 1];
+                            let required: u8 = binding_multiplicity(resolved.multiplicity[binder - 1]);
+                            let actual: u8 = stored_multiplicity(resolved, @typed.pool, ty, typed.pool.count);
+                            transition |binding|::type_argument_meets_bounds(required, actual) == |binding|::BIND_OK {
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, parameter, ty),
+                                true -> check_type_bounds(resolved, owner, formals, arguments, offset + 1, typed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The same worklist expands nested type references in static call
 // arguments. Finish all children before allocating the owner's argument span.
 public machine lower_type_or_application(
@@ -577,6 +669,15 @@ public machine lower_type_or_application(
             stack.len = 0;
             type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
             drain(tables, resolved, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+            let id: u64 = owner as u64;
+            match id > 0 && id <= |rside|::MAX_SYMBOLS {
+                true ->
+                    match resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE && resolved.generic_binders[id - 1].bounded {
+                        true -> check_type_bounds(resolved, owner, resolved.type_parameters[id - 1], arguments, 0, typed),
+                        false -> {}
+                    },
+                false -> {}
+            };
             instance_type(tables, owner, arguments, STATIC_FINISH, @mutable stack, typed)
         },
         handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
