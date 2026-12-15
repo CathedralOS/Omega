@@ -361,3 +361,65 @@ public machine test_deferred_index_head_cycle_detection()
         @mutable stack[..]
     ));
 }
+
+public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+{
+    // 20-block linear CFG (> MAX_AUDIT_BLOCKS = 16): B0 -> B1 -> ... -> B19.
+    // B19 kills the unit -> audit succeeds over dirty 20-element scratch slices.
+    mutable blocks: [|dc|::UnitAuditBlock; 20];
+    mutable insts: [|dc|::UnitAuditInst; 20];
+    mutable visited: [bool; 20];
+    mutable queue: [u64; 20];
+    init_chain(@mutable blocks[..], @mutable insts[..], @mutable visited[..], @mutable queue[..], 0u64);
+    insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
+    require_true(|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable visited[..], @mutable queue[..]));
+
+    // If B19 instead uses the unit before any kill -> audit rejects (false).
+    insts[19u64] = |dc|::UnitAuditInst { uses_unit: true, kills_unit: false };
+    require_true(!|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable visited[..], @mutable queue[..]));
+
+    // Undersized scratch slices (19 < 20) fail closed (false) even when B19 kills.
+    insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
+    mutable short_visited: [bool; 19];
+    mutable short_queue: [u64; 19];
+    require_true(!|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable short_visited[..], @mutable queue[..]));
+    require_true(!|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable visited[..], @mutable short_queue[..]));
+
+    machine init_chain(
+        blocks: @mutable [|dc|::UnitAuditBlock],
+        insts: @mutable [|dc|::UnitAuditInst],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        i: u64
+    )
+        requires blocks.length == 20u64 && insts.length == 20u64 && visited.length == 20u64 && queue.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                let sc: u64 = match i < 19u64 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let s0: u64 = match i < 19u64 {
+                    true -> i + 1u64,
+                    _ -> 0u64
+                };
+                blocks[i] = |dc|::UnitAuditBlock {
+                    inst_start: i,
+                    inst_len: 1u64,
+                    succ_0: s0,
+                    succ_1: 0u64,
+                    succ_count: sc
+                };
+                insts[i] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: false };
+                visited[i] = true;
+                queue[i] = 19u64;
+                init_chain(blocks, insts, visited, queue, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
