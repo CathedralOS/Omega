@@ -306,12 +306,18 @@ public machine mode_matches_backing(
         && backing == BACKING_OWNED) || (mode == MODE_RECEIVER && backing == BACKING_RECEIVER)
 }
 
+machine is_known_entry_mode(
+    mode: u64
+) -> bool {
+    mode == MODE_LOADER_STACK || mode == MODE_LINUX_ARGUMENTS || mode == MODE_OWNED_STACK || mode == MODE_RECEIVER
+}
+
 public machine is_internal_body_fixup(
     is_body_destination: bool,
     mode: u64,
     is_aarch64: bool
 ) -> bool {
-    is_body_destination && (mode != MODE_RECEIVER || is_aarch64)
+    is_body_destination && (mode == MODE_LOADER_STACK || mode == MODE_LINUX_ARGUMENTS || mode == MODE_OWNED_STACK || (mode == MODE_RECEIVER && is_aarch64))
 }
 
 machine fallback_unit_surface(
@@ -347,30 +353,35 @@ public machine select_entry_surface(
     mode: u64,
     target: u64
 ) -> U64Result {
-    let unit_form: U64Result = fallback_unit_surface(target);
-    match !unit_form.ok {
+    match !is_known_entry_mode(mode) {
         true -> U64Result { ok: false, value: SURFACE_NONE },
-        false ->
-            match mode == MODE_LINUX_ARGUMENTS {
-                true -> U64Result { ok: true, value: SURFACE_LINUX_ARGUMENTS },
+        false -> {
+            let unit_form: U64Result = fallback_unit_surface(target);
+            match !unit_form.ok {
+                true -> U64Result { ok: false, value: SURFACE_NONE },
                 false ->
-                    match mode == MODE_RECEIVER && (target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64) {
-                        true -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
+                    match mode == MODE_LINUX_ARGUMENTS {
+                        true -> U64Result { ok: true, value: SURFACE_LINUX_ARGUMENTS },
                         false ->
-                            match mode == MODE_RECEIVER && target == TARGET_LINUX_X64 {
-                                true -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
+                            match mode == MODE_RECEIVER && (target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64) {
+                                true -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
                                 false ->
-                                    match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && (target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64) {
-                                        true -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
+                                    match mode == MODE_RECEIVER && target == TARGET_LINUX_X64 {
+                                        true -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
                                         false ->
-                                            match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && target == TARGET_LINUX_ARM64 {
-                                                true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
-                                                false -> unit_form
+                                            match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && (target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64) {
+                                                true -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
+                                                false ->
+                                                    match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && target == TARGET_LINUX_ARM64 {
+                                                        true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
+                                                        false -> unit_form
+                                                    }
                                             }
                                     }
                             }
                     }
             }
+        }
     }
 }
 

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -346,4 +345,45 @@ public machine test_owned_stack_partitions_and_x64_validation()
     // Non-power-of-two private RAM alignment must fail closed
     let bad_extents: [|unit_stacks|::PrivateRamExtent; 1] = [|unit_stacks|::PrivateRamExtent { alignment: 24u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
     assert_true(!|unit_stacks|::compute_hosted_entry_partitions(8u64, 48u64, @bad_extents[..]).ok);
+
+    // Unsupported target_kind must fail closed across stack sizing and entry verification.
+    let bad_target_stack: |unit_stacks|::CheckedU64 = |unit_stacks|::expected_owned_stack_bytes(99u32, 40u64);
+    assert_true(!bad_target_stack.ok);
+    assert_true(|unit_stacks|::validate_x86_64_owned_stack_bytes(99u32, @linux_owned_shim[..], 16448u64, 16384u64, 24576u64, placed.partitions) == |unit_stacks|::STATUS_INVALID_HOSTED_ENTRY);
+    assert_true(|unit_stacks|::validate_x86_64_owned_stack_bytes(
+        |unit_stacks|::TARGET_LINUX_ARM64,
+        @linux_owned_shim[..],
+        16448u64,
+        16384u64,
+        24576u64,
+        placed.partitions
+    ) == |unit_stacks|::STATUS_INVALID_HOSTED_ENTRY);
+
+    let bad_target_check: |unit_stacks|::OwnedStackEntryCheck = |unit_stacks|::OwnedStackEntryCheck {
+        target_kind: 99u32,
+        has_stack_plan: true,
+        demand_psi_matches: true,
+        demand_target_matches: true,
+        demand_entry_matches: true,
+        has_physical_binding: false,
+        has_hosted_receiver_binding: false,
+        shim_offset: 64u64,
+        artifact_text_len: 64u64,
+        total_text_len: 104u64,
+        entry_symbol_matches: true,
+        unique_region_valid: true,
+        header_check_valid: true,
+        has_owned_backing: true,
+        demand_has_ceiling: true,
+        demand_ceiling_bytes: 40u64,
+        original_bss_bytes: 8u64,
+        output_bss_bytes: 176u64,
+        text_address: 16384u64,
+        entry_function_text_offset: 0u64,
+        bss_address: 24576u64,
+        plan_partitions: placed.partitions,
+        layout_stack_byte_count: 48u64,
+        aarch64_entry_bytes_valid: false
+    };
+    assert_true(|unit_stacks|::validate_owned_stack_entry(bad_target_check, @extents[..], @linux_owned_shim[..]) == |unit_stacks|::STATUS_INVALID_HOSTED_ENTRY);
 }

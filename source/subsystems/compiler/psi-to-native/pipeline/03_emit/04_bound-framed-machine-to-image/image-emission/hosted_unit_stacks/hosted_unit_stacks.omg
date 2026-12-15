@@ -142,6 +142,18 @@ machine checked_align_up_u64(
     }
 }
 
+machine is_supported_target(
+    target_kind: u32
+) -> bool {
+    target_kind <= TARGET_MACOS_ARM64
+}
+
+machine is_x86_64_target(
+    target_kind: u32
+) -> bool {
+    target_kind == TARGET_LINUX_X64 || target_kind == TARGET_WINDOWS_X64 || target_kind == TARGET_MACOS_X64
+}
+
 public machine call_overhead(
     target_kind: u32
 ) -> u64 {
@@ -160,14 +172,19 @@ public machine expected_owned_stack_bytes(
     target_kind: u32,
     demand_ceiling_bytes: u64
 ) -> CheckedU64 {
-    let base_bytes: u64 = match demand_ceiling_bytes < 16u64 {
-        true -> 16u64,
-        _ -> demand_ceiling_bytes
-    };
-    let with_overhead: CheckedU64 = checked_add_u64(base_bytes, call_overhead(target_kind));
-    match with_overhead.ok {
-        false -> CheckedU64 { ok: false, value: 0u64 },
-        _ -> checked_align_up_u64(with_overhead.value, 16u64)
+    match !is_supported_target(target_kind) {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        _ -> {
+            let base_bytes: u64 = match demand_ceiling_bytes < 16u64 {
+                true -> 16u64,
+                _ -> demand_ceiling_bytes
+            };
+            let with_overhead: CheckedU64 = checked_add_u64(base_bytes, call_overhead(target_kind));
+            match with_overhead.ok {
+                false -> CheckedU64 { ok: false, value: 0u64 },
+                _ -> checked_align_up_u64(with_overhead.value, 16u64)
+            }
+        }
     }
 }
 
@@ -583,94 +600,105 @@ public machine validate_x86_64_owned_stack_bytes(
     bss_address: u64,
     partitions: HostedEntryPartitions
 ) -> u32 {
-    let continuation: CheckedU64 = checked_add_u64(bss_address, partitions.saved_continuation_offset);
-    let stack_base: CheckedU64 = checked_add_u64(bss_address, partitions.stack_offset);
-    match continuation.ok && stack_base.ok {
-        false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+    match !is_x86_64_target(target_kind) {
+        true -> STATUS_INVALID_HOSTED_ENTRY,
         _ -> {
-            let stack_top: CheckedU64 = checked_add_u64(stack_base.value, partitions.stack_byte_count);
-            match stack_top.ok {
+            let continuation: CheckedU64 = checked_add_u64(bss_address, partitions.saved_continuation_offset);
+            let stack_base: CheckedU64 = checked_add_u64(bss_address, partitions.stack_offset);
+            match continuation.ok && stack_base.ok {
                 false -> STATUS_ALIGNMENT_OR_OVERFLOW,
                 _ -> {
-                    let op_save_rsp: [u8; 3] = [72u8, 137u8, 37u8];
-                    let op_lea_rsp: [u8; 3] = [72u8, 141u8, 37u8];
-                    let op_win_shadow: [u8; 4] = [72u8, 131u8, 236u8, 32u8];
-                    let op_call: [u8; 1] = [232u8];
-                    let op_restore_rsp: [u8; 3] = [72u8, 139u8, 37u8];
-                    let linux_exit_zero: [u8; 14] = [
-                        191u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        184u8,
-                        231u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        15u8,
-                        5u8,
-                        15u8,
-                        11u8
-                    ];
-                    let return_zero: [u8; 3] = [49u8, 192u8, 195u8];
-                    let step_1: CheckedU64 = rip_relative_step_matches(bytes, shim_address, 0u64, @op_save_rsp[..], continuation.value);
-                    match step_1.ok {
-                        false -> STATUS_X64_OWNED_BYTES_MISMATCH,
+                    let stack_top: CheckedU64 = checked_add_u64(stack_base.value, partitions.stack_byte_count);
+                    match stack_top.ok {
+                        false -> STATUS_ALIGNMENT_OR_OVERFLOW,
                         _ -> {
-                            let step_2: CheckedU64 = rip_relative_step_matches(bytes, shim_address, step_1.value, @op_lea_rsp[..], stack_top.value);
-                            match step_2.ok {
+                            let op_save_rsp: [u8; 3] = [72u8, 137u8, 37u8];
+                            let op_lea_rsp: [u8; 3] = [72u8, 141u8, 37u8];
+                            let op_win_shadow: [u8; 4] = [72u8, 131u8, 236u8, 32u8];
+                            let op_call: [u8; 1] = [232u8];
+                            let op_restore_rsp: [u8; 3] = [72u8, 139u8, 37u8];
+                            let linux_exit_zero: [u8; 14] = [
+                                191u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                184u8,
+                                231u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                15u8,
+                                5u8,
+                                15u8,
+                                11u8
+                            ];
+                            let return_zero: [u8; 3] = [49u8, 192u8, 195u8];
+                            let step_1: CheckedU64 = rip_relative_step_matches(bytes, shim_address, 0u64, @op_save_rsp[..], continuation.value);
+                            match step_1.ok {
                                 false -> STATUS_X64_OWNED_BYTES_MISMATCH,
                                 _ -> {
-                                    let step_3: CheckedU64 = match target_kind == TARGET_WINDOWS_X64 {
-                                        true -> {
-                                            match bytes_equal_at(bytes, step_2.value, @op_win_shadow[..], 0u64) {
-                                                true -> checked_add_u64(step_2.value, 4u64),
-                                                _ -> CheckedU64 { ok: false, value: 0u64 }
-                                            }
-                                        },
-                                        _ -> step_2
-                                    };
-                                    match step_3.ok {
+                                    let step_2: CheckedU64 = rip_relative_step_matches(bytes, shim_address, step_1.value, @op_lea_rsp[..], stack_top.value);
+                                    match step_2.ok {
                                         false -> STATUS_X64_OWNED_BYTES_MISMATCH,
                                         _ -> {
-                                            let step_4: CheckedU64 = rip_relative_step_matches(bytes, shim_address, step_3.value, @op_call[..], entry_address);
-                                            match step_4.ok {
+                                            let step_3: CheckedU64 = match target_kind == TARGET_WINDOWS_X64 {
+                                                true -> {
+                                                    match bytes_equal_at(bytes, step_2.value, @op_win_shadow[..], 0u64) {
+                                                        true -> checked_add_u64(step_2.value, 4u64),
+                                                        _ -> CheckedU64 { ok: false, value: 0u64 }
+                                                    }
+                                                },
+                                                _ -> step_2
+                                            };
+                                            match step_3.ok {
                                                 false -> STATUS_X64_OWNED_BYTES_MISMATCH,
                                                 _ -> {
-                                                    let step_5: CheckedU64 = rip_relative_step_matches(
+                                                    let step_4: CheckedU64 = rip_relative_step_matches(
                                                         bytes,
                                                         shim_address,
-                                                        step_4.value,
-                                                        @op_restore_rsp[..],
-                                                        continuation.value
+                                                        step_3.value,
+                                                        @op_call[..],
+                                                        entry_address
                                                     );
-                                                    match step_5.ok {
+                                                    match step_4.ok {
                                                         false -> STATUS_X64_OWNED_BYTES_MISMATCH,
                                                         _ -> {
-                                                            match target_kind == TARGET_LINUX_X64 {
-                                                                true -> {
-                                                                    let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 14u64);
-                                                                    match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
-                                                                            bytes,
-                                                                            step_5.value,
-                                                                            @linux_exit_zero[..],
-                                                                            0u64
-                                                                        ) {
-                                                                        true -> STATUS_OK,
-                                                                        _ -> STATUS_X64_OWNED_BYTES_MISMATCH
-                                                                    }
-                                                                },
+                                                            let step_5: CheckedU64 = rip_relative_step_matches(
+                                                                bytes,
+                                                                shim_address,
+                                                                step_4.value,
+                                                                @op_restore_rsp[..],
+                                                                continuation.value
+                                                            );
+                                                            match step_5.ok {
+                                                                false -> STATUS_X64_OWNED_BYTES_MISMATCH,
                                                                 _ -> {
-                                                                    let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 3u64);
-                                                                    match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
-                                                                            bytes,
-                                                                            step_5.value,
-                                                                            @return_zero[..],
-                                                                            0u64
-                                                                        ) {
-                                                                        true -> STATUS_OK,
-                                                                        _ -> STATUS_X64_OWNED_BYTES_MISMATCH
+                                                                    match target_kind == TARGET_LINUX_X64 {
+                                                                        true -> {
+                                                                            let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 14u64);
+                                                                            match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
+                                                                                    bytes,
+                                                                                    step_5.value,
+                                                                                    @linux_exit_zero[..],
+                                                                                    0u64
+                                                                                ) {
+                                                                                true -> STATUS_OK,
+                                                                                _ -> STATUS_X64_OWNED_BYTES_MISMATCH
+                                                                            }
+                                                                        },
+                                                                        _ -> {
+                                                                            let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 3u64);
+                                                                            match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
+                                                                                    bytes,
+                                                                                    step_5.value,
+                                                                                    @return_zero[..],
+                                                                                    0u64
+                                                                                ) {
+                                                                                true -> STATUS_OK,
+                                                                                _ -> STATUS_X64_OWNED_BYTES_MISMATCH
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -731,69 +759,74 @@ public machine validate_owned_stack_entry(
     private_ram_extents: @[PrivateRamExtent],
     shim_bytes: @[u8]
 ) -> u32 {
-    let identity_ok: bool = check.has_stack_plan && check.demand_psi_matches && check.demand_target_matches && check.demand_entry_matches && !check.has_physical_binding
-        && !check.has_hosted_receiver_binding && check.shim_offset == check.artifact_text_len && check.entry_symbol_matches;
-    match identity_ok {
-        false -> STATUS_CUSTODY_MISMATCH,
+    match !is_supported_target(check.target_kind) {
+        true -> STATUS_INVALID_HOSTED_ENTRY,
         _ -> {
-            match check.total_text_len < check.shim_offset || !check.unique_region_valid {
-                true -> STATUS_CUSTODY_MISMATCH,
+            let identity_ok: bool = check.has_stack_plan && check.demand_psi_matches && check.demand_target_matches && check.demand_entry_matches
+                && !check.has_physical_binding && !check.has_hosted_receiver_binding && check.shim_offset == check.artifact_text_len && check.entry_symbol_matches;
+            match identity_ok {
+                false -> STATUS_CUSTODY_MISMATCH,
                 _ -> {
-                    let expected_byte_count: u64 = check.total_text_len - check.shim_offset;
-                    match shim_bytes.length != expected_byte_count {
-                        true -> STATUS_ENTRY_SPAN_OUT_OF_RANGE,
+                    match check.total_text_len < check.shim_offset || !check.unique_region_valid {
+                        true -> STATUS_CUSTODY_MISMATCH,
                         _ -> {
-                            match check.header_check_valid {
-                                false -> STATUS_HEADER_CHECK_FAILED,
+                            let expected_byte_count: u64 = check.total_text_len - check.shim_offset;
+                            match shim_bytes.length != expected_byte_count {
+                                true -> STATUS_ENTRY_SPAN_OUT_OF_RANGE,
                                 _ -> {
-                                    match check.has_owned_backing && check.demand_has_ceiling {
-                                        false -> STATUS_CUSTODY_MISMATCH,
+                                    match check.header_check_valid {
+                                        false -> STATUS_HEADER_CHECK_FAILED,
                                         _ -> {
-                                            let computed: PartitionPlacementResult = compute_hosted_entry_partitions(
-                                                check.original_bss_bytes,
-                                                check.layout_stack_byte_count,
-                                                private_ram_extents
-                                            );
-                                            let expected_stack: CheckedU64 = expected_owned_stack_bytes(check.target_kind, check.demand_ceiling_bytes);
-                                            match computed.ok && expected_stack.ok && partitions_equal(computed.partitions, check.plan_partitions)
-                                                    && computed.partitions.stack_byte_count == expected_stack.value {
-                                                false -> STATUS_PARTITIONS_MISMATCH,
+                                            match check.has_owned_backing && check.demand_has_ceiling {
+                                                false -> STATUS_CUSTODY_MISMATCH,
                                                 _ -> {
-                                                    let partition_status: u32 = validate_hosted_entry_partitions(
-                                                        computed.partitions,
-                                                        check.demand_has_ceiling,
-                                                        check.demand_ceiling_bytes,
+                                                    let computed: PartitionPlacementResult = compute_hosted_entry_partitions(
                                                         check.original_bss_bytes,
-                                                        check.output_bss_bytes,
-                                                        check.bss_address
+                                                        check.layout_stack_byte_count,
+                                                        private_ram_extents
                                                     );
-                                                    match partition_status != STATUS_OK {
-                                                        true -> partition_status,
+                                                    let expected_stack: CheckedU64 = expected_owned_stack_bytes(check.target_kind, check.demand_ceiling_bytes);
+                                                    match computed.ok && expected_stack.ok && partitions_equal(computed.partitions, check.plan_partitions)
+                                                            && computed.partitions.stack_byte_count == expected_stack.value {
+                                                        false -> STATUS_PARTITIONS_MISMATCH,
                                                         _ -> {
-                                                            let shim_address: CheckedU64 = checked_add_u64(check.text_address, check.shim_offset);
-                                                            let entry_address: CheckedU64 = checked_add_u64(
-                                                                check.text_address,
-                                                                check.entry_function_text_offset
+                                                            let partition_status: u32 = validate_hosted_entry_partitions(
+                                                                computed.partitions,
+                                                                check.demand_has_ceiling,
+                                                                check.demand_ceiling_bytes,
+                                                                check.original_bss_bytes,
+                                                                check.output_bss_bytes,
+                                                                check.bss_address
                                                             );
-                                                            match shim_address.ok && entry_address.ok {
-                                                                false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+                                                            match partition_status != STATUS_OK {
+                                                                true -> partition_status,
                                                                 _ -> {
-                                                                    match is_aarch64_target(check.target_kind) {
-                                                                        true -> {
-                                                                            match check.aarch64_entry_bytes_valid {
-                                                                                true -> STATUS_OK,
-                                                                                _ -> STATUS_CUSTODY_MISMATCH
+                                                                    let shim_address: CheckedU64 = checked_add_u64(check.text_address, check.shim_offset);
+                                                                    let entry_address: CheckedU64 = checked_add_u64(
+                                                                        check.text_address,
+                                                                        check.entry_function_text_offset
+                                                                    );
+                                                                    match shim_address.ok && entry_address.ok {
+                                                                        false -> STATUS_ALIGNMENT_OR_OVERFLOW,
+                                                                        _ -> {
+                                                                            match is_aarch64_target(check.target_kind) {
+                                                                                true -> {
+                                                                                    match check.aarch64_entry_bytes_valid {
+                                                                                        true -> STATUS_OK,
+                                                                                        _ -> STATUS_CUSTODY_MISMATCH
+                                                                                    }
+                                                                                },
+                                                                                _ ->
+                                                                                    validate_x86_64_owned_stack_bytes(
+                                                                                        check.target_kind,
+                                                                                        shim_bytes,
+                                                                                        shim_address.value,
+                                                                                        entry_address.value,
+                                                                                        check.bss_address,
+                                                                                        computed.partitions
+                                                                                    )
                                                                             }
-                                                                        },
-                                                                        _ ->
-                                                                            validate_x86_64_owned_stack_bytes(
-                                                                                check.target_kind,
-                                                                                shim_bytes,
-                                                                                shim_address.value,
-                                                                                entry_address.value,
-                                                                                check.bss_address,
-                                                                                computed.partitions
-                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                             }

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -30,15 +29,13 @@ machine put_u32_le(
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     match off + 4u64 <= buf.length {
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     buf[off] = (val & 0xffu32) as u8;
     buf[off + 1u64] = ((val >> 8u32) & 0xffu32) as u8;
@@ -137,6 +134,12 @@ public machine test_mode_surface_and_fixup_bounds()
     assert_true(s3.ok && s3.value == |hp|::SURFACE_LINUX_ARGUMENTS);
     let s4: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_RECEIVER, |hp|::TARGET_UNSUPPORTED);
     assert_true(!s4.ok);
+
+    // Unknown entry modes must fail closed instead of falling back to a unit surface or fixup.
+    assert_true(!|hp|::is_internal_body_fixup(true, 4u64, false));
+    assert_true(!|hp|::is_internal_body_fixup(true, 99u64, true));
+    let s_bad_mode: |hp|::U64Result = |hp|::select_entry_surface(4u64, |hp|::TARGET_LINUX_X64);
+    assert_true(!s_bad_mode.ok && s_bad_mode.value == |hp|::SURFACE_NONE);
 
     // Out-of-range and unaligned AArch64 BL26 fixups reject.
     let bad_align: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x42u64, 0x100u64, 0u64);
