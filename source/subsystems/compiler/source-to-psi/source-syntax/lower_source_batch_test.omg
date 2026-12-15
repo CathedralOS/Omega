@@ -116,6 +116,124 @@ machine lower_pair(
     )
 }
 
+public machine test_structured_call_operands()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    exercise(
+        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity::<@u64>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity::<@bool>(x) }",
+        @mutable work
+    );
+    exercise(
+        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity::<@'a u64>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity::<@'a bool>(x) }",
+        @mutable work
+    );
+    exercise(
+        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity::<@mutable u64>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity::<@mutable bool>(x) }",
+        @mutable work
+    );
+    exercise(
+        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity::<@[u64]>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity::<@[bool]>(x) }",
+        @mutable work
+    );
+    exercise(
+        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity::<[u64; 2]>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity::<[bool; 2]>(x) }",
+        @mutable work
+    );
+    exercise(
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<bool>>(x) }",
+        @mutable work
+    );
+    exercise(
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity::<@Box<u64>>(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity::<@Box<bool>>(x) }",
+        @mutable work
+    );
+
+    // The owner key must follow a forwarded binder and coexist with a symbol.
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine relay<T>(v: T) -> T { identity::<T>(v) } machine run(x: Box<u64>) -> Box<u64> { relay::<Box<u64>>(x) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 3 && work.prepared.closed_count == 1);
+    check(work.lowered.machines[0].return_type == work.lowered.machines[2].return_type);
+    check(work.lowered.insts[4].arg_a == work.lowered.machines[0].spec_id);
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { item: T; } machine second<A, B>(x: A, y: B) -> B { y } machine run(x: Box<u64>) -> Box<u64> { second::<bool, Box<u64>>(true,x) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.specs.type_args[0] != 0 && work.prepared.specs.structured_types[0] == 0);
+    check(work.prepared.specs.type_args[1] == 0 && work.prepared.specs.structured_types[1] == work.lowered.machines[1].return_type);
+    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == work.lowered.machines[1].return_type);
+
+    machine exercise(
+        source: @[u8],
+        wrong_argument: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        let concrete: u32 = work.lowered.machines[1].return_type;
+        check(concrete != 0 && work.prepared.specs.type_args[0] == 0 && work.prepared.specs.structured_types[0] == concrete);
+        check(work.lowered.machines[0].return_type == concrete && work.lowered.insts[1].type_id == concrete);
+        check(work.lowered.insts[4].op == |ir|::OP_CALL && work.lowered.insts[4].type_id == concrete);
+        work.prepared.specs.structured_types[0] = |types|::TYPE_BOOL;
+        |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
+        check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+        check(|envelope|::parse_through_check_text(wrong_argument, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    }
+}
+
+public machine test_structured_operand_identity_across_pages()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) } machine other(x: Box<bool>) -> Box<bool> { identity::<Box<bool>>(x) } machine again(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) }";
+    let split: u64 = 126;
+    check(split <= source.length);
+    mutable pair: PreparedPair;
+    prepare_pair(source, split, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.machine_count == 5 && pair.prepared.specs.type_args_count == 2);
+    let first: |ir|::LoweredMachine = program.machines[0];
+    let second: |ir|::LoweredMachine = program.machines[1];
+    check(first.sym_id == second.sym_id && first.return_type != second.return_type);
+    check(program.insts[6].arg_a == first.spec_id && program.insts[9].arg_a == second.spec_id && program.insts[12].arg_a == first.spec_id);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 5);
+
+    // A duplicate row with a new argument offset must map back to Box<u64>.
+    let next: u32 = pair.typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable pair.typed.pool, |types|::TYPE_U64));
+    let owner: u32 = |types|::type_data_a(@pair.typed.pool, first.return_type);
+    let row: u64 = pair.typed.pool.count as u64;
+    transition row < |types|::MAX_TYPES {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            pair.typed.pool.kind[row] = |types|::TY_KIND_GENERIC_INSTANCE;
+            pair.typed.pool.data_a[row] = owner;
+            pair.typed.pool.data_b[row] = next;
+            pair.typed.pool.data_c[row] = 1;
+            pair.typed.pool.count = (row + 1) as u32;
+            check(|types|::structured_argument(@pair.symbols, @pair.typed.pool, pair.typed.pool.count) == first.return_type);
+            pair.typed.pool.data_a[row] = first.sym_id;
+            check(|types|::structured_argument(@pair.symbols, @pair.typed.pool, pair.typed.pool.count) == |types|::TYPE_NONE);
+        }
+    }
+}
+
 public machine test_closed_machine_structured_types()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

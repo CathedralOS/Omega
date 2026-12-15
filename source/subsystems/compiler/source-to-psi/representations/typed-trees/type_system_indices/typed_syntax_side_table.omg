@@ -604,6 +604,80 @@ machine same_type(
     }
 }
 
+// Static call operands without declaration symbols need a closed type identity.
+// The source batch shares one pool. Interned children precede their parents,
+// so an open parameter, foreign owner or missing child invalidates its parents.
+public machine structured_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    ty: u32
+) -> u32 {
+    let kind: u8 = type_kind(pool, ty);
+    let limit: u64 = ty as u64;
+    transition {
+        limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_GENERIC_INSTANCE) ->
+            TYPE_NONE,
+        _ -> {
+            mutable closed: [bool; MAX_TYPES];
+            scan(resolved, pool, @mutable closed, 0, limit)
+        }
+    }
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @TypePool,
+        closed: @mutable [bool; MAX_TYPES],
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot < limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        let kind: u8 = pool.kind[slot];
+        let a: u64 = pool.data_a[slot] as u64;
+        let b: u32 = pool.data_b[slot];
+        let count: u32 = pool.data_c[slot];
+        let child: bool = a > 0 && a <= slot && closed[a - 1];
+        let valid: bool = match {
+            kind == TY_KIND_REFERENCE -> child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
+            kind == TY_KIND_SLICE -> child,
+            kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
+            kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
+                a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == |symbols|::KIND_DATA
+                    && resolved.type_parameters[a - 1].count == count && arguments(pool, @closed[..slot], b as u64, count as u64),
+            _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
+        };
+        closed[slot] = valid;
+        let target: u64 = limit - 1;
+        transition {
+            valid && same_type(pool, slot, pool.kind[target], pool.data_a[target], pool.data_b[target], pool.data_c[target]) -> (slot + 1) as u32,
+            slot + 1 >= limit -> TYPE_NONE,
+            _ -> scan(resolved, pool, closed, slot + 1, limit)
+        }
+    }
+
+    machine arguments(
+        pool: @TypePool,
+        closed: @[bool],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= pool.args.length || index >= (pool.args_count as u64) -> false,
+            _ -> {
+                let id: u64 = pool.args[index] as u64;
+                transition id > 0 && id <= closed.length && closed[id - 1] {
+                    true -> arguments(pool, closed, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine array_length(
     pool: @TypePool,
     array: u32
