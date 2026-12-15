@@ -6,6 +6,87 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve;
+use source-syntax/type_source_batch.omg as typing;
+
+data Pass [copy] {
+    case Declarations;
+    case Bodies;
+}
+
+machine prepare_roots(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbols: @[u32],
+    phase: Pass,
+    index: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires index <= roots.count && roots.count <= roots.items.length
+    terminates by roots.count - index
+{
+    transition index < roots.count && |pside|::is_ok(prepared) {
+        false -> {},
+        true -> {
+            let declarations: bool = phase in Pass::Declarations;
+            match roots.items[index] {
+                |parser|::Root::Machine { declaration } -> {
+                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
+                    match declarations {
+                        true -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, declaration, sym, index as u32, prepared),
+                        false -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, declaration, sym, prepared)
+                    }
+                },
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            match declarations {
+                                true -> {
+                                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
+                                    |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared);
+                                },
+                                false -> {}
+                            },
+                        _ -> {}
+                    },
+                |parser|::Root::Constant { declaration } ->
+                    match declarations {
+                        true -> {
+                            let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
+                            |stage04_prepare|::prepare_const_declaration(@roots.tables, resolved, typed, declaration, sym, prepared);
+                        },
+                        false -> {}
+                    },
+                |parser|::Root::Domain { declaration } ->
+                    match declarations {
+                        true -> {},
+                        false -> |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration, prepared)
+                    },
+                _ -> {}
+            };
+            prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
+        }
+    }
+    machine lookup(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbols: @[u32],
+        index: u64,
+        kind: u8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> u32
+        requires index < |parser|::ROOT_ITEM_CAPACITY
+    {
+        let sym: u32 = |typing|::lookup_root(resolved, symbols, index, kind);
+        match sym == |rside|::SYMBOL_NONE {
+            true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            false -> {}
+        };
+        sym
+    }
+}
+
 public machine prepare_typed_file(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -13,80 +94,155 @@ public machine prepare_typed_file(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::init_prepared_side_table(prepared);
-    let item_count: u64 = roots.count;
-    transition item_count <= roots.items.length {
-        false -> {},
+    let single: [u32; 0] = [];
+    transition roots.count <= roots.items.length {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            prepare_decls(roots, resolved, typed, 0u64, item_count, prepared);
-            prepare_bodies(roots, resolved, typed, 0u64, item_count, prepared);
+            prepare_roots(roots, resolved, typed, @single[..], Pass::Declarations, 0, prepared);
+            prepare_roots(roots, resolved, typed, @single[..], Pass::Bodies, 0, prepared);
+        }
+    }
+}
+
+// Symbol constants, layouts and specializations have module identities.
+// Expression slots restart on each syntax page.
+public data PreparedPage {
+    source_id: u64;
+    generation: u32;
+    module_scope: u32;
+    expr_const: [|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS];
+    call_spec_ids: [u32; |pside|::MAX_PREPARED_EXPRS];
+    call_route_kinds: [u8; |pside|::MAX_PREPARED_EXPRS];
+}
+
+public data ModuleResult [copy] {
+    case Complete;
+    case TypingFailed;
+    case Capacity;
+    case InvalidPage(source_id: u64);
+    case Refused(source_id: u64, refusal: |pside|::PrepareRefusal);
+}
+
+public machine load_page(
+    page: @PreparedPage,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    prepared.expr_const = page.expr_const;
+    prepared.call_spec_ids = page.call_spec_ids;
+    prepared.call_route_kinds = page.call_route_kinds;
+}
+
+machine visit(
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    phase: Pass,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    page: @mutable PreparedPage
+) -> ModuleResult {
+    let id: u64 = binding.source_id;
+    transition {
+        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
+            ModuleResult::InvalidPage { source_id: id },
+        _ -> {
+            match phase {
+                Pass::Declarations -> {
+                    page.source_id = id;
+                    page.generation = binding.generation;
+                    page.module_scope = binding.module_scope;
+                    let empty: PreparedPage = PreparedPage { .. };
+                    page.expr_const = empty.expr_const;
+                    page.call_spec_ids = empty.call_spec_ids;
+                    page.call_route_kinds = empty.call_route_kinds;
+                },
+                Pass::Bodies -> {}
+            };
+            transition resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE {
+                true -> ModuleResult::Complete,
+                false -> {
+                    |typing|::load_binding(binding, resolved);
+                    |typing|::load_page(types, typed);
+                    load_page(page, prepared);
+                    prepare_roots(roots, resolved, typed, @binding.root_syms[..], phase, 0, prepared);
+                    page.expr_const = prepared.expr_const;
+                    page.call_spec_ids = prepared.call_spec_ids;
+                    page.call_route_kinds = prepared.call_route_kinds;
+                    transition |pside|::is_ok(prepared) {
+                        true -> ModuleResult::Complete,
+                        false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The separately borrowed entry is page zero. Other pages stay in capture
+// order. No prefix of output is a prepared module unless Complete is returned.
+public machine prepare_with_entry(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    output: @mutable [PreparedPage]
+) -> ModuleResult {
+    |stage04_prepare|::init_prepared_side_table(prepared);
+    transition {
+        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
+        bindings.length != additional.length || pages.length <= additional.length || output.length <= additional.length -> ModuleResult::Capacity,
+        _ -> {
+            let saved: |resolve|::ResolvedPage = |typing|::current_binding(resolved);
+            mutable prior: |typing|::TypedPage;
+            |typing|::save_page(typed, @mutable prior);
+            let declarations: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Declarations, 0);
+            let result: ModuleResult = match declarations in ModuleResult::Complete {
+                false -> declarations,
+                true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0)
+            };
+            |typing|::load_binding(@saved, resolved);
+            |typing|::load_page(@prior, typed);
+            let empty: PreparedPage = PreparedPage { .. };
+            load_page(@empty, prepared);
+            result
         }
     }
 
-    machine prepare_decls(
+    machine walk(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
+        entry: @|resolve|::ResolvedPage,
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve|::ResolvedPage],
+        pages: @[|typing|::TypedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        output: @mutable [PreparedPage],
+        phase: Pass,
+        index: u64
+    ) -> ModuleResult
+        requires index <= additional.length && additional.length == bindings.length && additional.length < output.length && additional.length < pages.length
+        terminates by additional.length - index
     {
-        transition root_index < limit && |stage04_prepare|::is_ok(prepared) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Data { item } ->
-                        match item {
-                            |records|::DataItem::Definition { definition } -> {
-                                let data_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_DATA);
-                                |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, data_sym, prepared);
-                            },
-                            _ -> {}
-                        },
-                    |parser|::Root::Constant { declaration } -> {
-                        let const_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_CONSTANT);
-                        |stage04_prepare|::prepare_const_declaration(@roots.tables, resolved, typed, declaration, const_sym, prepared);
-                    },
-                    |parser|::Root::Machine { declaration } -> {
-                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, declaration, machine_sym, root_index as u32, prepared);
-                    },
-                    _ -> {}
-                };
-                prepare_decls(roots, resolved, typed, root_index + 1u64, limit, prepared)
-            },
-            false -> {}
-        }
-    }
-
-    machine prepare_bodies(
-        roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage04_prepare|::is_ok(prepared) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Domain { declaration } ->
-                        |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration, prepared),
-                    |parser|::Root::Machine { declaration } -> {
-                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, declaration, machine_sym, prepared);
-                    },
-                    _ -> {}
-                };
-                prepare_bodies(roots, resolved, typed, root_index + 1u64, limit, prepared)
-            },
-            false -> {}
+        let result: ModuleResult = match index == 0 {
+            true -> visit(roots, entry, @pages[0], phase, resolved, typed, prepared, @mutable output[0]),
+            false -> {
+                let prior: u64 = index - 1;
+                let id: u64 = additional[prior].file.source_id.index;
+                match bindings[prior].source_id != id || id <= pages[prior].source_id || bindings[prior].generation <= pages[prior].generation {
+                    true -> ModuleResult::InvalidPage { source_id: id },
+                    false -> visit(@additional[prior].parsed.roots, @bindings[prior], @pages[index], phase, resolved, typed, prepared, @mutable output[index])
+                }
+            }
+        };
+        transition index < additional.length && result in ModuleResult::Complete {
+            true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, phase, index + 1),
+            false -> result
         }
     }
 }
