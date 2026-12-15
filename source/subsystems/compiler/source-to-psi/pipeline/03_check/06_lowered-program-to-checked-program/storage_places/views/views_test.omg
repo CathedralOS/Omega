@@ -307,6 +307,22 @@ public machine test_fx_state_alignment_goal_and_call_alignment_cap_checks()
         has_formal_cap: true,
         formal_cap: 8u64
     }) == |aa|::ALIGN_CALL_OK);
+
+    // Unrecognized formal_access tag must fail closed.
+    assert_true(|aa|::check_alignment_at_call(|aa|::AlignmentAtCallInput {
+        formal_access: 99u64,
+        actual_shape_kind: |aa|::SHAPE_TYPED,
+        actual_type_id: 1u64,
+        formal_type_id: 1u64,
+        reads_as_lent_view: false,
+        formal_is_matching_primitive_scalar: false,
+        has_observed_path: true,
+        actual_has_segments: false,
+        has_actual_cap: false,
+        actual_cap: 0u64,
+        has_formal_cap: false,
+        formal_cap: 0u64
+    }) == |aa|::ALIGN_CALL_ERR_OWNED_FORMAL);
 }
 
 public machine test_view_element_arrival_dfs_and_field_shape_classification()
@@ -373,6 +389,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
     assert_true(|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, false));
     assert_true(!|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, true));
     assert_true(!|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_OWNED, false));
+    assert_true(!|aa|::is_borrowed_arrival_param(true, true, 99u64, false));
     assert_true(|aa|::field_shape_of(|aa|::FIELD_ATOMIC, true) == |aa|::SHAPE_ATOMIC);
     assert_true(|aa|::field_shape_of(|aa|::FIELD_ATOMIC, false) == |aa|::SHAPE_INVALID);
     assert_true(|aa|::field_shape_of(|aa|::FIELD_STORED_VIEW, false) == |aa|::SHAPE_VIEW);

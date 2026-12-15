@@ -130,7 +130,7 @@ public data AlignmentAtCallInput [copy] {
 public machine check_alignment_at_call(
     input: AlignmentAtCallInput
 ) -> u64 {
-    match input.formal_access == |vc|::ACCESS_OWNED {
+    match input.formal_access == |vc|::ACCESS_OWNED || input.formal_access > |vc|::ACCESS_WRITE_ONLY_BORROW {
         true -> ALIGN_CALL_ERR_OWNED_FORMAL,
         false -> {
             let same_type: bool = match input.actual_shape_kind == SHAPE_TYPED {
@@ -168,7 +168,7 @@ public machine is_borrowed_arrival_param(
     param_access: u64,
     param_type_is_descriptor: bool
 ) -> bool {
-    is_block_param && param_place_matches && param_access != |vc|::ACCESS_OWNED && !param_type_is_descriptor
+    is_block_param && param_place_matches && param_access <= |vc|::ACCESS_WRITE_ONLY_BORROW && param_access != |vc|::ACCESS_OWNED && !param_type_is_descriptor
 }
 
 public data ArrivalPlaceNode [copy] {

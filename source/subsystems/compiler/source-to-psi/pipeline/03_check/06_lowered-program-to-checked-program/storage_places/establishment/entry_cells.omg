@@ -96,7 +96,7 @@ machine scan_crossings_step(
                 true -> min_u64(frozen_from, idx),
                 false -> frozen_from
             };
-            let next_excl: bool = exclusive_crossing || s.crossing_kind == CROSSING_EXCLUSIVE_REF;
+            let next_excl: bool = exclusive_crossing || (s.crossing_kind != CROSSING_NONE && s.crossing_kind != CROSSING_SHARED_REF);
             scan_crossings_step(steps, count, idx + 1u64, next_extent, next_excl, next_min_rt, next_frozen)
         }
     }
@@ -108,7 +108,8 @@ public machine evaluate_entry_cell(
     steps: @[ProjectionStepInfo],
     step_count: u64
 ) -> EntryCellOutcome {
-    match !input.is_formal_parameter || step_count > steps.length {
+    let valid_contents_mode: bool = input.contents_mode == ENTRY_CONTENTS_ANY || input.contents_mode == ENTRY_CONTENTS_UNWRITTEN;
+    match !input.is_formal_parameter || step_count > steps.length || !valid_contents_mode {
         true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
         false -> {
             let held: bool = match input.input_access == |est|::ACCESS_SHARED_BORROW {
