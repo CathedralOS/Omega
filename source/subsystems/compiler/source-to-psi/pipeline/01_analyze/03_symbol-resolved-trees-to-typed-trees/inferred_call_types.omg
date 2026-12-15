@@ -1,0 +1,141 @@
+// expressions/result_types.rs::instantiate_declared_call_result keeps
+// written substitutions and walks the arguments for remaining binders.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+
+public machine complete_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    signature: u32,
+    written: u32,
+    arguments: |rel|::PageHandleSpan,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let start: u32 = typed.pool.args_count;
+    let prefix: u32 = |types|::type_data_c(@typed.pool, written);
+    transition {
+        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || arguments.count != |types|::type_data_b(@typed.pool, signature) -> 0,
+        parameters.start.arena_index == 0 || parameters.count == 0 || prefix >= parameters.count -> 0,
+        _ -> {
+            let ok: bool = collect(tables, resolved, owner, parameters, signature, written, arguments, 0, typed);
+            transition ok {
+                false -> {
+                    typed.pool.args_count = start;
+                    |types|::TYPE_NONE
+                },
+                true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, start, parameters.count)
+            }
+        }
+    }
+
+    machine collect(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        signature: u32,
+        written: u32,
+        arguments: |rel|::PageHandleSpan,
+        offset: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> bool
+        requires offset <= parameters.count && parameters.start.arena_index > 0
+        terminates by parameters.count - offset
+    {
+        let slot: u64 = (parameters.start.arena_index as u64) - 1 + (offset as u64);
+        transition {
+            offset >= parameters.count -> true,
+            slot > 4294967295u64 -> false,
+            _ -> {
+                let binding: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |symbols|::KIND_GENERIC_PARAM);
+                let value: u32 = match offset < |types|::type_data_c(@typed.pool, written) {
+                    true -> operand(@typed.pool, |types|::type_data_b(@typed.pool, written), offset),
+                    false -> infer(tables, typed, signature, binding, arguments, 0)
+                };
+                transition {
+                    binding == 0 || !closed(@typed.pool, value) -> false,
+                    !|types|::append_type_arg(@mutable typed.pool, value) -> {
+                        |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
+                        false
+                    },
+                    _ -> collect(tables, resolved, owner, parameters, signature, written, arguments, offset + 1, typed)
+                }
+            }
+        }
+    }
+}
+
+machine operand(
+    pool: @|types|::TypePool,
+    base: u32,
+    offset: u32
+) -> u32 {
+    let index: u64 = (base as u64) + (offset as u64);
+    transition index < pool.args.length && index < (pool.args_count as u64) {
+        true -> pool.args[index],
+        false -> |types|::TYPE_NONE
+    }
+}
+
+machine closed(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(pool, ty);
+    kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_DATA
+}
+
+// Only a direct formal naming this binder determines a substitution.
+// The ordinary argument check verifies every repeated occurrence after
+// the complete signature has been instantiated.
+machine infer(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|types|::TypedSyntaxSideTable,
+    signature: u32,
+    binder: u32,
+    arguments: |rel|::PageHandleSpan,
+    offset: u32
+) -> u32
+    requires offset <= arguments.count
+    terminates by arguments.count - offset
+{
+    transition offset >= arguments.count || arguments.start.arena_index == 0 {
+        true -> |types|::TYPE_NONE,
+        false -> {
+            let formal: u32 = operand(@typed.pool, |types|::type_data_a(@typed.pool, signature), offset);
+            let slot: u64 = ((arguments.start.arena_index - 1) as u64) + (offset as u64);
+            transition {
+                |types|::type_kind(@typed.pool, formal) != |types|::TY_KIND_GENERIC_PARAM || |types|::type_data_a(@typed.pool, formal) != binder ->
+                    infer(tables, typed, signature, binder, arguments, offset + 1),
+                slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) -> |types|::TYPE_NONE,
+                _ -> {
+                    let arg: |rel|::PageHandle = tables.expressions.expression_handles[slot];
+                    transition arg.generation == arguments.start.generation {
+                        false -> |types|::TYPE_NONE,
+                        true -> argument_type(typed, arg.arena_index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine argument_type(
+    typed: @|types|::TypedSyntaxSideTable,
+    id: u32
+) -> u32 {
+    transition id == 0 {
+        true -> |types|::TYPE_NONE,
+        false -> {
+            let index: u64 = (id - 1) as u64;
+            transition index < typed.expr_types.length {
+                true -> typed.expr_types[index],
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}

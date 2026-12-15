@@ -353,3 +353,44 @@ public machine test_forwarded_call_uses_the_current_specialization()
     check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == a.spec_id);
     check(work.lowered.insts[13].op == |ir|::OP_CALL && work.lowered.insts[13].arg_a == b.spec_id);
 }
+
+public machine test_direct_call_inference_reuses_the_explicit_specialization()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine take<T, U>(v: T, extra: U) -> U { extra } machine run() -> u64 { take::<bool>(true, 4u64) } machine other() -> u64 { take(false, 5u64) } machine complete() -> u64 { take::<bool, u64>(true, 6u64) }";
+    mutable work: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.specs.count == 4 && work.prepared.specs.type_args_count == 2);
+    check(work.lowered.machine_count == 4 && work.verdict.checked_machine_count == 4 && work.lowered.inst_count == 12);
+    let target: |ir|::LoweredMachine = work.lowered.machines[0];
+    check(target.return_type == |types|::TYPE_U64 && target.spec_id > 0);
+    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == |types|::TYPE_U64);
+    check(work.lowered.insts[5].op == |ir|::OP_CALL && work.lowered.insts[5].arg_a == target.spec_id);
+    check(work.lowered.insts[8].op == |ir|::OP_CALL && work.lowered.insts[8].arg_a == target.spec_id);
+    check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == target.spec_id);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(3u64, 4u64); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, false); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U, again: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, 4u64, false); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U, V>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, 4u64); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(|envelope|::parse_through_check_text(
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool, u64, bool>(true, 4u64); }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
