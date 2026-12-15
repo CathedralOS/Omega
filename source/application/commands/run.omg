@@ -1,4 +1,5 @@
-// Hosted console adapter for `omega run <program.psi>`.
+// Hosted console adapter for `omega run <source.omg|program.psi>`.
+// Source runs apply core's default Build binding and publish checked Psi in memory.
 // Reads a saved `.psi` artifact bounded by `--max-psi-input-bytes`, validates
 // the closed module and `PSIOEVD\0` proof seals, optionally verifies the
 // BLAKE3 manifest identity against `--trusted-artifact <64-hex>`, and executes
@@ -28,6 +29,12 @@ use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
 use commands/inspection_error.omg;
+use commands/staged_entry.omg as staged;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
+use {build_inputs_declarations_and_library}/build_declarations.omg as build;
+use commands/read_file.omg as input;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega_source}/source.omg as src;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = 10000000u64;
 const MAX_RUN_ARTIFACT_BYTES: u64 = 8388608u64;
@@ -451,6 +458,188 @@ public machine run_artifact(
                         |run|::Run::as_mut_slice::<RunScratch in RunScratch::RunMemory, RunScratch>(@mutable storage)
                     );
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RunScratch in RunScratch::RunMemory, RunScratch>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                    match exit_code == 0i32 {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(exit_code);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(200);
+                }
+            }
+        }
+    }
+}
+
+domain SourceRunScratch::RunMemory;
+data SourceRunScratch {
+    frontend_workspace: |frontend|::Stage06Workspace;
+    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
+    execution: RunScratch;
+}
+
+machine source_failure(
+    reason: @[u8]
+) -> i32
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write_line("Psi compile FAILED:");
+    |err|::ErrorConsole::write("  error: ");
+    |err|::ErrorConsole::write_line(reason);
+    200i32
+}
+
+machine compile_and_run(
+    source: @[u8],
+    target: u8,
+    budget: u64,
+    scratch: @mutable SourceRunScratch
+) -> i32
+    reaches |process|::StandardError
+    terminates?
+    crashes? Trap
+{
+    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
+    transition {
+        !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
+            execution_result(|engine|::RunEvent::NoTargetEntry, target),
+        !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> source_failure("invalid source encoding"),
+        !(|frontend|::parse_through_check_text(source, @mutable scratch.frontend_workspace) in |frontend|::ParseThroughCheckResult::Complete) ->
+            source_failure("could not check the selected source"),
+        _ -> {
+            let has_main: bool = |frontend|::has_free_machine(@scratch.frontend_workspace, "main");
+            let selection: |build|::StageSelectionOutcome = |build|::select_stage_roots(
+                |build|::StageSelectionInput {
+                    same_canonical_spelling: true,
+                    selected_is_regular_file: true,
+                    free_build_machine_count: match |frontend|::has_free_machine(@scratch.frontend_workspace, "build") {
+                        true -> 1,
+                        false -> 0
+                    },
+                    has_free_main_machine: has_main,
+                    ..
+                }
+            );
+            transition {
+                selection.status != |build|::STAGE_STATUS_OK || selection.has_build_root ->
+                    source_failure("explicit Build execution is unavailable for source runs"),
+                !has_main || selection.product_root_kind != |build|::PRODUCT_ROOT_SAME_AS_ENTRY -> source_failure("the selected file has no free main machine"),
+                _ -> {
+                    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+                        "main",
+                        target,
+                        @scratch.frontend_workspace,
+                        @mutable scratch.publication_workspace,
+                        @mutable scratch.execution.artifact_bytes[..]
+                    );
+                    transition {
+                        !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
+                            source_failure("could not compile the selected program entry to checked Psi"),
+                        _ -> {
+                            let event: |engine|::RunEvent = |engine|::execute_compilation(
+                                @scratch.execution.artifact_bytes[..published.written],
+                                published.fingerprint,
+                                published.entry_machine_id,
+                                budget,
+                                @mutable scratch.execution.identities[..],
+                                @mutable scratch.execution.dec_scratch[..],
+                                @mutable scratch.execution.metadata,
+                                @mutable scratch.execution.tables,
+                                @mutable scratch.execution.vm
+                            );
+                            execution_result(event, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_source_in_slots(
+    path: @[u8],
+    target: u8,
+    budget: u64,
+    slots: @mutable [SourceRunScratch]
+) -> i32
+    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    mutable resolved: [u8; 8192];
+    transition {
+        target == |targets|::PROFILE_NONE -> 200i32,
+        slots.length == 0 -> source_failure("could not initialize source workspace"),
+        _ -> {
+            transition blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, @mutable resolved[..]) {
+                |staged|::Preparation::Ready { root_end, name_start, end } -> {
+                    transition {
+                        root_end > name_start || name_start >= end || end > resolved.length -> source_failure("invalid source path"),
+                        _ -> {
+                            transition blocks? |input|::read(@resolved[..end]) {
+                                |input|::Result::Loaded { buffer, length } -> {
+                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                                    let code: i32 = match length <= storage.length {
+                                        true -> compile_and_run(@storage[..length], target, budget, @mutable slots[0]),
+                                        false -> source_failure("invalid source length")
+                                    };
+                                    |input|::release(move buffer);
+                                    code
+                                },
+                                |input|::Result::Failed { kind as _ } -> source_failure("could not read source"),
+                                |input|::Result::OutOfMemory -> source_failure("could not allocate source storage")
+                            }
+                        }
+                    }
+                },
+                _ -> source_failure("could not open the project source")
+            }
+        }
+    }
+}
+
+public machine run_source(
+    path: @[u8],
+    has_work_budget: bool,
+    work_budget: u64,
+    target_arg_index: u64
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let raw_size: u64 = size_of::<SourceRunScratch>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: failed to size execution workspace");
+            |process_exit|::ProcessExit::exit_process(200);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> in |run|::Run::Live<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> = |run|::Run::initialize_zeroed::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move extent);
+                    let budget: u64 = match has_work_budget {
+                        true -> work_budget,
+                        false -> DEFAULT_PSI_WORK_BUDGET
+                    };
+                    let exit_code: i32 = blocks? run_source_in_slots(
+                        path,
+                        run_target(target_arg_index),
+                        budget,
+                        |run|::Run::as_mut_slice::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move storage);
                     |vmem|::VirtualMemoryHost::deallocate(move ext);
                     match exit_code == 0i32 {
                         true -> {},

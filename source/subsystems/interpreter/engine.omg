@@ -1,5 +1,5 @@
 // Pure, off-stack, zero-heap Terminal Psi (`PSITERM\0`) execution engine.
-// The only public execution entry decodes, admits and executes a single
+// Both source and saved execution decode, admit and execute a single
 // immutable artifact. The caller supplies scratch space, never a live frame
 // or an independently prepared catalog.
 
@@ -5184,6 +5184,78 @@ public machine verify_trusted_manifest(
     digest_matches_hex_loop(@final_manifest.identity, hex, 0u64)
 }
 
+// A freshly compiled product already has its target binding selected by Build.
+// Require the entry and fingerprint returned by that publication. Saved files
+// must always select their target from the artifact's own contract table.
+public machine execute_compilation(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates?
+{
+    match |mi|::read(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            transition {
+                start > artifact.length || length > artifact.length - start || summary.matched_seal_count != summary.seal_count -> RunEvent::InvalidArtifact,
+                summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> RunEvent::NoTargetEntry,
+                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> RunEvent::ManifestMismatch,
+                _ ->
+                    match summary.entry {
+                        |prefix|::CallableEntry::Machine { id } -> {
+                            transition {
+                                id != bound_entry -> RunEvent::NoTargetEntry,
+                                _ -> execute_selected(@artifact[start..start + length], identities, @summary, tables, work_budget, vm)
+                            }
+                        },
+                        _ -> RunEvent::NoTargetEntry
+                    }
+            }
+        },
+        _ -> RunEvent::InvalidArtifact
+    }
+
+    machine same_fingerprint(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        index: u64
+    ) -> bool
+        requires index <= 32
+        terminates by 32 - index
+    {
+        transition {
+            index == 32 -> true,
+            left[index] != right[index] -> false,
+            _ -> same_fingerprint(left, right, index + 1)
+        }
+    }
+}
+
+machine execute_selected(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    selected: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates?
+{
+    transition {
+        !|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused,
+        init(semantic, selected, tables, work_budget, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+        _ -> step_until_event(semantic, identities, selected, tables, vm)
+    }
+}
+
 // The graph and VM are rebuilt from these bytes before every launch.
 // Manifest authorization is optional and never discharges synchronization.
 public machine execute_artifact(
@@ -5221,11 +5293,7 @@ public machine execute_artifact(
                         false -> {
                             mutable selected: |mi|::ModuleSummary = summary;
                             selected.entry = |prefix|::CallableEntry::Machine { id: entry };
-                            transition {
-                                !|report|::synchronization_free(semantic, @selected, tables) -> RunEvent::SynchronizationRefused,
-                                init(semantic, @selected, tables, work_budget, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-                                _ -> step_until_event(semantic, identities, @selected, tables, vm)
-                            }
+                            execute_selected(semantic, identities, @selected, tables, work_budget, vm)
                         }
                     }
                 }
