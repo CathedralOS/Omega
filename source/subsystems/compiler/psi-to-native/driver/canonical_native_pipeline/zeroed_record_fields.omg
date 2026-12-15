@@ -196,9 +196,7 @@ machine load_field(
     result_type: u8,
     dest: u64,
     out_input: @mutable |ir|::AdmittedNativeInputProgram
-) -> FieldStep
-    requires dest < 64u64
-{
+) -> FieldStep {
     // Keep the original SSA result. Boolean stores carry the one-byte
     // zero-extension fact used by the shared forwarding analysis.
     let flags: [bool; 1] = [false];
@@ -226,25 +224,30 @@ machine emit_read(
     forwarded: bool,
     source: u64,
     out_input: @mutable |ir|::AdmittedNativeInputProgram
-) -> FieldStep
-    requires dest < 64u64
-{
-    out_input.operations[dest] = |ir|::AdmittedOpInput {
-        operation_kind: match forwarded {
-            true -> |ir|::ADMIT_OP_COPY_VALUE,
-            false -> |ir|::ADMIT_OP_CONST_INT
-        },
-        result_value_id: result_id,
-        left_value_id: source,
-        result_scalar_type: result_type,
-        register_class: |ir|::REG_CLASS_GPR64,
-        has_immediate: !forwarded,
-        immediate_magnitude: 0u64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
-        ..
-    };
-    FieldStep { ok: true, next_dest: dest + 1u64 }
+) -> FieldStep {
+    // The destination belongs to the whole program. The result ID and
+    // the tracked fields belong to this machine.
+    transition dest < out_input.operations.length {
+        false -> FieldStep { ok: false, next_dest: dest },
+        true -> {
+            out_input.operations[dest] = |ir|::AdmittedOpInput {
+                operation_kind: match forwarded {
+                    true -> |ir|::ADMIT_OP_COPY_VALUE,
+                    false -> |ir|::ADMIT_OP_CONST_INT
+                },
+                result_value_id: result_id,
+                left_value_id: source,
+                result_scalar_type: result_type,
+                register_class: |ir|::REG_CLASS_GPR64,
+                has_immediate: !forwarded,
+                immediate_magnitude: 0u64,
+                scalar_application_kind: 1u8,
+                carrier_matches_result: true,
+                ..
+            };
+            FieldStep { ok: true, next_dest: dest + 1u64 }
+        }
+    }
 }
 
 // No write, address or dynamic index can reach this array. Project the one
@@ -259,7 +262,7 @@ machine load_element(
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     let width: u64 = byte_width(op.result.scalar_type);
     transition {
-        op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 || dest >= 64 -> rejected,
+        op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
         op.result.id == 0 || op.result.id >= 64 || width == 0 || width > 8 -> rejected,
         _ -> {
             let offset: u64 = op.constant * width;
@@ -355,7 +358,7 @@ public machine lower(
                         ok: unit && store_field(locals, index, op.right),
                         next_dest: dest
                     },
-                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && dest < 64u64 && op.right == 0u64 && op.result.id > 0u64 && op.result.id < 64u64 && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < 64u64 && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
                     load_field(locals, locals.fields[index], op.result.id, result_type, dest, out_input),
                 _ -> rejected
             }
