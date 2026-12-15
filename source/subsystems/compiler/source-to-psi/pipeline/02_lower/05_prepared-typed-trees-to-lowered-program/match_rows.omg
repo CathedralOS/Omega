@@ -5,21 +5,23 @@ use {syntax_trees_text}/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {stage05_lower_conditions_content_joins}/conditions.omg;
+use finite_coverage.omg as coverage;
 
-public data Row [copy] {
-    comparison: |rel|::PageHandle;
-    destructure: bool;
-    condition: |rel|::PageHandle;
-    guard: |rel|::PageHandle;
-    value: |rel|::PageHandle;
-    refusal: u8;
+// One ordered row of selectors over the original captures. Predicates
+// cover both the comparison on a field and the written arm guard.
+public data Selector [copy] {
+    case Predicate(condition: |rel|::PageHandle);
+    case Compare(subject: |rel|::PageHandle, expected: |rel|::PageHandle);
+    case Boolean(subject: |rel|::PageHandle, tag: u8, axis: u32);
+    case Variant(subject: |rel|::PageHandle, head: |rel|::PageHandle, symbol: u32, axis: u32);
 }
 
-public machine guarded(
-    row: Row
-) -> bool {
-    row.guard.arena_index != 0 || row.condition.arena_index != 0
+public data Row {
+    selectors: [Selector; |ir|::MAX_LOWERED_BLOCKS];
+    count: u64;
+    value: |rel|::PageHandle;
+    refusal: u8;
+    finite: bool;
 }
 
 machine valid(
@@ -44,85 +46,6 @@ public machine captured(
             match (entry.purpose in |exprs|::SubjectCapturePurpose::Match) && valid(table, entry.subject, generation) {
                 true -> entry.subject,
                 false -> |rel|::PageHandle { .. }
-            }
-        }
-    }
-}
-
-public machine read(
-    table: @|exprs|::ExpressionTable,
-    arms: |rel|::PageHandleSpan,
-    offset: u32
-) -> Row {
-    let invalid: Row = Row { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. };
-    let unsupported: Row = Row { refusal: |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, .. };
-    let generation: u32 = arms.start.generation;
-    let at: u64 = match arms.start.arena_index > 0 {
-        true -> ((arms.start.arena_index - 1) as u64) + (offset as u64),
-        false -> table.arms.length
-    };
-    transition {
-        offset < arms.count && at < table.arm_count as u64 && at < table.arms.length -> {
-            let arm: |exprs|::TableMatchArm = table.arms[at];
-            let index: u64 = arm.patterns.start.arena_index as u64;
-            let plain: Row = Row { value: arm.value, guard: arm.guard, .. };
-            transition {
-                !valid(table, arm.value, generation) || (arm.guard.arena_index != 0 && !valid(table, arm.guard, generation)) -> invalid,
-                arm.patterns.count == 0 -> plain,
-                arm.patterns.count != 1 -> unsupported,
-                arm.patterns.start.generation == generation && index > 0 && index <= table.pattern_count as u64 && index <= table.patterns.length -> {
-                    let selector: |exprs|::MatchPattern = table.patterns[index - 1];
-                    match selector {
-                        |exprs|::MatchPattern::Wildcard -> plain,
-                        |exprs|::MatchPattern::Destructure { pattern } ->
-                            match {
-                                pattern.proof_selectors.count != 0 || pattern.guard.arena_index != 0 -> unsupported,
-                                pattern.head.arena_index != 0 && !valid(table, pattern.head, generation) -> invalid,
-                                pattern.condition.arena_index != 0 && !valid(table, pattern.condition, generation) -> invalid,
-                                !valid_fields(table, pattern.fields, generation, pattern.fields.count, pattern.condition.arena_index != 0) -> invalid,
-                                _ -> Row {
-                                        comparison: pattern.head,
-                                        destructure: true,
-                                        condition: pattern.condition,
-                                        guard: arm.guard,
-                                        value: arm.value,
-                                        ..
-                                    }
-                            },
-                        |exprs|::MatchPattern::Value { value } ->
-                            match valid(table, value, generation) {
-                                true -> Row { comparison: value, guard: arm.guard, value: arm.value, .. },
-                                false -> invalid
-                            }
-                    }
-                },
-                _ -> invalid
-            }
-        },
-        _ -> invalid
-    }
-}
-
-// A last literal is a fallback only if a preceding unguarded Boolean
-// test excludes its complement on every path that reaches this row.
-machine remaining_boolean(
-    table: @|exprs|::ExpressionTable,
-    arms: |rel|::PageHandleSpan,
-    remaining: u32,
-    last: u8
-) -> bool
-    terminates by remaining
-{
-    transition remaining == 0 || last == 0 {
-        true -> false,
-        false -> {
-            let prior: Row = read(table, arms, remaining - 1);
-            let tag: u8 = boolean_pattern(table, prior.comparison);
-            transition !guarded(prior) && tag != 0 {
-                true -> {
-                    |conditions|::complements(tag, last)
-                },
-                false -> remaining_boolean(table, arms, remaining - 1, last)
             }
         }
     }
@@ -196,72 +119,283 @@ public machine head_symbol(
     }
 }
 
-// read/bodies/dispatch.rs::case_exclusion. Only an unconditional
-// occurrence eliminates a case on the remaining edge. Use the owning
-// carrier's actual case symbols, independent of spelling and tag order.
+public machine subject_at(
+    table: @|exprs|::ExpressionTable,
+    subjects: |rel|::PageHandleSpan,
+    offset: u32
+) -> |rel|::PageHandle {
+    let first: u32 = subjects.start.arena_index;
+    transition first > 0 && offset < subjects.count && offset <= 4294967295u32 - first {
+        true -> captured(table, |rel|::PageHandle { arena_index: first + offset, generation: subjects.start.generation }, subjects.start.generation),
+        false -> |rel|::PageHandle { .. }
+    }
+}
+
+machine append(
+    row: @mutable Row,
+    selector: Selector
+) {
+    let at: u64 = row.count;
+    match {
+        row.refusal != 0 -> {},
+        at >= row.selectors.length -> {
+            row.refusal = |ir|::LOWER_REFUSAL_CAPACITY;
+        },
+        _ -> {
+            row.selectors[at] = selector;
+            row.count = at + 1;
+            match selector {
+                Selector::Predicate { .. } -> {
+                    row.finite = false;
+                },
+                Selector::Compare { .. } -> {
+                    row.finite = false;
+                },
+                _ -> {}
+            };
+        }
+    };
+}
+
+machine select_head(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    subject: |rel|::PageHandle,
+    axis: u32,
+    head: |rel|::PageHandle,
+    destructure: bool,
+    row: @mutable Row
+) {
+    let symbol: u32 = head_symbol(resolved, head);
+    let at: u64 = subject.arena_index as u64;
+    let tag: u8 = boolean_pattern(table, head);
+    match {
+        destructure && head.arena_index == 0 -> {},
+        !valid(table, head, subject.generation) || at == 0 || at > typed.expr_types.length -> {
+            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+        },
+        |types|::is_variant(typed, symbol) -> {
+            match |types|::case_matches_subject(typed, symbol, typed.expr_types[at - 1]) {
+                true -> append(row, Selector::Variant { subject: subject, head: head, symbol: symbol, axis: axis }),
+                false -> {
+                    row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                }
+            };
+        },
+        destructure -> {
+            match symbol > 0 && symbol as u64 <= resolved.symbol_kind.length && resolved.symbol_kind[(symbol - 1) as u64] == |symbols|::KIND_DATA {
+                true -> {},
+                false -> {
+                    row.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
+                }
+            };
+        },
+        tag != 0 -> append(row, Selector::Boolean { subject: subject, tag: tag, axis: axis }),
+        _ -> append(row, Selector::Compare { subject: subject, expected: head })
+    };
+}
+
+machine slot(
+    start: |rel|::PageHandle,
+    offset: u32
+) -> u64 {
+    match start.arena_index > 0 {
+        true -> ((start.arena_index - 1) as u64) + (offset as u64),
+        false -> |exprs|::MATCH_ARM_CAPACITY
+    }
+}
+
+machine components(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    subjects: |rel|::PageHandleSpan,
+    patterns: |rel|::PageHandleSpan,
+    offset: u32,
+    row: @mutable Row
+)
+    requires offset <= patterns.count
+    terminates by patterns.count - offset
+{
+    let generation: u32 = subjects.start.generation;
+    let id: u64 = slot(patterns.start, offset);
+    transition {
+        offset >= patterns.count || row.refusal != 0 -> {},
+        id >= table.pattern_count as u64 || id >= table.patterns.length -> {
+            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+        },
+        _ -> {
+            let subject: |rel|::PageHandle = subject_at(table, subjects, offset);
+            let part: |exprs|::MatchPattern = table.patterns[id];
+            match part {
+                |exprs|::MatchPattern::Wildcard -> {},
+                |exprs|::MatchPattern::Value { value } -> select_head(table, resolved, typed, subject, offset, value, false, row),
+                |exprs|::MatchPattern::Destructure { pattern } -> {
+                    let tested: bool = pattern.condition.arena_index != 0;
+                    match {
+                        pattern.proof_selectors.count != 0 || pattern.guard.arena_index != 0 -> {
+                            row.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
+                        },
+                        tested && !valid(table, pattern.condition, generation) -> {
+                            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                        },
+                        !valid_fields(table, pattern.fields, generation, pattern.fields.count, tested) -> {
+                            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                        },
+                        _ -> {
+                            select_head(table, resolved, typed, subject, offset, pattern.head, true, row);
+                            match tested {
+                                true -> append(row, Selector::Predicate { condition: pattern.condition }),
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+            components(table, resolved, typed, subjects, patterns, offset + 1, row)
+        }
+    }
+}
+
+// A guard which reads the same Boolean parameter as an established
+// positive literal adds no further restriction. Use symbol identity.
+machine established(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    condition: |rel|::PageHandle,
+    row: @Row,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let symbol: u32 = head_symbol(resolved, condition);
+    let id: u64 = condition.arena_index as u64;
+    transition {
+        remaining == 0 || remaining > row.selectors.length || symbol == 0 || symbol as u64 > resolved.symbol_kind.length -> false,
+        resolved.symbol_kind[(symbol - 1) as u64] != |symbols|::KIND_PARAMETER || id == 0 || id > table.nodes.length -> false,
+        !(table.nodes[id - 1] in |exprs|::ExpressionNode::Name) -> false,
+        _ -> {
+            let selector: Selector = row.selectors[remaining - 1];
+            let known: bool = match selector {
+                Selector::Boolean { subject, tag,.. } -> {
+                    let at: u64 = subject.arena_index as u64;
+                    tag == 2 && at > 0 && at <= table.nodes.length && (table.nodes[at - 1] in |exprs|::ExpressionNode::Name) && head_symbol(resolved, subject) == symbol
+                },
+                _ -> false
+            };
+            transition known {
+                true -> true,
+                false -> established(table, resolved, condition, row, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine read(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    expression: |exprs|::TableMatchExpression,
+    offset: u32,
+    row: @mutable Row
+) {
+    let arms: |rel|::PageHandleSpan = expression.arms;
+    let subjects: |rel|::PageHandleSpan = expression.subjects;
+    let generation: u32 = arms.start.generation;
+    let at: u64 = slot(arms.start, offset);
+    row.refusal = 0;
+    row.finite = true;
+    row.count = 0;
+    match {
+        offset >= arms.count || at >= table.arm_count as u64 || at >= table.arms.length -> {
+            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+        },
+        _ -> {
+            let arm: |exprs|::TableMatchArm = table.arms[at];
+            row.value = arm.value;
+            match {
+                !valid(table, arm.value, generation) || (arm.guard.arena_index != 0 && !valid(table, arm.guard, generation)) -> {
+                    row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                },
+                arm.patterns.count != 0 && (arm.patterns.count != subjects.count || arm.patterns.start.generation != generation) -> {
+                    row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                },
+                _ -> {
+                    components(table, resolved, typed, subjects, arm.patterns, 0, row);
+                    match arm.guard.arena_index != 0 && !established(table, resolved, arm.guard, row, row.count) {
+                        true -> append(row, Selector::Predicate { condition: arm.guard }),
+                        false -> {}
+                    };
+                }
+            };
+        }
+    };
+}
+
 public machine covered(
     table: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    arms: |rel|::PageHandleSpan,
-    last: u32,
-    literal: u8
+    expression: |exprs|::TableMatchExpression
 ) -> bool {
-    let limit: u64 = resolved.symbol_count as u64;
-    let variant: u64 = last as u64;
-    transition {
-        literal != 0 && arms.count > 0 -> remaining_boolean(table, arms, arms.count - 1, literal),
-        variant == 0 || variant > limit || limit > |types|::MAX_TYPED_SYMBOLS || variant > typed.variant_owner.length -> false,
-        _ -> {
-            let owner: u32 = typed.variant_owner[variant - 1];
-            mutable seen: [bool; |types|::MAX_TYPED_SYMBOLS] = zero_value::<[bool; |types|::MAX_TYPED_SYMBOLS]>();
-            collect(table, resolved, arms, arms.count, @mutable seen[..]);
-            owner != 0 && all_cases(typed, owner, @seen[..], limit)
-        }
-    }
+    mutable matrix: |coverage|::Matrix = zero_value::<|coverage|::Matrix>();
+    mutable row: Row;
+    collect(table, resolved, typed, expression, expression.arms.count, @mutable row, @mutable matrix)
+}
 
-    machine collect(
-        table: @|exprs|::ExpressionTable,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        arms: |rel|::PageHandleSpan,
-        remaining: u32,
-        seen: @mutable [bool]
-    )
-        terminates by remaining
-    {
-        transition remaining > 0 {
-            false -> {},
-            true -> {
-                let row: Row = read(table, arms, remaining - 1);
-                let symbol: u64 = head_symbol(resolved, row.comparison) as u64;
-                match !guarded(row) && symbol > 0 && symbol <= seen.length {
-                    true -> {
-                        seen[symbol - 1] = true;
-                    },
-                    false -> {}
-                };
-                collect(table, resolved, arms, remaining - 1, seen)
+machine collect(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    expression: |exprs|::TableMatchExpression,
+    remaining: u32,
+    row: @mutable Row,
+    matrix: @mutable |coverage|::Matrix
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64),
+        false -> {
+            read(table, resolved, typed, expression, remaining - 1, row);
+            transition {
+                row.refusal != 0 -> false,
+                row.finite && !bind(typed, row, row.count, matrix) -> false,
+                _ -> collect(table, resolved, typed, expression, remaining - 1, row, matrix)
             }
         }
     }
+}
 
-    machine all_cases(
-        typed: @|types|::TypedSyntaxSideTable,
-        owner: u32,
-        seen: @[bool],
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            remaining > 0 && remaining <= typed.variant_owner.length && remaining <= seen.length -> {
-                transition typed.variant_owner[remaining - 1] != owner || seen[remaining - 1] {
-                    true -> all_cases(typed, owner, seen, remaining - 1),
-                    false -> false
-                }
-            },
-            _ -> false
+machine bind(
+    typed: @|types|::TypedSyntaxSideTable,
+    row: @Row,
+    remaining: u64,
+    matrix: @mutable |coverage|::Matrix
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> {
+            |coverage|::end_row(matrix);
+            true
+        },
+        remaining > row.selectors.length -> false,
+        _ -> {
+            let selector: Selector = row.selectors[remaining - 1];
+            let ok: bool = match selector {
+                Selector::Boolean { axis, tag,.. } -> |coverage|::constrain(matrix, axis, 0, tag as u32),
+                Selector::Variant { axis, symbol,.. } -> {
+                    let id: u64 = symbol as u64;
+                    id > 0 && id <= typed.variant_owner.length && |coverage|::constrain(matrix, axis, typed.variant_owner[id - 1], symbol)
+                },
+                _ -> false
+            };
+            transition ok {
+                true -> bind(typed, row, remaining - 1, matrix),
+                false -> false
+            }
         }
     }
 }

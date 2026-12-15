@@ -1,0 +1,192 @@
+// patterns/equality_and_exhaustiveness/exhaustiveness/matrix.rs.
+// A row is a conjunction of tests on captured subjects. Search only
+// undecided axes. A satisfied row covers every extension of the prefix.
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+const MAX_MATRIX_WORK: u64 = 65536;
+const IMPOSSIBLE: u8 = 0;
+const PENDING: u8 = 1;
+const SATISFIED: u8 = 2;
+
+data Constraint [copy] {
+    subject: u32;
+    expected: u32;
+    last: bool;
+}
+
+public data Matrix {
+    // An axis belongs to one saved subject. Owner zero denotes Bool,
+    // where 1 and 2 denote false and true. Other values are case symbols.
+    used: [bool; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    owners: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    order: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    assignment: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    axes: u64;
+    terms: [Constraint; |exprs|::MATCH_ARM_CAPACITY];
+    count: u64;
+}
+
+public machine constrain(
+    matrix: @mutable Matrix,
+    subject: u32,
+    owner: u32,
+    expected: u32
+) -> bool {
+    let at: u64 = subject as u64;
+    let next: u64 = matrix.count;
+    let axis: u64 = matrix.axes;
+    transition {
+        at >= |exprs|::SUBJECT_CAPTURE_CAPACITY || next >= matrix.terms.length || expected == 0 -> false,
+        matrix.used[at] && matrix.owners[at] != owner -> false,
+        !matrix.used[at] && axis >= matrix.order.length -> false,
+        _ -> {
+            match !matrix.used[at] && axis < matrix.order.length {
+                true -> {
+                    matrix.order[axis] = subject;
+                    matrix.axes = axis + 1;
+                    matrix.owners[at] = owner;
+                    matrix.used[at] = true;
+                },
+                false -> {}
+            };
+            matrix.terms[next] = Constraint { subject: subject, expected: expected, last: false };
+            matrix.count = next + 1;
+            true
+        }
+    }
+}
+
+public machine end_row(
+    matrix: @mutable Matrix
+) {
+    let n: u64 = matrix.count;
+    match n > 0 && n <= matrix.terms.length {
+        true -> {
+            matrix.terms[n - 1].last = true;
+        },
+        false -> {}
+    };
+}
+
+// Zero is unassigned. Walk the declared case symbols of this carrier,
+// without assuming that its declarations are contiguous.
+machine next_value(
+    owners: @[u32],
+    owner: u32,
+    current: u64
+) -> u32
+    requires current <= 4294967295
+    terminates by 4294967295 - current
+{
+    transition {
+        owner == 0 ->
+            match current < 2 {
+                true -> (current + 1) as u32,
+                false -> 0
+            },
+        current >= owners.length || current >= 4294967295 -> 0,
+        owners[current] == owner -> (current + 1) as u32,
+        _ -> next_value(owners, owner, current + 1)
+    }
+}
+
+machine classify(
+    matrix: @Matrix,
+    index: u64,
+    state: u8,
+    pending: bool,
+    work: @mutable u64
+) -> u8
+    requires index <= matrix.count
+    terminates by matrix.count - index
+{
+    transition {
+        index >= matrix.count ->
+            match pending {
+                true -> PENDING,
+                false -> IMPOSSIBLE
+            },
+        $work == 0 || index >= matrix.terms.length -> IMPOSSIBLE,
+        _ -> {
+            $work = $work - 1;
+            let term: Constraint = matrix.terms[index];
+            let at: u64 = term.subject as u64;
+            let result: u8 = match {
+                state == IMPOSSIBLE || at >= matrix.assignment.length -> IMPOSSIBLE,
+                matrix.assignment[at] == 0 -> PENDING,
+                matrix.assignment[at] == term.expected -> state,
+                _ -> IMPOSSIBLE
+            };
+            transition {
+                term.last && result == SATISFIED -> SATISFIED,
+                term.last -> classify(matrix, index + 1, SATISFIED, pending || result == PENDING, work),
+                _ -> classify(matrix, index + 1, result, pending, work)
+            }
+        }
+    }
+}
+
+public machine complete(
+    matrix: @mutable Matrix,
+    typed: @|types|::TypedSyntaxSideTable,
+    symbols: u64
+) -> bool {
+    mutable work: u64 = MAX_MATRIX_WORK;
+    transition symbols <= typed.variant_owner.length && matrix.count <= matrix.terms.length {
+        true -> search(matrix, @typed.variant_owner[..symbols], 0, false, @mutable work, MAX_MATRIX_WORK),
+        false -> false
+    }
+}
+
+// Advancing tries the next assignment at the current depth. An exhausted
+// axis is cleared before backing up. No recursive call retains a frame.
+machine search(
+    matrix: @mutable Matrix,
+    owners: @[u32],
+    depth: u64,
+    advancing: bool,
+    work: @mutable u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    let count: u64 = matrix.count;
+    transition {
+        fuel == 0 || $work == 0 || count > matrix.terms.length -> false,
+        _ -> {
+            $work = $work - 1;
+            let result: u8 = match advancing {
+                true -> SATISFIED,
+                false -> classify(matrix, 0, SATISFIED, false, work)
+            };
+            let back: bool = result == SATISFIED;
+            let index: u64 = match back && depth > 0 {
+                true -> depth - 1,
+                false -> depth
+            };
+            transition {
+                result == IMPOSSIBLE -> false,
+                back && depth == 0 -> true,
+                index >= matrix.axes || index >= matrix.order.length -> false,
+                _ -> {
+                    let at: u64 = matrix.order[index] as u64;
+                    transition at < |exprs|::SUBJECT_CAPTURE_CAPACITY {
+                        false -> false,
+                        true -> {
+                            let owner: u32 = matrix.owners[at];
+                            let previous: u64 = matrix.assignment[at] as u64;
+                            let value: u32 = next_value(owners, owner, previous);
+                            matrix.assignment[at] = value;
+                            transition {
+                                value == 0 && !back -> false,
+                                value == 0 -> search(matrix, owners, index, true, work, fuel - 1),
+                                _ -> search(matrix, owners, index + 1, false, work, fuel - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
