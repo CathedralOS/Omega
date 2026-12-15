@@ -2,7 +2,7 @@
 
 Delta byte literals let the checked Epsilon-to-Delta compiler write readable
 source templates using the existing `Bytes` meaning and runtime. The production
-encoder is `bootstrap/epsilon/compiler/emission.delta`; these two Delta entries
+encoder is `bootstrap/epsilon/compiler/emission/emission.delta`; these two Delta entries
 exercise its name/signature/body rendering and execute the emitted function.
 They do not claim that the Epsilon compiler pass is complete or that its entire
 bootstrap compiler customer has been compiled.
@@ -10,7 +10,7 @@ bootstrap compiler customer has been compiled.
 Run from the repository root on Linux x86-64:
 
 ```sh
-python3 tests/bootstrap/independent/successor_test.py --literals --omega
+python3 tests/bootstrap/independent/native/successor_test.py --literals --omega
 ```
 
 `--reuse-constructed` explicitly reuses the existing source-constructed native

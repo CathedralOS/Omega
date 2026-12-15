@@ -17,8 +17,8 @@
 # identity check that the bytes being materialized are the bound ones; it is
 # not a proof that the evaluator implements Epsilon. Changing a member or the
 # manifest invalidates the dependent evidence and must update every record.
-EPSILON_EVALUATOR_MANIFEST_SIZE=16780
-EPSILON_EVALUATOR_MANIFEST_SHA256=655e55fd6139cc3a086c572c916ff59643b1d2d40a35afd0be4317aabf45a3e7
+EPSILON_EVALUATOR_MANIFEST_SIZE=16915
+EPSILON_EVALUATOR_MANIFEST_SHA256=88fbfb8101725d570ec2793d005e2ef5e12a02725ebbfab1a0b1948ed7b03423
 EPSILON_EVALUATOR_PACKED_SIZE=623705
 EPSILON_EVALUATOR_PACKED_SHA256=cc3cb7ad48a67d84befe2bb6b4cd3fc24135439498bd9584ef4d04ab4975113e
 

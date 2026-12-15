@@ -1,5 +1,7 @@
 # Beta
 
+[Bootstrap stages](../README.md) · [Previous — Alpha](../alpha/README.md) · [Next — Gamma](../gamma/README.md)
+
 Beta is the first trusted language above Alpha. It is a minimal imperative
 assembly language that gives Alpha instructions readable mnemonics, numeric
 address assertions, hex operands, and raw word data.

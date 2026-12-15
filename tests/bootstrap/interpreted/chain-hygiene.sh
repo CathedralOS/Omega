@@ -181,9 +181,9 @@ printf 'x' >> "$FIXTURE_ROOT/tests/bootstrap/interpreted/omega-parser/main.epsil
 expect_result rejected 'modified parser-gate prefix entry' 'main.epsilon'
 git -C "$FIXTURE_ROOT" checkout -- tests/bootstrap/interpreted/omega-parser/main.epsilon
 
-printf 'x' >> "$FIXTURE_ROOT/tests/bootstrap/conformance/omega/controls_b.epsilon"
+printf 'x' >> "$FIXTURE_ROOT/tests/bootstrap/conformance/omega/matrix/controls_b.epsilon"
 expect_result rejected 'modified executable-gate prefix entry' 'controls_b.epsilon'
-git -C "$FIXTURE_ROOT" checkout -- tests/bootstrap/conformance/omega/controls_b.epsilon
+git -C "$FIXTURE_ROOT" checkout -- tests/bootstrap/conformance/omega/matrix/controls_b.epsilon
 
 git -C "$FIXTURE_ROOT" add -f source/retired/.DS_Store
 expect_result rejected 'tracked file matching an ignore pattern'

@@ -101,7 +101,7 @@ def run_suite(host_dir, work_dir):
         return observe(evaluator, eereq(closure_digest, source, stdin_bytes))
 
     console = (FIXTURES / 'console.epsilon').read_bytes()
-    source = console + (FIXTURES / 'indexed_receivers_main.epsilon').read_bytes()
+    source = console + (FIXTURES / 'storage/indexed_receivers_main.epsilon').read_bytes()
 
     observation = observe(epsilon_compiler, source)
     assert observation.startswith(b'compiled-storage\n'), observation[:120]

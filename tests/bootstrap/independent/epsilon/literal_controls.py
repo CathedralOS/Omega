@@ -79,7 +79,7 @@ def run(work, vm, producer, realize, seconds):
     base = vm.pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
                    work / "literal-emitter-base.delta")
     driver = root / "tests/bootstrap/interpreted/delta/byte-literals"
-    subject = base + b"\n" + (root / "bootstrap/epsilon/compiler/emission.delta").read_bytes()
+    subject = base + b"\n" + (root / "bootstrap/epsilon/compiler/emission/emission.delta").read_bytes()
     subject += b"\n" + (driver / "emitter_driver.delta").read_bytes()
     (work / "literal-emitter.delta").write_bytes(subject)
     status, receipt = compile_delta(subject)

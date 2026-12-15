@@ -1,5 +1,7 @@
 # Epsilon
 
+[Bootstrap stages](../README.md) · [Previous — Delta](../delta/README.md) · [Next — Omega](../omega/README.md)
+
 | How an Epsilon program runs | Implementation | Demonstrated workload |
 | --- | --- | --- |
 | Interpret | The [Delta-written Epsilon evaluator](interpreter/README.md) executes Epsilon source. The [direct Delta interpreter](../delta/interpreter/) can run the evaluator. The Delta compiler can also translate it to Gamma for interpreted, Alpha or Linux execution. | The directly interpreted and translated evaluators both passed the five portable language checks. |

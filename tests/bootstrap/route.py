@@ -19,7 +19,7 @@ from conformance.vectors import epsilon_program_cases, epsilon_request
 from independent.epsilon.composition import CompileRefusal, compiler_source, linked_program
 from independent.epsilon.enum_test import byte_class_case, byte_class_wrong_base_case
 from independent.epsilon.lexer_scan_test import public_scan_case, public_scan_wrong_offset_case, punctuation_case
-from independent.product_wire import check_tape
+from independent.product.product_wire import check_tape
 from independent.whole_request import small_constructor_case
 from interpreted.delta.interpreter import materialize
 

@@ -1,0 +1,12 @@
+use codec_bytes.omg as codec;
+
+machine main() -> u8 {
+    mutable bytes: [u8; 65536];
+    let wrote: |codec|::WriteResult = |codec|::write_byte(@mutable bytes[..], 65535, 173);
+    let refused: |codec|::WriteResult = |codec|::write_byte(@mutable bytes[..], wrote.next_pos, 201);
+    match wrote.ok && !refused.ok && bytes[65535] == 173 &&
+        wrote.next_pos == 65536 && refused.next_pos == 65536 {
+        true -> 42,
+        _ -> 7
+    }
+}

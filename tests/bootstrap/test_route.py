@@ -11,13 +11,28 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from compiled import add_invocation_budget, execute, reference
+from compiled import add_invocation_budget, execute, omega_storage_program, reference
 from independent.epsilon.composition import linked_program
 from independent.epsilon.enum_test import byte_class_case, byte_class_wrong_base_case
 from route import MODES, ROOT, Program, Route, check_observation, execute_route, observation_kind, prior_invocations
 
 
 class RouteTests(unittest.TestCase):
+    def test_compiled_controls_assemble_with_their_inputs(self):
+        from independent.epsilon.composition import compiler_source, program_source
+        from independent.epsilon.lexer_scan_test import public_scan_case
+
+        compiler = compiler_source()
+        self.assertTrue(compiler)
+        for runtime in ("pure", "storage"):
+            with self.subTest(runtime=runtime):
+                self.assertIn(b"test_module", program_source(b"test_module", runtime=runtime))
+        self.assertTrue(public_scan_case(ROOT))
+        storage = omega_storage_program()
+        self.assertIn(b"data SourceSet", storage)
+        self.assertIn(b"data ConstructionInput", storage)
+        self.assertIn(b"machine indexed_record_fields(", storage)
+
     def test_matrix_invocation_budget_is_opt_in(self):
         parser = argparse.ArgumentParser(exit_on_error=False)
         add_invocation_budget(parser)

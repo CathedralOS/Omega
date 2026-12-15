@@ -88,7 +88,7 @@ def pack_space_runs(packet):
 
 def deployment_constructor(work, packet, manifest, source_root=ROOT, *,
                            plan_target=None, probe_target=None, pack_spaces=False):
-    from independent.process_domain import embedding, epsilon_literal
+    from independent.services.process_domain import embedding, epsilon_literal
     if plan_target is not None and probe_target is not None:
         raise ValueError("choose one deployment purpose")
     roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])

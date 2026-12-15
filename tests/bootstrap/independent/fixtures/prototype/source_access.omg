@@ -1,0 +1,103 @@
+machine source_unit_append(source_unit: @mutable SourceUnit, byte: u8) {
+    source_unit.last_retained = false;
+    transition source_unit.length < 131072 {
+        true -> retain(source_unit, byte),
+        _ -> full(source_unit)
+    }
+
+    machine retain(source_unit: @mutable SourceUnit, byte: u8)
+    requires source_unit.length < 131072
+    {
+        source_unit.bytes[source_unit.length] = byte;
+        source_unit.length = source_unit.length + 1;
+        source_unit.last_retained = true;
+    }
+
+    machine full(source_unit: @mutable SourceUnit) {
+        source_unit.last_retained = false;
+    }
+}
+
+machine source_unit_byte_or_nul(source_unit: @SourceUnit, index: u64 in Trapping) -> u8 {
+    transition index < source_unit.length {
+        true -> retain(source_unit, index),
+        _ -> absent()
+    }
+
+    machine retain(source_unit: @SourceUnit, index: u64 in Trapping) -> u8 {
+        transition index < 131072 {
+            true -> read(source_unit, index),
+            _ -> absent()
+        }
+    }
+
+    machine read(source_unit: @SourceUnit, index: u64 in Trapping) -> u8
+    requires index < 131072
+    {
+        // The buffer stores ordinary bytes; only the coordinate carries a
+        // policy. Remove it after establishing the physical array bound.
+        source_unit.bytes[index as -Trapping]
+    }
+
+    machine absent() -> u8 {
+        0
+    }
+}
+
+public machine source_set_byte_or_nul(sources: @SourceSet, source: SourceId, index: u64 in Trapping) -> u8
+crashes? Trap
+{
+    let unit: u64 in Trapping = ((source.value as -Trapping) as u64) as +Trapping;
+    transition unit < sources.unit_count {
+        true -> unit_range(sources, unit, index),
+        _ -> absent()
+    }
+
+    machine unit_range(sources: @SourceSet, unit: u64 in Trapping, index: u64 in Trapping) -> u8 {
+        transition unit < 512 {
+            true -> within(sources, sources.units[unit as -Trapping], index),
+            _ -> absent()
+        }
+    }
+
+    machine within(sources: @SourceSet, range: SourceRange, index: u64 in Trapping) -> u8 {
+        transition index < range.length {
+            true -> located(sources, range.start + index),
+            _ -> absent()
+        }
+    }
+
+    machine located(sources: @SourceSet, at: u64 in Trapping) -> u8 {
+        transition at < 8388608 {
+            true -> read(sources, at),
+            _ -> absent()
+        }
+    }
+
+    machine read(sources: @SourceSet, at: u64 in Trapping) -> u8
+    requires at < 8388608
+    {
+        sources.bytes[at as -Trapping]
+    }
+
+    machine absent() -> u8 {
+        0
+    }
+}
+
+public machine path_length(sources: @SourceSet, unit: u64 in Trapping) -> u64 in Trapping {
+    transition unit < sources.unit_count && unit < 512 {
+        true -> read(sources, unit),
+        _ -> none()
+    }
+
+    machine read(sources: @SourceSet, unit: u64 in Trapping) -> u64 in Trapping
+    requires unit < 512
+    {
+        sources.paths[unit as -Trapping].length
+    }
+
+    machine none() -> u64 in Trapping {
+        0 as +Trapping
+    }
+}

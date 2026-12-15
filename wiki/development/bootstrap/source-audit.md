@@ -198,7 +198,7 @@ Linking the shared helper also has a cost on programs that never call
 module. Its linked Delta source grew by 2,015 bytes, the Linux executable
 by 7,776 bytes and the Alpha tape by 8,451 bytes. All four old and new
 executables returned exit 42 and byte `A` on input `02`.
-[Storage customer](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
+[Storage customer](../../../tests/bootstrap/independent/epsilon/storage/storage_main.epsilon)
 
 ## Writing the same bytes under both Delta profiles
 
@@ -217,7 +217,7 @@ therefore change which implementation is cheaper to run.
 - **Four Gamma host and target pairs.** The #4546 Gamma compilers ran on Alpha and Linux and generated both targets. All four produced the same 726,582-byte Gamma source for the **#4542 Epsilon evaluator**. On either host the Alpha evaluator was 3,798,810 bytes and the Linux evaluator 1,985,896. Each passed five portable observations and two syntax refusals. [Host/target gate](../../../tests/bootstrap/gamma_host_matrix.py)
 - **Nine small-program routes.** With the earlier 226,861-byte Linux Gamma compiler fixed, all three Delta choices crossed with all three Epsilon choices produced `00 5a 00 00 00 5a` on the same 339-byte stdin program and one input byte `Z`. The six bytes encode exit 90 and console output `Z`. The reported rows reused the cold Linux host with SHA-256 `249ffad4eba5d86a28427a259f58dd8aecb2b9bb10e2091157c0f81cc0cbdd13`. Those nine reports cover this one program. [Route selector](../../../tests/bootstrap/route.py)
 - **One frozen Omega constructor.** On the 873,205-byte #4540 Omega compiler and construction entry, the Epsilon compilers before and after #4548 published the same 18,816,197-byte Delta module observation, SHA-256 `454b89f25d59fe14224d2cf3019acbdb2b390c6780e39dffeff5b5f6e41ec267`. The #4548 measurement ends at module publication. [Construction procedure](../../../tests/bootstrap/independent/WHOLE_REQUEST.md)
-- **One linked product and two refusals.** The #4542 evaluator and a separately compiled 58,603,133-byte Linux executable of the #4540 constructor received the same 828-byte, two-package wire decoder input. Their full 1,612-byte observations matched. The 1,607-byte Alpha tape exited 42 on the seed (SHA-256 `f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`). Removing the dependency gave guest exit 1 at coordinate 11. Appending one input byte gave guest exit 3 with empty payload. [Product and refusal controls](../../../tests/bootstrap/independent/product_wire.py)
+- **One linked product and two refusals.** The #4542 evaluator and a separately compiled 58,603,133-byte Linux executable of the #4540 constructor received the same 828-byte, two-package wire decoder input. Their full 1,612-byte observations matched. The 1,607-byte Alpha tape exited 42 on the seed (SHA-256 `f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`). Removing the dependency gave guest exit 1 at coordinate 11. Appending one input byte gave guest exit 3 with empty payload. [Product and refusal controls](../../../tests/bootstrap/independent/product/product_wire.py)
 
 These runs use fixed revisions. The four host/target tests predate the 729,482-byte keyword-table evaluator. The wire tape exercises one Omega product; the complete Omega-in-Omega rebuild is still open.
 
@@ -337,7 +337,7 @@ cd "$audit/gamma"
 python3 tests/bootstrap/interpreted/epsilon/portable.py "$audit/envelopes" \
   --profile envelope --receipt "$audit/four/linux-to-linux-epsilon.gamma"
 cd "$audit/keywords"
-python3 tests/bootstrap/independent/successor_test.py --compile-epsilon
+python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon
 ```
 
 For the module comparison, the early snapshot packs the same Omega compiler and entry as #4540. Feed those exact bytes to both Epsilon compilers. The SHA-256 of `early-input/whole.epsilon` is `8bdbb90999c6b62a04754a3d452966b4903af74179fbc113fdc910a628d27401`. The request builder selects the Delta construction profile.
@@ -362,8 +362,8 @@ python3 tests/bootstrap/independent/whole_request.py "$audit/early-input" --fram
 "$audit/early-build/program" < "$audit/early-input/omega.dcreq" > "$audit/omega.gamma"
 "$audit/early-build/gamma-compiler" < "$audit/omega.gamma" > "$audit/omega"
 chmod +x "$audit/omega"
-python3 tests/bootstrap/independent/product_wire.py "$audit/compiled-wire" --constructor "$audit/omega"
-python3 tests/bootstrap/independent/product_wire.py "$audit/evaluated-wire" \
+python3 tests/bootstrap/independent/product/product_wire.py "$audit/compiled-wire" --constructor "$audit/omega"
+python3 tests/bootstrap/independent/product/product_wire.py "$audit/evaluated-wire" \
   --evaluator "$audit/four/linux-to-linux-epsilon.bin"
 cmp "$audit/compiled-wire/wire.tape" "$audit/evaluated-wire/wire.tape"
 ```

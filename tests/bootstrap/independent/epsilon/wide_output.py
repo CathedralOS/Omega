@@ -94,7 +94,7 @@ def construct(repo, out, traverse):
     adapter = (root / 'support/adapter.gamma').read_bytes()
     expanded = replace_member(adapter, b'(lt 4194304 n)', b'(lt 134217728 n)')
     if traverse:
-        writer = Path(__file__).with_name('bytes_publisher.gamma').read_bytes()
+        writer = (Path(__file__).parent / 'programs/bytes_publisher.gamma').read_bytes()
         expanded = writer + b'\n' + replace_member(expanded, b'($pbw v 0 n)', b'($byte_walk v 0 0)')
     wide_support = replace_member(support, adapter, expanded)
     custody = (root / 'implementation/emission/support.gamma').read_bytes()

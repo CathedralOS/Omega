@@ -17,7 +17,7 @@ from replay_hosted_build import check_deployment, missing_import, selected_produ
 class ConstructionInputTests(unittest.TestCase):
     def test_deployment_purposes_keep_the_same_guest_and_roots(self):
         import whole_request
-        from independent.process_domain import epsilon_literal
+        from independent.services.process_domain import epsilon_literal
 
         wire, manifest = construct.compiler_input(with_build_sources=True)
         roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
@@ -83,7 +83,7 @@ class ConstructionInputTests(unittest.TestCase):
 
     def test_space_runs_encode_only_the_approved_packet(self):
         import whole_request
-        from independent.process_domain import epsilon_literal
+        from independent.services.process_domain import epsilon_literal
 
         packet = b'    ~\0\xff' + b' ' * 189
         roots = b'pkg/    ~\0'
