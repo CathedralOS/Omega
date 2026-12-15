@@ -363,6 +363,38 @@ public machine test_float_block_param_planning_and_materialization()
         matches_target_param_xmm: true,
         has_supported_type_and_origin: true
     }));
+
+    // Negative twin: base_binding_length == u32::MAX stops before emitting duplicate saturated shadow_param_index.
+    let overflow_edges: [|bp|::FloatIncomingEdge; 1] = [|bp|::FloatIncomingEdge { successor_block: 1u32, is_semantic_or_edge_transfer: true, has_structural_case: false, binding_count: 4294967295u32, register_transport_mask: 15u64 }];
+    let overflow_count: u64 = |bp|::plan_scalar_float_block_params(true, true, @blocks[..], @overflow_edges[..], @candidates[..], @mutable planned[..]);
+    require_true(overflow_count == 1u64);
+    require_true(planned[0u64].original_param_index == 0u32 && planned[0u64].shadow_param_index == 4294967295u32);
+
+    // Negative twin: pending_vec_lane >= 4 rejects lane shuffle and falls through to matching offset load.
+    require_true(|bp|::plan_scalar_float_materialization(|bp|::EnsureXmmQuery {
+        has_existing_xmm: false,
+        is_double: false,
+        scalar_class_is_vec128: true,
+        has_pending_vec_lane: true,
+        pending_vec_lane: 4u8,
+        has_shuffle_u32x4: true,
+        bits_use_float64: false,
+        has_gpr_to_float64: false,
+        has_matching_offset_load: true
+    }) == |bp|::MATERIALIZE_LOAD_TO_VEC128);
+
+    // Rust ensure_xmm parity: non-zero pending_vec_lane without shuffle_u32x4 falls through to offset load.
+    require_true(|bp|::plan_scalar_float_materialization(|bp|::EnsureXmmQuery {
+        has_existing_xmm: false,
+        is_double: false,
+        scalar_class_is_vec128: true,
+        has_pending_vec_lane: true,
+        pending_vec_lane: 2u8,
+        has_shuffle_u32x4: false,
+        bits_use_float64: false,
+        has_gpr_to_float64: false,
+        has_matching_offset_load: true
+    }) == |bp|::MATERIALIZE_LOAD_TO_VEC128);
 }
 
 public machine test_cascading_dead_promoted_gpr_param_pruning()

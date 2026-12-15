@@ -555,7 +555,7 @@ public machine collect_non_escaping_frame_addrs(
                 let dst_idx: u64 = row.dst_vreg as u64;
                 match row.kind == FRAME_INST_FRAME_ADDRESS && slot_idx < non_escaping_slot.length && dst_idx < out_addrs.length {
                     true ->
-                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] {
+                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] && !out_addrs[dst_idx].known {
                             true -> {
                                 out_addrs[dst_idx] = FrameAddrEntry { known: true, slot: row.slot, byte_offset: row.byte_offset };
                             },

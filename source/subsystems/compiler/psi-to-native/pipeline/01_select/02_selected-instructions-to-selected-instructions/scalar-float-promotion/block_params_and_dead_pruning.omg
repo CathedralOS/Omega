@@ -234,24 +234,29 @@ machine emit_sorted_block_float_params(
                     match chosen < candidates.length {
                         false -> out_cursor,
                         true -> {
-                            let candidate: FloatBlockParamCandidate = candidates[chosen];
-                            planned_out[out_cursor] = PlannedFloatBlockParam {
-                                block_index: target_block,
-                                original_param_index: candidate.original_param_index,
-                                shadow_param_index: saturating_add_u32(base_binding_length, added_for_block),
-                                param_gpr: candidate.param_gpr,
-                                is_double: candidate.is_double
-                            };
-                            emit_sorted_block_float_params(
-                                candidates,
-                                target_block,
-                                base_binding_length,
-                                all_reg_transport_mask,
-                                (candidate.original_param_index as u64) + 1u64,
-                                added_for_block + 1u32,
-                                planned_out,
-                                out_cursor + 1u64
-                            )
+                            match base_binding_length <= 4294967295u32 - added_for_block {
+                                false -> out_cursor,
+                                true -> {
+                                    let candidate: FloatBlockParamCandidate = candidates[chosen];
+                                    planned_out[out_cursor] = PlannedFloatBlockParam {
+                                        block_index: target_block,
+                                        original_param_index: candidate.original_param_index,
+                                        shadow_param_index: base_binding_length + added_for_block,
+                                        param_gpr: candidate.param_gpr,
+                                        is_double: candidate.is_double
+                                    };
+                                    emit_sorted_block_float_params(
+                                        candidates,
+                                        target_block,
+                                        base_binding_length,
+                                        all_reg_transport_mask,
+                                        (candidate.original_param_index as u64) + 1u64,
+                                        added_for_block + 1u32,
+                                        planned_out,
+                                        out_cursor + 1u64
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -331,30 +336,25 @@ public machine plan_scalar_float_materialization(
     match query.has_existing_xmm {
         true -> MATERIALIZE_EXISTING_XMM,
         false -> {
-            match !query.is_double && query.scalar_class_is_vec128 && query.has_pending_vec_lane {
-                true -> {
-                    match query.pending_vec_lane == 0u8 {
-                        true -> MATERIALIZE_VEC_LANE_ZERO,
-                        false -> {
-                            match query.has_shuffle_u32x4 {
-                                true -> MATERIALIZE_VEC_LANE_SHUFFLE,
-                                false -> MATERIALIZE_GPR_TO_FLOAT
-                            }
-                        }
-                    }
-                },
+            match !query.is_double && query.scalar_class_is_vec128 && query.has_pending_vec_lane && query.pending_vec_lane == 0u8 {
+                true -> MATERIALIZE_VEC_LANE_ZERO,
                 false -> {
-                    match query.bits_use_float64 && query.has_gpr_to_float64 {
-                        true -> MATERIALIZE_FLOAT64_DIRECT,
+                    match !query.is_double && query.scalar_class_is_vec128 && query.has_pending_vec_lane && query.pending_vec_lane < 4u8 && query.has_shuffle_u32x4 {
+                        true -> MATERIALIZE_VEC_LANE_SHUFFLE,
                         false -> {
-                            match query.has_matching_offset_load {
-                                true -> {
-                                    match query.scalar_class_is_vec128 {
-                                        true -> MATERIALIZE_LOAD_TO_VEC128,
-                                        false -> MATERIALIZE_LOAD_TO_FLOAT64_BRIDGED
+                            match query.bits_use_float64 && query.has_gpr_to_float64 {
+                                true -> MATERIALIZE_FLOAT64_DIRECT,
+                                false -> {
+                                    match query.has_matching_offset_load {
+                                        true -> {
+                                            match query.scalar_class_is_vec128 {
+                                                true -> MATERIALIZE_LOAD_TO_VEC128,
+                                                false -> MATERIALIZE_LOAD_TO_FLOAT64_BRIDGED
+                                            }
+                                        },
+                                        false -> MATERIALIZE_GPR_TO_FLOAT
                                     }
-                                },
-                                false -> MATERIALIZE_GPR_TO_FLOAT
+                                }
                             }
                         }
                     }
@@ -485,8 +485,7 @@ machine collect_dead_flags_round(
     terminates by promoted.length - param_index
 {
     transition (param_index < promoted.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let record: PromotedGprParamRecord = promoted[param_index];
             let is_dead: bool = record.active && !register_used_by_slice(body_used_registers, record.param_gpr, 0u64) && !register_used_by_non_self_edge(
@@ -499,8 +498,7 @@ machine collect_dead_flags_round(
                 true -> {
                     dead_flags[param_index] = is_dead;
                 },
-                false -> {
-                }
+                false -> {}
             };
             collect_dead_flags_round(promoted, body_used_registers, edge_bindings, dead_flags, param_index + 1u64)
         }
@@ -657,8 +655,7 @@ public machine build_float_param_csr_offsets(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let next_cursor: u64 = advance_to_next_block(planned_params, planned_count, block_index, cursor);
                 offsets_out[block_index + 1u64] = next_cursor;
