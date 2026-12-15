@@ -168,21 +168,11 @@ machine find_input_entry_function(
     }
 }
 
-machine fixed_width(
-    bits: u16
-) -> bool {
-    bits == 8 || bits == 16 || bits == 32 || bits == 64
-}
-
-machine valid_trapping_shift(
+machine valid_trapping_site(
     op: @|abstract_ir|::AdmittedOpInput
 ) -> bool {
-    let trap: |abstract_ir|::TrappingInteger = op.trapping;
-    let carrier: u8 = op.result_scalar_type;
-    let wide: bool = carrier == |abstract_ir|::SCALAR_TYPE_U64 || carrier == |abstract_ir|::SCALAR_TYPE_I64;
-    (trap.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT || trap.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT) && trap.psi_operation != 0
-        && op.left_value_id != 0 && op.right_value_id != 0 && op.result_value_id != 0 && fixed_width(trap.value_bits) && fixed_width(trap.count_bits)
-        && is_integer_scalar_type(carrier) && wide == (trap.value_bits == 64) && !op.has_immediate && !op.has_obligation && op.overflow_policy == 0
+    |abstract_ir|::valid_trapping_binary(op.trapping, op.result_scalar_type) && op.left_value_id != 0 && op.right_value_id != 0 && op.result_value_id != 0
+        && !op.has_immediate && !op.has_obligation && op.overflow_policy == 0
 }
 
 machine lower_operation_entry(
@@ -226,8 +216,8 @@ machine lower_operation_entry(
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                 true -> {
                     let shift_ok: bool = match {
-                        op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_shift(@source_op),
-                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.value_bits != 0 || source_op.trapping.count_bits != 0 || source_op.trapping.count_signed ->
+                        op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
+                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.value_bits != 0 || source_op.trapping.right_bits != 0 || source_op.trapping.right_signed ->
                             false,
                         is_shift ->
                             |scalar_lower|::admit_integer_shift(

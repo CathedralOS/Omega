@@ -3,6 +3,7 @@
 // and `slp_vectorize` to lower `representations/abstract-operations` into
 // `representations/selected-instructions` for register targets.
 
+use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
 use {backend_selected_instruction_body}/selection.omg as sel_body;
@@ -308,7 +309,23 @@ machine emit_instruction(
     }
 }
 
-machine select_trapping_shift(
+machine trapping_carrier(
+    bits: u16,
+    signed: bool
+) -> |arithmetic|::OptSaturatingCarrier {
+    |arithmetic|::saturating_carrier_from_integer(
+        |arithmetic|::ClosedIntegerDesc {
+            carrier: |arithmetic|::CARRIER_FIXED,
+            sign: match signed {
+                true -> |arithmetic|::SIGN_SIGNED,
+                false -> |arithmetic|::SIGN_UNSIGNED
+            },
+            bits: bits
+        }
+    )
+}
+
+machine select_trapping_binary(
     operation: @|abstract_ir|::AbstractOperationEntry,
     target_arch: u8,
     block_id: u64,
@@ -317,19 +334,15 @@ machine select_trapping_shift(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
     let form: |abstract_ir|::TrappingInteger = operation.trapping;
-    let left: bool = form.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT;
     let ty: u8 = operation.result_scalar_type;
-    let carrier_ok: bool = match form.value_bits {
-        64 -> ty == |abstract_ir|::SCALAR_TYPE_I64 || ty == |abstract_ir|::SCALAR_TYPE_U64,
-        _ ->
-            (form.value_bits == 8 || form.value_bits == 16 || form.value_bits == 32) && (ty == |abstract_ir|::SCALAR_TYPE_I32 || ty == |abstract_ir|::SCALAR_TYPE_U32)
-    };
+    let value: |arithmetic|::OptSaturatingCarrier = trapping_carrier(form.value_bits, scalar_is_signed(ty));
+    let right: |arithmetic|::OptSaturatingCarrier = trapping_carrier(form.right_bits, form.right_signed);
     let pos: u64 = out_selected.instruction_count;
     transition {
         target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-        !carrier_ok || (!left && form.primitive != |abstract_ir|::TRAPPING_SHIFT_RIGHT) || form.psi_operation == 0 || (form.count_bits != 8 && form.count_bits != 16 && form.count_bits != 32 && form.count_bits != 64) || operation.has_immediate || operation.has_obligation || operation.overflow_policy != 0 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
+        !|abstract_ir|::valid_trapping_binary(form, ty) || !value.some || !right.some || form.primitive == 0 || operation.has_immediate || operation.has_obligation || operation.overflow_policy != 0 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
+            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         operation.result_value_id == 0 || operation.left_value_id == 0 || operation.right_value_id == 0 || !note_vreg_use(state, operation.left_value_id, block_id, pos) || !note_vreg_use(state, operation.right_value_id, block_id, pos) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         _ -> {
@@ -342,13 +355,11 @@ machine select_trapping_shift(
                     source_right_vreg: operation.right_value_id,
                     destination_vreg: operation.result_value_id,
                     writes_flags: true,
-                    trapping_shift: |selected_ir|::TrappingShift {
+                    // Psi reserves zero, target binary ordinals start at Add = 0.
+                    trapping: |selected_ir|::TrappingInteger {
                         psi_operation: form.psi_operation,
-                        left: left,
-                        value_bits: form.value_bits,
-                        value_signed: scalar_is_signed(ty),
-                        count_bits: form.count_bits,
-                        count_signed: form.count_signed
+                        form: |arithmetic|::TrappingForm { operation: form.primitive - 1, carrier: value.carrier },
+                        right_carrier: right.carrier
                     },
                     ..
                 }
@@ -376,7 +387,7 @@ machine select_single_operation(
     match {
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
-            select_trapping_shift(@operation, target_arch, block_id, operation_index, state, out_selected),
+            select_trapping_binary(@operation, target_arch, block_id, operation_index, state, out_selected),
         _ -> {
             let op_kind: u8 = operation.operation_kind;
             let emit_pos: u64 = out_selected.instruction_count;

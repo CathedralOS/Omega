@@ -320,7 +320,7 @@ public machine observation_profile(
         transition {
             machine_index == program.count -> written,
             machine_index >= program.machines.length || written > 512 -> 513,
-            program.machines[machine_index].body.has_trapping_shift -> 513,
+            program.machines[machine_index].body.has_trapping_integer -> 513,
             _ -> {
                 let machine_row: MachineSummary = program.machines[machine_index];
                 let next_written: u64 = collect_machine_crashes(
@@ -450,7 +450,7 @@ machine bodies(
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
                         (body.tail_count != 0 || crashing_call) && !machine_row.owns_obligations -> false,
-                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_shift && !crashing_call -> false,
+                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call -> false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 id: machine_row.decl.machine,
@@ -648,9 +648,9 @@ machine check_calls(
         operation_index == caller.body.operation_count -> true,
         operation_index >= caller_ops.length -> false,
         // The native reader checks record operations against their places
-        // and trapping shifts against the caller's Trap route.
+        // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
-        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_shift && |scalar|::is_trapping_shift(@caller_ops[operation_index])) ->
+        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_binary(@caller_ops[operation_index])) ->
             check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {

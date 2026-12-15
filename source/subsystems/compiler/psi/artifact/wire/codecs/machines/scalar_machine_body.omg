@@ -272,7 +272,7 @@ public data ScalarBodyResult [copy] {
     ok: bool;
     tail_count: u64;
     has_crash_exit: bool;
-    has_trapping_shift: bool;
+    has_trapping_integer: bool;
     has_safety_obligations: bool;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
     has_empty_write_frame: bool;
@@ -954,7 +954,7 @@ machine read_operations(
                         _ -> {
                             rows[op_index] = op;
                             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0;
-                            body.has_trapping_shift = body.has_trapping_shift || op.kind == |structural|::OP_TRAPPING_INTEGER;
+                            body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
                             body.argument_end = op.argument_start +% op.argument_count;
                             match direct_call(op.kind) && next_site < sites.length {
                                 true -> {
@@ -1219,7 +1219,7 @@ machine operands(
         op.kind == |structural|::OP_TRAPPING_INTEGER -> {
             let primitive: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             op.constant = primitive.value as u64;
-            transition primitive.ok && is_trapping_shift(op) {
+            transition primitive.ok && is_trapping_binary(op) {
                 false -> false,
                 true -> {
                     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -2581,8 +2581,14 @@ machine valid_ops(
     }
 }
 
-// A trapping shift is an operation crash site, never an ordinary scalar
-// leaf. Its wire tag and primitive must survive independently of the operands.
+// Binary trapping primitives share the two-operand wire layout. Convert
+// carries a different payload and is deliberately excluded.
+public machine is_trapping_binary(
+    operation: @ScalarOperation
+) -> bool {
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant >= (|structural|::TRAPPING_ADD as u64) && operation.constant <= (|structural|::TRAPPING_SHIFT_RIGHT as u64)
+}
+
 public machine is_trapping_shift(
     operation: @ScalarOperation
 ) -> bool {
@@ -2606,8 +2612,8 @@ machine valid_scalar_operation(
     let result: ScalarType = operation.result.scalar_type;
     transition {
         is_trapping_shift(operation) -> valid_shift(left, right, result),
-        !needs_safety_obligation(kind) -> valid_leaf(operation, left, right),
-        operation.obligation == 0 -> false,
+        !needs_safety_obligation(kind) && !is_trapping_binary(operation) -> valid_leaf(operation, left, right),
+        needs_safety_obligation(kind) && operation.obligation == 0 -> false,
         kind == |structural|::OP_INTEGER_EXACT_CAST -> fixed_integer(left) && fixed_integer(result),
         kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
         _ -> fixed_integer(left) && same_type(left, right) && same_type(left, result)
@@ -2653,15 +2659,15 @@ public machine valid_leaf(
 public machine supports_scalar_output(
     body: @ScalarBodyResult
 ) -> bool {
-    body.ok && body.has_empty_write_frame && !body.has_trapping_shift && !body.has_safety_obligations
+    body.ok && body.has_empty_write_frame && !body.has_trapping_integer && !body.has_safety_obligations
 }
 
-// Native lowering can carry a checked Trap route for a shift. This does
+// Native lowering can carry a checked Trap route for a binary operation. This does
 // not supply the integer evidence required by other operations in the body.
 public machine supports_native_output(
     body: @ScalarBodyResult
 ) -> bool {
-    supports_scalar_output(body) || (body.ok && !body.has_safety_obligations && body.has_trapping_shift && !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0)
+    supports_scalar_output(body) || (body.ok && !body.has_safety_obligations && body.has_trapping_integer && !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0)
 }
 
 // The caller supplies a previously located checked declaration and the machine
@@ -2795,7 +2801,7 @@ public machine read_with_records(
         ok: false,
         tail_count: 0,
         has_crash_exit: false,
-        has_trapping_shift: false,
+        has_trapping_integer: false,
         has_safety_obligations: false,
         has_empty_write_frame: false,
         cyclic: false,
