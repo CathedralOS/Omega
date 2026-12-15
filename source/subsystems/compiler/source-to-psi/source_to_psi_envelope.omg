@@ -1015,7 +1015,7 @@ machine direct_application(
             let supported: bool = match root {
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
-                    roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index, declaration),
+                    roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Machine { declaration } ->
                     !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
                         && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
@@ -1179,16 +1179,16 @@ machine scalar_index_parameters(
 machine closed_domain_indices(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    indices: |rel|::PageHandleSpan,
+    first: u32,
     remaining: u32
 ) -> bool
     terminates by remaining
 {
     transition {
         remaining == 0 -> true,
-        indices.start.arena_index == 0 -> false,
+        first == 0 -> false,
         _ -> {
-            let slot: u64 = ((indices.start.arena_index - 1) as u64) + ((remaining - 1) as u64);
+            let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
             transition slot < typed.domain_indices.length {
                 false -> false,
                 true -> {
@@ -1196,7 +1196,7 @@ machine closed_domain_indices(
                     transition {
                         argument == 0 || argument > prepared.expr_const.length -> false,
                         prepared.expr_const[argument - 1].kind == |pside|::CONST_NONE -> false,
-                        _ -> closed_domain_indices(typed, prepared, indices, remaining - 1)
+                        _ -> closed_domain_indices(typed, prepared, first, remaining - 1)
                     }
                 }
             }
@@ -1208,10 +1208,10 @@ machine closed_domain_indices(
 // checked fact. Stage 05 joins multiple facts with OP_LOG_AND.
 machine supported_domain(
     workspace: @Stage06Workspace,
-    index: u64,
+    index: u32,
     declaration: |syntax_decl|::DomainDefinition
 ) -> bool {
-    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index as u32, |rside|::KIND_DOMAIN);
+    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DOMAIN);
     let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
     let fact: u64 = declaration.requires_facts.start.arena_index as u64;
     transition {
@@ -1230,7 +1230,7 @@ machine supported_domain(
             target == 0 || (|tside|::domain_arity_matches(@workspace.typed, target, indices.count) && closed_domain_indices(
                 @workspace.typed,
                 @workspace.prepared,
-                indices,
+                indices.start.arena_index,
                 indices.count
             ))
         }
@@ -1249,13 +1249,13 @@ machine supported_membership(
         subject == 0 || subject > typed.expr_types.length -> false,
         _ -> {
             // Only declared domains have a selection here. Variant tests require a tag operation.
-            let selected: u64 = typed.membership_domains[index] as u64;
+            let selected: u32 = typed.membership_domains[index];
             let indices: |rel|::PageHandleSpan = expression.domain_arguments;
-            transition selected > 0 && selected <= typed.sym_types.length && |tside|::domain_arity_matches(typed, selected as u32, indices.count)
-                    && closed_domain_indices(typed, prepared, indices, indices.count) {
+            transition selected > 0 && (selected as u64) <= typed.sym_types.length && |tside|::domain_arity_matches(typed, selected, indices.count)
+                    && closed_domain_indices(typed, prepared, indices.start.arena_index, indices.count) {
                 false -> false,
                 true -> {
-                    let carrier: u32 = typed.sym_types[selected - 1];
+                    let carrier: u32 = typed.sym_types[(selected - 1) as u64];
                     let operand: u32 = typed.expr_types[subject - 1];
                     (carrier == |tside|::TYPE_BOOL && operand == carrier) || (unsigned_scalar(carrier) && (operand == carrier || operand == |tside|::TYPE_UNTYPED_INT))
                 }
