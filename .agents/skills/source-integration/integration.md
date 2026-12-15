@@ -24,6 +24,11 @@ wider signed zero. Reverse the ordering to require a trap. Repeat without
 mutation to distinguish an operation refusal from a local store failure.
 Count mixed signedness separately because it needs exact mathematical order.
 
+For mixed comparisons, pair a negative signed word with an unsigned word
+that has identical bits. Check equality, both directions of order and the
+nonnegative case. Include an unsigned operand above the signed maximum.
+Use actual runtime operands to exercise native comparison instructions.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
