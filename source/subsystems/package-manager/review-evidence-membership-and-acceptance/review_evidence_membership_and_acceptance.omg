@@ -251,6 +251,26 @@ machine is_lower_hex_64(
     }
 }
 
+machine is_lower_hex_64_nonzero(
+    hex: @[u8],
+    idx: u64,
+    any_nonzero: bool
+) -> bool
+    requires hex.length == 64, idx <= 64
+    terminates by 64 - idx
+{
+    transition idx < 64 {
+        true -> {
+            let nib: u8 = hex_nibble(hex[idx]);
+            match nib < 16 {
+                true -> is_lower_hex_64_nonzero(hex, idx + 1, any_nonzero || nib != 0),
+                false -> false
+            }
+        },
+        false -> any_nonzero
+    }
+}
+
 machine decode_hex_32_nonzero(
     hex: @[u8],
     out: @mutable [u8],
@@ -289,7 +309,7 @@ public machine parse_owner_label(
     let tc_prefix: @[u8] = "toolchain-source:";
     transition label.length == 72 && pkg_prefix.length == 8 {
         true -> {
-            match eq_bytes_prefix(label, pkg_prefix, 0) {
+            match eq_bytes_prefix(label, pkg_prefix, 0) && is_lower_hex_64_nonzero(@label[8..72], 0, false) {
                 true ->
                     match decode_hex_32_nonzero(@label[8..72], out_digest, 0, 0, false) {
                         true -> OWNER_PACKAGE,
