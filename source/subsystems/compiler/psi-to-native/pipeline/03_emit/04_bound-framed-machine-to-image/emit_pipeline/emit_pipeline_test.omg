@@ -893,3 +893,144 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     );
     require_ok(!bad_x64_scale.admitted && bad_x64_scale.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 }
+
+machine seed_signed_div_rem_program(
+    arch: u8,
+    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    out_prog.admitted = true;
+    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    out_prog.refusal_site = 0u64;
+    out_prog.target_arch = arch;
+    out_prog.entry_machine_id = 1u64;
+    out_prog.function_count = 1u64;
+    out_prog.block_count = 1u64;
+    out_prog.instruction_count = 4u64;
+    out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        spill_slot_count: 0u64,
+        has_calls: false,
+        ..
+    };
+    out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 4u64
+    };
+    // r0 = 84; r1 = 2; r2 = sdiv(r0, r1); r0 = srem(r0, r1) + r2 -> return r2
+    out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 0u8,
+        immediate_value: 84u64,
+        ..
+    };
+    out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 1u8,
+        immediate_value: 2u64,
+        ..
+    };
+    out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        destination_preg: 2u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        auxiliary_kind: 1u8,
+        ..
+    };
+    out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_REM_RR,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        auxiliary_kind: 1u8,
+        ..
+    };
+    out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 2u8,
+        ..
+    };
+}
+
+public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // Verify signed DIV/REM and container emission across all 6 hosted targets:
+    // linux_x86_64, macos_x86_64, windows_x86_64, linux_arm64, macos_arm64, windows_arm64.
+    seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+
+    // 1. linux_x86_64 (ELF64, e_machine = 0x3E = 62)
+    let lin_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(lin_x64.admitted && lin_x64.status == |emitter|::EMIT_OK);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[18] == 62u8);
+
+    // 2. macos_x86_64 (Mach-O 64-bit, CPU_TYPE_X86_64 = 0x01000007 LE -> [7, 0, 0, 1])
+    let mac_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_x64.admitted && mac_x64.status == |emitter|::EMIT_OK);
+    require_ok(mac_x64.object_format == |target_profile_mod|::FMT_MACHO && mac_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 7u8 && bufs.image_output[7] == 1u8);
+
+    // 3. windows_x86_64 (PE64, MZ magic)
+    let win_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_x64.admitted && win_x64.status == |emitter|::EMIT_OK);
+    require_ok(win_x64.object_format == |target_profile_mod|::FMT_COFF && win_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+
+    seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+
+    // 4. linux_arm64 (ELF64, e_machine = 0xB7 = 183)
+    let lin_arm64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(lin_arm64.admitted && lin_arm64.status == |emitter|::EMIT_OK);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[18] == 183u8);
+
+    // 5. macos_arm64 (Mach-O 64-bit, CPU_TYPE_ARM64 = 0x0100000C LE -> [12, 0, 0, 1])
+    let mac_arm64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_arm64.admitted && mac_arm64.status == |emitter|::EMIT_OK);
+    require_ok(mac_arm64.object_format == |target_profile_mod|::FMT_MACHO && mac_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 12u8 && bufs.image_output[7] == 1u8);
+
+    // 6. windows_arm64 (PE64, MZ magic, ARCH_AARCH64)
+    let win_arm64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_arm64.admitted && win_arm64.status == |emitter|::EMIT_OK);
+    require_ok(win_arm64.object_format == |target_profile_mod|::FMT_COFF && win_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+}

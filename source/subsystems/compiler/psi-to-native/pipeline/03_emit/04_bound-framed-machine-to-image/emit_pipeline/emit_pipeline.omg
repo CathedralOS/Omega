@@ -68,6 +68,7 @@ const ARM64_OPC_LSRV_X: u32 = 2596283392u32; // 0x9AC0_2400
 const ARM64_OPC_ASRV_X: u32 = 2596284416u32; // 0x9AC0_2800
 const ARM64_OPC_CSINC_X_ZERO: u32 = 2594113504u32; // 0x9A9F_07E0 (CSET)
 const ARM64_OPC_UDIV_X: u32 = 2596276224u32; // 0x9AC0_0800
+const ARM64_OPC_SDIV_X: u32 = 2596277248u32; // 0x9AC0_0C00
 const ARM64_OPC_MSUB_X: u32 = 2600501248u32; // 0x9B00_8000
 
 const MAX_BRANCH_PATCHES: u64 = 32u64;
@@ -1437,8 +1438,18 @@ machine encode_x86_64_instruction(
                                     false -> 0u8
                                 }
                             );
-                            let seq: [u8; 6] = [72u8, 49u8, 210u8, rex_div, 247u8, 240u8 | (divisor & 7u8)];
-                            append_text_slice(@seq[..], 6u64, after_rax, @mutable workspace.text_bytes)
+                            match inst.auxiliary_kind == 1u8 {
+                                true -> {
+                                    // CQO (48 99); IDIV r/m64 (REX.W F7 /7)
+                                    let signed_seq: [u8; 5] = [72u8, 153u8, rex_div, 247u8, 248u8 | (divisor & 7u8)];
+                                    append_text_slice(@signed_seq[..], 5u64, after_rax, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    // XOR RDX, RDX (48 31 D2); DIV r/m64 (REX.W F7 /6)
+                                    let unsigned_seq: [u8; 6] = [72u8, 49u8, 210u8, rex_div, 247u8, 240u8 | (divisor & 7u8)];
+                                    append_text_slice(@unsigned_seq[..], 6u64, after_rax, @mutable workspace.text_bytes)
+                                }
+                            }
                         }
                     };
                     let res_reg: u8 = match op == |selected_ir|::SEL_OP_DIV_RR {
@@ -2260,15 +2271,19 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
+                    let div_opc: u32 = match inst.auxiliary_kind == 1u8 {
+                        true -> ARM64_OPC_SDIV_X,
+                        false -> ARM64_OPC_UDIV_X
+                    };
                     let next_len: u64 = match op == |selected_ir|::SEL_OP_DIV_RR {
                         true -> {
-                            let word: u32 = ARM64_OPC_UDIV_X | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            let word: u32 = div_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         false -> {
-                            // UDIV x16, lhs, rhs; MSUB dst, x16, rhs, lhs  (= lhs - (lhs / rhs) * rhs)
-                            let udiv_word: u32 = ARM64_OPC_UDIV_X | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | 16u32;
-                            let after_div: u64 = append_u32_le_text(udiv_word, cursor.text_len, @mutable workspace.text_bytes);
+                            // UDIV/SDIV x16, lhs, rhs; MSUB dst, x16, rhs, lhs (= lhs - (lhs / rhs) * rhs)
+                            let div_word: u32 = div_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | 16u32;
+                            let after_div: u64 = append_u32_le_text(div_word, cursor.text_len, @mutable workspace.text_bytes);
                             match after_div > MAX_TEXT_BYTES {
                                 true -> after_div,
                                 false -> {
@@ -2431,11 +2446,7 @@ machine encode_aarch64_instruction(
                             },
                         false -> {
                             // `ADD Xd, Xlhs, Xlhs, LSL #add_shift`
-                            let add_word: u32 = ARM64_OPC_ADD_X
-                                | ((lhs as u32) << 16u32)
-                                | ((add_shift as u32) << 10u32)
-                                | ((lhs as u32) << 5u32)
-                                | (dst as u32);
+                            let add_word: u32 = ARM64_OPC_ADD_X | ((lhs as u32) << 16u32) | ((add_shift as u32) << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
                             let after_add: u64 = append_u32_le_text(add_word, cursor.text_len, @mutable workspace.text_bytes);
                             let next_len: u64 = match final_shift == 0u8 || after_add > MAX_TEXT_BYTES {
                                 true -> after_add,
@@ -2443,11 +2454,7 @@ machine encode_aarch64_instruction(
                                     // `LSL Xd, Xd, #final_shift` = `UBFM Xd, Xd, #(64 - b), #(63 - b)`
                                     let immr: u32 = (64u8 - final_shift) as u32;
                                     let imms: u32 = (63u8 - final_shift) as u32;
-                                    let lsl_word: u32 = ARM64_OPC_UBFM_X
-                                        | (immr << 16u32)
-                                        | (imms << 10u32)
-                                        | ((dst as u32) << 5u32)
-                                        | (dst as u32);
+                                    let lsl_word: u32 = ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((dst as u32) << 5u32) | (dst as u32);
                                     append_u32_le_text(lsl_word, after_add, @mutable workspace.text_bytes)
                                 }
                             };
@@ -3060,7 +3067,8 @@ public machine emit_bound_program_to_image(
                                 };
                                 let after_pro: u64 = emit_function_prologue(prog.target_arch, frame_bytes, func.has_calls, cursor.text_len, ws);
                                 transition after_pro > MAX_TEXT_BYTES {
-                                    true -> EncodeCursor {
+                                    true ->
+                                        EncodeCursor {
                                             status: EMIT_REFUSAL_CODE_ENCODING,
                                             site: fn_index,
                                             text_len: 0u64,
