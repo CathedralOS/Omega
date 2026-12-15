@@ -42,23 +42,30 @@ impl Storage<'_> {
         }))
     }
 
-    /// A folded call may give a borrowed view a different, call-local element
-    /// ID. Follow its actual, checked block bindings back to the original
-    /// element. A subslice keeps its source element. A cycle alone proves
-    /// nothing about the storage that entered it.
+    /// Follow a view to the element of its actual backing. Copies and
+    /// subslices preserve the descriptor kind. Only a checked shared
+    /// representation conversion can change it. Folded calls can rename
+    /// element IDs at block boundaries. A cycle alone proves nothing.
     pub(in crate::storage::places) fn view_arrives_with_element(
         &self,
         view: &StructuralArgument,
         element: StructuralTypeId,
         concerns: Construct,
     ) -> Checked<bool> {
-        if self.nominal_calls.is_empty() {
-            return Ok(false);
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum ViewKind {
+            Bytes,
+            Elements(StructuralTypeId),
         }
-        let element_of = |place: &Lineage| {
+        let view_of = |place: &Lineage| {
             let ty = self.projection_type(place, concerns)?;
             match self.declaration(ty, concerns).ok()?.shape {
-                StructuralTypeShape::ElementView { element, .. } => Some(element),
+                StructuralTypeShape::ElementView { element, .. } => {
+                    Some(ViewKind::Elements(element))
+                }
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+                ) => Some(ViewKind::Bytes),
                 _ => None,
             }
         };
@@ -70,10 +77,10 @@ impl Storage<'_> {
                 continue;
             };
             let place = seen.get(entry_index);
-            let Some(selected) = element_of(place) else {
+            let Some(selected) = view_of(place) else {
                 return Ok(false);
             };
-            if selected == element {
+            if selected == ViewKind::Elements(element) {
                 entered = true;
                 continue;
             }
@@ -82,25 +89,53 @@ impl Storage<'_> {
             }
             match self.root_kind(place.root, concerns)? {
                 StructuralPlaceKind::BlockParameter { block, position } => {
+                    let mut compatible = true;
                     self.visit_incoming_storage(
                         self.block(block)?,
                         position as usize,
                         concerns,
                         |_, actual| {
+                            let incoming = view_of(actual);
+                            compatible &= incoming == Some(selected)
+                                || (!self.nominal_calls.is_empty()
+                                    && matches!(
+                                        (selected, incoming),
+                                        (ViewKind::Elements(_), Some(ViewKind::Elements(_)))
+                                    ));
                             pending.push(actual.clone());
                             Ok(())
                         },
                     )?;
+                    if !compatible {
+                        return Ok(false);
+                    }
                 }
                 StructuralPlaceKind::OperationResult { producer, .. } => {
                     let operation = self.operation(producer, concerns)?;
                     let source = match &operation.kind {
+                        // Formation independently checks the captured length,
+                        // layout tiling and access. Follow its exact operand.
+                        OperationKind::EstablishElementView {
+                            source,
+                            region: terminal_psi::ElementViewRegion::WholeRepresentation { .. },
+                            ..
+                        } if view.access == StructuralAccess::SharedBorrow
+                            && source.access == StructuralAccess::SharedBorrow =>
+                        {
+                            let backing = self.argument(source, concerns)?;
+                            if !matches!(view_of(&backing), Some(ViewKind::Elements(_))) {
+                                return Ok(false);
+                            }
+                            pending.push(backing);
+                            continue;
+                        }
                         OperationKind::EstablishElementView {
                             source,
                             region: terminal_psi::ElementViewRegion::WholeCollection,
                             ..
                         }
-                        | OperationKind::ElementViewSubslice { source, .. } => {
+                        | OperationKind::ElementViewSubslice { source, .. }
+                        | OperationKind::ByteSequenceSubslice { source, .. } => {
                             self.argument(source, concerns)?
                         }
                         OperationKind::StructuralLeafCopy { source, path } => {
@@ -111,7 +146,7 @@ impl Storage<'_> {
                         }
                         _ => return Ok(false),
                     };
-                    if element_of(&source) != Some(selected) {
+                    if view_of(&source) != Some(selected) {
                         return Ok(false);
                     }
                     pending.push(source);
