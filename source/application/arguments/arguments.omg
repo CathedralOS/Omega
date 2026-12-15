@@ -123,7 +123,8 @@ public data Invocation [copy] {
         has_work_budget: bool,
         work_budget: u64,
         has_trusted_artifact: bool,
-        trusted_arg_index: u64
+        trusted_arg_index: u64,
+        target_arg_index: u64
     );
     case ReadError;
     case Unavailable;
@@ -187,7 +188,7 @@ data RunParseState {
     work_budget: u64;
     has_trusted_artifact: bool;
     trusted_arg_index: u64;
-    has_target: bool;
+    target_arg_index: u64;
 }
 
 machine parse_u64_decimal_loop(
@@ -1122,7 +1123,8 @@ machine finalize_run(
                 has_work_budget: state.has_work_budget,
                 work_budget: state.work_budget,
                 has_trusted_artifact: state.has_trusted_artifact,
-                trusted_arg_index: state.trusted_arg_index
+                trusted_arg_index: state.trusted_arg_index,
+                target_arg_index: state.target_arg_index
             }
     }
 }
@@ -1235,17 +1237,19 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--target") -> {
-                            match state.has_target {
+                            match state.target_arg_index != 0 {
                                 true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateTarget },
-                                false ->
+                                false -> {
+                                    let val_index: u64 = args.index;
                                     match take_inspect_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
-                                            state.has_target = true;
+                                            state.target_arg_index = val_index;
                                             parse_run_loop(args, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
                                         _ -> Invocation::ReadError
                                     }
+                                }
                             }
                         },
                         length > 0u64 && token[0u64] == 45u8 -> Invocation::RunUsage { reason: RunUsageReason::UnknownFlag },
@@ -1293,7 +1297,7 @@ machine parse_run(
         work_budget: 0u64,
         has_trusted_artifact: false,
         trusted_arg_index: 0u64,
-        has_target: false
+        target_arg_index: 0u64
     };
     parse_run_loop(args, output, @mutable scratch[..], @mutable state)
 }

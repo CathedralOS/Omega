@@ -1,0 +1,62 @@
+// The target of the compiler executable supplies the default for omitted --target.
+use {backend_target}/target_profile.omg as targets;
+
+public boundary trait HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none;
+}
+
+public LinuxX64 satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_LINUX_X64
+    }
+}
+
+public LinuxArm64 satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_LINUX_ARM64
+    }
+}
+
+public WindowsX64 satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_WINDOWS_X64
+    }
+}
+
+public WindowsArm64 satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_WINDOWS_ARM64
+    }
+}
+
+public MacosX64 satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_MACOS_X64
+    }
+}
+
+public MacosArm64 satisfies HostTarget {
+    machine profile(
+    ) -> u8
+        reaches none
+    {
+        |targets|::PROFILE_MACOS_ARM64
+    }
+}

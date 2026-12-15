@@ -1,4 +1,5 @@
 use main.omg as app;
+use host_target.omg as hosted;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;
@@ -79,6 +80,12 @@ machine build(
         Build::service::<|vm|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::LinuxX64>(builder, linux_x86_64);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::LinuxArm64>(builder, linux_arm64);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::WindowsX64>(builder, windows_x86_64);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::WindowsArm64>(builder, windows_arm64);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::MacosX64>(builder, macos_x86_64);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::MacosArm64>(builder, macos_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
