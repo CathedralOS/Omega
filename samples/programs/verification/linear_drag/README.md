@@ -5,9 +5,11 @@ shows one second of progress in millimeters per second.
 
 ```sh
 sample=samples/programs/verification/linear_drag
-timeout 60 omega run "$sample/build.omg" </dev/null
+timeout 60 omega run --target linux_x86_64 "$sample/build.omg" </dev/null
 timeout 30 omega --check --verify "$sample/drag.omg" </dev/null
-timeout 180 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null
+timeout 60 omega build "$sample/build.omg" </dev/null
+# On Windows
+timeout 10 "$sample/build/omega-program.exe" </dev/null
 ```
 
 At frame 60 the velocity is (−46973, 19562) mm/s. By frame 480 the
@@ -33,6 +35,10 @@ by that integer. This rounds toward rest without storing a reciprocal.
   and maximum grid drag. It also compares the westward magnitude with a
   single division using grid index 4 times the frame number, from frame
   0 through 128. A difference above 66 mm/s prevents publication.
+
+To test the contract, replace `(candidate)` on the successful transition
+in a copy of `drag.omg` with `(speed + 1)`. Run `omega --check --verify`
+on the copy. Omega refuses that exit at `result <= speed`.
 
 ## Error relative to continuous motion
 

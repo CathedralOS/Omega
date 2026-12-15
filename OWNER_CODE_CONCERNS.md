@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Reviewing the bundled system package blocks unrelated console samples
+- Category: Verifying costs more than writing.
+- Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)
+- Saw: At `5533d7cac049`, run `mbx xtask sample-gate --filter samples/programs/basics/text_greeting --no-cache` on Windows x86-64. Package update refuses machine 0, tag 152 in system before running the sample. The same happens for linear_drag with either Windows or Linux x86-64 selected. Direct Linux-target Psi and Windows native builds run linear_drag successfully.
+- Cost: The gate cannot compare these console programs. Trace which callback applications reach package review and preserve admission checks for any executable callbacks.
+- Reported: 2026-12-15, Codex, while testing linear drag.
+
 ### Preserving a file timestamp can leave the compiler build identity stale
 - Category: A verdict with nothing behind it.
 - Where: [Cargo input watches](source-rust/subsystems/compiler/foundation/compiler-identity/build.rs#L64) and [checksum freshness](.cargo/config.toml#L26)
