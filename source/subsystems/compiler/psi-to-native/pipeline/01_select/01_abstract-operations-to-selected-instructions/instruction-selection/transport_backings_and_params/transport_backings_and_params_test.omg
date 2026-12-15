@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -146,6 +145,39 @@ public machine test_value_transport_and_required_closure()
     assert_true(!|tbp|::required_set_contains(req, 8u64));
     assert_true(|tbp|::is_dead_elidable_scalar(insts[2u64], req));
     assert_true(!|tbp|::is_dead_elidable_scalar(insts[1u64], req));
+
+    // Undersized pending_buf must fail closed to all_required so no pure scalar is falsely elided.
+    mutable tiny_pending: [u64; 1] = [0u64];
+    let req_pend_ov: |tbp|::RequiredValueSet = |tbp|::compute_required_values(
+        @pinned[..],
+        @insts[..],
+        @bindings[..],
+        @mutable tiny_pending[..],
+        @mutable edge_buf[..]
+    );
+    assert_true(req_pend_ov.all_required && !|tbp|::is_dead_elidable_scalar(insts[2u64], req_pend_ov));
+
+    // Undersized edge_buf must fail closed to all_required.
+    mutable tiny_edges: [|tbp|::ValueDepEdge; 1] = [z_edge];
+    let req_edge_ov: |tbp|::RequiredValueSet = |tbp|::compute_required_values(
+        @pinned[..],
+        @insts[..],
+        @bindings[..],
+        @mutable pending_buf[..],
+        @mutable tiny_edges[..]
+    );
+    assert_true(req_edge_ov.all_required && !|tbp|::is_dead_elidable_scalar(insts[2u64], req_edge_ov));
+
+    // Value IDs >= 256 are conservatively treated as required rather than dead.
+    let sparse_pinned: [u64; 1] = [300u64];
+    let req_sparse: |tbp|::RequiredValueSet = |tbp|::compute_required_values(
+        @sparse_pinned[..],
+        @insts[..],
+        @bindings[..],
+        @mutable pending_buf[..],
+        @mutable edge_buf[..]
+    );
+    assert_true(req_sparse.all_required && |tbp|::required_set_contains(req_sparse, 300u64) && !|tbp|::is_dead_elidable_scalar(insts[2u64], req_sparse));
 }
 
 public machine test_referent_use_and_slot_declarations()

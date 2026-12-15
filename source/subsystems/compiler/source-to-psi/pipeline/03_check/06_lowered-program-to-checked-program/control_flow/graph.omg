@@ -1042,11 +1042,15 @@ public machine cyclic_blocks(
     requires block_count <= out_cyclic.length
 {
     zero_u8_prefix(out_cyclic, block_count);
-    transition block_count == 0u64 || succ_offsets[block_count] == 0u64 {
+    transition block_count == 0u64 || succ_targets.length == 0u64 {
         true -> {},
         false -> {
-            fill_rpo_rank(0u64, block_count, ordered, component_buf);
-            let has_backedge: bool = scan_rpo_backedges(0u64, block_count, succ_offsets, succ_targets, @component_buf[..]);
+            fill_u64_prefix(component_buf, 0u64, block_count, 0u64);
+            let ranks_ok: bool = fill_rpo_rank(0u64, block_count, ordered, component_buf);
+            let has_backedge: bool = match ranks_ok {
+                false -> true,
+                true -> scan_rpo_backedges(0u64, block_count, succ_offsets, succ_targets, @component_buf[..])
+            };
             match has_backedge {
                 false -> {},
                 true -> {
@@ -1075,23 +1079,23 @@ machine fill_rpo_rank(
     block_count: u64,
     ordered: @[u64],
     rank_buf: @mutable [u64]
-)
+) -> bool
     requires order_index <= block_count
     requires block_count <= ordered.length
     requires block_count <= rank_buf.length
     terminates by block_count - order_index
 {
     transition order_index >= block_count {
-        true -> {},
+        true -> true,
         false -> {
             let block_slot: u64 = ordered[order_index];
-            match block_slot < rank_buf.length {
+            match block_slot < block_count && block_slot < rank_buf.length {
+                false -> false,
                 true -> {
                     rank_buf[block_slot] = order_index;
-                },
-                false -> {}
-            };
-            fill_rpo_rank(order_index + 1u64, block_count, ordered, rank_buf)
+                    fill_rpo_rank(order_index + 1u64, block_count, ordered, rank_buf)
+                }
+            }
         }
     }
 }
