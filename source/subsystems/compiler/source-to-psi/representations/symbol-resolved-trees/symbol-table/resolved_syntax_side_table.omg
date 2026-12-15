@@ -131,6 +131,7 @@ public data MembershipDomain [copy] {
     owner_name: u32;
     leaf_name: u32;
     generic: bool;
+    byte_slice: bool;
 }
 
 public data FileAlias [copy] {

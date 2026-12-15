@@ -618,6 +618,85 @@ machine membership_domain_lookup(
     }
 }
 
+machine is_byte_element(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        false -> false,
+        true ->
+            match tables.type_references.nodes[index - 1] {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    let id: u32 = simple_static_name(source, tables, name, resolved);
+                    |rside|::name_equals(@resolved.names, id, "u8")
+                },
+                _ -> false
+            }
+    }
+}
+
+// A byte view names its domain by leaf. Keep the structural slice
+// carrier distinct from a fixed array, a nominal type and a generic.
+public machine is_byte_slice(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        false -> false,
+        true ->
+            match tables.type_references.nodes[index - 1] {
+                |types|::TypeReferenceNode::Slice { element_type } -> is_byte_element(source, tables, element_type, resolved),
+                _ -> false
+            }
+    }
+}
+
+// The parser includes the slice label and each refinement ancestor in
+// the exposed name. A bare leaf cannot skip an intervening parent.
+public machine direct_byte_domain(
+    pool: @|rside|::NamePool,
+    name: u32,
+    leaf: u32
+) -> bool {
+    let index: u64 = name as u64;
+    let tail: u64 = leaf as u64;
+    let prefix: @[u8] = "[u8]::";
+    transition index > 0 && index <= pool.lengths.length && tail > 0 && tail <= pool.lengths.length {
+        false -> false,
+        true -> pool.lengths[index - 1] as u64 == prefix.length + (pool.lengths[tail - 1] as u64)
+    }
+}
+
+public machine byte_view_domain(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    leaf: u32,
+    remaining: u64,
+    selected: u32
+) -> u32
+    terminates by remaining
+{
+    transition {
+        leaf == 0 || remaining > resolved.domains.length -> |rside|::SYMBOL_NONE,
+        remaining == 0 -> selected,
+        _ -> {
+            let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+            let id: u64 = item.symbol as u64;
+            let applicable: bool = item.byte_slice && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length && resolved.symbol_parent[id - 1] == resolved.active_module;
+            transition {
+                !applicable -> byte_view_domain(resolved, leaf, remaining - 1, selected),
+                selected != |rside|::SYMBOL_NONE -> |rside|::SYMBOL_NONE,
+                _ -> byte_view_domain(resolved, leaf, remaining - 1, item.symbol)
+            }
+        }
+    }
+}
+
 // Variant collisions and carrier constraints ask for the fixed owner only.
 public machine attached_domain(
     resolved: @|rside|::ResolvedSyntaxSideTable,

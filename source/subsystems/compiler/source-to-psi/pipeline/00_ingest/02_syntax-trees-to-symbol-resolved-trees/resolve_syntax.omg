@@ -87,6 +87,7 @@ const WORK_STATIC_TYPE: u8 = 7u8;
 const WORK_PATTERN_HEAD: u8 = 8u8;
 const WORK_BLOCK_STMT: u8 = 9u8;
 const WORK_STATIC_ARGUMENT: u8 = 10u8;
+const WORK_SHARED_REFEREE: u8 = 11u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -813,11 +814,14 @@ public machine index_domain_declaration(
                                 true -> intern_identifier(source, @tables.type_references.generated_names, declaration.carrier, resolved),
                                 false -> 0u32
                             };
+                            let byte_slice: bool = |declarations|::direct_byte_domain(@resolved.names, name_id, leaf) && declaration.generics.type_parameters.count == 0
+                                && declaration.index_arguments.count == 0 && |declarations|::is_byte_slice(source, tables, declaration.target_type, resolved);
                             resolved.domains[slot] = |rside|::MembershipDomain {
                                 symbol: sym,
                                 owner_name: owner,
                                 leaf_name: leaf,
-                                generic: name_id == leaf
+                                generic: name_id == leaf,
+                                byte_slice: byte_slice
                             };
                             resolved.domain_count = slot + 1;
                             let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, module_scope, owner, |rside|::KIND_DATA);
@@ -2925,6 +2929,36 @@ machine process_dispatch_arm(
     }
 }
 
+// Select one unindexed domain on a shared byte slice. Other constraint
+// shapes continue through the ordinary resolver, including explicit paths.
+machine resolve_byte_view(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    base: |rel|::PageHandle,
+    span: |rel|::PageHandleSpan,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = span.start.arena_index as u64;
+    transition span.count == 1 && at > 0 && at <= tables.type_references.constraint_count && at <= tables.type_references.constraints.length && |declarations|::is_byte_slice(
+            source,
+            tables,
+            base,
+            resolved
+        ) {
+        false -> SYMBOL_NONE,
+        true -> {
+            let constraint: |types|::DomainConstraint = tables.type_references.constraints[at - 1];
+            transition constraint.arguments.count == 0 {
+                false -> SYMBOL_NONE,
+                true -> {
+                    let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
+                    |declarations|::byte_view_domain(resolved, leaf, resolved.domain_count, SYMBOL_NONE)
+                }
+            }
+        }
+    }
+}
+
 machine enqueue_domain_constraints(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3166,7 +3200,18 @@ machine drain_worklist(
                     true -> {
                         let item: WorkItem = stack.items[top_index];
                         match {
-                            item.kind == WORK_TYPE -> process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE ->
+                                process_type_item(
+                                    source,
+                                    tables,
+                                    signatures,
+                                    parameters,
+                                    item.handle,
+                                    item.scope_symbol,
+                                    item.kind == WORK_SHARED_REFEREE,
+                                    stack,
+                                    resolved
+                                ),
                             item.kind == WORK_STATIC_ARGUMENT -> resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
@@ -3204,6 +3249,7 @@ machine drain_worklist(
         parameters: @|machines|::ParameterPage,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
+        shared_referee: bool,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
@@ -3269,7 +3315,14 @@ machine drain_worklist(
                                 };
                             },
                             |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
-                                push_work(stack, WORK_TYPE, referee, scope_symbol, resolved);
+                                // A stored view must name its lifetime. Never treat a write
+                                // or mutable reference as a shared byte descriptor.
+                                let data_field: bool = scope_symbol > 0 && (scope_symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope_symbol - 1) as u64] == |rside|::KIND_DATA;
+                                let kind: u8 = match access == |semantics|::REF_SHARED && (!data_field || lifetime.kind != |ids|::IDENT_KIND_MISSING) {
+                                    true -> WORK_SHARED_REFEREE,
+                                    false -> WORK_TYPE
+                                };
+                                push_work(stack, kind, referee, scope_symbol, resolved);
                             },
                             |types|::TypeReferenceNode::Slice { element_type } -> {
                                 push_work(stack, WORK_TYPE, element_type, scope_symbol, resolved);
@@ -3307,7 +3360,16 @@ machine drain_worklist(
                                 };
                             },
                             |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-                                enqueue_domain_constraints(source, tables, base_type, constraints, scope_symbol, stack, resolved);
+                                let domain: u32 = match shared_referee {
+                                    true -> resolve_byte_view(source, tables, base_type, constraints, resolved),
+                                    false -> SYMBOL_NONE
+                                };
+                                match domain != SYMBOL_NONE {
+                                    true -> {
+                                        resolved.type_syms[slot] = domain;
+                                    },
+                                    false -> enqueue_domain_constraints(source, tables, base_type, constraints, scope_symbol, stack, resolved)
+                                };
                                 push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
                             },
                             |types|::TypeReferenceNode::SomeOpening { name } -> {
