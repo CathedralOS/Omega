@@ -1412,6 +1412,8 @@ public machine test_record_parameters_publish_child_storage_once(
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
+    // build_constant_add_program has one strict add in instruction three.
+    verdict.exact_arithmetic_proved[2] = true;
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_field_count == 2);
     require_ok(bufs.workspace.input.structural_params[0].structural_type == 2 && bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_MUTABLE_BORROW);

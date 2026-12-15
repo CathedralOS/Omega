@@ -87,16 +87,18 @@ public machine push_name(
         id == 0 || id > resolved.symbol_name.length || symbol > resolved.symbol_count -> Name { .. },
         _ -> {
             let name: u64 = resolved.symbol_name[id - 1] as u64;
-            transition name > 0 && name <= resolved.names.starts.length && name <= resolved.names.lengths.length {
+            let index: u64 = name -| 1;
+            transition name != 0 && index < |resolved_table|::MAX_NAMES {
                 false -> Name { .. },
                 true -> {
-                    let first: u64 = resolved.names.starts[name - 1] as u64;
-                    let count: u64 = resolved.names.lengths[name - 1] as u64;
-                    transition count != 0 && first <= resolved.names.bytes.length && count <= resolved.names.bytes.length - first {
+                    let first: u64 = resolved.names.starts[index] as u64;
+                    let count: u64 = resolved.names.lengths[index] as u64;
+                    let end: u64 = first + count;
+                    transition first < end && end <= resolved.names.bytes.length {
                         false -> Name { .. },
                         true -> {
                             let start: u64 = |canonical_publish|::push_name_bytes(input, prefix);
-                            let tail: u64 = |canonical_publish|::push_name_bytes(input, @resolved.names.bytes[first..first + count]);
+                            let tail: u64 = |canonical_publish|::push_name_bytes(input, @resolved.names.bytes[first..end]);
                             transition start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
                                 true -> Name { full: true, .. },
                                 false -> Name { start: start, len: input.name_len -| start, .. }
@@ -201,9 +203,9 @@ machine visit(
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
                 owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> Declaration::Unsupported,
                 _ -> {
-                    let index: u64 = (owner - 1) as u64;
+                    let index: u64 = (owner as u64) -| 1;
                     transition {
-                        resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || resolved.type_parameters[index].count != 0 || resolved.data_lifetime_count[index] != 0 || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
+                        index >= |resolved_table|::MAX_SYMBOLS || resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || resolved.type_parameters[index].count != 0 || resolved.data_lifetime_count[index] != 0 || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
                             Declaration::Unsupported,
                         _ ->
                             match schema {
@@ -211,17 +213,17 @@ machine visit(
                                 |lowered_ir|::SourceRecord::Fields { first, count } -> {
                                     let start: u64 = first as u64;
                                     let size: u64 = count as u64;
+                                    let end: u64 = start + size;
                                     let i: u64 = start +| frame.next;
                                     transition {
-                                        program.field_count > program.fields.length || start > program.field_count || size > program.field_count - start ->
-                                            Declaration::Unsupported,
+                                        start > end || end > program.fields.length || end > program.field_count -> Declaration::Unsupported,
                                         frame.next < size && i < program.fields.length -> {
                                             let child: u32 = program.fields[i].type_id;
-                                            let key: u64 = child as u64;
+                                            let key: u64 = (child as u64) -| 1;
                                             transition {
-                                                key == 0 || key > map.ids.length -> Declaration::Unsupported,
-                                                map.ids[key - 1] != 0 || fixed_storage_scalar(child) != |typed_table|::TYPE_NONE -> {
-                                                    pending[depth - 1].next = frame.next + 1;
+                                                child == 0 || key >= map.ids.length -> Declaration::Unsupported,
+                                                map.ids[key] != 0 || fixed_storage_scalar(child) != |typed_table|::TYPE_NONE -> {
+                                                    pending[depth - 1].next = frame.next +| 1;
                                                     visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
                                                 },
                                                 |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_DATA -> {
@@ -237,8 +239,8 @@ machine visit(
                                                     let result: Declaration = leaf(typed, child, false, input);
                                                     transition result {
                                                         Declaration::Ready { id } -> {
-                                                            map.ids[key - 1] = id;
-                                                            pending[depth - 1].next = frame.next + 1;
+                                                            map.ids[key] = id;
+                                                            pending[depth - 1].next = frame.next +| 1;
                                                             visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
                                                         },
                                                         _ -> result
@@ -247,7 +249,7 @@ machine visit(
                                             }
                                         },
                                         _ -> {
-                                            let result: Declaration = record(resolved, typed, owner, @program.fields[start..start + size], map, input);
+                                            let result: Declaration = record(resolved, typed, owner, @program.fields[start..end], map, input);
                                             transition result {
                                                 Declaration::Ready { id } -> {
                                                     map.ids[ty - 1] = id;
@@ -346,10 +348,11 @@ machine members(
             let field: |lowered_ir|::SourceField = fields[offset];
             let symbol: u64 = field.symbol as u64;
             let ty: u64 = field.type_id as u64;
+            let index: u64 = symbol -| 1;
             transition {
-                field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || symbol > resolved.symbol_parent.length || ty == 0 || ty > map.ids.length ->
+                field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
-                resolved.symbol_parent[symbol - 1] != owner || resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_FIELD || typed.sym_types[symbol - 1] != field.type_id || typed.byte_field_domains[symbol - 1] != 0 ->
+                resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 ->
                     Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
