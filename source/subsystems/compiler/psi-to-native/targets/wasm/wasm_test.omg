@@ -1901,4 +1901,34 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     );
     require_ok(bad_ctrl.status == |vb|::VALIDATE_ERR_INVALID_CONTROL_KIND);
     require_ok(|wkr|::write_wit_type_syntax(15u8, @exp_names[..], @mutable bufs.bytes_buf[..], 0u64).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    // 9. Lowering & SIMD fail-closed checks: unknown coro result_kind, bad prefixed op prefix/imm_len,
+    //    wasm32 shadow-stack > u32::MAX, zero-bit range trap, and unknown scalar/tag opcodes.
+    let empty_struct_sizes: [u64; 0] = [];
+    let bad_coro: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(0u64, @empty_struct_sizes[..], 9u8, 0u64, 8u64, 0u64, 0u64);
+    require_ok(!bad_coro.ok);
+
+    mutable bad_simd_len: |simd|::WasmPrefixedOp = |simd|::simd_op(|simd|::SUBOP_I32X4_ADD);
+    bad_simd_len.imm.byte_len = 17u8;
+    require_ok(|simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, bad_simd_len).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    mutable bad_simd_prefix: |simd|::WasmPrefixedOp = |simd|::simd_op(|simd|::SUBOP_I32X4_ADD);
+    bad_simd_prefix.prefix = 0xAAu8;
+    require_ok(|simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, bad_simd_prefix).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    require_ok(!|lss|::emit_shadow_stack_prologue(@mutable bufs.ops[..], 0u64, 0x100000000u64, 1024u64, false, 1u32).ok);
+    require_ok(!|lss|::emit_shadow_stack_prologue(@mutable bufs.ops[..], 0u64, 32u64, 0x100000000u64, false, 1u32).ok);
+    require_ok(|lss|::emit_shadow_stack_prologue(@mutable bufs.ops[..], 0u64, 0x100000000u64, 0x100000000u64, true, 1u32).ok);
+    require_ok(!|lss|::emit_shadow_stack_epilogue(@mutable bufs.ops[..], 0u64, 0x100000000u64, false).ok);
+    require_ok(!|lss|::emit_trap_if_out_of_range_i64(@mutable bufs.ops[..], 0u64, 0u32, true).ok);
+    require_ok(!|lss|::emit_trap_if_out_of_range_i64(@mutable bufs.ops[..], 0u64, 0u32, false).ok);
+
+    require_ok(|lss|::scalar_to_val_type(|mlay|::SCALAR_KIND_CALLABLE, 0u16, false) == |am|::VALTYPE_I32);
+    require_ok(|lss|::scalar_to_val_type(99u8, 32u16, false) == |lss|::WASM_MEM_OP_NONE);
+    require_ok(|lss|::scalar_to_val_type(|mlay|::SCALAR_KIND_INT, 0u16, false) == |lss|::WASM_MEM_OP_NONE);
+    require_ok(|lss|::scalar_load_opcode(99u8, 32u16, false, false) == |lss|::WASM_MEM_OP_NONE);
+    require_ok(|lss|::scalar_load_opcode(|mlay|::SCALAR_KIND_INT, 128u16, false, false) == |lss|::WASM_MEM_OP_NONE);
+    require_ok(|lss|::scalar_store_opcode(99u8, 32u16, false) == |lss|::WASM_MEM_OP_NONE);
+    require_ok(|lss|::sum_tag_load_opcode(3u64, false) == |lss|::WASM_MEM_OP_NONE);
+    require_ok(|lss|::sum_tag_store_opcode(16u64) == |lss|::WASM_MEM_OP_NONE);
 }
