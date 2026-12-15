@@ -2688,7 +2688,7 @@ CLI_DEPENDENCIES = {
     'pm_reviewed_host_packages': (),
     'psi_application_identity': ('wire',),
     'psi_artifact_codec': ('psi_wire_block_wire', 'psi_wire_machine_wire', 'psi_wire_storage_operations', 'psi_wire_structural_field_wire', 'psi_wire_structural_place_wire', 'psi_wire_structural_type_wire', 'psi_wire_terminator_wire',
-        'omega_record_storage', 'omega_source_text', 'psi_application_identity',
+        'omega_record_storage', 'omega_source_text', 'psi_application_identity', 'compiler_foundation',
         'psi_artifact_wire', 'psi_callable_encoding', 'psi_declaration_encoding',
         'psi_effect_contracts', 'psi_publication_records', 'wire',
         'psi_wire_service_schema_wire',
