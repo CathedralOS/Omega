@@ -8,8 +8,8 @@ use super::{
 use crate::synchronization::selected::BoundaryResolver;
 
 /// Returns `true` for compiler-implemented boundaries that only project a
-/// structural view or installed interrupt context, or transfer vacant and
-/// plain run storage. These do not invoke runtime profile hooks, observe
+/// structural view or installed interrupt context, partition run descriptors,
+/// or initialize and retire plain storage. These do not invoke profile hooks, observe
 /// atomics, acquire locks, or change interrupt masks.
 pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
     module: &TerminalModule,
@@ -32,6 +32,9 @@ pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
             matches!(
                 decl.execution,
                 terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                    | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                    | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                    | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                     | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                     | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
                     | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
@@ -913,11 +916,19 @@ mod tests {
 
     #[test]
     fn run_descriptors_do_not_observe_atomic_values() {
-        use language_core::sealed_intrinsics::{ByteRunOperation, RunSliceOperation};
+        use language_core::sealed_intrinsics::{
+            ByteRunOperation, RunPartitionOperation, RunSliceOperation,
+        };
 
         for execution in [
             CheckedBoundaryExecution::RunSlice(RunSliceOperation::Shared),
             CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable),
+            CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split),
+            CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Merge),
+            CheckedBoundaryExecution::EmptyRunRelease,
+            CheckedBoundaryExecution::ZeroedRun {
+                element: StructuralTypeId::new(1).unwrap(),
+            },
             CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes),
             CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun),
             CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun),
@@ -931,6 +942,21 @@ mod tests {
             ));
             assert!(!may_observe(&module, TargetMachineCallable::Boundary(id)));
         }
+    }
+
+    #[test]
+    fn unresolved_access_profiles_remain_possible_atomic_observers() {
+        let mut module = TerminalModule::declarations();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        module.interfaces.boundary_machines.push(boundary_decl(
+            1,
+            CheckedBoundaryExecution::AccessInitialize,
+            vec![structural_param(1)],
+        ));
+        assert!(may_observe(
+            &module,
+            TargetMachineCallable::Boundary(boundary)
+        ));
     }
 
     #[test]
