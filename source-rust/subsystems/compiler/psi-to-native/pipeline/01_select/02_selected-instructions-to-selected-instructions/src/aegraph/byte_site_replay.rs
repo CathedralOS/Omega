@@ -598,18 +598,29 @@ impl Coverage {
                 Vec::new()
             };
 
-            let arguments = self
+            let stage = self
                 .plans
                 .iter_mut()
                 .rev()
-                .find(|plan| plan.target == architecture && plan.serial < serial)
-                .and_then(|plan| plan.arguments.as_mut().map(|table| (plan.serial, table)));
+                .find(|plan| plan.target == architecture && plan.serial < serial);
+            let incoming_owner = stage.as_ref().and_then(|plan| {
+                self.outputs
+                    .as_ref()
+                    .filter(|outputs| {
+                        TARGETS[architecture] == "X86_64"
+                            && outputs.incoming.required(plan.owner, machine)
+                    })
+                    .map(|_| plan.owner)
+            });
+            let arguments =
+                stage.and_then(|plan| plan.arguments.as_mut().map(|table| (plan.serial, table)));
             self.passes.last_mut().unwrap().1.argument_owner =
                 arguments.as_ref().map(|(owner, _)| *owner);
             if let Some(outputs) = &mut self.outputs {
                 outputs.visit(serial, machine, architecture);
             }
             if remaining != 0
+                || incoming_owner.is_some()
                 || !scalars.is_empty()
                 || self.calls.as_ref().is_some_and(visits::Visits::needs_stack)
                 || (arguments.is_some() && operands != "!!")
@@ -623,6 +634,11 @@ impl Coverage {
                     calls.verify_stack(&input, operands);
                 }
                 if let Some(outputs) = &mut self.outputs {
+                    if let Some(owner) = incoming_owner {
+                        outputs
+                            .incoming
+                            .check(owner, machine, &input, operands, None);
+                    }
                     outputs.inputs(&input, &scalars, operands);
                 }
                 if let Some((_, arguments)) = arguments {

@@ -96,6 +96,7 @@ struct InputView {
 }
 
 struct StackCall {
+    target: String,
     position: usize,
     site: String,
     arguments: String,
@@ -613,6 +614,16 @@ impl Visits {
         !self.stack.is_empty()
     }
 
+    pub(super) fn match_incoming(
+        &self,
+        owner: usize,
+        incoming: &mut super::bindings::incoming::Incoming,
+    ) {
+        for call in &self.stack {
+            incoming.call(owner, &call.target, &call.arguments, call.expected);
+        }
+    }
+
     pub(super) fn verify_stack(&mut self, input: &super::bindings::Input, stream: &str) {
         for call in self.stack.drain(..) {
             let checked = input.check_stack(stream, call.position, &call.site, &call.arguments);
@@ -837,6 +848,7 @@ impl Visits {
                             let expected = self.x86_inputs.stack_scalars - prior;
                             if expected > 0 {
                                 self.stack.push(StackCall {
+                                    target: contract.target.clone(),
                                     position,
                                     site: contract.site.clone(),
                                     arguments: contract.arguments.clone(),
