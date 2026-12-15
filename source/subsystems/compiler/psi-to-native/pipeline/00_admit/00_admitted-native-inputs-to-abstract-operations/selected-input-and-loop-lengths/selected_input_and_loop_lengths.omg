@@ -68,7 +68,7 @@ public machine admit_executable_entry_boundary(
             match check.member_identity_preserved {
                 false -> ENTRY_REJECT_MEMBER_IDENTITY,
                 _ -> {
-                    match check.attachment_preserved && check.structural_parameters_preserved {
+                    match check.attachment_preserved && check.structural_parameters_preserved && check.entry_schema <= ENTRY_SCHEMA_LINUX_CLI {
                         false -> ENTRY_REJECT_RECEIVER_MISMATCH,
                         _ -> {
                             let requires_semantic_bridge: bool = check.entry_schema == ENTRY_SCHEMA_PROGRAM_STORAGE || check.entry_schema == ENTRY_SCHEMA_UEFI_IMAGE
@@ -150,12 +150,14 @@ public machine validate_private_entry_ram_recipes(
     }
 }
 
-// Mirrors `native.rs` O(1) direct-slot geometry overlay with linear fallback.
-machine find_structural_geometry_linear(
+// Unique structural geometry lookup rejecting zero or duplicated type identifiers.
+machine find_structural_geometry_unique(
     table: [StructuralGeometryRow; 8],
     table_count: u64,
     target_type_identifier: u64,
-    row_index: u64
+    row_index: u64,
+    hits: u64,
+    first_slot: u64
 ) -> u64
     requires table_count <= 8u64 && row_index <= table_count
     terminates by table_count - row_index
@@ -165,15 +167,29 @@ machine find_structural_geometry_linear(
             let row: StructuralGeometryRow = table[row_index];
             transition row.type_identifier == target_type_identifier {
                 true -> {
-                    row_index
+                    transition hits == 0u64 {
+                        true -> {
+                            find_structural_geometry_unique(table, table_count, target_type_identifier, row_index + 1u64, 1u64, row_index)
+                        },
+                        false -> {
+                            PREHEADER_NONE
+                        }
+                    }
                 },
                 false -> {
-                    find_structural_geometry_linear(table, table_count, target_type_identifier, row_index + 1u64)
+                    find_structural_geometry_unique(table, table_count, target_type_identifier, row_index + 1u64, hits, first_slot)
                 }
             }
         },
         false -> {
-            PREHEADER_NONE
+            transition hits == 1u64 {
+                true -> {
+                    first_slot
+                },
+                false -> {
+                    PREHEADER_NONE
+                }
+            }
         }
     }
 }
@@ -185,28 +201,12 @@ public machine resolve_geometry_overlay_slot(
 ) -> u64
     requires table_count <= 8u64
 {
-    transition target_type_identifier >= 1u64 {
+    transition target_type_identifier == 0u64 {
         true -> {
-            let direct_slot: u64 = target_type_identifier - 1u64;
-            transition direct_slot < table_count {
-                true -> {
-                    let row: StructuralGeometryRow = table[direct_slot];
-                    transition row.type_identifier == target_type_identifier {
-                        true -> {
-                            direct_slot
-                        },
-                        false -> {
-                            find_structural_geometry_linear(table, table_count, target_type_identifier, 0u64)
-                        }
-                    }
-                },
-                false -> {
-                    find_structural_geometry_linear(table, table_count, target_type_identifier, 0u64)
-                }
-            }
+            PREHEADER_NONE
         },
         false -> {
-            find_structural_geometry_linear(table, table_count, target_type_identifier, 0u64)
+            find_structural_geometry_unique(table, table_count, target_type_identifier, 0u64, 0u64, PREHEADER_NONE)
         }
     }
 }
@@ -221,6 +221,49 @@ public machine is_hoistable_loop_length_read(
     parameter_is_shared_borrow && source_access_is_shared_borrow && all_path_segments_are_fields
 }
 
+machine find_block_summary_unique(
+    blocks: [LoopBlockSummary; 8],
+    block_count: u64,
+    block_identifier: u64,
+    block_index: u64,
+    hits: u64,
+    first_slot: u64
+) -> u64
+    requires block_count <= 8u64 && block_index <= block_count && (hits == 0u64 || first_slot < block_count)
+    ensures result == PREHEADER_NONE || result < block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            transition blocks[block_index].block_identifier == block_identifier {
+                true -> {
+                    transition hits == 0u64 {
+                        true -> {
+                            find_block_summary_unique(blocks, block_count, block_identifier, block_index + 1u64, 1u64, block_index)
+                        },
+                        false -> {
+                            PREHEADER_NONE
+                        }
+                    }
+                },
+                false -> {
+                    find_block_summary_unique(blocks, block_count, block_identifier, block_index + 1u64, hits, first_slot)
+                }
+            }
+        },
+        false -> {
+            transition hits == 1u64 {
+                true -> {
+                    first_slot
+                },
+                false -> {
+                    PREHEADER_NONE
+                }
+            }
+        }
+    }
+}
+
 machine find_block_summary_index(
     blocks: [LoopBlockSummary; 8],
     block_count: u64,
@@ -229,23 +272,8 @@ machine find_block_summary_index(
 ) -> u64
     requires block_count <= 8u64 && block_index <= block_count
     ensures result == PREHEADER_NONE || result < block_count
-    terminates by block_count - block_index
 {
-    transition block_index < block_count {
-        true -> {
-            transition blocks[block_index].block_identifier == block_identifier {
-                true -> {
-                    block_index
-                },
-                false -> {
-                    find_block_summary_index(blocks, block_count, block_identifier, block_index + 1u64)
-                }
-            }
-        },
-        false -> {
-            PREHEADER_NONE
-        }
-    }
+    find_block_summary_unique(blocks, block_count, block_identifier, block_index, 0u64, 0u64)
 }
 
 // Bounded backward DFS from `latch` to `header` verifying every path back from
@@ -361,25 +389,7 @@ machine verify_latch_paths_loop(
                                                                     )
                                                                 },
                                                                 false -> {
-                                                                    transition summary.predecessor_count == 0u8 {
-                                                                        true -> {
-                                                                            verify_latch_paths_loop(
-                                                                                blocks,
-                                                                                block_count,
-                                                                                entry_block_id,
-                                                                                header_block_id,
-                                                                                incoming_block_id,
-                                                                                next_pending,
-                                                                                next_pending_count,
-                                                                                next_visited,
-                                                                                reached_header,
-                                                                                step_budget - 1u64
-                                                                            )
-                                                                        },
-                                                                        false -> {
-                                                                            false
-                                                                        }
-                                                                    }
+                                                                    false
                                                                 }
                                                             }
                                                         }
