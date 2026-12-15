@@ -26,10 +26,30 @@ public machine decode(
 ) -> Decoded {
     let declaration: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
     let application: |wire|::ReadU32 = |wire|::read_u32_le(input, declaration.offset);
-    let name: |wire|::ReadU32 = |wire|::read_u32_le(input, application.offset);
+    match declaration.code == |wire|::OK && application.code == |wire|::OK {
+        true -> {
+            let parsed: Decoded = decode_surface(input, application.offset, declaration.value, application.value, identities);
+            match parsed.code == |wire|::OK {
+                true -> parsed,
+                false -> Decoded { code: parsed.code, offset: offset, .. }
+            }
+        },
+        false -> Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. }
+    }
+}
+
+// A normalized surface owns its own identity table. Only the enclosing
+// module owns the declaration and application indices.
+public machine decode_surface(
+    input: @[u8],
+    offset: u64,
+    declaration: u32,
+    application: u32,
+    identities: @mutable [|wire|::ByteSpan]
+) -> Decoded {
+    let name: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
     transition {
-        declaration.code != |wire|::OK || application.code != |wire|::OK || name.code != |wire|::OK ->
-            Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
+        name.code != |wire|::OK -> Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
         _ -> {
             let table: |wire|::DecodeIdentityTableSummary = |wire|::decode_identity_table_stream(input, name.offset, identities);
             transition table.code != |wire|::OK {
@@ -46,8 +66,8 @@ public machine decode(
                                 offset: receivers.offset,
                                 identity_count: table.count,
                                 value: Header {
-                                    declaration: declaration.value,
-                                    application: application.value,
+                                    declaration: declaration,
+                                    application: application,
                                     trait_name: name.value,
                                     has_trait_package: package.present,
                                     trait_package: package.digest,
