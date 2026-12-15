@@ -626,7 +626,7 @@ public machine test_transition_rows_fill_across_machine_bodies()
 {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 12288];
-    let capacity: u64 = |flow|::STATEMENT_CAPACITY;
+    let capacity: u64 = |flow|::TRANSITION_TARGET_CAPACITY;
     let last: u32 = capacity as u32;
     // Leave exactly one slot for each dispatch in the second machine.
     // The third machine must fail without publishing a partial file.
@@ -735,7 +735,7 @@ public machine test_nested_dispatch_arms_share_the_remaining_slots()
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    let capacity: u64 = |flow|::STATEMENT_CAPACITY;
+    let capacity: u64 = |flow|::TRANSITION_TARGET_CAPACITY;
     check(capacity >= 5 && capacity <= 4294967295);
     file.roots.tables.statements.dispatches.used.arms = (capacity - 4) as u32;
     check(|sequence|::parse_statements(source, @file.tokens, cursor, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
