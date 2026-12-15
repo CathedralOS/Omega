@@ -725,6 +725,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
 
         verify_entry_units(binary, gen2_exe)
         verify_file_calls(binary, gen2_exe)
+        verify_file_records(binary, gen2_exe)
         verify_file_constants(binary, gen2_exe)
         verify_expression_types(binary, gen2_exe)
 
@@ -1014,6 +1015,34 @@ def verify_file_constants(native: Path, rebuilt: Path) -> None:
             (0, "main.omg", source.encode()), (1, "api.omg", provider)
         ], 0, "main")
         check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+
+def verify_file_records(native: Path, rebuilt: Path) -> None:
+    """Keep the declaring file as part of a record's identity and layout."""
+    cell = "data Cell { value: u8; }"
+    padded = "data Cell { pad: u8; value: u8; }"
+    reader = "machine get(c: @Cell) -> u8 { c.value }"
+    for owner, declaration, local, kind, body, status in (
+        (0, cell, cell, "Cell", "|api|::get(@c)", 249),
+        (0, cell, cell, "|api|::Cell", "|api|::get(@c)", 0),
+        (0, padded, cell, "Cell", "|api|::get(@c)", 249),
+        (0, padded, cell, "|api|::Cell", "|api|::get(@c)", 0),
+        (0, cell, padded, "Cell", "c.value", 0),
+        (0, cell, cell, "|absent|::Cell", "c.value", 248),
+        (0, cell, "", "Cell", "c.value", 248),
+        (0, cell, cell + cell, "Cell", "c.value", 248),
+        (1, cell, cell, "|api|::Cell", "c.value", 248),
+        (1, "public " + padded, cell, "|api|::Cell", "|api|::get(@c)", 0),
+    ):
+        packages = [("app", 0), ("dep", 0)] if owner else [("app", 0)]
+        edges = [(0, 1, "lib")] if owner else []
+        path = "{lib}/api.omg" if owner else "api.omg"
+        source = f"use {path}; {local} machine main() -> u8 {{ mutable c: {kind}; c.value = 42; {body} }}"
+        api = declaration + (" public " if owner and declaration.startswith("public ") else " ") + reader
+        files = [(0, "main.omg", source.encode()), (owner, "api.omg", api.encode())]
+        for entry, ordered in enumerate((files, files[::-1])):
+            packet = encode_packet(packages, edges, ordered, entry, "main")
+            check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
 
 
 def verify_file_calls(native: Path, rebuilt: Path) -> None:
@@ -1435,6 +1464,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
 
         verify_entry_units(binary, g2_exe)
         verify_file_calls(binary, g2_exe)
+        verify_file_records(binary, g2_exe)
         verify_file_constants(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
