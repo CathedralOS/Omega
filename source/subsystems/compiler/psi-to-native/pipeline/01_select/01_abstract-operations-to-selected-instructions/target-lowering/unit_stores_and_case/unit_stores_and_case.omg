@@ -358,27 +358,36 @@ public data CallResultRow [copy] {
 }
 
 machine fold_fragments_loop(
-    locs: @[PlacementLocation; 8],
-    count: u64,
+    locs: @[PlacementLocation],
     idx: u64,
     cursor: u64,
     target_size: u64
 ) -> bool
-    requires count <= MAX_LOCATIONS
-    requires idx <= count
+    requires idx <= locs.length
     requires cursor <= target_size
     requires target_size <= U32_MAX
-    terminates by count - idx
+    terminates by locs.length - idx
 {
-    match idx == count {
-        true -> cursor == target_size,
-        _ -> {
+    transition idx < locs.length {
+        false -> cursor == target_size,
+        true -> {
             let loc: PlacementLocation = locs[idx];
             match (!loc.is_register || loc.value_byte_offset != cursor || loc.byte_size < 1u64 || loc.byte_size > 8u64 || loc.byte_size > target_size - cursor) {
                 true -> false,
-                _ -> fold_fragments_loop(locs, count, idx + 1u64, cursor + loc.byte_size, target_size)
+                _ -> fold_fragments_loop(locs, idx + 1u64, cursor + loc.byte_size, target_size)
             }
         }
+    }
+}
+
+public machine has_store_fragments_slices(
+    is_integer_class: bool,
+    placement_byte_size: u64,
+    locs: @[PlacementLocation]
+) -> bool {
+    match (!is_integer_class || placement_byte_size == 0u64 || placement_byte_size > U32_MAX) {
+        true -> false,
+        _ -> fold_fragments_loop(locs, 0u64, 0u64, placement_byte_size)
     }
 }
 
@@ -387,10 +396,7 @@ public machine has_store_fragments(
 ) -> bool
     requires row.location_count <= MAX_LOCATIONS
 {
-    match (!row.is_integer_class || row.placement_byte_size == 0u64 || row.placement_byte_size > U32_MAX) {
-        true -> false,
-        _ -> fold_fragments_loop(@row.locations, row.location_count, 0u64, 0u64, row.placement_byte_size)
-    }
+    has_store_fragments_slices(row.is_integer_class, row.placement_byte_size, @row.locations[0u64..row.location_count])
 }
 
 machine call_row_matches_projected(
@@ -407,49 +413,45 @@ machine call_row_matches_projected(
 }
 
 machine unique_projected_loop(
-    rows: @[CallResultRow; 16],
-    count: u64,
+    rows: @[CallResultRow],
     place: u64,
     idx: u64,
     matched_idx: u64,
     match_count: u64
 ) -> u64
-    requires count <= MAX_CALLS
-    requires idx <= count
+    requires idx <= rows.length
     requires match_count <= idx
-    terminates by count - idx
+    terminates by rows.length - idx
 {
-    match idx == count {
-        true ->
+    transition idx < rows.length {
+        false ->
             match match_count == 1u64 {
                 true -> matched_idx,
-                _ -> MAX_CALLS
+                _ -> rows.length
             },
-        _ ->
+        true ->
             match rows[idx].location_count <= MAX_LOCATIONS {
                 true ->
                     match call_row_matches_projected(@rows[idx], place) {
                         true ->
                             match match_count == 0u64 {
-                                true -> unique_projected_loop(rows, count, place, idx + 1u64, idx, 1u64),
-                                _ -> MAX_CALLS
+                                true -> unique_projected_loop(rows, place, idx + 1u64, idx, 1u64),
+                                _ -> rows.length
                             },
-                        _ -> unique_projected_loop(rows, count, place, idx + 1u64, matched_idx, match_count)
+                        _ -> unique_projected_loop(rows, place, idx + 1u64, matched_idx, match_count)
                     },
-                _ -> unique_projected_loop(rows, count, place, idx + 1u64, matched_idx, match_count)
+                // Fail closed on malformed row location_count instead of silently skipping it.
+                _ -> rows.length
             }
     }
 }
 
-// Returns the unique matching CallResultRow index, or MAX_CALLS if none or ambiguous.
+// Returns the unique matching CallResultRow index, or rows.length if none, ambiguous, or malformed.
 public machine find_unique_projected_result_source(
-    rows: @[CallResultRow; 16],
-    count: u64,
+    rows: @[CallResultRow],
     place: u64
-) -> u64
-    requires count <= MAX_CALLS
-{
-    unique_projected_loop(rows, count, place, 0u64, MAX_CALLS, 0u64)
+) -> u64 {
+    unique_projected_loop(rows, place, 0u64, rows.length, 0u64)
 }
 
 // ---------------------------------------------------------------------------
@@ -648,7 +650,7 @@ public machine validate_scalar_field_store(
                     }
             }
         },
-        _ -> {
+        2u8 -> {
             let hidx: u64 = match_owned_block_home(ctx, req.owner_block, req.place, req.structural_type, req.access);
             match hidx < ctx.home_count {
                 true ->
@@ -672,7 +674,17 @@ public machine validate_scalar_field_store(
                         backing_size: 0u64
                     }
             }
-        }
+        },
+        _ ->
+            ResolvedRoot {
+                error: ERR_NO_HOME,
+                source_kind: SRC_NONE,
+                source_id: 0u64,
+                source_block: 0u64,
+                structural_type: 0u64,
+                access: 0u8,
+                backing_size: 0u64
+            }
     };
     match storage.error != ERR_OK {
         true -> FieldStoreResult {
@@ -693,7 +705,8 @@ public machine validate_scalar_field_store(
                         field_byte_offset: 0u64
                     },
                 _ ->
-                    match (req.carrier_byte_offset > U32_MAX || req.scalar_byte_offset > U32_MAX || req.field_byte_size > U32_MAX) {
+                    match (req.carrier_byte_offset > U32_MAX || req.scalar_byte_offset > U32_MAX - req.carrier_byte_offset
+                            || req.field_byte_size > U32_MAX - (req.carrier_byte_offset + req.scalar_byte_offset)) {
                         true ->
                             FieldStoreResult {
                                 error: ERR_PATH_OVERFLOW_OR_OOB,
@@ -903,7 +916,7 @@ public machine validate_write_only_primitive_dest(
                     }
             }
         },
-        _ -> {
+        2u8 -> {
             let hidx: u64 = match_owned_block_home(ctx, owner_block, place, structural_type, access);
             match hidx < ctx.home_count {
                 true -> {
@@ -942,7 +955,17 @@ public machine validate_write_only_primitive_dest(
                         backing_size: 0u64
                     }
             }
-        }
+        },
+        _ ->
+            ResolvedRoot {
+                error: ERR_NO_HOME,
+                source_kind: SRC_NONE,
+                source_id: 0u64,
+                source_block: 0u64,
+                structural_type: 0u64,
+                access: 0u8,
+                backing_size: 0u64
+            }
     }
 }
 
@@ -970,20 +993,19 @@ public data PointerSlotPlan [copy] {
 }
 
 machine prepare_slots_loop(
-    raw: @[RawPointerSlot; 16],
-    count: u64,
+    raw: @[RawPointerSlot],
     idx: u64,
     cursor: u64,
-    out: @mutable [PreparedPointerSlot; 16]
+    out: @mutable [PreparedPointerSlot]
 ) -> u8
-    requires count <= MAX_SLOTS
-    requires idx <= count
+    requires raw.length <= out.length
+    requires idx <= raw.length
     requires cursor <= U32_MAX
-    terminates by count - idx
+    terminates by raw.length - idx
 {
-    match idx == count {
-        true -> ERR_OK,
-        _ -> {
+    transition idx < raw.length {
+        false -> ERR_OK,
+        true -> {
             let s: RawPointerSlot = raw[idx];
             match s.scalar_descriptor {
                 true -> ERR_UNREADABLE_OR_SCALAR_DESC,
@@ -998,7 +1020,7 @@ machine prepare_slots_loop(
                                 index_end: next_end,
                                 scalar_descriptor: false
                             };
-                            prepare_slots_loop(raw, count, idx + 1u64, next_end, out)
+                            prepare_slots_loop(raw, idx + 1u64, next_end, out)
                         }
                     }
             }
@@ -1006,27 +1028,27 @@ machine prepare_slots_loop(
     }
 }
 
+public machine prepare_pointer_slots_into(
+    readable: bool,
+    raw: @[RawPointerSlot],
+    out: @mutable [PreparedPointerSlot]
+) -> u8 {
+    transition {
+        !readable -> ERR_UNREADABLE_OR_SCALAR_DESC,
+        raw.length > out.length -> ERR_PATH_OVERFLOW_OR_OOB,
+        _ -> prepare_slots_loop(raw, 0u64, 0u64, out)
+    }
+}
+
 public machine prepare_pointer_slots(
     readable: bool,
-    raw: @[RawPointerSlot; 16],
-    count: u64
-) -> PointerSlotPlan
-    requires count <= MAX_SLOTS
-{
+    raw: @[RawPointerSlot]
+) -> PointerSlotPlan {
     mutable out: [PreparedPointerSlot; 16];
-    match !readable {
-        true -> PointerSlotPlan {
-                error: ERR_UNREADABLE_OR_SCALAR_DESC,
-                slots: out,
-                count: 0u64
-            },
-        _ -> {
-            let err: u8 = prepare_slots_loop(raw, count, 0u64, 0u64, @mutable out);
-            match err == ERR_OK {
-                true -> PointerSlotPlan { error: ERR_OK, slots: out, count: count },
-                _ -> PointerSlotPlan { error: err, slots: out, count: 0u64 }
-            }
-        }
+    let err: u8 = prepare_pointer_slots_into(readable, raw, @mutable out[..]);
+    match err == ERR_OK {
+        true -> PointerSlotPlan { error: ERR_OK, slots: out, count: raw.length },
+        _ -> PointerSlotPlan { error: err, slots: out, count: 0u64 }
     }
 }
 
@@ -1250,22 +1272,20 @@ machine resolve_structural_case_parameter_root(
 }
 
 machine count_non_erased_fields(
-    fields: @[DeclaredCaseField; 16],
-    count: u64,
+    fields: @[DeclaredCaseField],
     idx: u64,
     acc: u64
 ) -> u64
-    requires count <= MAX_FIELDS
-    requires idx <= count
+    requires idx <= fields.length
     requires acc <= idx
-    terminates by count - idx
+    terminates by fields.length - idx
 {
-    match idx == count {
-        true -> acc,
-        _ ->
+    transition idx < fields.length {
+        false -> acc,
+        true ->
             match fields[idx].is_erased {
-                true -> count_non_erased_fields(fields, count, idx + 1u64, acc),
-                _ -> count_non_erased_fields(fields, count, idx + 1u64, acc + 1u64)
+                true -> count_non_erased_fields(fields, idx + 1u64, acc),
+                _ -> count_non_erased_fields(fields, idx + 1u64, acc + 1u64)
             }
     }
 }
@@ -1278,23 +1298,21 @@ public data FieldLookup [copy] {
 }
 
 machine find_non_erased_field_loop(
-    fields: @[DeclaredCaseField; 16],
-    count: u64,
+    fields: @[DeclaredCaseField],
     target_field_id: u64,
     idx: u64,
     ordinal: u64
 ) -> FieldLookup
-    requires count <= MAX_FIELDS
-    requires idx <= count
+    requires idx <= fields.length
     requires ordinal <= idx
-    terminates by count - idx
+    terminates by fields.length - idx
 {
-    match idx == count {
-        true -> FieldLookup { found: false, non_erased_ordinal: 0u64, scalar_type: 0u64 },
-        _ -> {
+    transition idx < fields.length {
+        false -> FieldLookup { found: false, non_erased_ordinal: 0u64, scalar_type: 0u64 },
+        true -> {
             let f: DeclaredCaseField = fields[idx];
             match f.is_erased {
-                true -> find_non_erased_field_loop(fields, count, target_field_id, idx + 1u64, ordinal),
+                true -> find_non_erased_field_loop(fields, target_field_id, idx + 1u64, ordinal),
                 _ ->
                     match f.field_id == target_field_id {
                         true -> FieldLookup {
@@ -1302,7 +1320,7 @@ machine find_non_erased_field_loop(
                                 non_erased_ordinal: ordinal,
                                 scalar_type: f.scalar_type
                             },
-                        _ -> find_non_erased_field_loop(fields, count, target_field_id, idx + 1u64, ordinal + 1u64)
+                        _ -> find_non_erased_field_loop(fields, target_field_id, idx + 1u64, ordinal + 1u64)
                     }
             }
         }
@@ -1333,7 +1351,7 @@ machine validate_payloads_loop(
             },
         _ -> {
             let p: CasePayloadBinding = arm.payloads[idx];
-            let found: FieldLookup = find_non_erased_field_loop(@arm.declared_fields, arm.declared_field_count, p.field_id, 0u64, 0u64);
+            let found: FieldLookup = find_non_erased_field_loop(@arm.declared_fields[0u64..arm.declared_field_count], p.field_id, 0u64, 0u64);
             match !found.found || found.non_erased_ordinal >= arm.layout_field_count {
                 true ->
                     CaseLoweringSummary {
@@ -1345,7 +1363,8 @@ machine validate_payloads_loop(
                     },
                 _ -> {
                     let lf: LayoutCaseField = arm.layout_fields[found.non_erased_ordinal];
-                    match (found.scalar_type != p.scalar_type || lf.shape_size != p.shape_size || p.param_scalar_type != p.scalar_type || lf.byte_offset > U32_MAX) {
+                    match (found.scalar_type != p.scalar_type || lf.shape_size != p.shape_size || p.param_scalar_type != p.scalar_type
+                            || lf.byte_offset > U32_MAX - base_offset || lf.shape_size > U32_MAX - (base_offset + lf.byte_offset)) {
                         true ->
                             CaseLoweringSummary {
                                 error: ERR_PAYLOAD_MISMATCH,
@@ -1366,31 +1385,28 @@ machine validate_payloads_loop(
 }
 
 machine validate_cases_loop(
-    arms: @[CaseArmSpec; 16],
-    count: u64,
+    arms: @[CaseArmSpec],
     base_offset: u64,
     idx: u64,
     skipped: u64,
     total_payloads: u64,
     checksum: u64
 ) -> CaseLoweringSummary
-    requires count <= MAX_CASES
-    requires idx <= count
+    requires idx <= arms.length
     requires skipped <= idx
-    requires total_payloads <= idx * MAX_PAYLOADS
     requires base_offset <= U32_MAX
-    terminates by count - idx
+    terminates by arms.length - idx
 {
-    match idx == count {
-        true ->
+    transition idx < arms.length {
+        false ->
             CaseLoweringSummary {
                 error: ERR_OK,
                 edge_clones_skipped: skipped,
-                all_edges_trivial: skipped == count,
+                all_edges_trivial: skipped == arms.length,
                 total_payloads: total_payloads,
                 payload_offset_checksum: checksum
             },
-        _ -> {
+        true -> {
             let arm: CaseArmSpec = arms[idx];
             match (arm.case_id != arm.declared_case_id || arm.target_structural_params != arm.structural_bindings || arm.payload_count != arm.target_scalar_params
                     || arm.declared_field_count > MAX_FIELDS || arm.layout_field_count > MAX_FIELDS || arm.payload_count > MAX_PAYLOADS) {
@@ -1403,7 +1419,7 @@ machine validate_cases_loop(
                         payload_offset_checksum: 0u64
                     },
                 _ -> {
-                    let non_erased: u64 = count_non_erased_fields(@arm.declared_fields, arm.declared_field_count, 0u64, 0u64);
+                    let non_erased: u64 = count_non_erased_fields(@arm.declared_fields[0u64..arm.declared_field_count], 0u64, 0u64);
                     match non_erased != arm.layout_field_count {
                         true ->
                             CaseLoweringSummary {
@@ -1419,7 +1435,7 @@ machine validate_cases_loop(
                                 _ -> skipped
                             };
                             match arm.payload_count == 0u64 {
-                                true -> validate_cases_loop(arms, count, base_offset, idx + 1u64, next_skipped, total_payloads, checksum),
+                                true -> validate_cases_loop(arms, base_offset, idx + 1u64, next_skipped, total_payloads, checksum),
                                 _ -> {
                                     let psum: CaseLoweringSummary = validate_payloads_loop(@arm, base_offset, 0u64, checksum);
                                     match psum.error != ERR_OK {
@@ -1427,11 +1443,10 @@ machine validate_cases_loop(
                                         _ ->
                                             validate_cases_loop(
                                                 arms,
-                                                count,
                                                 base_offset,
                                                 idx + 1u64,
                                                 next_skipped,
-                                                total_payloads + arm.payload_count,
+                                                total_payloads +% arm.payload_count,
                                                 psum.payload_offset_checksum
                                             )
                                     }
@@ -1451,11 +1466,8 @@ public machine validate_structural_case_terminator(
     region_byte_size: u64,
     declared_case_count: u64,
     layout_case_count: u64,
-    arms: @[CaseArmSpec; 16],
-    arm_count: u64
-) -> CaseLoweringSummary
-    requires arm_count <= MAX_CASES
-{
+    arms: @[CaseArmSpec]
+) -> CaseLoweringSummary {
     match (base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size) {
         true ->
             CaseLoweringSummary {
@@ -1466,7 +1478,7 @@ public machine validate_structural_case_terminator(
                 payload_offset_checksum: 0u64
             },
         _ ->
-            match arm_count != declared_case_count || arm_count != layout_case_count {
+            match arms.length != declared_case_count || arms.length != layout_case_count {
                 true ->
                     CaseLoweringSummary {
                         error: ERR_CASE_COUNT_MISMATCH,
@@ -1475,7 +1487,7 @@ public machine validate_structural_case_terminator(
                         total_payloads: 0u64,
                         payload_offset_checksum: 0u64
                     },
-                _ -> validate_cases_loop(arms, arm_count, base_offset, 0u64, 0u64, 0u64, 0u64)
+                _ -> validate_cases_loop(arms, base_offset, 0u64, 0u64, 0u64, 0u64)
             }
     }
 }
@@ -1517,54 +1529,50 @@ machine origin_eq(
 }
 
 machine contains_origin_loop(
-    arr: @[BorrowedOrigin; 8],
-    count: u64,
+    arr: @[BorrowedOrigin],
     target: BorrowedOrigin,
     idx: u64
 ) -> bool
-    requires count <= MAX_SOURCES_PER_KEY
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match idx == count {
-        true -> false,
-        _ ->
+    transition idx < arr.length {
+        false -> false,
+        true ->
             match origin_eq(arr[idx], target) {
                 true -> true,
-                _ -> contains_origin_loop(arr, count, target, idx + 1u64)
+                _ -> contains_origin_loop(arr, target, idx + 1u64)
             }
     }
 }
 
 machine is_sorted_origins_loop(
-    arr: @[BorrowedOrigin; 8],
-    count: u64,
+    arr: @[BorrowedOrigin],
     idx: u64
 ) -> bool
-    requires count <= MAX_SOURCES_PER_KEY
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match idx + 1u64 >= count {
+    transition arr.length <= 1u64 || idx >= arr.length - 1u64 {
         true -> true,
-        _ ->
+        false ->
             match origin_less(arr[idx + 1u64], arr[idx]) {
                 true -> false,
-                _ -> is_sorted_origins_loop(arr, count, idx + 1u64)
+                _ -> is_sorted_origins_loop(arr, idx + 1u64)
             }
     }
 }
 
 machine sift_down_origin(
-    arr: @mutable [BorrowedOrigin; 8],
+    arr: @mutable [BorrowedOrigin],
     pos: u64
 ) -> u8
-    requires pos < MAX_SOURCES_PER_KEY
+    requires pos < arr.length
     terminates by pos
 {
-    match pos == 0u64 {
+    transition pos == 0u64 {
         true -> 0u8,
-        _ ->
+        false ->
             match origin_less(arr[pos], arr[pos - 1u64]) {
                 true -> {
                     let tmp: BorrowedOrigin = arr[pos - 1u64];
@@ -1578,105 +1586,131 @@ machine sift_down_origin(
 }
 
 machine insertion_sort_origins(
-    arr: @mutable [BorrowedOrigin; 8],
-    count: u64,
+    arr: @mutable [BorrowedOrigin],
     idx: u64
 ) -> u8
-    requires count <= MAX_SOURCES_PER_KEY
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match idx == count {
-        true -> 0u8,
-        _ -> {
+    transition idx < arr.length {
+        false -> 0u8,
+        true -> {
             _ = sift_down_origin(arr, idx);
-            insertion_sort_origins(arr, count, idx + 1u64)
+            insertion_sort_origins(arr, idx + 1u64)
         }
     }
 }
 
 machine append_unique_origins(
-    dst: @mutable [BorrowedOrigin; 8],
+    dst: @mutable [BorrowedOrigin],
     dst_count: u64,
-    incoming: @[BorrowedOrigin; 8],
-    inc_count: u64,
+    incoming: @[BorrowedOrigin],
     idx: u64,
     added: bool
 ) -> u64
-    requires dst_count <= MAX_SOURCES_PER_KEY
-    requires inc_count <= MAX_SOURCES_PER_KEY
-    requires idx <= inc_count
-    terminates by inc_count - idx
+    requires dst_count <= dst.length
+    requires dst.length <= MAX_SOURCES_PER_KEY
+    requires idx <= incoming.length
+    terminates by incoming.length - idx
 {
-    match idx == inc_count {
-        true -> {
-            match added && dst_count > 1u64 && !is_sorted_origins_loop(dst, dst_count, 0u64) {
+    transition idx < incoming.length {
+        false -> {
+            match added && dst_count > 1u64 && !is_sorted_origins_loop(@dst[0u64..dst_count], 0u64) {
                 true -> {
-                    _ = insertion_sort_origins(dst, dst_count, 1u64);
+                    _ = insertion_sort_origins(@mutable dst[0u64..dst_count], 1u64);
                 },
                 _ -> {}
             };
             dst_count
         },
-        _ -> {
+        true -> {
             let cand: BorrowedOrigin = incoming[idx];
-            match contains_origin_loop(dst, dst_count, cand, 0u64) {
-                true -> append_unique_origins(dst, dst_count, incoming, inc_count, idx + 1u64, added),
-                _ ->
-                    match dst_count < MAX_SOURCES_PER_KEY {
+            match contains_origin_loop(@dst[0u64..dst_count], cand, 0u64) {
+                true -> append_unique_origins(dst, dst_count, incoming, idx + 1u64, added),
+                _ -> {
+                    transition dst_count < dst.length {
                         true -> {
                             dst[dst_count] = cand;
-                            append_unique_origins(dst, dst_count + 1u64, incoming, inc_count, idx + 1u64, true)
+                            append_unique_origins(dst, dst_count + 1u64, incoming, idx + 1u64, true)
                         },
-                        _ -> MAX_SOURCES_PER_KEY + 1u64
+                        false -> dst.length + 1u64
                     }
+                }
             }
         }
     }
 }
 
 machine find_arrival_slot(
-    table: @BorrowedArrivalTable,
+    slots: @[BorrowedArrivalSlot],
     place: u64,
     idx: u64
 ) -> u64
-    requires table.count <= MAX_ARRIVAL_KEYS
-    requires idx <= table.count
-    terminates by table.count - idx
+    requires idx <= slots.length
+    terminates by slots.length - idx
 {
-    match idx == table.count {
-        true -> MAX_ARRIVAL_KEYS,
-        _ ->
-            match table.slots[idx].place == place {
+    transition idx < slots.length {
+        false -> slots.length,
+        true ->
+            match slots[idx].place == place {
                 true -> idx,
-                _ -> find_arrival_slot(table, place, idx + 1u64)
+                _ -> find_arrival_slot(slots, place, idx + 1u64)
             }
     }
 }
 
+machine merge_slot_origins(
+    left_slot: @mutable BorrowedArrivalSlot,
+    right_slot: @BorrowedArrivalSlot
+) {
+    let lc: u64 = left_slot.source_count;
+    let rc: u64 = right_slot.source_count;
+    match lc <= MAX_SOURCES_PER_KEY && rc <= MAX_SOURCES_PER_KEY {
+        true -> {
+            let new_count: u64 = append_unique_origins(
+                @mutable left_slot.sources[..],
+                lc,
+                @right_slot.sources[0u64..rc],
+                0u64,
+                false
+            );
+            match new_count <= MAX_SOURCES_PER_KEY {
+                true -> {
+                    left_slot.source_count = new_count;
+                },
+                _ -> {
+                    left_slot.has_sources = false;
+                    left_slot.source_count = 0u64;
+                }
+            };
+        },
+        _ -> {
+            left_slot.has_sources = false;
+            left_slot.source_count = 0u64;
+        }
+    };
+}
+
 machine merge_arrivals_loop(
-    left_slots: @mutable [BorrowedArrivalSlot; 16],
-    left_count: u64,
-    right: @BorrowedArrivalTable,
+    left_slots: @mutable [BorrowedArrivalSlot],
+    right_slots: @[BorrowedArrivalSlot],
     idx: u64
 ) -> u8
-    requires left_count <= MAX_ARRIVAL_KEYS
-    requires right.count <= MAX_ARRIVAL_KEYS
-    requires idx <= left_count
-    terminates by left_count - idx
+    requires idx <= left_slots.length
+    terminates by left_slots.length - idx
 {
-    match idx == left_count {
-        true -> 0u8,
-        _ -> {
+    transition idx < left_slots.length {
+        false -> 0u8,
+        true -> {
             let slot_place: u64 = left_slots[idx].place;
-            let ridx: u64 = find_arrival_slot(right, slot_place, 0u64);
-            match ridx >= right.count {
-                true -> {
+            let ridx: u64 = find_arrival_slot(right_slots, slot_place, 0u64);
+            match ridx < right_slots.length {
+                false -> {
                     left_slots[idx].has_sources = false;
                     left_slots[idx].source_count = 0u64;
                 },
-                _ ->
-                    match !right.slots[ridx].has_sources {
+                true ->
+                    match !right_slots[ridx].has_sources {
                         true -> {
                             left_slots[idx].has_sources = false;
                             left_slots[idx].source_count = 0u64;
@@ -1684,40 +1718,26 @@ machine merge_arrivals_loop(
                         _ ->
                             match left_slots[idx].has_sources {
                                 true -> {
-                                    let lc: u64 = left_slots[idx].source_count;
-                                    let rc: u64 = right.slots[ridx].source_count;
-                                    match lc <= MAX_SOURCES_PER_KEY && rc <= MAX_SOURCES_PER_KEY {
-                                        true -> {
-                                            mutable buf: [BorrowedOrigin; 8] = left_slots[idx].sources;
-                                            let new_count: u64 = append_unique_origins(@mutable buf, lc, @right.slots[ridx].sources, rc, 0u64, false);
-                                            match new_count <= MAX_SOURCES_PER_KEY {
-                                                true -> {
-                                                    left_slots[idx].sources = buf;
-                                                    left_slots[idx].source_count = new_count;
-                                                },
-                                                _ -> {
-                                                    left_slots[idx].has_sources = false;
-                                                    left_slots[idx].source_count = 0u64;
-                                                }
-                                            };
-                                        },
-                                        _ -> {
-                                            left_slots[idx].has_sources = false;
-                                            left_slots[idx].source_count = 0u64;
-                                        }
-                                    };
+                                    merge_slot_origins(@mutable left_slots[idx], @right_slots[ridx]);
                                 },
                                 _ -> {}
                             }
                     }
             };
-            merge_arrivals_loop(left_slots, left_count, right, idx + 1u64)
+            merge_arrivals_loop(left_slots, right_slots, idx + 1u64)
         }
     }
 }
 
+public machine merge_borrowed_arrival_slices(
+    left_slots: @mutable [BorrowedArrivalSlot],
+    right_slots: @[BorrowedArrivalSlot]
+) {
+    _ = merge_arrivals_loop(left_slots, right_slots, 0u64);
+}
+
 // Mirrors `borrowed_arrivals::merge` with O(1) identity-tag / empty fast path
-// and guarded sort on newly inserted origins.
+// and guarded in-place sort on newly inserted origins.
 public machine merge_borrowed_arrivals(
     left: @mutable BorrowedArrivalTable,
     right: @BorrowedArrivalTable
@@ -1727,10 +1747,11 @@ public machine merge_borrowed_arrivals(
     ensures left.count <= MAX_ARRIVAL_KEYS
 {
     let lcount: u64 = left.count;
+    let rcount: u64 = right.count;
     match (left.identity_tag != 0u64 && left.identity_tag == right.identity_tag) || lcount == 0u64 {
         true -> false,
         _ -> {
-            _ = merge_arrivals_loop(@mutable left.slots, lcount, right, 0u64);
+            merge_borrowed_arrival_slices(@mutable left.slots[0u64..lcount], @right.slots[0u64..rcount]);
             left.identity_tag = 0u64;
             true
         }
