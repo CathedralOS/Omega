@@ -508,19 +508,23 @@ impl<'p> Converter<'p, '_> {
                         script,
                         nested || returns,
                     ),
-                    // A machine parameter states no law: as an operand it is a
-                    // term, and as a statement it would say nothing.
-                    AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_)
+                    // These heads form mathematical terms. None states a
+                    // law that can be cited as a standalone statement.
+                    AppliedHead::Definition(_)
+                    | AppliedHead::Project(_)
+                    | AppliedHead::Type(_)
+                    | AppliedHead::Parameter(_)
                         if nested || returns =>
                     {
                         Ok(())
                     }
-                    AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_) => {
-                        Err(reject_signature(
-                            machine,
-                            "law body calls a machine parameter as a statement",
-                        ))
-                    }
+                    AppliedHead::Definition(_)
+                    | AppliedHead::Project(_)
+                    | AppliedHead::Type(_)
+                    | AppliedHead::Parameter(_) => Err(reject_signature(
+                        machine,
+                        "law body uses a mathematical value as a statement",
+                    )),
                 }
             }
             ExpressionKind::Case { fields, .. } if nested || returns => {
