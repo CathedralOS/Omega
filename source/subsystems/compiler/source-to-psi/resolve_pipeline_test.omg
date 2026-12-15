@@ -89,3 +89,56 @@ public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let(
         _ -> require_ok(false)
     };
 }
+
+public machine test_parse_resolve_and_type_full_program()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Point { x: u64; y: u64; } data Coord = u64; const ORIGIN: u64 = 0u64; public machine add_u64(a: u64, b: Coord) -> u64 { a + b } public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = add_u64(point.x, delta); total + ORIGIN }";
+    mutable workspace: |envelope|::Stage03Workspace;
+    require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+
+    let coord_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Coord", |envelope|::STAGE02_NS_TYPE);
+    let origin_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ORIGIN", |envelope|::STAGE02_NS_VALUE);
+    let point_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Point", |envelope|::STAGE02_NS_TYPE);
+    let sum_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "sum_point", |envelope|::STAGE02_NS_VALUE);
+
+    require_ok(coord_ty == |envelope|::STAGE03_TYPE_U64);
+    require_ok(origin_ty == |envelope|::STAGE03_TYPE_U64);
+    require_ok(point_ty != 0u32 && sum_ty != 0u32);
+}
+
+public machine test_parse_resolve_and_type_refuses_mismatch_arity_and_unknown_field()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+
+    // Negative 1: return type mismatch.
+    let bad_ret: @[u8] = "machine bad() -> u64 { true }";
+    match |envelope|::parse_resolve_and_type_text(bad_ret, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+
+    // Negative 2: call arity mismatch.
+    let bad_arity: @[u8] = "machine callee(a: u64) -> u64 { a } machine caller() -> u64 { callee(1u64, 2u64) }";
+    match |envelope|::parse_resolve_and_type_text(bad_arity, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_ARITY_MISMATCH),
+        _ -> require_ok(false)
+    };
+
+    // Negative 3: call argument type mismatch.
+    let bad_arg: @[u8] = "machine callee(a: u64) -> u64 { a } machine caller() -> u64 { callee(true) }";
+    match |envelope|::parse_resolve_and_type_text(bad_arg, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+
+    // Negative 4: unknown struct field access.
+    let bad_field: @[u8] = "data Point { x: u64; } machine read_missing(point: Point) -> u64 { point.missing }";
+    match |envelope|::parse_resolve_and_type_text(bad_field, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_UNKNOWN_FIELD),
+        _ -> require_ok(false)
+    };
+}

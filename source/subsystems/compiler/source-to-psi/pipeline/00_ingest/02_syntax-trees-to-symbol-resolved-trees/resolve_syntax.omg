@@ -21,45 +21,43 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
-public const MAX_NAME_BYTES: u64 = 4096u64;
-public const MAX_NAMES: u64 = 512u64;
-public const MAX_SYMBOLS: u64 = 512u64;
-public const MAX_TYPE_SYMS: u64 = 512u64;
-public const MAX_EXPR_SYMS: u64 = 2048u64;
-public const MAX_WALK_DEPTH: u64 = 64u64;
+public const MAX_NAME_BYTES: u64 = |rside|::MAX_NAME_BYTES;
+public const MAX_NAMES: u64 = |rside|::MAX_NAMES;
+public const MAX_SYMBOLS: u64 = |rside|::MAX_SYMBOLS;
+public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
+public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
+public const MAX_WALK_DEPTH: u64 = |rside|::MAX_WALK_DEPTH;
 const WORKLIST_CAP: u64 = 256u64;
 const WORKLIST_FUEL: u64 = 4096u64;
 
-public const SYMBOL_NONE: u32 = 0u32;
-public const ROOT_SYMBOL: u32 = 1u32;
+public const SYMBOL_NONE: u32 = |rside|::SYMBOL_NONE;
+public const ROOT_SYMBOL: u32 = |rside|::ROOT_SYMBOL;
 
-// Symbol kind tags extending `lexical_lookup::KIND_*` (0..8).
-public const KIND_TYPE_ALIAS: u8 = 9u8;
-public const KIND_CONSTANT: u8 = 10u8;
-public const KIND_CAPABILITY: u8 = 11u8;
-public const KIND_GENERIC_PARAM: u8 = 12u8;
-public const KIND_PARAMETER: u8 = 13u8;
-public const KIND_LOCAL: u8 = 14u8;
-public const KIND_VARIANT: u8 = 15u8;
-public const KIND_FIELD: u8 = 16u8;
-public const KIND_LIFETIME_PARAM: u8 = 17u8;
-public const KIND_BLOCK_SCOPE: u8 = 18u8;
+public const KIND_TYPE_ALIAS: u8 = |rside|::KIND_TYPE_ALIAS;
+public const KIND_CONSTANT: u8 = |rside|::KIND_CONSTANT;
+public const KIND_CAPABILITY: u8 = |rside|::KIND_CAPABILITY;
+public const KIND_GENERIC_PARAM: u8 = |rside|::KIND_GENERIC_PARAM;
+public const KIND_PARAMETER: u8 = |rside|::KIND_PARAMETER;
+public const KIND_LOCAL: u8 = |rside|::KIND_LOCAL;
+public const KIND_VARIANT: u8 = |rside|::KIND_VARIANT;
+public const KIND_FIELD: u8 = |rside|::KIND_FIELD;
+public const KIND_LIFETIME_PARAM: u8 = |rside|::KIND_LIFETIME_PARAM;
+public const KIND_BLOCK_SCOPE: u8 = |rside|::KIND_BLOCK_SCOPE;
 
-// Lookup namespace masks.
-public const NS_TYPE: u32 = 1u32;
-public const NS_VALUE: u32 = 2u32;
-public const NS_DOMAIN: u32 = 4u32;
+public const NS_TYPE: u32 = |rside|::NS_TYPE;
+public const NS_VALUE: u32 = |rside|::NS_VALUE;
+public const NS_DOMAIN: u32 = |rside|::NS_DOMAIN;
 
-// Fail-closed refusal kinds.
-public const REFUSAL_NONE: u8 = 0u8;
-public const REFUSAL_DUPLICATE_DECLARATION: u8 = 1u8;
-public const REFUSAL_UNDECLARED_TYPE: u8 = 2u8;
-public const REFUSAL_UNDECLARED_IDENTIFIER: u8 = 3u8;
-public const REFUSAL_AMBIGUOUS_NAME: u8 = 4u8;
-public const REFUSAL_CAPACITY: u8 = 5u8;
-public const REFUSAL_INVALID_HANDLE: u8 = 6u8;
-public const REFUSAL_DEPTH_LIMIT: u8 = 7u8;
+public const REFUSAL_NONE: u8 = |rside|::REFUSAL_NONE;
+public const REFUSAL_DUPLICATE_DECLARATION: u8 = |rside|::REFUSAL_DUPLICATE_DECLARATION;
+public const REFUSAL_UNDECLARED_TYPE: u8 = |rside|::REFUSAL_UNDECLARED_TYPE;
+public const REFUSAL_UNDECLARED_IDENTIFIER: u8 = |rside|::REFUSAL_UNDECLARED_IDENTIFIER;
+public const REFUSAL_AMBIGUOUS_NAME: u8 = |rside|::REFUSAL_AMBIGUOUS_NAME;
+public const REFUSAL_CAPACITY: u8 = |rside|::REFUSAL_CAPACITY;
+public const REFUSAL_INVALID_HANDLE: u8 = |rside|::REFUSAL_INVALID_HANDLE;
+public const REFUSAL_DEPTH_LIMIT: u8 = |rside|::REFUSAL_DEPTH_LIMIT;
 
 // Worklist item kinds for flat iterative traversal.
 const WORK_EXPR: u8 = 1u8;
@@ -67,34 +65,9 @@ const WORK_STMT: u8 = 2u8;
 const WORK_TYPE: u8 = 3u8;
 const WORK_BIND_LOCAL: u8 = 4u8;
 
-public data NamePool {
-    bytes: [u8; MAX_NAME_BYTES];
-    starts: [u32; MAX_NAMES];
-    lengths: [u32; MAX_NAMES];
-    count: u32;
-    byte_len: u32;
-}
-
-public data ResolveRefusal [copy] {
-    kind: u8;
-    span_start: u64;
-    span_end: u64;
-    existing_symbol: u32;
-    related_symbol: u32;
-}
-
-public data ResolvedSyntaxSideTable {
-    names: NamePool;
-    symbol_count: u32;
-    symbol_kind: [u8; MAX_SYMBOLS];
-    symbol_parent: [u32; MAX_SYMBOLS];
-    symbol_name: [u32; MAX_SYMBOLS];
-    symbol_is_public: [bool; MAX_SYMBOLS];
-    symbol_decl_index: [u32; MAX_SYMBOLS];
-    type_syms: [u32; MAX_TYPE_SYMS];
-    expr_syms: [u32; MAX_EXPR_SYMS];
-    refusal: ResolveRefusal;
-}
+public data NamePool = |rside|::NamePool;
+public data ResolveRefusal = |rside|::ResolveRefusal;
+public data ResolvedSyntaxSideTable = |rside|::ResolvedSyntaxSideTable;
 
 data WorkItem [copy] {
     kind: u8;
@@ -121,7 +94,7 @@ data MachineWorkStack {
 public machine is_ok(
     resolved: @ResolvedSyntaxSideTable
 ) -> bool {
-    resolved.refusal.kind == REFUSAL_NONE
+    |rside|::is_ok(resolved)
 }
 
 machine record_refusal(
@@ -132,18 +105,7 @@ machine record_refusal(
     existing_symbol: u32,
     related_symbol: u32
 ) {
-    transition resolved.refusal.kind == REFUSAL_NONE {
-        true -> {
-            resolved.refusal = ResolveRefusal {
-                kind: kind,
-                span_start: span_start,
-                span_end: span_end,
-                existing_symbol: existing_symbol,
-                related_symbol: related_symbol
-            };
-        },
-        false -> {}
-    }
+    |rside|::record_refusal(resolved, kind, span_start, span_end, existing_symbol, related_symbol);
 }
 
 machine push_work(
@@ -194,137 +156,18 @@ machine push_machine_work(
     }
 }
 
-machine zero_type_syms(
-    table: @mutable [u32; MAX_TYPE_SYMS],
-    index: u64
-)
-    requires index <= MAX_TYPE_SYMS
-    terminates by MAX_TYPE_SYMS - index
-{
-    transition index < MAX_TYPE_SYMS {
-        true -> {
-            table[index] = SYMBOL_NONE;
-            zero_type_syms(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_expr_syms(
-    table: @mutable [u32; MAX_EXPR_SYMS],
-    index: u64
-)
-    requires index <= MAX_EXPR_SYMS
-    terminates by MAX_EXPR_SYMS - index
-{
-    transition index < MAX_EXPR_SYMS {
-        true -> {
-            table[index] = SYMBOL_NONE;
-            zero_expr_syms(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine bytes_equal_slice(
-    pool_bytes: @[u8; MAX_NAME_BYTES],
-    start: u64,
-    target: @[u8],
-    offset: u64
-) -> bool
-    requires offset <= target.length && start <= MAX_NAME_BYTES && target.length <= MAX_NAME_BYTES - start
-    terminates by target.length - offset
-{
-    transition offset < target.length {
-        true -> {
-            transition pool_bytes[start + offset] == target [offset] {
-                true -> bytes_equal_slice(pool_bytes, start, target, offset + 1u64),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine copy_slice_into_pool(
-    pool_bytes: @mutable [u8; MAX_NAME_BYTES],
-    base: u64,
-    source: @[u8],
-    offset: u64
-)
-    requires offset <= source.length && base <= MAX_NAME_BYTES && source.length <= MAX_NAME_BYTES - base
-    terminates by source.length - offset
-{
-    transition offset < source.length {
-        true -> {
-            pool_bytes[base + offset] = source[offset];
-            copy_slice_into_pool(pool_bytes, base, source, offset + 1u64)
-        },
-        false -> {}
-    }
-}
-
 public machine lookup_name_id(
     pool: @NamePool,
     text: @[u8]
 ) -> u32 {
-    let limit: u64 = pool.count as u64;
-    transition limit <= MAX_NAMES {
-        true -> scan(pool, text, 0u64, limit),
-        false -> 0u32
-    }
-
-    machine scan(
-        pool: @NamePool,
-        text: @[u8],
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= MAX_NAMES
-        terminates by limit - slot
-    {
-        transition slot < limit {
-            true -> {
-                let start: u64 = pool.starts[slot] as u64;
-                let length: u64 = pool.lengths[slot] as u64;
-                transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
-                    true -> {
-                        transition bytes_equal_slice(@pool.bytes, start, text, 0u64) {
-                            true -> (slot + 1u64) as u32,
-                            false -> scan(pool, text, slot + 1u64, limit)
-                        }
-                    },
-                    false -> scan(pool, text, slot + 1u64, limit)
-                }
-            },
-            false -> 0u32
-        }
-    }
+    |rside|::lookup_name_id(pool, text)
 }
 
 public machine intern_name(
     pool: @mutable NamePool,
     text: @[u8]
 ) -> u32 {
-    let existing: u32 = lookup_name_id(pool, text);
-    transition existing != 0u32 {
-        true -> existing,
-        false -> {
-            let slot: u64 = pool.count as u64;
-            let base: u64 = pool.byte_len as u64;
-            transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= MAX_NAME_BYTES - base {
-                false -> 0u32,
-                true -> {
-                    copy_slice_into_pool(@mutable pool.bytes, base, text, 0u64);
-                    pool.starts[slot] = base as u32;
-                    pool.lengths[slot] = text.length as u32;
-                    pool.count = (slot + 1u64) as u32;
-                    pool.byte_len = (base + text.length) as u32;
-                    (slot + 1u64) as u32
-                }
-            }
-        }
-    }
+    |rside|::intern_name(pool, text)
 }
 
 machine intern_identifier(
@@ -378,92 +221,13 @@ machine intern_identifier(
     }
 }
 
-machine kind_in_namespace(
-    kind: u8,
-    namespace_mask: u32
-) -> bool {
-    let is_type: bool = kind == |lookup|::KIND_DATA || kind == |lookup|::KIND_TRAIT || kind == |lookup|::KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS
-        || kind == KIND_CAPABILITY || kind == KIND_GENERIC_PARAM;
-    let is_value: bool = kind == |lookup|::KIND_MACHINE || kind == |lookup|::KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL
-        || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == |lookup|::KIND_DATA;
-    let is_domain: bool = kind == |lookup|::KIND_DOMAIN;
-    ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32 && is_domain)
-}
-
 machine find_direct_child_in_namespace(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
     name_id: u32,
     namespace_mask: u32
 ) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
-        true -> scan(resolved, parent_symbol, name_id, namespace_mask, 0u64, limit),
-        false -> SYMBOL_NONE
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        name_id: u32,
-        namespace_mask: u32,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
-        transition slot < limit {
-            true -> {
-                transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && kind_in_namespace(
-                        resolved.symbol_kind[slot],
-                        namespace_mask
-                    ) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(resolved, parent_symbol, name_id, namespace_mask, slot + 1u64, limit)
-                }
-            },
-            false -> SYMBOL_NONE
-        }
-    }
-}
-
-machine find_latest_child_in_namespace(
-    resolved: @ResolvedSyntaxSideTable,
-    parent_symbol: u32,
-    name_id: u32,
-    namespace_mask: u32
-) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
-        true -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, limit),
-        false -> SYMBOL_NONE
-    }
-
-    machine scan_reverse(
-        resolved: @ResolvedSyntaxSideTable,
-        parent_symbol: u32,
-        name_id: u32,
-        namespace_mask: u32,
-        remaining: u64
-    ) -> u32
-        requires remaining <= MAX_SYMBOLS
-        terminates by remaining
-    {
-        transition remaining > 0u64 {
-            true -> {
-                let slot: u64 = remaining - 1u64;
-                transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && kind_in_namespace(
-                        resolved.symbol_kind[slot],
-                        namespace_mask
-                    ) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, slot)
-                }
-            },
-            false -> SYMBOL_NONE
-        }
-    }
+    |rside|::find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask)
 }
 
 public machine lookup_lexical(
@@ -472,34 +236,7 @@ public machine lookup_lexical(
     name_id: u32,
     namespace_mask: u32
 ) -> u32 {
-    walk_scopes(resolved, scope_symbol, name_id, namespace_mask, MAX_WALK_DEPTH)
-
-    machine walk_scopes(
-        resolved: @ResolvedSyntaxSideTable,
-        current_scope: u32,
-        name_id: u32,
-        namespace_mask: u32,
-        fuel: u64
-    ) -> u32
-        terminates by fuel
-    {
-        transition fuel == 0u64 || current_scope == SYMBOL_NONE {
-            true -> SYMBOL_NONE,
-            false -> {
-                let found: u32 = find_latest_child_in_namespace(resolved, current_scope, name_id, namespace_mask);
-                transition found != SYMBOL_NONE {
-                    true -> found,
-                    false -> {
-                        let scope_index: u64 = (current_scope - 1u32) as u64;
-                        transition scope_index < (resolved.symbol_count as u64) && scope_index < MAX_SYMBOLS {
-                            true -> walk_scopes(resolved, resolved.symbol_parent[scope_index], name_id, namespace_mask, fuel - 1u64),
-                            false -> SYMBOL_NONE
-                        }
-                    }
-                }
-            }
-        }
-    }
+    |rside|::lookup_lexical(resolved, scope_symbol, name_id, namespace_mask)
 }
 
 machine insert_symbol_raw(
@@ -512,22 +249,7 @@ machine insert_symbol_raw(
     span_start: u64,
     span_end: u64
 ) -> u32 {
-    let slot: u64 = resolved.symbol_count as u64;
-    transition slot < MAX_SYMBOLS {
-        false -> {
-            record_refusal(resolved, REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
-            SYMBOL_NONE
-        },
-        true -> {
-            resolved.symbol_kind[slot] = kind;
-            resolved.symbol_parent[slot] = parent_symbol;
-            resolved.symbol_name[slot] = name_id;
-            resolved.symbol_is_public[slot] = is_public;
-            resolved.symbol_decl_index[slot] = decl_index;
-            resolved.symbol_count = (slot + 1u64) as u32;
-            (slot + 1u64) as u32
-        }
-    }
+    |rside|::insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
 }
 
 machine insert_unique_symbol(
@@ -551,48 +273,10 @@ machine insert_unique_symbol(
     }
 }
 
-machine seed_builtin_symbol(
-    resolved: @mutable ResolvedSyntaxSideTable,
-    kind: u8,
-    name: @[u8]
-) {
-    let name_id: u32 = intern_name(@mutable resolved.names, name);
-    _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, 0u32, 0u64, 0u64);
-}
-
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolved.names.count = 0u32;
-    resolved.names.byte_len = 0u32;
-    resolved.symbol_count = 0u32;
-    resolved.refusal = ResolveRefusal { .. };
-    zero_type_syms(@mutable resolved.type_syms, 0u64);
-    zero_expr_syms(@mutable resolved.expr_syms, 0u64);
-
-    // Slot 0 -> ROOT_SYMBOL (1u32).
-    let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
-    _ = insert_symbol_raw(resolved, |lookup|::KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
-
-    // Seed built-in scalar types and semantic domains.
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u8");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u16");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u32");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u64");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i8");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i16");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i32");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i64");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "f32");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "f64");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "bool");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "usize");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "isize");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "str");
-    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "Never");
-    seed_builtin_symbol(resolved, |lookup|::KIND_DOMAIN, "Wrapping");
-    seed_builtin_symbol(resolved, |lookup|::KIND_DOMAIN, "Saturating");
-    seed_builtin_symbol(resolved, |lookup|::KIND_DOMAIN, "Trapping");
+    |rside|::init_side_table(resolved);
 }
 
 machine index_generic_parameters(

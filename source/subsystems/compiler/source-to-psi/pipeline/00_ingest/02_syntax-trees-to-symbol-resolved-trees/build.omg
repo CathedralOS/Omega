@@ -7,6 +7,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "syntax_trees_to_symbol_resolved_trees" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/lookup_and_source_queries" })
