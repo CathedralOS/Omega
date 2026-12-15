@@ -3525,3 +3525,77 @@ public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
     require_ok(bufs.workspace.text_bytes[8] == 37u8 && bufs.workspace.text_bytes[9] == 255u8 && bufs.workspace.text_bytes[10] == 0u8 && bufs.workspace.text_bytes[11] == 0u8
         && bufs.workspace.text_bytes[12] == 128u8 && bufs.workspace.text_bytes[13] == 195u8,);
 }
+
+public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. x86-64: MAT_BOOL(RAX, IGE=6) -> SETGE AL (0F 9D C0) + MOVZX (0F B6 C0);
+    //            MAT_BOOL(RAX, UGT=9) -> SETA AL (0F 97 C0) + MOVZX (0F B6 C0); RET (C3) = 13B!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_preg: 0u8,
+        auxiliary_kind: 6u8, // IGE
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_preg: 0u8,
+        auxiliary_kind: 9u8, // UGT
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 13u64);
+    require_ok(bufs.workspace.text_bytes[0] == 15u8 && bufs.workspace.text_bytes[1] == 157u8 && bufs.workspace.text_bytes[2] == 192u8);
+    require_ok(bufs.workspace.text_bytes[6] == 15u8 && bufs.workspace.text_bytes[7] == 151u8 && bufs.workspace.text_bytes[8] == 192u8 && bufs.workspace.text_bytes[12] == 195u8);
+
+    // 2. AArch64: MAT_BOOL(X0, IGE=6) -> CSET X0, GE (0x9A9F_B7E0); MAT_BOOL(X0, UGT=9) -> CSET X0, HI (0x9A9F_97E0); RET = 12B!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_preg: 0u8,
+        auxiliary_kind: 6u8, // IGE -> inv_cond = LT (11 = 0xB)
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_preg: 0u8,
+        auxiliary_kind: 9u8, // UGT -> inv_cond = LS (9 = 0x9)
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.text_byte_length == 12u64);
+    require_ok(bufs.workspace.text_bytes[0] == 224u8 && bufs.workspace.text_bytes[1] == 183u8 && bufs.workspace.text_bytes[2] == 159u8 && bufs.workspace.text_bytes[3] == 154u8,);
+    require_ok(bufs.workspace.text_bytes[4] == 224u8 && bufs.workspace.text_bytes[5] == 151u8 && bufs.workspace.text_bytes[6] == 159u8 && bufs.workspace.text_bytes[7] == 154u8,);
+}

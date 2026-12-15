@@ -1228,11 +1228,49 @@ machine eval_mat_bool_condition(
         2u8 -> lhs < rhs,
         3u8 -> (lhs ^ SIGN_BIT_U64) <= (rhs ^ SIGN_BIT_U64),
         4u8 -> lhs <= rhs,
+        6u8 -> (lhs ^ SIGN_BIT_U64) >= (rhs ^ SIGN_BIT_U64),
+        7u8 -> lhs >= rhs,
+        8u8 -> (lhs ^ SIGN_BIT_U64) >(rhs ^ SIGN_BIT_U64),
+        9u8 -> lhs > rhs,
         _ -> lhs != rhs
     };
     match matched {
         true -> 1u64,
         false -> 0u64
+    }
+}
+
+machine branch_cond_to_mat_bool_aux(
+    branch_cond_kind: u64,
+    invert: bool
+) -> u8 {
+    match invert {
+        false ->
+            match branch_cond_kind {
+                2u64 -> 5u8, // NE
+                3u64 -> 0u8, // EQ
+                4u64 -> 2u8, // ULT
+                5u64 -> 1u8, // ILT
+                6u64 -> 7u8, // UGE
+                7u64 -> 6u8, // IGE
+                8u64 -> 4u8, // ULE
+                9u64 -> 9u8, // UGT
+                10u64 -> 3u8, // ILE
+                _ -> 8u8 // IGT (11)
+            },
+        true ->
+            match branch_cond_kind {
+                2u64 -> 0u8, // !NE -> EQ
+                3u64 -> 5u8, // !EQ -> NE
+                4u64 -> 7u8, // !ULT -> UGE
+                5u64 -> 6u8, // !ILT -> IGE
+                6u64 -> 2u8, // !UGE -> ULT
+                7u64 -> 1u8, // !IGE -> ILT
+                8u64 -> 9u8, // !ULE -> UGT
+                9u64 -> 4u8, // !UGT -> ULE
+                10u64 -> 8u8, // !ILE -> IGT
+                _ -> 3u8 // !IGT -> ILE
+            }
     }
 }
 
@@ -2148,6 +2186,30 @@ machine rewrite_block_instructions_loop(
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
                                 _ -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_CSEL && program.instructions[cursor].auxiliary_kind >= 2u8
+                            && program.instructions[cursor].auxiliary_kind <= 11u8 {
+                        true -> {
+                            let csel_lhs: u64 = program.instructions[cursor].source_left_vreg;
+                            let csel_rhs: u64 = program.instructions[cursor].source_right_vreg;
+                            let lhs_const: bool = csel_lhs < MAX_REWRITE_VREGS && constants.known[csel_lhs];
+                            let rhs_const: bool = csel_rhs < MAX_REWRITE_VREGS && constants.known[csel_rhs];
+                            let is_bool_true: bool = lhs_const && rhs_const && constants.values[csel_lhs] == 1u64 && constants.values[csel_rhs] == 0u64;
+                            let is_bool_inv: bool = lhs_const && rhs_const && constants.values[csel_lhs] == 0u64 && constants.values[csel_rhs] == 1u64;
+                            match is_bool_true || is_bool_inv {
+                                true -> {
+                                    let mb_aux: u8 = branch_cond_to_mat_bool_aux(program.instructions[cursor].auxiliary_kind as u64, is_bool_inv);
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
+                                    program.instructions[cursor].source_left_vreg = 0u64;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].auxiliary_kind = mb_aux;
+                                    program.instructions[cursor].reads_flags = true;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false -> {}
                             };
                         },
                         false -> {}
@@ -4262,11 +4324,14 @@ machine if_convert_return_branches_in_range(
                                                 };
                                             },
                                             false -> {
-                                                let need_t: u64 = match taken_is_imm {
+                                                let bool_direct: bool = taken_is_imm && fall_is_imm && taken_imm_val == 1u64 && fall_imm_val == 0u64;
+                                                let bool_inverted: bool = taken_is_imm && fall_is_imm && taken_imm_val == 0u64 && fall_imm_val == 1u64;
+                                                let is_bool_diamond: bool = bool_direct || bool_inverted;
+                                                let need_t: u64 = match taken_is_imm && !is_bool_diamond {
                                                     true -> 1u64,
                                                     false -> 0u64
                                                 };
-                                                let need_f: u64 = match fall_is_imm {
+                                                let need_f: u64 = match fall_is_imm && !is_bool_diamond {
                                                     true -> 1u64,
                                                     false -> 0u64
                                                 };
@@ -4306,7 +4371,7 @@ machine if_convert_return_branches_in_range(
                                                                     true -> last_idx,
                                                                     false -> block_end_pos
                                                                 };
-                                                                let ok_t: bool = match taken_is_imm {
+                                                                let ok_t: bool = match taken_is_imm && !is_bool_diamond {
                                                                     false -> true,
                                                                     true ->
                                                                         insert_instruction_at_block_end(
@@ -4322,7 +4387,7 @@ machine if_convert_return_branches_in_range(
                                                                             }
                                                                         )
                                                                 };
-                                                                let ok_f: bool = match ok_t && fall_is_imm {
+                                                                let ok_f: bool = match ok_t && fall_is_imm && !is_bool_diamond {
                                                                     false -> ok_t,
                                                                     true ->
                                                                         insert_instruction_at_block_end(
@@ -4356,6 +4421,31 @@ machine if_convert_return_branches_in_range(
                                                                             }
                                                                         )
                                                                 };
+                                                                let select_inst: |selected_ir|::SelectedInstructionEntry = match is_bool_diamond {
+                                                                    true ->
+                                                                        |selected_ir|::SelectedInstructionEntry {
+                                                                            opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                            destination_vreg: res_vreg,
+                                                                            auxiliary_kind: branch_cond_to_mat_bool_aux(
+                                                                                term.branch_condition_kind,
+                                                                                bool_inverted
+                                                                            ),
+                                                                            reads_flags: true,
+                                                                            ..
+                                                                        },
+                                                                    false ->
+                                                                        |selected_ir|::SelectedInstructionEntry {
+                                                                            opcode: |selected_ir|::SEL_OP_CSEL,
+                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                            destination_vreg: res_vreg,
+                                                                            source_left_vreg: true_vreg,
+                                                                            source_right_vreg: false_vreg,
+                                                                            auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
+                                                                            reads_flags: true,
+                                                                            ..
+                                                                        }
+                                                                };
                                                                 let ok_csel: bool = match ok_cmp {
                                                                     false -> false,
                                                                     true ->
@@ -4363,16 +4453,7 @@ machine if_convert_return_branches_in_range(
                                                                             target,
                                                                             block_cursor,
                                                                             end_after_hoist +% need_cmp,
-                                                                            |selected_ir|::SelectedInstructionEntry {
-                                                                                opcode: |selected_ir|::SEL_OP_CSEL,
-                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                                destination_vreg: res_vreg,
-                                                                                source_left_vreg: true_vreg,
-                                                                                source_right_vreg: false_vreg,
-                                                                                auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
-                                                                                reads_flags: true,
-                                                                                ..
-                                                                            }
+                                                                            select_inst
                                                                         )
                                                                 };
                                                                 match ok_csel {

@@ -3153,7 +3153,11 @@ machine encode_x86_64_instruction(
                         2u8 -> 146u8, // SETB
                         3u8 -> 158u8, // SETLE
                         4u8 -> 150u8, // SETBE
-                        _ -> 149u8 // SETNE
+                        6u8 -> 157u8, // SETGE
+                        7u8 -> 147u8, // SETAE
+                        8u8 -> 159u8, // SETG
+                        9u8 -> 151u8, // SETA
+                        _ -> 149u8 // SETNE (5)
                     };
                     let dlow: u8 = dst & 7u8;
                     let next_len: u64 = match dst < 4u8 {
@@ -4588,7 +4592,11 @@ machine encode_aarch64_instruction(
                         2u8 -> 3u32, // LO (unsigned)
                         3u8 -> 13u32, // LE (signed)
                         4u8 -> 9u32, // LS (unsigned)
-                        _ -> 1u32 // NE
+                        6u8 -> 10u32, // GE (signed)
+                        7u8 -> 2u32, // HS (unsigned)
+                        8u8 -> 12u32, // GT (signed)
+                        9u8 -> 8u32, // HI (unsigned)
+                        _ -> 1u32 // NE (5)
                     };
                     let inv_cond: u32 = (cond ^ 1u32) & 15u32;
                     let word: u32 = ARM64_OPC_CSINC_X_ZERO | (inv_cond << 12u32) | (dst as u32);
