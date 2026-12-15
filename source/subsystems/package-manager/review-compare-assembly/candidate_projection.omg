@@ -240,6 +240,33 @@ machine check_duplicates_loop(
     }
 }
 
+machine check_duplicate_custodies_loop(
+    custodies: @[CustodyRow; 16],
+    idx: u64,
+    count: u64
+) -> CheckError
+    requires idx <= 16u64
+    terminates by 16u64 - idx
+{
+    transition (idx < count && idx < 16u64 && idx > 0u64) {
+        true -> {
+            let prev: CustodyRow = custodies[idx - 1u64];
+            let cur: CustodyRow = custodies[idx];
+            transition (prev.key_id == cur.key_id) {
+                true -> {
+                    CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
+                },
+                false -> {
+                    check_duplicate_custodies_loop(custodies, idx + 1u64, count)
+                }
+            }
+        },
+        false -> {
+            CheckError { status: PROJ_OK, key: 0u64 }
+        }
+    }
+}
+
 machine check_reviews_loop(
     reviews: @[CandidateReviewRow; 16],
     idx: u64,
@@ -259,7 +286,7 @@ machine check_reviews_loop(
                     CheckError { status: ERR_POLICY_OWNER_MISMATCH, key: r.key_id }
                 },
                 false -> {
-                    transition (!r.in_roster) {
+                    transition (!r.in_roster || (r.purpose != PURPOSE_PRODUCT && r.purpose != PURPOSE_BUILD)) {
                         true -> {
                             CheckError { status: ERR_ROSTER_PURPOSE_MISMATCH, key: r.key_id }
                         },
@@ -308,7 +335,14 @@ machine check_review_target(
                     r.context_target_id == target_profile
                 },
                 false -> {
-                    has_exec && r.context_target_id == exec_profile
+                    transition (r.purpose == PURPOSE_BUILD) {
+                        true -> {
+                            has_exec && r.context_target_id == exec_profile
+                        },
+                        false -> {
+                            false
+                        }
+                    }
                 }
             }
         }
@@ -542,11 +576,15 @@ public machine validate_candidate_reviews(
             let r_sorts: u64 = maybe_sort_reviews(reviews, review_count);
             let c_sorts: u64 = maybe_sort_custodies(custodies, custody_count);
             let dup: CheckError = check_duplicates_loop(reviews, 1u64, review_count);
-            transition (dup.status != PROJ_OK) {
+            let cust_dup: CheckError = match dup.status != PROJ_OK {
+                true -> dup,
+                false -> check_duplicate_custodies_loop(custodies, 1u64, custody_count)
+            };
+            transition (cust_dup.status != PROJ_OK) {
                 true -> {
                     ProjectionOutcome {
-                        status: dup.status,
-                        offending_key: dup.key,
+                        status: cust_dup.status,
+                        offending_key: cust_dup.key,
                         review_sorts: r_sorts,
                         custody_sorts: c_sorts,
                         merge_steps: 0u64
