@@ -80,6 +80,18 @@ The short test checks the recurrence after 8,193 iterations. The native
 entry checks 33,554,433 iterations. The optimization report marks an
 accepted chain with `reduce xor_feedback`.
 
+## Guarded returns
+
+After checking that both return arms can execute unconditionally, if-conversion
+can use one arm for both paths when it also produces the right result on
+the other path. For example, `(word & 256) | salt` returns `salt` whenever
+an unsigned `word < 256`. Widening the guard to `word < 257` admits
+`word = salt = 256`, where OR returns 256 and XOR returns zero.
+
+Check the incoming word's range on the path being tested. A moved arm's
+own result range might hold only on its original path. Immediate masks
+use the same interval test as instruction selection.
+
 ## Arm64 unsigned fields
 
 When a right shift feeds a low mask or a zero extension, the graph can extract

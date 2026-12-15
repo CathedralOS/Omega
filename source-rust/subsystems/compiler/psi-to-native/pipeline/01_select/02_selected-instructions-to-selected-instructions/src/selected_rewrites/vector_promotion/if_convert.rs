@@ -1444,15 +1444,15 @@ fn return_source_on_path(
         if output.virtual_register != register || definition(input.virtual_register).is_some() {
             return false;
         }
-        let Some(range) = ranges.range_at_block(input.virtual_register, path) else {
-            return false;
-        };
-        match row.kind {
-            Kind::ShiftRightU64Immediate { shift } if shift < 64 => {
-                range.min >= 0 && range.max < (1i128 << shift)
-            }
-            Kind::BitwiseAndI64Immediate { mask } => range.masked_bits_are_zero(i128::from(mask)),
-            _ => false,
+        let incoming_range = || ranges.range_at_block(input.virtual_register, path);
+        if let Kind::ShiftRightU64Immediate { shift } = row.kind {
+            shift < 64
+                && incoming_range()
+                    .is_some_and(|range| range.min >= 0 && range.max < (1i128 << shift))
+        } else if let Kind::BitwiseAndI64Immediate { mask } = row.kind {
+            incoming_range().is_some_and(|range| range.masked_bits_are_zero(i128::from(mask)))
+        } else {
+            false
         }
     };
     for row in instructions.iter().rev() {
