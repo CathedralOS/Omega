@@ -175,7 +175,10 @@ machine bind_names(
         true -> true,
         false -> {
             let name: |tokens|::TokenSpan = spelling_span(selectors[0].binding.source_span.span);
-            |fields|::bind_name(source, pending, frame, |spans|::PageHandle { .. }, 0, name) && bind_names(source, @selectors[1..], pending, frame)
+            transition |fields|::bind_name(source, pending, frame, |spans|::PageHandle { .. }, 0, name) {
+                false -> false,
+                true -> bind_names(source, @selectors[1..], pending, frame)
+            }
         }
     }
 }

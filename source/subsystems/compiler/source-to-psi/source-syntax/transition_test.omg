@@ -321,6 +321,20 @@ public machine test_transition_outcome_proof_selectors()
     check(page.outcome_proof_selectors[2].binding.source_span.span.start == 146);
 }
 
+public machine test_transition_proof_binding_shadows_outer_capture()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine inspect() { transition result { outer -> { transition outer { Success { ; selected: outer } if outer -> outer, _ -> outer } outer } } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check_capture(file.roots.tables.expressions.nodes[3], 1u32);
+    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Name);
+    check_capture(file.roots.tables.expressions.nodes[8], 1u32);
+    check_capture(file.roots.tables.expressions.nodes[9], 1u32);
+}
+
 public machine test_transition_proof_selector_errors_roll_back()
     satisfies TransitionTests::run
     crashes? Trap
