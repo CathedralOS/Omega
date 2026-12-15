@@ -469,7 +469,28 @@ export OMEGA_DAG_TRACES="$PWD/target/x64.trace:$PWD/target/arm.trace" &&
 timeout 600 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
 ```
 
-Without a path list the test replays the [paired dot product fixture](../../tests/fixtures/byte_oracle/positive/dot_product/selection.trace) recorded in `DAGBYTES4` format. Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
+Without a path list the test reads the two compressed Linux captures in
+the [dot product fixture directory](../../tests/fixtures/byte_oracle/positive/dot_product/).
+The uncompressed `selection.trace` remains a legacy `DAGBYTES4` input
+for compatibility experiments. The default pair requires `DAGBYTES5`
+proof lineage, visit rosters, retained calls, sealed Psi and final operands.
+The test limits decompressed inputs to 16 MiB per fixture.
+
+To refresh the pair, build with `mbx build -p omega -p native-compiler --features dag-bytes`
+and set `OMEGA_DAG_COVERAGE=1 OMEGA_DAG_PSI=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_INVOCATIONS=1 OMEGA_DAG_FINAL_OPERANDS=1`
+in the environment for both builds above. Check the two raw traces together
+with `OMEGA_DAG_REQUIRE_LINEAGE=1 OMEGA_DAG_REQUIRE_CALLS=1 OMEGA_DAG_REQUIRE_MINIMA=1`.
+Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`
+and `linux_x86_64.trace.gz`. Review changes to the measured populations
+before updating the test and qualification expectations.
+
+Each capture contains 93 regions and four exact arithmetic inputs.
+The x86-64 capture exercises two indexed proof transports. The Arm64
+capture has none. Each has 32 function visits and 35 bound calls.
+The sealed invocation inventory also records three opaque boundary
+targets per architecture. Their external behavior is outside this check.
+
+For custom inputs supply uncompressed paths. Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
 
 Set `OMEGA_DAG_ENFORCE=1` for qualification. Each architecture needs at least one million distinct captured graphs, 99% coverage, 99.7% optimal selections among solved cases and no more than 0.1% excess bytes. Both unique and visit-weighted scores must pass, for proposals and for certified regions. Invalid comparisons fail even without enforcement. Qualification also requires an independent corpus manifest check for missing builds and semantic tests. A trace alone cannot count a build that never started.
 

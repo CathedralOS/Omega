@@ -35,6 +35,7 @@ operation-operands = { path = "../../../representations/operation-operands" }
 calling-conventions = { path = "../../../targets/calling-conventions" }
 
 [dev-dependencies]
+flate2 = "1.1"
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
 terminal-wire = { path = "../../../../psi/artifact/wire" }
 wire = { path = "../../../../../../foundation/wire" }
