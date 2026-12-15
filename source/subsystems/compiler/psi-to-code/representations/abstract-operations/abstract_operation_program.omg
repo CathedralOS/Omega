@@ -94,6 +94,8 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
 public const MAX_ABSTRACT_FUNCTIONS: u64 = 8u64;
+// Slot zero is the absent value. The allocator solves two 64-bit words per function.
+public const MAX_ABSTRACT_VREGS: u64 = 128u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
 public const MAX_ABSTRACT_OPERATIONS: u64 = MAX_ABSTRACT_FUNCTIONS * 64u64;
 public const MAX_ABSTRACT_BLOCKS: u64 = MAX_ABSTRACT_OPERATIONS;

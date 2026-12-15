@@ -337,6 +337,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(established.ok && established.next_dest == start);
+    bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let last: |places|::FieldStep = |places|::lower(
         @bufs.bridge_workspace.arguments,
         @mutable locals,
@@ -347,7 +348,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(last.ok && last.next_dest == capacity);
-    require_ok(bufs.bridge_workspace.input_program.operations[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[start].result_value_id == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[start].result_value_id == |abstract_ir|::MAX_ABSTRACT_VREGS - 1);
     let over: |places|::FieldStep = |places|::lower(
         @bufs.bridge_workspace.arguments,
         @mutable locals,
@@ -358,6 +359,17 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(!over.ok && over.next_dest == capacity);
+    bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
+    let invalid: |places|::FieldStep = |places|::lower(
+        @bufs.bridge_workspace.arguments,
+        @mutable locals,
+        bufs.bridge_workspace.operations[1],
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        start,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(!invalid.ok && invalid.next_dest == start);
 }
 
 public machine test_zeroed_array_projection_preserves_element_type(
