@@ -21,15 +21,20 @@ public data OptionalFloatPolicyForm [copy] {
 public machine float_policy_ordinal(
     form: FloatResultPolicyForm
 ) -> u8 {
-    let p: u8 = match form.policy == FLOAT_POLICY_TRAPPING {
-        true -> 0u8,
-        _ -> 3u8
-    };
-    let f: u8 = match form.format == IEEE_FORMAT_BINARY32 {
-        true -> 0u8,
-        _ -> 1u8
-    };
-    p * 2u8 + f
+    match form.policy <= FLOAT_POLICY_SATURATING && form.format <= IEEE_FORMAT_BINARY64 {
+        false -> 255u8,
+        true -> {
+            let p: u8 = match form.policy == FLOAT_POLICY_TRAPPING {
+                true -> 0u8,
+                _ -> 3u8
+            };
+            let f: u8 = match form.format == IEEE_FORMAT_BINARY32 {
+                true -> 0u8,
+                _ -> 1u8
+            };
+            p * 2u8 + f
+        }
+    }
 }
 
 public machine float_policy_from_payload(
@@ -68,15 +73,19 @@ public machine float_policy_from_payload(
 public machine float_policy_can_trap(
     form: FloatResultPolicyForm
 ) -> bool {
-    form.policy == FLOAT_POLICY_TRAPPING
+    form.policy == FLOAT_POLICY_TRAPPING && form.format <= IEEE_FORMAT_BINARY64
 }
 
 public machine float_policy_operand_count(
     form: FloatResultPolicyForm
 ) -> u64 {
-    match form.policy == FLOAT_POLICY_TRAPPING {
-        true -> 1u64,
-        _ -> 2u64
+    match form.policy <= FLOAT_POLICY_SATURATING && form.format <= IEEE_FORMAT_BINARY64 {
+        false -> 0u64,
+        true ->
+            match form.policy == FLOAT_POLICY_TRAPPING {
+                true -> 1u64,
+                _ -> 2u64
+            }
     }
 }
 

@@ -71,19 +71,22 @@ machine verify_all_atomic_forms(
                     require_true(!|at|::atomic_form_outcome_operand(f).present);
                 }
             };
-            let expected_ops: u16 = match f.operation {
-                0u8 -> 2u16,
-                1u8 -> 2u16,
-                8u8 -> 4u16,
-                9u8 -> 5u16,
-                _ -> 3u16
+            let expected_ops: u16 = match |at|::atomic_form_is_wide_cmpxchg(f) {
+                true -> 7u16,
+                _ ->
+                    match f.operation {
+                        0u8 -> 2u16,
+                        1u8 -> 2u16,
+                        8u8 -> 4u16,
+                        9u8 -> 5u16,
+                        _ -> 3u16
+                    }
             };
             require_true(|at|::atomic_form_operand_count(f) == expected_ops);
             require_true(|at|::atomic_form_observed_operand(f).present == (f.operation != |at|::ATOMIC_OP_STORE));
             verify_all_atomic_forms(ord + 1u8)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -98,9 +101,50 @@ public machine test_atomic_forms_and_width_bytes(
     require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS16) == 2u8);
     require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS32) == 4u8);
     require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS64) == 8u8);
+    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS128) == 16u8);
+    require_true(|at|::atomic_width_bytes(5u8) == 0u8);
     require_true(|at|::atomic_width_from_bits(32u16).present);
+    let w128: |at|::OptionalU8 = |at|::atomic_width_from_bits(128u16);
+    require_true(w128.present && w128.value == |at|::ATOMIC_WIDTH_BITS128);
     require_true(!|at|::atomic_width_from_bits(13u16).present);
     verify_all_atomic_forms(0u8);
+
+    // Pin 128-bit WIDE_COMPARE_EXCHANGE (ordinal 40, tag 246, 5 inputs, 7 operands, outputs 5..7)
+    let wide: |at|::AtomicForm = |at|::AtomicForm {
+        operation: |at|::ATOMIC_OP_COMPARE_EXCHANGE,
+        width: |at|::ATOMIC_WIDTH_BITS128
+    };
+    require_true(|at|::atomic_form_ordinal(wide) == 40u8);
+    require_true(|at|::atomic_form_machine_tag(wide) == |at|::ATOMIC_WIDE_COMPARE_EXCHANGE_TAG);
+    require_true(|at|::atomic_form_input_count(wide) == 5u16);
+    require_true(|at|::atomic_form_operand_count(wide) == 7u16);
+    let wide_obs: |at|::OptionalU16 = |at|::atomic_form_observed_operand(wide);
+    require_true(wide_obs.present && wide_obs.value == 5u16);
+    let wide_outs: |at|::OperandRange = |at|::atomic_form_output_operands(wide);
+    require_true(wide_outs.start == 5u16 && wide_outs.end == 7u16);
+
+    // Non-CompareExchange Bits128 and unknown ops/widths must fail closed
+    let bad_wide: |at|::AtomicForm = |at|::AtomicForm {
+        operation: |at|::ATOMIC_OP_LOAD,
+        width: |at|::ATOMIC_WIDTH_BITS128
+    };
+    require_true(!|at|::atomic_form_is_valid(bad_wide));
+    require_true(|at|::atomic_form_ordinal(bad_wide) == 255u8);
+    require_true(|at|::atomic_form_machine_tag(bad_wide) == 255u8);
+    require_true(|at|::atomic_form_operand_count(bad_wide) == 0u16);
+    require_true(!|at|::atomic_form_observed_operand(bad_wide).present);
+
+    let bad_once: |at|::AtomicForm = |at|::AtomicForm {
+        operation: |at|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+        width: |at|::ATOMIC_WIDTH_BITS128
+    };
+    require_true(|at|::atomic_form_machine_tag(bad_once) == 255u8);
+    require_true(!|at|::atomic_form_outcome_operand(bad_once).present);
+
+    require_true(|at|::atomic_op_input_count(99u8) == 0u16);
+    require_true(!|at|::atomic_op_observes_resident(99u8));
+    require_true(!|at|::atomic_op_modifies_resident(99u8));
+
     require_true(!|at|::atomic_form_from_ordinal(|at|::ATOMIC_FORM_COUNT).present);
     require_true(!|at|::atomic_form_from_machine_tag(193u8).present);
     require_true(!|at|::atomic_form_from_machine_tag(230u8).present);
@@ -116,7 +160,7 @@ public machine test_instruction_forms_and_origin_encoding(
     crashes? Trap
 {
     bufs.dummy = 2u8;
-    // FloatResultPolicyForm
+    // FloatResultPolicyForm (including fail-closed unknown policy/format tags)
     let f0: |forms|::OptionalFloatPolicyForm = |forms|::float_policy_from_payload(0u8);
     let f6: |forms|::OptionalFloatPolicyForm = |forms|::float_policy_from_payload(6u8);
     require_true(f0.present && |forms|::float_policy_can_trap(f0.form) && |forms|::float_policy_operand_count(f0.form) == 1u64);
@@ -124,6 +168,10 @@ public machine test_instruction_forms_and_origin_encoding(
     require_true(|forms|::float_policy_ordinal(f6.form) == 6u8);
     require_true(!|forms|::float_policy_from_payload(2u8).present);
     require_true(!|forms|::float_policy_from_payload(8u8).present);
+    let f_bad_pol: |forms|::FloatResultPolicyForm = |forms|::FloatResultPolicyForm { policy: 99u8, format: |forms|::IEEE_FORMAT_BINARY32 };
+    let f_bad_fmt: |forms|::FloatResultPolicyForm = |forms|::FloatResultPolicyForm { policy: |forms|::FLOAT_POLICY_TRAPPING, format: 99u8 };
+    require_true(|forms|::float_policy_ordinal(f_bad_pol) == 255u8 && |forms|::float_policy_operand_count(f_bad_pol) == 0u64);
+    require_true(|forms|::float_policy_ordinal(f_bad_fmt) == 255u8 && !|forms|::float_policy_can_trap(f_bad_fmt) && |forms|::float_policy_operand_count(f_bad_fmt) == 0u64);
 
     // PackedByteWidth
     require_true(|forms|::packed_byte_width_from_size(3u8) == 3u8);

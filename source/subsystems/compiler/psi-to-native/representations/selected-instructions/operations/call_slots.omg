@@ -176,13 +176,18 @@ public machine outgoing_slot_reserved_byte_size(
     slot: SelectedOutgoingArgumentSlot,
     stack_alignment: u16
 ) -> OptionalU32 {
-    let padding: u32 = match slot.role == OUTGOING_ROLE_VALUE_COPY && slot.alignment > stack_alignment {
-        true -> (slot.alignment - stack_alignment) as u32,
-        _ -> 0u32
-    };
-    match slot.byte_size <= 4294967295u32 - padding {
-        true -> OptionalU32 { present: true, value: slot.byte_size + padding },
-        _ -> OptionalU32 { present: false, value: 0u32 }
+    match slot.role <= OUTGOING_ROLE_VALUE_COPY {
+        false -> OptionalU32 { present: false, value: 0u32 },
+        true -> {
+            let padding: u32 = match slot.role == OUTGOING_ROLE_VALUE_COPY && slot.alignment > stack_alignment {
+                true -> (slot.alignment - stack_alignment) as u32,
+                _ -> 0u32
+            };
+            match slot.byte_size <= 4294967295u32 - padding {
+                true -> OptionalU32 { present: true, value: slot.byte_size + padding },
+                _ -> OptionalU32 { present: false, value: 0u32 }
+            }
+        }
     }
 }
 
@@ -190,8 +195,12 @@ public machine outgoing_slot_reservation_alignment(
     slot: SelectedOutgoingArgumentSlot,
     stack_alignment: u16
 ) -> u16 {
-    match slot.role == OUTGOING_ROLE_VALUE_COPY && stack_alignment < slot.alignment {
-        true -> stack_alignment,
-        _ -> slot.alignment
+    match slot.role <= OUTGOING_ROLE_VALUE_COPY {
+        false -> 0u16,
+        true ->
+            match slot.role == OUTGOING_ROLE_VALUE_COPY && stack_alignment < slot.alignment {
+                true -> stack_alignment,
+                _ -> slot.alignment
+            }
     }
 }
