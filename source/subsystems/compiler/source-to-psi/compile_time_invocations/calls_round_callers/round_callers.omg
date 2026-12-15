@@ -385,6 +385,17 @@ machine filter_valid_policy_loop(
     }
 }
 
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let sum: u128 = (a as u128) + (b as u128);
+    match sum <= 18446744073709551615u128 {
+        true -> sum as u64,
+        false -> 18446744073709551615u64
+    }
+}
+
 public machine build_shared_layout_policies(
     plans: @[PlannedCallRow],
     out: @mutable [SharedPolicyRow]
@@ -411,7 +422,7 @@ public machine build_shared_layout_policies(
                             SharedPolicyBuildResult {
                                 ok: true,
                                 count: fr.valid_count,
-                                add_invocations: ulen +% replay_adds
+                                add_invocations: saturating_add_u64(ulen, replay_adds)
                             }
                         }
                     }
@@ -652,7 +663,7 @@ machine partition_plans_loop(
                         true -> {
                             parts[found_part_index] = PartitionMeta {
                                 target_id: old_meta.target_id,
-                                total_count: old_meta.total_count +% 1u64,
+                                total_count: saturating_add_u64(old_meta.total_count, 1u64),
                                 has_target: old_meta.has_target,
                                 publication: old_meta.publication,
                                 first_member: old_meta.first_member,
@@ -661,7 +672,7 @@ machine partition_plans_loop(
                             let old_bucket: MemberBucket = members[found_member_index];
                             members[found_member_index] = MemberBucket {
                                 plan: old_bucket.plan,
-                                count: old_bucket.count +% 1u64,
+                                count: saturating_add_u64(old_bucket.count, 1u64),
                                 part_idx: old_bucket.part_idx,
                                 next_member: old_bucket.next_member
                             };
@@ -672,7 +683,7 @@ machine partition_plans_loop(
                                 false -> {
                                     parts[found_part_index] = PartitionMeta {
                                         target_id: old_meta.target_id,
-                                        total_count: old_meta.total_count +% 1u64,
+                                        total_count: saturating_add_u64(old_meta.total_count, 1u64),
                                         has_target: old_meta.has_target,
                                         publication: old_meta.publication,
                                         first_member: old_meta.first_member,
@@ -697,7 +708,7 @@ machine partition_plans_loop(
                                     };
                                     parts[found_part_index] = PartitionMeta {
                                         target_id: old_meta.target_id,
-                                        total_count: old_meta.total_count +% 1u64,
+                                        total_count: saturating_add_u64(old_meta.total_count, 1u64),
                                         has_target: old_meta.has_target,
                                         publication: old_meta.publication,
                                         first_member: old_meta.first_member,
@@ -779,7 +790,7 @@ machine probe_partition_members_loop(
         true -> {
             let bucket: MemberBucket = members[current_member];
             let next_member: u64 = bucket.next_member as u64;
-            let next_probed: u64 = probed_unique +% 1u64;
+            let next_probed: u64 = saturating_add_u64(probed_unique, 1u64);
             match bucket.plan.will_refuse {
                 true ->
                     probe_partition_members_loop(
@@ -825,8 +836,8 @@ machine probe_partition_members_loop(
                                 remaining_budget - 1u64,
                                 out_callers,
                                 out_cursor + 1u64,
-                                valid_unique +% 1u64,
-                                valid_total +% bucket.count,
+                                saturating_add_u64(valid_unique, 1u64),
+                                saturating_add_u64(valid_total, bucket.count),
                                 next_probed,
                                 had_refusal
                             )
@@ -878,7 +889,7 @@ machine materialize_partitions_loop(
                         0u64,
                         false
                     );
-                    let adds_after_probe: u64 = add_invocations +% pr.probed_unique;
+                    let adds_after_probe: u64 = saturating_add_u64(add_invocations, pr.probed_unique);
                     match pr.valid_total <= 1u64 || pr.valid_unique > out_callers.length - clen {
                         true -> materialize_partitions_loop(parts, plen, members, mlen, pidx + 1u64, out_groups, glen, out_callers, clen, adds_after_probe),
                         false -> {
@@ -904,7 +915,7 @@ machine materialize_partitions_loop(
                                 glen + 1u64,
                                 out_callers,
                                 clen + pr.valid_unique,
-                                adds_after_probe +% replay_adds
+                                saturating_add_u64(adds_after_probe, replay_adds)
                             )
                         }
                     }
@@ -953,17 +964,14 @@ machine sum_group_demands_loop(
     rel: u64,
     acc: u64
 ) -> u64
-    requires rel <= len
+    requires start <= callers.length && len <= callers.length - start && rel <= len
     terminates by len - rel
 {
     match rel < len {
         false -> acc,
         true -> {
-            let idx: u64 = start +% rel;
-            match idx < callers.length {
-                false -> acc,
-                true -> sum_group_demands_loop(callers, start, len, rel + 1u64, acc +% callers[idx].remaining)
-            }
+            let idx: u64 = start + rel;
+            sum_group_demands_loop(callers, start, len, rel + 1u64, saturating_add_u64(acc, callers[idx].remaining))
         }
     }
 }
@@ -981,7 +989,9 @@ machine judge_policy_groups_loop(
         false -> {},
         true -> {
             let g: FrozenGroupRow = groups[idx];
-            match g.publication != PUB_NONE {
+            let valid_pub: bool = g.publication == PUB_INVOCATION || g.publication == PUB_LAYOUT_POLICY_INVOCATION;
+            let span_ok: bool = g.caller_start <= callers.length && g.caller_len <= callers.length - g.caller_start;
+            match valid_pub && span_ok {
                 true -> {
                     let total_demands: u64 = sum_group_demands_loop(callers, g.caller_start, g.caller_len, 0u64, 0u64);
                     match total_demands > 1u64 {
@@ -1022,29 +1032,24 @@ machine take_in_group_loop(
     rel: u64,
     plan: PlannedCallRow
 ) -> u64
-    requires rel <= len
+    requires start <= callers.length && len <= callers.length - start && rel <= len
     terminates by len - rel
 {
     match rel < len {
         false -> callers.length,
         true -> {
-            let idx: u64 = start +% rel;
-            match idx < callers.length {
-                false -> callers.length,
+            let idx: u64 = start + rel;
+            let c: FrozenCallerRow = callers[idx];
+            match c.remaining > 0u64 && planned_call_eq(c.plan, plan) {
                 true -> {
-                    let c: FrozenCallerRow = callers[idx];
-                    match c.remaining > 0u64 && planned_call_eq(c.plan, plan) {
-                        true -> {
-                            callers[idx] = FrozenCallerRow {
-                                group_index: c.group_index,
-                                plan: c.plan,
-                                remaining: c.remaining - 1u64
-                            };
-                            idx
-                        },
-                        false -> take_in_group_loop(callers, start, len, rel + 1u64, plan)
-                    }
-                }
+                    callers[idx] = FrozenCallerRow {
+                        group_index: c.group_index,
+                        plan: c.plan,
+                        remaining: c.remaining - 1u64
+                    };
+                    idx
+                },
+                false -> take_in_group_loop(callers, start, len, rel + 1u64, plan)
             }
         }
     }
@@ -1065,14 +1070,16 @@ machine take_round_caller_loop(
         false -> TakeResult { found: false, program_kind: PROG_NONE, caller_index: 0u64 },
         true -> {
             let g: FrozenGroupRow = groups[gidx];
-            match target_eq(g.has_target, g.target_id, plan.has_target, plan.target_id) {
-                false -> take_round_caller_loop(groups, glen, callers, plan, publication, gidx + 1u64),
-                true -> {
+            let span_ok: bool = g.caller_start <= callers.length && g.caller_len <= callers.length - g.caller_start;
+            match !span_ok || !target_eq(g.has_target, g.target_id, plan.has_target, plan.target_id) {
+                true -> take_round_caller_loop(groups, glen, callers, plan, publication, gidx + 1u64),
+                false -> {
                     let cidx: u64 = take_in_group_loop(callers, g.caller_start, g.caller_len, 0u64, plan);
                     match cidx < callers.length {
                         false -> take_round_caller_loop(groups, glen, callers, plan, publication, gidx + 1u64),
                         true -> {
-                            let kind: u8 = match g.checked && g.publication == publication {
+                            let valid_pub: bool = publication == PUB_INVOCATION || publication == PUB_LAYOUT_POLICY_INVOCATION;
+                            let kind: u8 = match g.checked && valid_pub && g.publication == publication {
                                 true -> PROG_CHECKED,
                                 false -> PROG_FROZEN
                             };

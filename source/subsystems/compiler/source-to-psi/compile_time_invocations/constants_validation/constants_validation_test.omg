@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -181,4 +180,52 @@ public machine test_reached_providers_transitive_closure()
     require_true(ov_used[0u64]);
     require_true(def_used[0u64]);
     require_true(!def_used[1u64]);
+}
+
+public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
+    satisfies CompileTimeConstantsValidationTests::run
+    crashes? Trap
+{
+    let req1: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
+    let trait1: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
+    let prov1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
+    let prov2: |cv|::SymbolKey = |cv|::sym_key(11u32, 1u64);
+
+    let owners: [|cv|::SymbolOwnerRow; 1] = [|cv|::SymbolOwnerRow { symbol: req1, has_parent: true, parent: trait1, has_closed_req: false, req_template: |cv|::zero_sym(), req_declaring_trait: |cv|::zero_sym() }];
+    let conformances: [|cv|::ConformanceRealizationRow; 0] = [];
+    let edges: [|cv|::MachineRefEdge; 0] = [];
+    let coords: [|cv|::SymbolKey; 1] = [trait1];
+
+    // Unknown subject_kind (99) must not be treated as reached even when its coord matches.
+    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: 99u8, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov1, head_symbol: prov1, has_provider: true }];
+    // Wrapping/out-of-range coord span (u64::MAX + 1 wrapping to 0) must not match coords[0].
+    let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 18446744073709551615u64, coord_len: 2u64, provider_symbol: prov2, head_symbol: prov2, has_provider: true }];
+    mutable ov_used: [bool; 1];
+    mutable def_used: [bool; 1];
+    mutable symbols: [|cv|::SymbolKey; 8];
+    symbols[0u64] = req1;
+    mutable reached: [|cv|::SymbolKey; 8];
+    mutable visited: [|cv|::SymbolKey; 8];
+    mutable calls: [|cv|::SymbolKey; 8];
+
+    let out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+        @owners[..],
+        @conformances[..],
+        @edges[..],
+        @coords[..],
+        @overrides[..],
+        @defaults[..],
+        @mutable ov_used[..],
+        @mutable def_used[..],
+        @mutable symbols[..],
+        1u64,
+        @mutable reached[..],
+        @mutable visited[..],
+        @mutable calls[..]
+    );
+    require_true(out.ok);
+    require_true(out.override_count == 0u64);
+    require_true(out.default_count == 0u64);
+    require_true(!ov_used[0u64]);
+    require_true(!def_used[0u64]);
 }
