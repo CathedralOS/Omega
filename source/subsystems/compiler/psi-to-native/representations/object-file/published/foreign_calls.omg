@@ -212,16 +212,37 @@ public machine resolve_call_field_offsets(
     boundary_id: u64,
     ordinal: u32
 ) -> ResolvedFieldResult {
-    match call_span.byte_count > U64_MAX - call_span.section_offset {
+    match expected_state > FIELD_STATE_FIXED_ACTIVATION {
         true -> ResolvedFieldResult {
-                status: PLACE_ERR_SPAN_VIOLATION,
+                status: PLACE_ERR_FIELD_MISMATCH,
                 text_offset: 0u64,
                 return_text_offset: 0u64
             },
-        _ -> {
-            let ret_off: u64 = call_span.section_offset + call_span.byte_count;
-            scan(fields, caller_machine, invocation_site_kind, invocation_site_id, expected_state, call_span, boundary_id, ordinal, ret_off, 0u64, 0u64, 0u64)
-        }
+        _ ->
+            match call_span.byte_count > U64_MAX - call_span.section_offset {
+                true -> ResolvedFieldResult {
+                        status: PLACE_ERR_SPAN_VIOLATION,
+                        text_offset: 0u64,
+                        return_text_offset: 0u64
+                    },
+                _ -> {
+                    let ret_off: u64 = call_span.section_offset + call_span.byte_count;
+                    scan(
+                        fields,
+                        caller_machine,
+                        invocation_site_kind,
+                        invocation_site_id,
+                        expected_state,
+                        call_span,
+                        boundary_id,
+                        ordinal,
+                        ret_off,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
     }
 
     machine scan(

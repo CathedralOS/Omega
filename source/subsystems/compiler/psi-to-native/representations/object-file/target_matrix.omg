@@ -20,10 +20,12 @@ public const SECTION_BSS: u8 = 2u8;
 public const ENTRY_MAIN: u8 = 0u8; // "main"
 public const ENTRY_UNDERSCORE_MAIN: u8 = 1u8; // "_main"
 public const ENTRY_START: u8 = 2u8; // "_start"
+public const ENTRY_INVALID: u8 = 255u8;
 
 // Section spelling family tags.
 public const SECT_FAMILY_DOT: u8 = 0u8; // ".text", ".data", ".bss"
 public const SECT_FAMILY_MACHO: u8 = 1u8; // "__TEXT,__text", "__DATA,__data", "__DATA,__bss"
+public const SECT_FAMILY_INVALID: u8 = 255u8;
 
 public data ObjectTargetPolicy [copy] {
     entry_symbol: u8;
@@ -36,39 +38,43 @@ public data WriteNameResult [copy] {
     len: u64;
 }
 
-// Mirrors `object_target_policy`.
+// Mirrors `object_target_policy`. Rejects unknown arch/format tags with invalid sentinels.
 public machine object_target_policy(
     arch: u8,
     format: u8
 ) -> ObjectTargetPolicy {
-    match arch == ARCH_WASM32 || arch == ARCH_WASM64 || format == FMT_WASM_MODULE || format == FMT_WASM_COMPONENT {
+    match arch > ARCH_WASM64 || format > FMT_WASM_COMPONENT {
         true -> ObjectTargetPolicy {
-                entry_symbol: ENTRY_START,
-                section_family: SECT_FAMILY_DOT,
-                text_section_alignment: 1u64
+                entry_symbol: ENTRY_INVALID,
+                section_family: SECT_FAMILY_INVALID,
+                text_section_alignment: 0u64
             },
-        _ -> {
-            let align: u64 = match arch == ARCH_AARCH64 {
-                true -> 4u64,
-                _ ->
-                    match arch == ARCH_X86_64 {
-                        true -> 16u64,
-                        _ -> 1u64
-                    }
-            };
-            match format == FMT_MACHO {
+        _ ->
+            match arch == ARCH_WASM32 || arch == ARCH_WASM64 || format == FMT_WASM_MODULE || format == FMT_WASM_COMPONENT {
                 true -> ObjectTargetPolicy {
-                        entry_symbol: ENTRY_UNDERSCORE_MAIN,
-                        section_family: SECT_FAMILY_MACHO,
-                        text_section_alignment: align
-                    },
-                _ -> ObjectTargetPolicy {
-                        entry_symbol: ENTRY_MAIN,
+                        entry_symbol: ENTRY_START,
                         section_family: SECT_FAMILY_DOT,
-                        text_section_alignment: align
+                        text_section_alignment: 1u64
+                    },
+                _ -> {
+                    let align: u64 = match arch == ARCH_AARCH64 {
+                        true -> 4u64,
+                        _ -> 16u64
+                    };
+                    match format == FMT_MACHO {
+                        true -> ObjectTargetPolicy {
+                                entry_symbol: ENTRY_UNDERSCORE_MAIN,
+                                section_family: SECT_FAMILY_MACHO,
+                                text_section_alignment: align
+                            },
+                        _ -> ObjectTargetPolicy {
+                                entry_symbol: ENTRY_MAIN,
+                                section_family: SECT_FAMILY_DOT,
+                                text_section_alignment: align
+                            }
                     }
+                }
             }
-        }
     }
 }
 
@@ -120,10 +126,11 @@ public machine write_entry_symbol_name(
             let s: [u8; 5] = "_main";
             write_literal(@s[..], out)
         },
-        _ -> {
+        2u8 -> {
             let s: [u8; 6] = "_start";
             write_literal(@s[..], out)
-        }
+        },
+        _ -> WriteNameResult { ok: false, len: 0u64 }
     }
 }
 
@@ -145,12 +152,13 @@ public machine write_section_name(
                     let s: [u8; 13] = "__DATA,__data";
                     write_literal(@s[..], out)
                 },
-                _ -> {
+                2u8 -> {
                     let s: [u8; 12] = "__DATA,__bss";
                     write_literal(@s[..], out)
-                }
+                },
+                _ -> WriteNameResult { ok: false, len: 0u64 }
             },
-        _ ->
+        0u8 ->
             match kind {
                 0u8 -> {
                     let s: [u8; 5] = ".text";
@@ -160,11 +168,13 @@ public machine write_section_name(
                     let s: [u8; 5] = ".data";
                     write_literal(@s[..], out)
                 },
-                _ -> {
+                2u8 -> {
                     let s: [u8; 4] = ".bss";
                     write_literal(@s[..], out)
-                }
-            }
+                },
+                _ -> WriteNameResult { ok: false, len: 0u64 }
+            },
+        _ -> WriteNameResult { ok: false, len: 0u64 }
     }
 }
 
@@ -208,9 +218,10 @@ public machine text_section_name_matches_policy(
             let expected: [u8; 13] = "__TEXT,__text";
             bytes_eq(name, @expected[..])
         },
-        _ -> {
+        0u8 -> {
             let expected: [u8; 5] = ".text";
             bytes_eq(name, @expected[..])
-        }
+        },
+        _ -> false
     }
 }

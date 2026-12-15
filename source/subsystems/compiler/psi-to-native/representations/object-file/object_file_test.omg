@@ -56,6 +56,18 @@ public machine test_target_matrix_and_symbol_names()
     let exp_msect: [u8; 13] = "__TEXT,__text";
     require_true(w_sect.ok && w_sect.len == 13u64 && |tm|::bytes_eq(@buf[0u64..13u64], @exp_msect[..]));
 
+    // Unknown arch, format, or section kind must fail closed.
+    let p_bad_arch: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(9u8, |tm|::FMT_ELF);
+    require_true(p_bad_arch.entry_symbol == |tm|::ENTRY_INVALID && p_bad_arch.section_family == |tm|::SECT_FAMILY_INVALID && p_bad_arch.text_section_alignment == 0u64);
+    let p_bad_fmt: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_WASM32, 9u8);
+    require_true(p_bad_fmt.entry_symbol == |tm|::ENTRY_INVALID && p_bad_fmt.section_family == |tm|::SECT_FAMILY_INVALID && p_bad_fmt.text_section_alignment == 0u64);
+    require_true(!|tm|::write_entry_symbol_name(9u8, |tm|::FMT_ELF, @mutable buf[..]).ok);
+    require_true(!|tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_ELF, 9u8, @mutable buf[..]).ok);
+    require_true(!|tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, 9u8, @mutable buf[..]).ok);
+    require_true(!|tm|::write_section_name(9u8, |tm|::FMT_ELF, |tm|::SECTION_TEXT, @mutable buf[..]).ok);
+    let dot_text: [u8; 5] = ".text";
+    require_true(!|tm|::text_section_name_matches_policy(9u8, |tm|::FMT_ELF, @dot_text[..]));
+
     // The symbol retains all 32 digest bytes.
     let foreign_digest: [u8; 32] = "0123456789abcdef0123456789abcdef";
     let w_fi: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buf[..]);
@@ -265,18 +277,34 @@ public machine test_validate_relocation_free_object()
         @pool[..],
         @mutable scratch[..]
     ) == |rfo|::ERR_NON_CANONICAL_TARGET);
+    // 7. Unknown foreign call resolution kind with zero byte width must fail closed.
+    let bad_kind_fcalls: [|rfo|::RelocationFreeForeignCallView; 1] = [|rfo|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: 9u8, field_byte_width: 0u8, field_section_offset: 4u64 }];
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_imp,
+        @text_name[..],
+        @syms[..],
+        @imps[..],
+        @bad_kind_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH);
 }
 
 public machine test_object_plan_origins_bindings_and_relocations()
     satisfies ObjectFileTests::run
     crashes? Trap
 {
-    // 1. SemanticOperation and SemanticEdge keep disjoint identities.
+    // 1. SemanticOperation and SemanticEdge keep disjoint identities; unknown site/resolution tags fail closed.
     let op_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_OPERATION, 7u64);
     let edge_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_CLEANUP, 7u64);
+    let bad_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(0u32, 9u8, 7u64);
     require_true(|op|::relocation_origin_symbol_handle(op_origin) == |op|::INVALID_SYMBOL_HANDLE);
     require_true(|op|::relocation_origin_symbol_handle(edge_origin) == |op|::INVALID_SYMBOL_HANDLE);
     require_true(!|op|::relocation_origin_eq(op_origin, edge_origin));
+    require_true(bad_origin.kind == |op|::RELOC_ORIGIN_INVALID);
+    require_true(|op|::relocation_kind_from_foreign_resolution(9u8) == |op|::RELOC_KIND_INVALID);
 
     // 2. check_bindings: single-import fast path, unsorted multi-import match, duplicate rejection, and private-ref sorting.
     let d_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -385,4 +413,12 @@ public machine test_object_plan_origins_bindings_and_relocations()
         @mutable out_recs[..]
     );
     require_true(bad_res.code == |op|::IMPORT_RELOC_ERR_MISMATCH);
+
+    // Unknown site_kind, res_kind, and callback encoding_kind must fail closed.
+    let bad_site_calls: [|op|::PlacedImportCallView; 1] = [|op|::PlacedImportCallView { caller_symbol: 0u32, invocation_site_kind: 9u8, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: |op|::FOREIGN_RES_AARCH64_BL26, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 0u64 }];
+    require_true(|op|::emit_import_relocations(@bad_site_calls[..], @cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]).code == |op|::IMPORT_RELOC_ERR_MISMATCH);
+    let bad_res_calls: [|op|::PlacedImportCallView; 1] = [|op|::PlacedImportCallView { caller_symbol: 0u32, invocation_site_kind: |op|::INVOCATION_SITE_OPERATION, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: 9u8, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 0u64 }];
+    require_true(|op|::emit_import_relocations(@bad_res_calls[..], @cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]).code == |op|::IMPORT_RELOC_ERR_MISMATCH);
+    let bad_cbs: [|op|::PlacedCallbackArg; 1] = [|op|::PlacedCallbackArg { callback_identity_valid: true, callback_identity_hash: 55u64, encoding_kind: 9u8, reloc_offset_a: 8u64, reloc_offset_b: 12u64 }];
+    require_true(|op|::emit_import_relocations(@calls[..], @bad_cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]).code == |op|::IMPORT_RELOC_ERR_MISMATCH);
 }
