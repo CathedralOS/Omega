@@ -867,18 +867,11 @@ machine array_expression(
     expression: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> Step {
-    let slot: u64 = table.count;
-    transition slot < table.nodes.length {
-        false -> Step::Stop { result: TypeResult::Incomplete },
-        true -> {
-            table.nodes[slot] = |types|::TypeReferenceNode::ConstExpression { expression: expression };
-            table.count = slot + 1;
-            let handle: |spans|::PageHandle = |spans|::PageHandle {
-                arena_index: (slot + 1) as u32,
-                generation: element.generation
-            };
-            emit_array(element, |types|::FixedArrayLength::Expression { type_reference: handle }, rest)
-        }
+    let node: |types|::TypeReferenceNode = |types|::TypeReferenceNode::ConstExpression { expression: expression };
+    let handle: |spans|::PageHandle = |types|::insert(table, element.generation, node);
+    transition handle.arena_index == 0 {
+        true -> Step::Stop { result: TypeResult::Incomplete },
+        false -> emit_array(element, |types|::FixedArrayLength::Expression { type_reference: handle }, rest)
     }
 }
 
@@ -1538,13 +1531,29 @@ machine advance_type(
                                 true -> Step::Stop { result: TypeResult::Parsed { handle: value, rest: rest } },
                                 false ->
                                     Step::Expression {
-                                        next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
+                                        next: |expressions|::advance(
+                                            source,
+                                            stream,
+                                            generation,
+                                            @mutable tables.expressions,
+                                            @mutable tables.type_references,
+                                            @mutable stack.expressions,
+                                            next
+                                        )
                                     }
                             }
                         },
                         _ -> {
                             Step::Expression {
-                                next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
+                                next: |expressions|::advance(
+                                    source,
+                                    stream,
+                                    generation,
+                                    @mutable tables.expressions,
+                                    @mutable tables.type_references,
+                                    @mutable stack.expressions,
+                                    next
+                                )
                             }
                         }
                     }
@@ -1620,7 +1629,15 @@ machine advance_type(
                 },
                 _ ->
                     Step::Expression {
-                        next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
+                        next: |expressions|::advance(
+                            source,
+                            stream,
+                            generation,
+                            @mutable tables.expressions,
+                            @mutable tables.type_references,
+                            @mutable stack.expressions,
+                            next
+                        )
                     }
             }
         },
@@ -1727,13 +1744,10 @@ machine advance_type(
             }
         },
         Step::Emit { node, rest } -> {
-            let slot: u64 = tables.type_references.count;
-            transition slot < tables.type_references.nodes.length {
+            let current: |spans|::PageHandle = |types|::insert(@mutable tables.type_references, generation, node);
+            transition current.arena_index != 0 {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
-                    tables.type_references.nodes[slot] = node;
-                    tables.type_references.count = slot + 1;
-                    let current: |spans|::PageHandle = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
                     // WithoutDomainSuffix applies only to the outer target.
                     let target: bool = (depth == 0 && stack.without_domain_suffix) || (depth > 0 && depth <= stack.frames.length && (stack.frames[depth - 1] in TypeFrame::CastTarget));
                     transition {

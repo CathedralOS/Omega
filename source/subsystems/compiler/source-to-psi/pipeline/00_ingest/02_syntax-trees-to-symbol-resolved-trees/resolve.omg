@@ -2520,6 +2520,25 @@ machine resolve_static_arguments(
     }
 }
 
+machine validate_selection(
+    tables: @|syntax_trees|::SyntaxTreeTables,
+    selection: |syntax_spans|::PageHandle,
+    generation: u32,
+    resolved: @mutable |unit|::SymbolResolvedUnit
+) {
+    match |syntax_expr|::has_static_name(@tables.expressions, selection, generation) {
+        true -> {},
+        false ->
+            |unit|::record_diagnostic(
+                resolved,
+                |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
+                |syntax_spans|::SyntaxSpan { .. },
+                |syntax_spans|::SyntaxSpan { .. },
+                |unit|::SYMBOL_KIND_DATA
+            )
+    };
+}
+
 machine expand_type_reference_work(
     source: @[u8],
     handle: |syntax_spans|::PageHandle,
@@ -2662,21 +2681,8 @@ machine expand_type_reference_work(
                                 |unit|::SYMBOL_KIND_TYPE_ALIAS
                             ),
                         |syntax_types|::TypeReferenceNode::SomeOpening { .. } -> {},
-                        |syntax_types|::TypeReferenceNode::StaticSelection { selection } -> {
-                            let selection_index: u64 = validate_handle(selection, generation, tables.expressions.static_arguments.length);
-                            match selection_index >= tables.expressions.static_arguments.length {
-                                true -> {
-                                    |unit|::record_diagnostic(
-                                        resolved,
-                                        |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
-                                        |syntax_spans|::SyntaxSpan { .. },
-                                        |syntax_spans|::SyntaxSpan { .. },
-                                        |unit|::SYMBOL_KIND_DATA
-                                    );
-                                },
-                                false -> {}
-                            };
-                        }
+                        |syntax_types|::TypeReferenceNode::StaticSelection { selection } -> validate_selection(tables, selection, generation, resolved),
+                        |syntax_types|::TypeReferenceNode::ConstructorCarrier { selection } -> validate_selection(tables, selection, generation, resolved)
                     };
                 }
             }
@@ -2748,18 +2754,17 @@ machine expand_expression_work(
                             };
                             match value.application_type.arena_index != 0u32 {
                                 true -> push_work(work, WorkItem::TypeRef { handle: value.application_type }),
-                                false -> {
-                                    mutable ctor_buf: |unit|::IdentifierTextBuffer;
-                                    let ctor_len: u64 = |unit|::load_identifier_buffer(
-                                        source,
-                                        @tables.expressions.path_text.owned_bytes[..],
-                                        value.constructor_name,
-                                        @mutable ctor_buf
-                                    );
-                                    let ctor_bytes: @[u8] = @ctor_buf.bytes[0..ctor_len];
-                                    resolve_name_path_reference(source, handle, ctor_bytes, value.constructor_name.source_span.span, scope, true, resolved);
-                                }
+                                false -> {}
                             };
+                            mutable ctor_buf: |unit|::IdentifierTextBuffer;
+                            let ctor_len: u64 = |unit|::load_identifier_buffer(
+                                source,
+                                @tables.expressions.path_text.owned_bytes[..],
+                                value.constructor_name,
+                                @mutable ctor_buf
+                            );
+                            let ctor_bytes: @[u8] = @ctor_buf.bytes[0..ctor_len];
+                            resolve_name_path_reference(source, handle, ctor_bytes, value.constructor_name.source_span.span, scope, true, resolved);
                         },
                         |syntax_expr|::ExpressionNode::Member { value } -> {
                             match value.file_qualifier.kind != |syntax_ids|::IDENT_KIND_MISSING {

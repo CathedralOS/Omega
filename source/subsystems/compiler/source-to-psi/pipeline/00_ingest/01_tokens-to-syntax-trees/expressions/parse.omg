@@ -24,6 +24,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
 public data TypeIssue [copy] {
@@ -263,6 +264,7 @@ public machine advance(
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
     stack: @mutable ExpressionStack,
     step: Step
 ) -> Step {
@@ -342,12 +344,8 @@ public machine advance(
                                     },
                                 |generic|::Result::Call { items, opening } ->
                                     begin_arguments(source, stream, table, stack, depth, ArgumentsPurpose::Call { callee: handle }, items, opening),
-                                |generic|::Result::Uninvoked { application, end, after } -> {
-                                    match starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
-                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
-                                        false -> try_uninvoked_application(table, stack, depth, handle, rest, application, end, after)
-                                    }
-                                },
+                                |generic|::Result::Uninvoked { application, end, after } ->
+                                    try_uninvoked_application(source, stream, table, types, stack, depth, handle, rest, application, end, after),
                                 |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
                                 |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
                             }
@@ -380,8 +378,11 @@ public machine advance(
 // expressions/primary.rs::try_uninvoked_application. The name belongs to
 // this expression, so retain its path and extend only its expression span.
 machine try_uninvoked_application(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
-    stack: @ExpressionStack,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
     depth: u64,
     handle: |rel|::PageHandle,
     separator: |input|::ParserCursor,
@@ -396,9 +397,14 @@ machine try_uninvoked_application(
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
                 |values|::ExpressionNode::Name { name, members, application } -> {
-                    transition |values|::has_application(application) || stack.starts[depth] != name.source_span.span.start {
-                        true -> refuse(ExpressionError::ExplicitArguments, separator),
-                        false -> {
+                    transition {
+                        |values|::has_application(application) || stack.starts[depth] != name.source_span.span.start ->
+                            refuse(ExpressionError::ExplicitArguments, separator),
+                        starts_constructor(|input|::cursor_code(stream, after), stack, depth) -> {
+                            let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: selected };
+                            applied_constructor(source, stream, table, types, stack, depth, handle, root, after)
+                        },
+                        _ -> {
                             table.nodes[index - 1] = |values|::ExpressionNode::Name { name: name, members: members, application: selected };
                             table.spans[index - 1].span.end = end;
                             Step::Value {
@@ -1474,7 +1480,8 @@ machine primary_identifier_head(
                         result: utf16_literal(stream, rest, span.start as u64, generation, table),
                         depth: depth
                     },
-                starts_constructor(code, stack, depth) -> begin_constructor(source, stream, rest, generation, table, stack, depth, member),
+                starts_constructor(code, stack, depth) ->
+                    begin_constructor(source, stream, rest, generation, table, stack, depth, member, |rel|::PageHandle { .. }),
                 _ -> single_name(source, stream, cursor, rest, generation, table, stack, depth, member)
             }
         }
@@ -1520,7 +1527,7 @@ machine primary_path_head(
             },
         |paths|::PathResult::Parsed { name, members, rest } -> {
             transition starts_constructor(|input|::cursor_code(stream, rest), stack, depth) {
-                true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name),
+                true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name, |rel|::PageHandle { .. }),
                 false -> primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, name, members)
             }
         }
@@ -1731,6 +1738,47 @@ machine starts_constructor(
     code == |input|::PUNCT_LEFT_BRACE && allows_constructor(stack, depth)
 }
 
+// primary_path_head in expressions/parse.rs. Static arguments occupy
+// their own page. The provisional name gives its expression slot back
+// before the fields and the literal itself are appended.
+machine applied_constructor(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    head: |rel|::PageHandle,
+    root: |values|::StaticMachineArgument,
+    opening: |input|::ParserCursor
+) -> Step {
+    let paths: u64 = table.path_count as u64;
+    let members: u64 = table.static_count as u64;
+    let slot: u64 = head.arena_index as u64;
+    transition slot > 0 && slot == table.count && paths <= table.path_members.length && members < table.static_arguments.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            let name: |identifiers|::Identifier = |values|::selected_name(
+                source,
+                @mutable table.path_text,
+                root,
+                @table.path_members[..paths],
+                @table.static_arguments[..members]
+            );
+            let selection: |rel|::PageHandle = |values|::insert_static_argument(table, head.generation, root);
+            let carrier: |types|::TypeReferenceNode = |types|::TypeReferenceNode::ConstructorCarrier { selection: selection };
+            let reference: |rel|::PageHandle = |types|::insert(types, head.generation, carrier);
+            transition name.kind != |identifiers|::IDENT_KIND_MISSING && selection.arena_index != 0 && reference.arena_index != 0 {
+                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                true -> {
+                    table.count = slot - 1;
+                    begin_constructor(source, stream, opening, head.generation, table, stack, depth, name, reference)
+                }
+            }
+        }
+    }
+}
+
 machine begin_constructor(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1739,12 +1787,13 @@ machine begin_constructor(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
-    name: |identifiers|::Identifier
+    name: |identifiers|::Identifier,
+    application_type: |rel|::PageHandle
 ) -> Step {
     let frame: StructLiteralFrame = StructLiteralFrame {
         constructor_name: name,
-        field_base: stack.field_lists.pending_count,
-        ..
+        application_type: application_type,
+        field_base: stack.field_lists.pending_count
     };
     constructor_fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, stack, depth, frame)
 }

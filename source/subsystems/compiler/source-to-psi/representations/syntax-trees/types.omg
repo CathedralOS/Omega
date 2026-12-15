@@ -29,6 +29,8 @@ public data TypeReferenceNode [copy] {
     case Named(name: StaticName);
     // A StaticMachineArgument on the expression table's static argument page.
     case StaticSelection(selection: |spans|::PageHandle);
+    // The constructor keeps its applied owners until generic substitution.
+    case ConstructorCarrier(selection: |spans|::PageHandle);
     case SomeOpening(name: |ids|::Identifier);
     case Generic(base_name: StaticName, lifetime_arguments: |spans|::PageHandleSpan, arguments: |spans|::PageHandleSpan);
     case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
@@ -55,6 +57,22 @@ public data TypeReferenceTable {
     argument_count: u64;
     lifetimes: [|ids|::Identifier; 128];
     lifetime_count: u64;
+}
+
+public machine insert(
+    table: @mutable TypeReferenceTable,
+    generation: u32,
+    node: TypeReferenceNode
+) -> |spans|::PageHandle {
+    let slot: u64 = table.count;
+    transition slot < table.nodes.length && slot < 4294967295 {
+        false -> |spans|::PageHandle { .. },
+        true -> {
+            table.nodes[slot] = node;
+            table.count = slot + 1;
+            |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
+        }
+    }
 }
 
 // Save the append positions, including type arguments and generated names.

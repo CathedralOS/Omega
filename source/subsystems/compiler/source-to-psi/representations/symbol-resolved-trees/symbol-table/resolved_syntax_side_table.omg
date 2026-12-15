@@ -63,6 +63,7 @@ public const REFUSAL_DUPLICATE_PARAMETER: u8 = 9u8;
 public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = 10u8;
 public const REFUSAL_DUPLICATE_MEMBER: u8 = 11u8;
 public const REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 12u8;
+public const REFUSAL_INVALID_CONSTRUCTOR_APPLICATION: u8 = 13u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -101,6 +102,10 @@ public data ResolvedSyntaxSideTable {
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
     alias_target_name: [u32; MAX_SYMBOLS];
+    // Parameter declaration spans give each application its arity and each
+    // parameter its argument position, independent of symbol insertion order.
+    type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
+    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; MAX_TYPE_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
     // A single subject expression can serve several membership facts.
@@ -580,6 +585,7 @@ public machine insert_symbol_raw(
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_decl_index[slot] = decl_index;
+            resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;
@@ -615,6 +621,7 @@ public machine init_side_table(
         existing_symbol: 0u32,
         related_symbol: 0u32
     };
+    clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
     clear_syms(@mutable resolved.fact_syms[..], 0u64);
