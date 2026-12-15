@@ -122,7 +122,7 @@ public machine resolve_parsed_file(
     transition item_count <= roots.items.length && member_count <= roots.members.length {
         false -> {},
         true -> {
-            mutable root_syms: [u32; 128];
+            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, resolved);
             resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, resolved);
         }
@@ -134,10 +134,10 @@ public machine resolve_parsed_file(
         members: @[|syntax_ids|::Identifier],
         root_index: u64,
         limit: u64,
-        root_syms: @mutable [u32; 128],
+        root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
         resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
@@ -185,12 +185,12 @@ public machine resolve_parsed_file(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
         members: @[|syntax_ids|::Identifier],
-        root_syms: @[u32; 128],
+        root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
         root_index: u64,
         limit: u64,
         resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
@@ -316,7 +316,7 @@ public machine type_resolved_file(
         limit: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage03_type|::is_ok(typed) {
@@ -351,7 +351,7 @@ public machine type_resolved_file(
         limit: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage03_type|::is_ok(typed) {
@@ -386,7 +386,7 @@ public machine type_resolved_file(
         limit: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage03_type|::is_ok(typed) {
@@ -496,7 +496,7 @@ public machine prepare_typed_file(
         limit: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage04_prepare|::is_ok(prepared) {
@@ -535,7 +535,7 @@ public machine prepare_typed_file(
         limit: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage04_prepare|::is_ok(prepared) {
@@ -656,7 +656,7 @@ public machine lower_prepared_file(
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires root_index <= limit && limit <= 128u64
+        requires root_index <= limit && limit <= roots.items.length
         terminates by limit - root_index
     {
         transition root_index < limit && |stage05_lower|::is_ok(program) {
@@ -929,12 +929,12 @@ public data SymbolUnitOutcome [copy] {
 }
 
 machine project_symbol_unit_roots(
-    source_roots: @[|parser|::Root; 128],
-    destination_roots: @mutable [|stage02_resolved_unit|::RootDeclaration; 128],
+    source_roots: @[|parser|::Root; |parser|::ROOT_ITEM_CAPACITY],
+    destination_roots: @mutable [|stage02_resolved_unit|::RootDeclaration; |parser|::ROOT_ITEM_CAPACITY],
     item_index: u64,
     item_count: u64
 )
-    requires item_index <= item_count && item_count <= 128u64
+    requires item_index <= item_count && item_count <= source_roots.length
     terminates by item_count - item_index
 {
     transition item_index == item_count {
@@ -993,7 +993,7 @@ public machine resolve_parsed_text_to_symbol_unit(
     let root_count: u64 = parsed.roots.count;
     let member_count: u64 = parsed.roots.used as u64;
     let import_count: u64 = parsed.roots.import_count;
-    transition root_count <= 128u64 && member_count <= parsed.roots.members.length && import_count <= 128u64 {
+    transition root_count <= parsed.roots.items.length && member_count <= parsed.roots.members.length && import_count <= 128u64 {
         false -> {
             |stage02_resolved_unit|::reset_resolved_unit(resolved);
             SymbolUnitOutcome::Refused {
@@ -1002,7 +1002,7 @@ public machine resolve_parsed_text_to_symbol_unit(
             }
         },
         true -> {
-            mutable projected_roots: [|stage02_resolved_unit|::RootDeclaration; 128];
+            mutable projected_roots: [|stage02_resolved_unit|::RootDeclaration; |parser|::ROOT_ITEM_CAPACITY];
             mutable projected_imports: [|stage02_resolved_unit|::ImportDeclaration; 128];
             project_symbol_unit_roots(@parsed.roots.items, @mutable projected_roots, 0u64, root_count);
             project_symbol_unit_imports(@parsed.roots.imports, @mutable projected_imports, 0u64, import_count);

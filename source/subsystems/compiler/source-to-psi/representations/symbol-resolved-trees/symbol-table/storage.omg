@@ -2,8 +2,8 @@
 // `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/storage.rs`.
 
 public const SYM_PAGE_ROWS: u64 = 16u64;
-public const SYM_MAX_PAGES: u64 = 8u64;
-public const SYM_MAX_ROWS: u64 = 128u64;
+public const SYM_MAX_PAGES: u64 = 32u64;
+public const SYM_MAX_ROWS: u64 = SYM_PAGE_ROWS * SYM_MAX_PAGES;
 
 public data SymbolHandle [copy] {
     arena_index: u32;
@@ -27,7 +27,7 @@ public data SymbolRowsTable {
     page_count: u64;
     pending: u64;
     generation: u32;
-    rows: [SymbolNode; 128];
+    rows: [SymbolNode; SYM_MAX_ROWS];
 }
 
 public machine sym_handle_invalid(
@@ -86,12 +86,10 @@ public machine sym_rows_insert(
                                     tbl.page_count = pc + 1u64;
                                     tbl.pending = 0u64;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
@@ -102,8 +100,7 @@ public machine sym_rows_insert(
                 true -> {
                     tbl.pending = pend + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let handle_idx: u32 = (len + 1u64) as u32;
             SymbolHandle { arena_index: handle_idx, generation: tbl.generation }
