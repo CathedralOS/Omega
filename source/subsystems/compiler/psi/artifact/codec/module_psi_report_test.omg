@@ -21,6 +21,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/machine_body_catalog.omg as body;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -486,6 +487,29 @@ machine put_machine_body(
     };
     match fixture {
         ReportFixture::Crash { cause } -> put_crash_terminator(writer, target, cause),
+        ReportFixture::Conditional { nested } -> {
+            put_u8(writer, target, 15u8);
+            put_id(writer, target, 4u64);
+            put_id(writer, target, 11u64);
+            put_id(writer, target, 2u64);
+            put_zero_u32_list(writer, target, 5u64);
+            put_id(writer, target, 12u64);
+            put_id(writer, target, 3u64);
+            put_zero_u32_list(writer, target, 4u64);
+            match nested {
+                false -> put_u32(writer, target, 0u32),
+                true -> {
+                    put_u32(writer, target, 1u32);
+                    put_u8(writer, target, 6u8); // InvokeOwned
+                    put_id(writer, target, 1u64);
+                    put_u8(writer, target, 1u8);
+                    put_u32(writer, target, 0u32);
+                    put_id(writer, target, 1u64);
+                    put_id(writer, target, 2u64);
+                    put_zero_u32_list(writer, target, 2u64);
+                }
+            };
+        },
         _ -> put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0")
     };
     put_bool(writer, target, false);
@@ -496,6 +520,7 @@ data ReportFixture [copy] {
     case Populated;
     case Sealed;
     case Crash(cause: u8);
+    case Conditional(nested: bool);
     case Trapping(primitive: u8);
     case Boundary;
     case ContentAndCalls;
@@ -954,6 +979,10 @@ machine verify_populated_report_with_header(
     );
     expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
+    match fixture {
+        ReportFixture::Crash { cause as _ } -> expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,a;2:1:0/1,l,l,r\n"),
+        _ -> expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n")
+    };
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -1034,6 +1063,37 @@ public machine test_module_report_trapping_shifts_and_conversion(
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 7u8 }, true);
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 8u8 }, true);
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 9u8 }, false);
+}
+
+// A call on the second edge suppresses the entire branch, including the
+// first edge. Both encodings must work in an exact-fit output buffer.
+public machine test_control_conditional_cleanup(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    mutable branch: [u8; 18];
+    mutable unknown: [u8; 8];
+    check_branch(bufs, false, @mutable branch[..], "/1,l,l,q:11:2:12:3");
+    check_branch(bufs, true, @mutable unknown[..], "/1,l,l,?");
+
+    machine check_branch(
+        b: @mutable ModuleReportTestBufs,
+        nested: bool,
+        out: @mutable [u8],
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::writer_new();
+        put_machine_body(@mutable writer, @mutable b.semantic[..], 1u64, ReportFixture::Conditional { nested: nested });
+        mutable state: |body|::MachineSyncScanState = |body|::zero_machine_sync_scan_state();
+        require_ok(expected.length == out.length);
+        let status: u8 = |body|::scan_machine_body_sync(@b.semantic[..], 0u64, writer.offset, false, |body|::SYNC_SCAN_CONTROL, @mutable state, out);
+        require_ok(status == |codec|::CODEC_OK && state.out_ok && state.out_pos == expected.length);
+        require_ok(slices_equal(@out[..], expected));
+    }
 }
 
 public machine test_module_report_crash_terminators(
@@ -1543,6 +1603,7 @@ machine verify_boundary_and_contract_report(
     );
     expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -1741,6 +1802,7 @@ machine verify_content_projection_and_sync_report(
     );
     expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0:2,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,c:2,r;2:1:0/1,l,l,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -2358,6 +2420,7 @@ machine verify_machine_bodies_report(
         @mutable pos,
         "psisync-v6.1 report rows=24 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:23 slots=10:0 map=000000000000000000268d00000000000000000000000000\n"
     );
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
