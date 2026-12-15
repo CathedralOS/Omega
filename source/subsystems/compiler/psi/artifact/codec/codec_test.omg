@@ -313,6 +313,14 @@ public machine test_manifest_and_closed_module_custody(
     require_ok(|cm|::closed_same_custody(@inv_a, @inv_a));
     require_ok(!|cm|::closed_same_custody(@inv_a, @inv_b));
     require_ok(!|cm|::closed_same_custody(@local_m, @inv_a));
+
+    let missing_owner: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: true, owner_token: 0 };
+    let invalid: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, missing_owner, 0, 4);
+    require_ok(|cm|::require_portable_scope(@invalid) == |cm|::CLOSED_ERR_NOT_PORTABLE);
+    require_ok(|cm|::require_invocation_scope(@invalid) == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
+    require_ok(!|cm|::closed_same_custody(@invalid, @invalid));
+    require_ok(|cm|::closed_host_admit(invalid, 0).status == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
+    require_ok(|cm|::closed_contained_admit(invalid, 0).status == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
 }
 
 public machine test_entry_receipt_and_application_custody(

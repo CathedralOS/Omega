@@ -15,8 +15,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -29,8 +28,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -246,6 +244,29 @@ public machine test_build_receiver_and_parameter_for_roundtrip()
     assert_eq_u64(ok_param.parameter_position, 0u64);
     assert_eq_u64(ok_param.parameter_structural_type, 5u64);
     assert_eq_u64(ok_param.parameter_access, |r|::STRUCTURAL_ACCESS_MUTABLE_BORROW);
+
+    let missing_owner: |r|::BuildReceiverOutcome = |r|::build_receiver(
+        true,
+        true,
+        1,
+        true,
+        true,
+        src_machine,
+        @type_refs[..],
+        @published[..],
+        @source_records[..],
+        @structural_types[..],
+        @identity_hashes[..],
+        true,
+        0
+    );
+    assert_eq_u64(missing_owner.status, |r|::RECEIVER_ERR_MISSING_INVOCATION_OWNER);
+
+    // Matching empty slots do not establish a shared owner.
+    mutable unowned: |r|::CheckedBuildReceiver = built.receiver;
+    unowned.invocation_scope_id = 0;
+    let unowned_parameter: |r|::ParameterForOutcome = |r|::parameter_for(unowned, true, 0, true, 1, @published[..], @structural_types[..], @identity_hashes[..]);
+    assert_eq_u64(unowned_parameter.status, |r|::RECEIVER_ERR_WRONG_INVOCATION);
 
     // Foreign invocation scope must refuse.
     let bad_scope: |r|::ParameterForOutcome = |r|::parameter_for(

@@ -388,7 +388,7 @@ machine finish_build_receiver(
                                                 receiver: empty_checked_receiver()
                                             },
                                         true ->
-                                            match has_invocation_owner {
+                                            match has_invocation_owner && invocation_scope_id != 0 {
                                                 false ->
                                                     BuildReceiverOutcome {
                                                         status: RECEIVER_ERR_MISSING_INVOCATION_OWNER,
@@ -601,8 +601,8 @@ public machine parameter_for(
     structural_types: @[StructuralTypeRow],
     identity_hashes: @[u64]
 ) -> ParameterForOutcome {
-    let scope_and_entry_match: bool = module_has_invocation_scope && module_invocation_scope_id == checked.invocation_scope_id && module_entry_is_machine
-        && module_entry_machine_id == checked.machine_id;
+    let scope_and_entry_match: bool = module_has_invocation_scope && module_invocation_scope_id != 0 && module_invocation_scope_id == checked.invocation_scope_id
+        && module_entry_is_machine && module_entry_machine_id == checked.machine_id;
     match scope_and_entry_match {
         false ->
             ParameterForOutcome {

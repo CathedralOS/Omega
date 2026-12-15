@@ -241,7 +241,8 @@ machine verify_accepted_receiver(
     accepted_entry: AcceptedBuildEntrySummary,
     source_records: @[SourceRecordRow]
 ) -> BuildReceiverAdmissionResult {
-    let invocation_valid: bool = accepted_entry.is_invocation && accepted_entry.has_invocation_scope && accepted_entry.entry_matches_selected_symbol;
+    let invocation_valid: bool = accepted_entry.is_invocation && accepted_entry.has_invocation_scope && accepted_entry.invocation_scope_id != 0
+        && accepted_entry.entry_matches_selected_symbol;
     transition invocation_valid == false {
         true -> receiver_error(BUILD_ERR_INVOCATION_ROOT_MISMATCH),
         false -> {
@@ -295,7 +296,7 @@ public machine verify_build_receiver_for_module(
     receiver: CheckedBuildReceiver,
     published_entry: PublishedBuildEntryView
 ) -> u32 {
-    let invocation_matches: bool = published_entry.has_invocation_scope && published_entry.invocation_scope_id == receiver.invocation_scope_id
+    let invocation_matches: bool = published_entry.has_invocation_scope && published_entry.invocation_scope_id != 0 && published_entry.invocation_scope_id == receiver.invocation_scope_id
         && published_entry.entry_is_machine && published_entry.entry_machine_id == receiver.machine_id && published_entry.has_entry_machine;
     match invocation_matches == false {
         true -> BUILD_ERR_INVOCATION_ROOT_MISMATCH,
