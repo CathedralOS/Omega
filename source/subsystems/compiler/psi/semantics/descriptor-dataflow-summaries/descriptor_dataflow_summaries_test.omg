@@ -167,3 +167,60 @@ machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
     let surviving: u64 = |ms|::surviving_summaries_after_mutation(graph, 8u64);
     assert_true(surviving == 112u64);
 }
+
+machine test_fail_closed_rosters_masks_orders_and_tags()
+    satisfies DescriptorDataflowSummariesTests::run
+    crashes? Trap
+{
+    // Unsorted or duplicate roster fails closed to 8.
+    let unsorted_roster: |ms|::MachineRoster = |ms|::MachineRoster {
+        len: 3u64,
+        ids: [10u64, 15u64, 12u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let dup_roster: |ms|::MachineRoster = |ms|::MachineRoster {
+        len: 2u64,
+        ids: [10u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|ms|::lookup_machine_rank(unsorted_roster, 10u64) == 8u64);
+    assert_true(|ms|::lookup_machine_rank(dup_roster, 10u64) == 8u64);
+
+    // Out-of-range bits (>= graph.len) in published_mask, mutated_mask, or callee_masks fail closed to 0.
+    let bad_pub_graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
+        len: 2u64,
+        published_mask: 5u64,
+        callee_masks: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let bad_callee_graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
+        len: 2u64,
+        published_mask: 3u64,
+        callee_masks: [4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let good_graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
+        len: 2u64,
+        published_mask: 3u64,
+        callee_masks: [2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|ms|::surviving_summaries_after_mutation(bad_pub_graph, 0u64) == 0u64);
+    assert_true(|ms|::surviving_summaries_after_mutation(bad_callee_graph, 1u64) == 0u64);
+    assert_true(|ms|::surviving_summaries_after_mutation(good_graph, 4u64) == 0u64);
+
+    // Unsorted or out-of-range written-effect order fails closed without mutating state.
+    mutable written: [|ms|::WrittenEffectRow; 3] = [
+        |ms|::WrittenEffectRow { parameter: 2u64, path_tag: 10u64, origins_mask: 1u64 },
+        |ms|::WrittenEffectRow { parameter: 1u64, path_tag: 5u64, origins_mask: 2u64 },
+        |ms|::WrittenEffectRow { parameter: 0u64, path_tag: 0u64, origins_mask: 0u64 }
+    ];
+    mutable unsorted_order: [u64; 3] = [0u64, 1u64, 0u64];
+    mutable oob_order: [u64; 3] = [2u64, 0u64, 0u64];
+    mutable len: u64 = 2u64;
+    assert_true(!|ms|::written_effect_index_find(@written[..], @unsorted_order[..], 2u64, 1u64, 5u64).found);
+    assert_true(!|ms|::written_effect_index_find(@written[..], @oob_order[..], 2u64, 1u64, 5u64).found);
+    assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable unsorted_order[..], @mutable len, 3u64, 0u64, 4u64));
+    assert_true(len == 2u64 && written[2u64].parameter == 0u64);
+
+    // Unknown access retains full debt conservatively; unknown symbolic tags reject.
+    let unknown_debt: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(99u64, true);
+    assert_true(unknown_debt.add_direct_parameter_debt && unknown_debt.collect_borrowed_contents);
+    assert_true(|idp|::symbolic_array_unknown_check(99u64, |idp|::ACCESS_SHARED, true, true) == |idp|::SYM_REJECT);
+    assert_true(|idp|::symbolic_array_unknown_check(|idp|::UNKNOWN_OTHER, 99u64, false, false) == |idp|::SYM_REJECT);
+}

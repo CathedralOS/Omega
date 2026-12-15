@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -185,4 +184,62 @@ public machine test_dispatch_clause_ops_and_effects()
         crash_matches_body: true,
         deferred_invocations_match: false
     }) == |cc|::ERR_EFFECTS_MISMATCH);
+}
+
+public machine test_fail_closed_tags_empty_finite_and_unsorted_tables()
+    satisfies ClosedConformancesTests::run
+    crashes? Trap
+{
+    let bad_open_kinds: [u8; 1] = [9u8];
+    let finite_kinds: [u8; 1] = [2u8];
+    let empty_u64: [u64; 0] = [];
+    let rows_empty: [|cc|::SchemaRowSummary; 0] = [];
+
+    // Unknown binder tag in SCHEMA_OPEN and binder_category_matches fails closed.
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_OPEN, 0u32, @bad_open_kinds[..], false, @empty_u64[..]) == |cc|::ERR_SCHEMA_CLASS);
+    assert_true(!|cc|::binder_category_matches(0u8, 0u8));
+    assert_true(!|cc|::binder_category_matches(9u8, 9u8));
+
+    // Empty finite tuple lists fail closed in both classification and row coverage.
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 0u32, @finite_kinds[..], true, @empty_u64[..]) == |cc|::ERR_SCHEMA_CLASS);
+    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_FINITE, 2u32, 0u64, @empty_u64[..], @rows_empty[..]) == |cc|::ERR_FINITE_COVERAGE);
+
+    // Unsorted dispatch applications and clause operations fail closed.
+    let unsorted_apps: [|cc|::DispatchAppEntry; 2] = [
+        |cc|::DispatchAppEntry {
+            owner: 2u64,
+            commitment: 20u64,
+            fingerprint: 200u64,
+            matching_schema_count: 1u32,
+            matching_method_count: 1u32,
+            app_index: 1u64
+        },
+        |cc|::DispatchAppEntry {
+            owner: 1u64,
+            commitment: 10u64,
+            fingerprint: 100u64,
+            matching_schema_count: 1u32,
+            matching_method_count: 1u32,
+            app_index: 0u64
+        }
+    ];
+    let d_unsorted: |cc|::LookupResult = |cc|::dispatch_application_lookup(@unsorted_apps[..], 1u64, 5u64, 5u64, 10u64, 100u64);
+    assert_true(d_unsorted.status == |cc|::ERR_DISPATCH_APP_NOT_UNIQUE);
+
+    let unsorted_ops: [|cc|::ClauseOpEntry; 2] = [
+        |cc|::ClauseOpEntry {
+            owner: 2u64,
+            decl_id: 60u64,
+            has_body: true,
+            body_machine: 9u64
+        },
+        |cc|::ClauseOpEntry {
+            owner: 1u64,
+            decl_id: 50u64,
+            has_body: true,
+            body_machine: 8u64
+        }
+    ];
+    let c_unsorted: |cc|::LookupResult = |cc|::resolve_clause_operation(@unsorted_ops[..], 1u64, 50u64);
+    assert_true(c_unsorted.status == |cc|::ERR_CLAUSE_CONFLICT);
 }
