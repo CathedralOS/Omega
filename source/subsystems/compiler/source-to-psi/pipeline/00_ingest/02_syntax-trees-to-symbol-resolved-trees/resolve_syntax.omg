@@ -375,6 +375,56 @@ machine index_generic_parameters(
     }
 }
 
+// Each case owns a separate set of payload fields.
+// Keep the absolute field slot used by type_variant_fields at Stage 03.
+machine index_payload(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    variant: u32,
+    payload: |rel|::PageHandleSpan,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let base: u64 = match payload.start.arena_index == 0 {
+        true -> tables.payload_fields.length,
+        false -> (payload.start.arena_index - 1) as u64
+    };
+    let count: u64 = payload.count as u64;
+    let limit: u64 = tables.payload_field_count;
+    transition base <= tables.payload_fields.length && count <= tables.payload_fields.length - base && base + count <= limit {
+        true -> index_fields(source, tables, variant, base, 0, count, resolved),
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, variant, 0)
+    }
+
+    machine index_fields(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        variant: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.payload_fields.length && count <= tables.payload_fields.length - base
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            false -> {},
+            true -> {
+                let slot: u64 = base + offset;
+                let field: |ids|::Identifier = tables.payload_fields[slot].name;
+                let name: u32 = intern_identifier(source, @tables.type_references.generated_names, field, resolved);
+                transition name != 0 && is_ok(resolved) {
+                    true -> {
+                        _ = insert_symbol_raw(resolved, KIND_FIELD, variant, name, true, slot as u32, field.source_span.span.start, field.source_span.span.end);
+                        index_fields(source, tables, variant, base, offset + 1, count, resolved)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+}
+
 public machine index_data_definition(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -467,7 +517,7 @@ public machine index_data_definition(
                         let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
                         match variant_name != 0u32 && is_ok(resolved) {
                             true -> {
-                                _ = insert_unique_symbol(
+                                let variant: u32 = insert_unique_symbol(
                                     resolved,
                                     KIND_VARIANT,
                                     data_sym,
@@ -478,6 +528,10 @@ public machine index_data_definition(
                                     name.source_span.span.start,
                                     name.source_span.span.end
                                 );
+                                match variant != SYMBOL_NONE && payload.count > 0 && is_ok(resolved) {
+                                    true -> index_payload(source, tables, variant, payload, resolved),
+                                    false -> {}
+                                };
                             },
                             false -> {}
                         };
@@ -929,6 +983,56 @@ machine resolve_static_name(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// A struct literal carries the normalized full spelling. Prefer a direct
+// definition, then resolve an Owner::Case through that owner's variant rows.
+machine resolve_constructor(
+    resolved: @ResolvedSyntaxSideTable,
+    scope: u32,
+    name: u32
+) -> u32 {
+    let direct: u32 = lookup_lexical(resolved, scope, name, NS_TYPE | NS_VALUE);
+    transition {
+        direct != SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > MAX_NAMES -> direct,
+        _ -> {
+            let slot: u64 = (name - 1) as u64;
+            let start: u64 = resolved.names.starts[slot] as u64;
+            let length: u64 = resolved.names.lengths[slot] as u64;
+            let end: u64 = start + length;
+            transition start <= end && end <= resolved.names.bytes.length {
+                true -> {
+                    let spelling: @[u8] = @resolved.names.bytes[start..end];
+                    qualified(resolved, scope, spelling, 0)
+                },
+                false -> SYMBOL_NONE
+            }
+        }
+    }
+
+    machine qualified(
+        resolved: @ResolvedSyntaxSideTable,
+        scope: u32,
+        spelling: @[u8],
+        pos: u64
+    ) -> u32
+        requires pos <= spelling.length
+        terminates by spelling.length - pos
+    {
+        transition {
+            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length -> SYMBOL_NONE,
+            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, spelling, pos + 1),
+            _ -> {
+                let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[..pos]);
+                let case_name: u32 = lookup_name_id(@resolved.names, @spelling[pos + 2..]);
+                let owner: u32 = lookup_lexical(resolved, scope, owner_name, NS_TYPE);
+                transition owner != SYMBOL_NONE && case_name != 0 {
+                    true -> |rside|::find_child_by_name_and_kind(resolved, owner, case_name, KIND_VARIANT),
+                    false -> SYMBOL_NONE
                 }
             }
         }
@@ -1825,7 +1929,7 @@ machine drain_worklist(
                                         let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
                                         match name_id != 0u32 && is_ok(resolved) {
                                             true -> {
-                                                let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_TYPE | NS_VALUE);
+                                                let found: u32 = resolve_constructor(resolved, scope_symbol, name_id);
                                                 match found == SYMBOL_NONE {
                                                     true ->
                                                         record_refusal(

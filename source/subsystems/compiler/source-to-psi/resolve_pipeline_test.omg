@@ -2,6 +2,8 @@
 // Exercises `source_to_psi_envelope::parse_and_resolve_text` on real Omega source.
 
 use source_to_psi_envelope.omg as envelope;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 
 public trait ResolvePipelineTests {
     machine run()
@@ -547,4 +549,52 @@ public machine test_build_selected_application_entry()
         @mutable bytes[..]
     );
     require_ok(!wrong_parameters.ok && wrong_parameters.written == 0);
+}
+
+public machine test_variant_constructors_use_the_selected_case_payload()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let valid: @[u8] = "data Item { case Empty; case Count(n: u64); case Flag(n: bool); } machine empty() -> Item { Item::Empty {} } machine number() -> Item { Item :: Count { n: 7 } } machine flag() -> Item { Item::Flag { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong_type: @[u8] = "data Item { case Count(n: u64); case Flag(n: bool); } machine bad() -> Item { Item::Flag { n: 7u64 } }";
+    match |envelope|::parse_resolve_and_type_text(wrong_type, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let wrong_case: @[u8] = "data Item { case Empty; case Count(n: u64); } machine bad() -> Item { Item::Empty { n: 7 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(wrong_case, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let wrong_name: @[u8] = "data Item { case Count(n: u64); } machine bad() -> Item { Item::Missing { n: 7 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(wrong_name, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+    let missing: @[u8] = "data Item { case Pair(x: u64, y: u64); } machine bad() -> Item { Item::Pair { x: 7 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let duplicate: @[u8] = "data Item { case Pair(x: u64, y: u64); } machine bad() -> Item { Item::Pair { x: 7, x: 8 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(duplicate, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
+public machine test_check_case_tag_and_payload_order()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Item { case Empty; case Pair(n: u64, flag: bool); } machine f() -> Item { Item::Pair { flag: true, n: 9u64 } } machine empty() -> Item { Item::Empty }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 4);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_BOOL && workspace.lowered.insts[1].op == |lpir|::OP_CONST_UINT);
+    let pair: |lpir|::LoweredInst = workspace.lowered.insts[2];
+    let empty: |lpir|::LoweredInst = workspace.lowered.insts[3];
+    require_ok(pair.op == |lpir|::OP_CASE_INIT && empty.op == |lpir|::OP_CASE_INIT);
+    require_ok(pair.type_id == empty.type_id && pair.imm_u64 != empty.imm_u64);
+    require_ok(pair.arg_a == 0 && pair.arg_b == 2 && empty.arg_b == 0);
+    require_ok(workspace.lowered.args[0] == 2 && workspace.lowered.args[1] == 1);
+
+    // The same owner does not make another case's payload valid.
+    workspace.lowered.insts[2].imm_u64 = empty.imm_u64;
+    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    require_ok(!workspace.verdict.admitted);
+    workspace.lowered.insts[2].imm_u64 = pair.imm_u64;
+    workspace.lowered.args[0] = 1;
+    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    require_ok(!workspace.verdict.admitted);
 }

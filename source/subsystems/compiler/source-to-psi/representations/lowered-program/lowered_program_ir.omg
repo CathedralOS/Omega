@@ -62,6 +62,9 @@ public const OP_BLOCK_PARAM: u8 = 34u8;
 public const OP_FIELD_WRITE: u8 = 35u8;
 public const OP_INDEX_WRITE: u8 = 36u8;
 public const OP_ARRAY_INIT: u8 = 37u8;
+// imm_u64 selects the variant symbol in the checked type table. The
+// arg_a/arg_b range holds payload SSA values in declaration order.
+public const OP_CASE_INIT: u8 = 38u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
