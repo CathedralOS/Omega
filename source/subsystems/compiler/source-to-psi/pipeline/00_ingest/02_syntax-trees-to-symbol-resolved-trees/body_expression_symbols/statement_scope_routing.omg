@@ -1,5 +1,5 @@
 // Stage 02 body statement scope routing: assembly-presence fast path,
-// state-parameter frontier copy gating, ranking-view selection, call static
+// state-parameter frontier copy gating, call static
 // argument gating, and transition pattern test classification.
 //
 // Mirrors `names/bodies/statements/{statements.rs, assembly.rs, blocks.rs, routing.rs}`.
@@ -10,14 +10,6 @@ public const STMT_KIND_ASSIGN: u8 = 2u8;
 public const STMT_KIND_TRANSITION: u8 = 3u8;
 public const STMT_KIND_ASSEMBLY: u8 = 4u8;
 public const STMT_KIND_OTHER: u8 = 5u8;
-
-public const LOOKUP_UNIQUE: u8 = 0u8;
-public const LOOKUP_AMBIGUOUS: u8 = 1u8;
-public const LOOKUP_NOT_FOUND: u8 = 2u8;
-
-public const RANKING_VIEW_DECLARATION: u8 = 0u8;
-public const RANKING_VIEW_BUILTIN_SLICE_LENGTH: u8 = 1u8;
-public const RANKING_VIEW_UNRESOLVED: u8 = 2u8;
 
 public const SYM_KIND_OTHER: u8 = 0u8;
 public const SYM_KIND_VARIANT: u8 = 1u8;
@@ -83,27 +75,6 @@ public machine state_parameter_frontier_needs_copy(
             match has_package_openings {
                 true -> true,
                 false -> any_true_loop(param_needs_value_res, 0u64, param_needs_value_res.length)
-            }
-    }
-}
-
-// Classify ranking view resolution: authored declarations shadow the builtin
-// `Slice::Length` view; ambiguous or unknown names remain unresolved.
-public machine classify_ranking_view_selection(
-    member_count: u64,
-    lookup_outcome: u8,
-    is_slice_length_spelling: bool
-) -> u8 {
-    match member_count == 0u64 {
-        true -> RANKING_VIEW_UNRESOLVED,
-        false ->
-            match lookup_outcome == LOOKUP_UNIQUE {
-                true -> RANKING_VIEW_DECLARATION,
-                false ->
-                    match lookup_outcome == LOOKUP_NOT_FOUND && is_slice_length_spelling {
-                        true -> RANKING_VIEW_BUILTIN_SLICE_LENGTH,
-                        false -> RANKING_VIEW_UNRESOLVED
-                    }
             }
     }
 }

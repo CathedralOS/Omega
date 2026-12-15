@@ -176,19 +176,7 @@ public machine test_assembly_presence_and_parameter_frontier_fast_paths()
     assert_equal_bool(|ssr|::state_parameter_frontier_needs_copy(false, @param_flags[..]), true);
 }
 
-// 5. Ranking view selection prefers authored declarations over builtin Slice::Length.
-public machine test_ranking_view_selection_precedence()
-    satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
-    assert_equal_u8(|ssr|::classify_ranking_view_selection(0u64, |ssr|::LOOKUP_NOT_FOUND, true), |ssr|::RANKING_VIEW_UNRESOLVED);
-    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_UNIQUE, true), |ssr|::RANKING_VIEW_DECLARATION);
-    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_NOT_FOUND, true), |ssr|::RANKING_VIEW_BUILTIN_SLICE_LENGTH);
-    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_NOT_FOUND, false), |ssr|::RANKING_VIEW_UNRESOLVED);
-    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_AMBIGUOUS, true), |ssr|::RANKING_VIEW_UNRESOLVED);
-}
-
-// 6. Transition pattern test synthesis and empty call/pattern guard fast paths.
+// 5. Transition pattern test synthesis and empty call/pattern guard fast paths.
 public machine test_transition_pattern_classification_and_empty_gates()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -206,7 +194,7 @@ public machine test_transition_pattern_classification_and_empty_gates()
     assert_equal_bool(|ssr|::should_snapshot_transition_source_guard(1u64), true);
 }
 
-// 7. Single-pass receiver dispatch classification gives Call precedence over Indexed/case_variant projections.
+// 6. Single-pass receiver dispatch classification gives Call precedence over Indexed/case_variant projections.
 public machine test_single_pass_receiver_dispatch_classification()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -266,7 +254,7 @@ public machine test_single_pass_receiver_dispatch_classification()
     assert_equal_u8(|epr|::classify_receiver_dispatch_single_pass(@nodes[..], 0u32), |epr|::DISPATCH_NEEDS_RESULT_TYPE);
 }
 
-// 8. Iterative receiver stamping collapses symbol across Member/Indexed, preserves across Borrow, and guards no-op writes.
+// 7. Iterative receiver stamping collapses symbol across Member/Indexed, preserves across Borrow, and guards no-op writes.
 public machine test_iterative_receiver_stamping_and_noop_guard()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -317,7 +305,7 @@ public machine test_iterative_receiver_stamping_and_noop_guard()
     assert_equal_bool(dirty.needs_write, true);
 }
 
-// 9. Unique pattern/payload field lookup rejects missing and duplicate field spellings.
+// 8. Unique pattern/payload field lookup rejects missing and duplicate field spellings.
 public machine test_unique_pattern_field_selection()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -339,7 +327,7 @@ public machine test_unique_pattern_field_selection()
     assert_equal_bool(missing.found_unique, false);
 }
 
-// 10. Iterative type-predicate role classification peels borrow/slice wrappers and detects mixed-equality conflicts.
+// 9. Iterative type-predicate role classification peels borrow/slice wrappers and detects mixed-equality conflicts.
 public machine test_type_predicate_role_classification()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -380,7 +368,7 @@ public machine test_type_predicate_role_classification()
     assert_equal_u8(|epg|::classify_equality_operand_roles(false, true), |epg|::EQ_VERDICT_MIXED_CONFLICT);
 }
 
-// 11. Struct-literal field routing defers qualified and trait-closure fields and guards no-op header writes.
+// 10. Struct-literal field routing defers qualified and trait-closure fields and guards no-op header writes.
 public machine test_struct_literal_field_routing_and_write_guard()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -397,7 +385,7 @@ public machine test_struct_literal_field_routing_and_write_guard()
     assert_equal_bool(|epg|::struct_literal_header_needs_write(false, 10u32, 10u32, 20u32, 21u32), true);
 }
 
-// 12. Static-argument attachment planning distinguishes zero-clone in-place paths from Member hops.
+// 11. Static-argument attachment planning distinguishes zero-clone in-place paths from Member hops.
 public machine test_static_argument_attachment_planning()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -418,7 +406,7 @@ public machine test_static_argument_attachment_planning()
     assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_OTHER, @direct_steps[..], 1u32), |epg|::ATTACH_PLAN_REJECT);
 }
 
-// 13. Member symbol resolution skips qualifier clones and gates case_variant extraction on valid symbols.
+// 12. Member symbol resolution skips qualifier clones and gates case_variant extraction on valid symbols.
 public machine test_member_symbol_resolution_gating()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
@@ -430,7 +418,7 @@ public machine test_member_symbol_resolution_gating()
     assert_equal_u8(|bes|::plan_member_symbol_resolution(false, false, true, true), |bes|::MEMBER_ACTION_WRITE_MEMBER_AND_CASE);
 }
 
-// 14. Name resolution writes single-segment lexical hits directly and skips eager member vectors on invalid symbols.
+// 13. Name resolution writes single-segment lexical hits directly and skips eager member vectors on invalid symbols.
 public machine test_name_member_symbol_fast_paths()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
