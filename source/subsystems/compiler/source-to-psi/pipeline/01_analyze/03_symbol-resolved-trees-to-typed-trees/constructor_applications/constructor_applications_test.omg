@@ -630,33 +630,60 @@ public machine test_array_literal_carrier_inference()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
+    let absent: u32 = |constructor_inference|::CTOR_INFER_ABSENT;
     let homogeneous: [u32; 3] = [32u32, 32u32, 32u32];
-    let fixed: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
-        @homogeneous[..],
-        false,
-        false,
-        false,
-        |constructor_inference|::CTOR_INFER_ABSENT
-    );
+    // Without a destination the receiving fields carry no information.
+    let fixed: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], false, true, true, 64u32);
     assert_equal_u32(fixed.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
     assert_equal_u32(fixed.element_type_identity, 32u32);
     assert_equal_bool(fixed.fixed_length == 3u64, true);
 
-    // Slice destination promotes homogeneous literal to Slice carrier.
-    let slice_res: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], true, true, true, 32u32);
-    assert_equal_u32(slice_res.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
-    assert_equal_u32(slice_res.element_type_identity, 32u32);
+    let slice: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], true, true, true, 32u32);
+    assert_equal_u32(slice.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
+    assert_equal_u32(slice.element_type_identity, 32u32);
+    assert_equal_bool(slice.fixed_length == 0u64, true);
 
-    // Mixed element identities fail closed.
-    let mixed: [u32; 2] = [32u32, 64u32];
-    let bad: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
-        @mixed[..],
-        false,
-        false,
-        false,
-        |constructor_inference|::CTOR_INFER_ABSENT
+    let empty: [u32; 0] = [];
+    let unconstrained: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@empty[..], false, true, true, 32u32);
+    assert_equal_u32(unconstrained.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    let empty_array: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@empty[..], true, true, false, 0u32);
+    assert_equal_u32(empty_array.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
+    assert_equal_u32(empty_array.element_type_identity, 0u32);
+    assert_equal_bool(empty_array.fixed_length == 0u64, true);
+    let empty_slice: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@empty[..], true, true, true, 32u32);
+    assert_equal_u32(empty_slice.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
+    assert_equal_u32(empty_slice.element_type_identity, 32u32);
+
+    let unresolved: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @homogeneous[..],
+        true,
+        true,
+        true,
+        absent
     );
-    assert_equal_u32(bad.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    assert_equal_u32(unresolved.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    assert_equal_u32(unresolved.element_type_identity, absent);
+    let invalid_destination: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @empty[..],
+        true,
+        false,
+        false,
+        32u32
+    );
+    assert_equal_u32(invalid_destination.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+
+    let mixed: [u32; 2] = [32u32, 64u32];
+    let conflict: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@mixed[..], false, false, false, absent);
+    assert_equal_u32(conflict.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    let missing_element: [u32; 2] = [absent, 32u32];
+    let incomplete: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @missing_element[..],
+        true,
+        true,
+        false,
+        32u32
+    );
+    assert_equal_u32(incomplete.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
 }
 
 // 12. Call-result substitution eligibility fast-paths monomorphic calls and enforces arity and const literal checks.

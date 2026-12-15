@@ -305,6 +305,61 @@ public machine test_type_data_fields_and_const_mismatch()
     require_ok(typed.refusal.found_type == |tside|::TYPE_BOOL);
 }
 
+public machine test_fixed_array_literals_use_their_declared_extent()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Flags");
+    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 5);
+    let boolean_name: u32 = |rside|::lookup_name_id(@resolved.names, "bool");
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, boolean_name, |rside|::NS_TYPE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.expression_handles[1] = make_handle(1);
+    tables.expressions.handle_count = 2;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        name: make_ident(0, 5),
+        type_reference: make_handle(1),
+        initializer: make_handle(2),
+        ..
+    };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 0 }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: |rel|::PageHandleSpan { .. } };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[2] == typed.type_ref_types[1]);
+    require_ok(|tside|::type_data_a(@typed.pool, typed.expr_types[2]) == |tside|::TYPE_BOOL);
+
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 2 }
+    };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[2] == typed.type_ref_types[1]);
+    tables.expressions.handle_count = 1;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
 public machine test_type_alias_cycle_refusal()
     satisfies TypeSyntaxTests::run
     crashes? Trap
@@ -929,9 +984,15 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     require_ok(typed.refusal.expected_type == 0u32 && typed.refusal.found_type == 1u32);
 
     // Positive array carrier check via `constructor_applications`.
-    let elems: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
-    let arr_carrier: |ctor_inf|::ArrayCarrierResult = |call_item|::infer_array_carrier_canonical(@elems[..], false, false, false, |ctor_inf|::CTOR_INFER_ABSENT);
-    require_ok(arr_carrier.carrier_kind == |ctor_inf|::ARRAY_CARRIER_FIXED && arr_carrier.fixed_length == 3u64);
+    let element_types: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
+    let array_carrier: |ctor_inf|::ArrayCarrierResult = |call_item|::infer_array_carrier_canonical(
+        @element_types[..],
+        false,
+        false,
+        false,
+        |ctor_inf|::CTOR_INFER_ABSENT
+    );
+    require_ok(array_carrier.carrier_kind == |ctor_inf|::ARRAY_CARRIER_FIXED && array_carrier.fixed_length == 3u64);
 
     // 4. `declarations_and_progress`: refinement adding `suspends` fails closed.
     let base_machines: [|decl_trait|::BaseTraitMachine; 1] = [|decl_trait|::BaseTraitMachine { name_id: 10u32, suspends: false, blocks: false, reaches_open: true, has_nonempty_reach_row: true }];

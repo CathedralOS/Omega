@@ -29,7 +29,6 @@ use {source_declarations}/declaration_selection.omg as selection;
 use {typed_trees_primitive_operators_and_visibility}/primitive_operators.omg as primitive;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
-use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
 use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
@@ -55,7 +54,6 @@ const EXPR_WORKLIST_CAP: u64 = 512u64;
 const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
 const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
-const ARRAY_CARRIER_SCRATCH_CAPACITY: u64 = 64u64;
 const MATCH_ARM_SCRATCH_CAPACITY: u64 = 64u64;
 
 const WORK_STMT: u8 = 1u8;
@@ -1077,7 +1075,12 @@ machine array_destination_type(
         _ -> false
     };
     transition {
-        !exact || count == 0 || width == 0 || |tside|::type_kind(@typed.pool, element) != |tside|::TY_KIND_INT -> typed.expr_types[slot],
+        !exact || |tside|::type_kind(@typed.pool, element) == 0 -> typed.expr_types[slot],
+        count == 0 -> {
+            typed.expr_types[slot] = expected;
+            expected
+        },
+        width == 0 || |tside|::type_kind(@typed.pool, element) != |tside|::TY_KIND_INT -> typed.expr_types[slot],
         first == 0 || first > expressions.expression_handles.length || count > expressions.expression_handles.length - (first - 1) || (first - 1) + count >(expressions.handle_count as u64) -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |tside|::TYPE_NONE
@@ -1819,72 +1822,32 @@ machine unify_array_elements(
     elements: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    transition elements.count == 0u32 || elements.start.arena_index == 0u32 {
-        true -> |tside|::TYPE_UNIT,
-        false -> {
-            let base: u64 = (elements.start.arena_index - 1u32) as u64;
-            let count: u64 = elements.count as u64;
-            transition base < tables.expressions.expression_handles.length && count > 0u64 && count <= tables.expressions.expression_handles.length - base {
-                true -> {
-                    let first_ty: u32 = get_expr_type(typed, tables.expressions.expression_handles[base]);
-                    let elem_ty: u32 = loop_elems(tables, base, 1u64, count, first_ty, typed);
-                    match |tside|::is_ok(typed) {
-                        true -> {
-                            let canonical_elem: u32 = match count <= ARRAY_CARRIER_SCRATCH_CAPACITY {
-                                true -> {
-                                    mutable elem_buffer: [u32; ARRAY_CARRIER_SCRATCH_CAPACITY];
-                                    fill_elem_buffer(@mutable elem_buffer[..], 0u64, count, elem_ty);
-                                    let carrier_res: |ctor_inf|::ArrayCarrierResult = |call_item|::infer_array_carrier_canonical(
-                                        @elem_buffer[0u64..count],
-                                        false,
-                                        false,
-                                        false,
-                                        |ctor_inf|::CTOR_INFER_ABSENT
-                                    );
-                                    match carrier_res.carrier_kind == |ctor_inf|::ARRAY_CARRIER_FIXED {
-                                        true -> carrier_res.element_type_identity,
-                                        false -> elem_ty
-                                    }
-                                },
-                                false -> elem_ty
-                            };
-                            |tside|::intern_array(@mutable typed.pool, canonical_elem, |tside|::FixedArrayLength::Literal { value: elements.count as u64 })
-                        },
-                        false -> |tside|::TYPE_NONE
-                    }
-                },
-                false -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
-                    |tside|::TYPE_NONE
-                }
+    let count: u64 = elements.count as u64;
+    let first: u64 = elements.start.arena_index as u64;
+    transition {
+        // An empty literal needs the receiving element type.
+        count == 0 -> |tside|::TYPE_NONE,
+        first == 0 || first > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - (first - 1) || first - 1 + count > tables.expressions.handle_count as u64 -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let base: u64 = first - 1;
+            let first_type: u32 = get_expr_type(typed, tables.expressions.expression_handles[base]);
+            let element_type: u32 = unify_remaining(tables, base, 1, count, first_type, typed);
+            transition |tside|::is_ok(typed) {
+                true -> |tside|::intern_array(@mutable typed.pool, element_type, |tside|::FixedArrayLength::Literal { value: count }),
+                false -> |tside|::TYPE_NONE
             }
         }
     }
 
-    machine fill_elem_buffer(
-        buffer: @mutable [u32],
-        offset: u64,
-        count: u64,
-        elem_ty: u32
-    )
-        requires offset <= count && count <= buffer.length
-        terminates by count - offset
-    {
-        transition offset < count {
-            true -> {
-                buffer[offset] = elem_ty;
-                fill_elem_buffer(buffer, offset + 1u64, count, elem_ty)
-            },
-            false -> {}
-        }
-    }
-
-    machine loop_elems(
+    machine unify_remaining(
         tables: @|trees|::SyntaxTreeTables,
         base: u64,
         offset: u64,
         count: u64,
-        acc_ty: u32,
+        element_type: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
@@ -1893,8 +1856,8 @@ machine unify_array_elements(
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + offset];
-                let elem_ty: u32 = get_expr_type(typed, handle);
-                let unified: u32 = |tside|::unify_types(@typed.pool, acc_ty, elem_ty);
+                let actual: u32 = get_expr_type(typed, handle);
+                let unified: u32 = |tside|::unify_types(@typed.pool, element_type, actual);
                 match unified == |tside|::TYPE_NONE {
                     true -> {
                         |tside|::record_refusal(
@@ -1902,15 +1865,15 @@ machine unify_array_elements(
                             |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
                             expr_span_start(tables, handle),
                             expr_span_end(tables, handle),
-                            acc_ty,
-                            elem_ty
+                            element_type,
+                            actual
                         );
                         |tside|::TYPE_NONE
                     },
-                    false -> loop_elems(tables, base, offset + 1u64, count, unified, typed)
+                    false -> unify_remaining(tables, base, offset + 1u64, count, unified, typed)
                 }
             },
-            false -> acc_ty
+            false -> element_type
         }
     }
 }
