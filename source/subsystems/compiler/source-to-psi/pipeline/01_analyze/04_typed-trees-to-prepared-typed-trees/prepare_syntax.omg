@@ -977,10 +977,9 @@ machine push_exit(
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             let exit: |flow|::TransitionTargetNode = statements.targets[id - 1];
-            match exit {
-                |flow|::TransitionTargetNode::Value { expression } -> push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
-                |flow|::TransitionTargetNode::Named { expression } -> push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
-                |flow|::TransitionTargetNode::Terminal -> {}
+            match exit in |flow|::TransitionTargetNode::Terminal {
+                true -> {},
+                false -> push_work(stack, WORK_EXPR_EXPAND, |flow|::target_expression(exit), false, prepared)
             };
         }
     };

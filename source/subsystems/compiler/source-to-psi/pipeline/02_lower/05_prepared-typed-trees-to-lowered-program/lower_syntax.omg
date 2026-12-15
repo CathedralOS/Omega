@@ -2083,16 +2083,13 @@ machine drain_lower_worklist(
                                                                     match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
                                                                         true -> {
                                                                             let tnode: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
-                                                                            match tnode {
-                                                                                |flow|::TransitionTargetNode::Value { expression } -> {
+                                                                            match tnode in |flow|::TransitionTargetNode::Terminal {
+                                                                                true -> {},
+                                                                                false -> {
+                                                                                    let expression: |rel|::PageHandle = |flow|::target_expression(tnode);
                                                                                     push_work(stack, WORK_RETURN_EXPR, expression, 0u32, program);
                                                                                     push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program);
-                                                                                },
-                                                                                |flow|::TransitionTargetNode::Named { expression } -> {
-                                                                                    push_work(stack, WORK_RETURN_EXPR, expression, 0u32, program);
-                                                                                    push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program);
-                                                                                },
-                                                                                _ -> {}
+                                                                                }
                                                                             };
                                                                         },
                                                                         false ->
