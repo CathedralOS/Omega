@@ -1,0 +1,150 @@
+// embedding/boundary_inputs/contents.rs. A packed span table supplies one
+// immutable byte view at every fixed index of an immutable element view.
+use {wire}/record_views.omg as views;
+use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_declaration_encoding}/tags.omg;
+use storage.omg as st;
+
+machine row_index(
+    rows: @[|catalog|::StructuralRow],
+    type_id: u64,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        type_id == 0 || index >= rows.length -> rows.length,
+        rows[index].header.type_id == type_id -> index,
+        _ -> row_index(rows, type_id, index + 1)
+    }
+}
+
+machine shared(
+    access: u8
+) -> bool {
+    access == 0 || access == |tags|::ACCESS_SHARED_BORROW
+}
+
+// The field map and rows belong to the same admitted program. As in
+// stage_sequence, the elements must need neither code nor linear custody.
+machine element_type(
+    semantic: @[u8],
+    rows: @[|catalog|::StructuralRow],
+    type_id: u64
+) -> u64 {
+    let view: u64 = row_index(rows, type_id, 0);
+    transition {
+        view >= rows.length -> 0,
+        rows[view].header.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !shared(rows[view].target_access) || rows[view].header.owns_linear_claim -> 0,
+        _ -> {
+            let element: u64 = row_index(rows, rows[view].target_type, 0);
+            transition {
+                element >= rows.length -> 0,
+                _ -> {
+                    let row: |catalog|::StructuralRow = rows[element];
+                    transition {
+                        row.header.shape.shape_tag != |types|::TAG_BYTE_SEQUENCE || row.header.owns_linear_claim -> 0,
+                        !row.header.no_code_affine_cleanup || !row.header.descriptor_cleanup -> 0,
+                        _ -> {
+                            let decoded: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(semantic, row.header.shape.offset);
+                            transition {
+                                decoded.code != |fields|::OK || decoded.offset != row.payload_end -> 0,
+                                decoded.value.tag != |fields|::TAG_CARRIER_BORROWED_VIEW || !shared(decoded.value.access) -> 0,
+                                _ -> row.header.type_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Build each descriptor outside the live prefix. A rejected span cannot
+// expose a partial list or consume arena bytes or a root identity.
+machine descriptors(
+    cells: @mutable [|st|::ByteFieldCell],
+    sequence: |st|::PlaceBinding,
+    spans: @[|views|::FieldSpan],
+    start: u64,
+    end: u64,
+    used: u64,
+    index: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    transition {
+        index == spans.length -> used == end,
+        index >= cells.length || used > end || start > |st|::MAX_BYTE_ARENA || end > |st|::MAX_BYTE_ARENA - start -> false,
+        spans[index].offset != used || spans[index].length > end - used -> false,
+        _ -> {
+            let path: |st|::PathKey = |st|::path_append(sequence.path, |st|::SEG_KIND_INDEX, index);
+            let length: u64 = spans[index].length;
+            let bytes: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_SHARED_BORROW,
+                kind: |st|::PLACE_BYTES_ARENA,
+                root_id: sequence.root_id,
+                type_id: sequence.type_id,
+                path: path,
+                offset: start + used,
+                len: length,
+                cap: length,
+                ..
+            };
+            cells[index] = |st|::ByteFieldCell { root_id: sequence.root_id, path: path, binding: bytes };
+            descriptors(cells, sequence, spans, start, end, used + length, index + 1)
+        }
+    }
+}
+
+public machine stage_byte_sequence_field(
+    semantic: @[u8],
+    rows: @[|catalog|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    zeroed: @[bool],
+    argument_index: u32,
+    field_id: u64,
+    spans: @[|views|::FieldSpan],
+    backing: @[u8]
+) -> bool {
+    let position: u64 = argument_index as u64;
+    let index: u64 = |st|::staged_field_index(vm, zeroed, position, |st|::empty_path(), field_id);
+    let count: u64 = vm.byte_field_count;
+    let start: u64 = vm.byte_arena_used;
+    transition {
+        index >= |st|::MAX_FIELD_MAP || position >= vm.tmp_places.length -> false,
+        count >= vm.byte_fields.length || spans.length >= vm.byte_fields.length - count -> false,
+        start > vm.byte_arena.length || backing.length > vm.byte_arena.length - start -> false,
+        vm.next_root_id == 18446744073709551615u64 -> false,
+        _ -> {
+            let root: u64 = vm.tmp_places[position].root_id;
+            let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64);
+            let element: u64 = element_type(semantic, rows, vm.field_target_types[index]);
+            let sequence: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_SHARED_BORROW,
+                kind: |st|::PLACE_ELEM_VIEW,
+                root_id: vm.next_root_id + 1,
+                type_id: element,
+                len: spans.length,
+                cap: spans.length,
+                ..
+            };
+            transition {
+                element == 0 || |st|::byte_field_get(vm, root, field).found -> false,
+                !descriptors(@mutable vm.byte_fields[count + 1..], sequence, spans, start, backing.length, 0, 0) -> false,
+                _ -> {
+                    |st|::copy_slice_to_out(backing, @mutable vm.byte_arena[..], start, 0);
+                    vm.byte_fields[count] = |st|::ByteFieldCell { root_id: root, path: field, binding: sequence };
+                    vm.byte_arena_used = start + backing.length;
+                    vm.byte_field_count = count + 1 + spans.length;
+                    vm.next_root_id = sequence.root_id;
+                    true
+                }
+            }
+        }
+    }
+}
