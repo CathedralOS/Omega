@@ -69,18 +69,22 @@ public machine structural_access_covers(
     available_access: u8,
     requested_access: u8
 ) -> bool {
-    match available_access == |oar|::ACCESS_OWNED {
-        true -> true,
-        false ->
-            match available_access == |oar|::ACCESS_SHARED_BORROW {
-                true -> requested_access == |oar|::ACCESS_SHARED_BORROW,
+    match requested_access <= |oar|::ACCESS_WRITE_ONLY_BORROW {
+        false -> false,
+        true ->
+            match available_access == |oar|::ACCESS_OWNED {
+                true -> true,
                 false ->
-                    match available_access == |oar|::ACCESS_MUTABLE_BORROW {
-                        true -> requested_access != |oar|::ACCESS_OWNED,
+                    match available_access == |oar|::ACCESS_SHARED_BORROW {
+                        true -> requested_access == |oar|::ACCESS_SHARED_BORROW,
                         false ->
-                            match available_access == |oar|::ACCESS_WRITE_ONLY_BORROW {
-                                true -> requested_access == |oar|::ACCESS_WRITE_ONLY_BORROW,
-                                false -> false
+                            match available_access == |oar|::ACCESS_MUTABLE_BORROW {
+                                true -> requested_access != |oar|::ACCESS_OWNED,
+                                false ->
+                                    match available_access == |oar|::ACCESS_WRITE_ONLY_BORROW {
+                                        true -> requested_access == |oar|::ACCESS_WRITE_ONLY_BORROW,
+                                        false -> false
+                                    }
                             }
                     }
             }

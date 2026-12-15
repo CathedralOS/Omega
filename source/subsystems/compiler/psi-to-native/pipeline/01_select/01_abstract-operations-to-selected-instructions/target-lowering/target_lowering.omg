@@ -56,8 +56,8 @@ public machine validate_stage01_target_lowering_envelope(
             let zero_tables: |tl_fsi|::ScalarTables;
             _ = |tl_fsi|::resolved_scalar_source(@zero_tables, 0u64);
             let empty_shape: |tl_fsa|::ValueShape = |tl_fsa|::empty_value_shape();
-            let zero_types: [|tl_or|::TypeDescriptor; 16];
-            _ = |tl_or|::opened_reference_field_new(@zero_types, 0u64, 0u64, 0u64);
+            let zero_types: [|tl_or|::TypeDescriptor; 1];
+            _ = |tl_or|::opened_reference_field_new(@zero_types[0u64..0u64], 0u64, 0u64);
             let zero_lat: |tl_prep|::LatticeEntry;
             _ = |tl_prep|::lattice_meet(zero_lat, zero_lat);
             let inv_shape: |tl_sl|::ValueShape = |tl_sl|::invalid_value_shape();
