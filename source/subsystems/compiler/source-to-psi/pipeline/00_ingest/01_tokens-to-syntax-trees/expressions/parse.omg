@@ -557,7 +557,7 @@ machine chain_operand(
                                         result: ExpressionResult::Parsed { handle: right, rest: |input|::cursor_advance(stream, rest) },
                                         depth: depth - 1
                                     },
-                                delimiter(rest, code) || |tokens|::compact_is_numeric(code) ->
+                                delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_IDENTIFIER ->
                                     Step::Stop {
                                         result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
                                     },
