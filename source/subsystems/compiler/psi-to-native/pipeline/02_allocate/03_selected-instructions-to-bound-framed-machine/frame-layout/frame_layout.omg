@@ -340,6 +340,8 @@ public machine plan_function_frame_layout(
                                         0u64,
                                         local_count,
                                         low_pres.locals_offset,
+                                        0u64,
+                                        0u64,
                                         stack_align,
                                         local_slots,
                                         out_locals
@@ -641,6 +643,8 @@ machine place_local_slots(
     idx: u64,
     count: u64,
     extent: u64,
+    pad_start: u64,
+    pad_end: u64,
     stack_align: u64,
     local_slots: @[LocalSlotIn],
     out_locals: @mutable [PlacedLocalSlot]
@@ -648,6 +652,7 @@ machine place_local_slots(
     requires idx <= count
     requires count <= local_slots.length
     requires count <= out_locals.length
+    requires pad_start <= pad_end
     requires stack_align > 0u64
     terminates by count - idx
 {
@@ -662,18 +667,58 @@ machine place_local_slots(
                 true -> LocalPlaceRes { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
                 false -> {
                     let eff_align: u64 = min_u64(s_align, stack_align);
-                    let aligned: CheckedU64 = align_up_frame(extent, eff_align);
                     let res_bytes: CheckedU64 = reserved_slot_bytes(s_size, s_align, stack_align);
-                    match !aligned.ok || !res_bytes.ok || aligned.value > 18446744073709551615u64 - res_bytes.value {
+                    match !res_bytes.ok {
                         true -> LocalPlaceRes { status: LAYOUT_ERR_OVERFLOW, extent: extent },
                         false -> {
-                            out_locals[idx] = PlacedLocalSlot {
-                                slot_id: slot.slot_id,
-                                frame_offset_bytes: aligned.value,
-                                size_bytes: slot.byte_size,
-                                alignment_bytes: slot.alignment
-                            };
-                            place_local_slots(idx + 1u64, count, aligned.value + res_bytes.value, stack_align, local_slots, out_locals)
+                            // Mirrors `LocalFramePadding::take` (#17143): consume the high end
+                            // of the latest alignment gap when the full reservation fits at `eff_align`.
+                            let gap_bytes: u64 = pad_end - pad_start;
+                            let fits_padding: bool = eff_align > 0u64 && res_bytes.value <= gap_bytes && ((pad_end - res_bytes.value) % eff_align) == 0u64;
+                            match fits_padding {
+                                true -> {
+                                    let pad_offset: u64 = pad_end - res_bytes.value;
+                                    out_locals[idx] = PlacedLocalSlot {
+                                        slot_id: slot.slot_id,
+                                        frame_offset_bytes: pad_offset,
+                                        size_bytes: slot.byte_size,
+                                        alignment_bytes: slot.alignment
+                                    };
+                                    place_local_slots(idx + 1u64, count, extent, pad_start, pad_offset, stack_align, local_slots, out_locals)
+                                },
+                                false -> {
+                                    let aligned: CheckedU64 = align_up_frame(extent, eff_align);
+                                    match !aligned.ok || aligned.value > 18446744073709551615u64 - res_bytes.value {
+                                        true -> LocalPlaceRes { status: LAYOUT_ERR_OVERFLOW, extent: extent },
+                                        false -> {
+                                            let next_pad_start: u64 = match extent < aligned.value {
+                                                true -> extent,
+                                                false -> pad_start
+                                            };
+                                            let next_pad_end: u64 = match extent < aligned.value {
+                                                true -> aligned.value,
+                                                false -> pad_end
+                                            };
+                                            out_locals[idx] = PlacedLocalSlot {
+                                                slot_id: slot.slot_id,
+                                                frame_offset_bytes: aligned.value,
+                                                size_bytes: slot.byte_size,
+                                                alignment_bytes: slot.alignment
+                                            };
+                                            place_local_slots(
+                                                idx + 1u64,
+                                                count,
+                                                aligned.value + res_bytes.value,
+                                                next_pad_start,
+                                                next_pad_end,
+                                                stack_align,
+                                                local_slots,
+                                                out_locals
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
