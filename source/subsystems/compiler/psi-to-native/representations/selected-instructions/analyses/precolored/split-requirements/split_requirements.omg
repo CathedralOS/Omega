@@ -293,6 +293,43 @@ machine validate_tree_loop(
     }
 }
 
+machine has_duplicate_fragment_block_inner(
+    fragments: @[FragmentSpec],
+    count: u64,
+    block_id: u32,
+    j: u64
+) -> bool
+    requires j <= count
+    terminates by count - j
+{
+    transition (j < count && j < fragments.length) {
+        false -> false,
+        true ->
+            match fragments[j].block_id == block_id {
+                true -> true,
+                false -> has_duplicate_fragment_block_inner(fragments, count, block_id, j + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_fragment_block(
+    fragments: @[FragmentSpec],
+    count: u64,
+    i: u64
+) -> bool
+    requires i <= count
+    terminates by count - i
+{
+    transition (i < count && i < fragments.length) {
+        false -> false,
+        true ->
+            match has_duplicate_fragment_block_inner(fragments, count, fragments[i].block_id, i + 1u64) {
+                true -> true,
+                false -> has_duplicate_fragment_block(fragments, count, i + 1u64)
+            }
+    }
+}
+
 public machine validate_tree_topology(
     fragments: @[FragmentSpec],
     frag_count: u64,
@@ -305,9 +342,17 @@ public machine validate_tree_topology(
     match frag_count == 0u64 || frag_count > fragments.length {
         true -> SPLIT_ERR_MISSING_FRAGMENT,
         false ->
-            match has_duplicate_connector_target(connectors, conn_count, 0u64) {
+            match conn_count > connectors.length {
                 true -> SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK,
-                false -> validate_tree_loop(fragments, frag_count, connectors, conn_count, spans, span_count, slices_out, 0u64, 0u64)
+                false ->
+                    match span_count > spans.length {
+                        true -> SPLIT_ERR_NON_CANONICAL_SPAN,
+                        false ->
+                            match has_duplicate_fragment_block(fragments, frag_count, 0u64) || has_duplicate_connector_target(connectors, conn_count, 0u64) {
+                                true -> SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK,
+                                false -> validate_tree_loop(fragments, frag_count, connectors, conn_count, spans, span_count, slices_out, 0u64, 0u64)
+                            }
+                    }
             }
     }
 }
@@ -385,18 +430,27 @@ public machine cut_index_boundary(
     fixed_count: u64,
     span: LegalitySpanSpec
 ) -> CutBoundaryResult {
-    let found: CutBoundaryResult = scan_fixed_matches(fixed, fixed_count, span.block_id, span.start_point, 0u64, 0u64, 0u64);
-    match found.status != SPLIT_OK {
-        true -> found,
-        false ->
-            match span.candidates_mask == view_bit(found.view_id) {
+    match fixed_count > fixed.length {
+        true -> CutBoundaryResult {
+                status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                site_id: 0u32,
+                view_id: 0u16
+            },
+        false -> {
+            let found: CutBoundaryResult = scan_fixed_matches(fixed, fixed_count, span.block_id, span.start_point, 0u64, 0u64, 0u64);
+            match found.status != SPLIT_OK {
                 true -> found,
-                false -> CutBoundaryResult {
-                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
-                        site_id: 0u32,
-                        view_id: 0u16
+                false ->
+                    match found.view_id < 64u16 && span.candidates_mask != 0u64 && span.candidates_mask == view_bit(found.view_id) {
+                        true -> found,
+                        false -> CutBoundaryResult {
+                                status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                                site_id: 0u32,
+                                view_id: 0u16
+                            }
                     }
             }
+        }
     }
 }
 
@@ -434,11 +488,16 @@ public machine cut_index_require_transition(
     site_id: u32,
     dest_view: u16
 ) -> bool {
-    let m: u64 = count_unique_transition_sources(transitions, trans_count, source_mask, site_id, dest_view, 0u64, 0u64);
-    // Exactly one bit set iff m != 0 && (m & (m - 1)) == 0.
-    match m == 0u64 {
+    match trans_count > transitions.length || dest_view >= 64u16 {
         true -> false,
-        false -> (m & (m - 1u64)) == 0u64
+        false -> {
+            let m: u64 = count_unique_transition_sources(transitions, trans_count, source_mask, site_id, dest_view, 0u64, 0u64);
+            // Exactly one bit set iff m != 0 && (m & (m - 1)) == 0.
+            match m == 0u64 {
+                true -> false,
+                false -> (m & (m - 1u64)) == 0u64
+            }
+        }
     }
 }
 
@@ -707,26 +766,29 @@ machine partition_fragments_loop(
                                         false -> 0u64
                                     };
                                     match frag_idx < closing_scratch.length {
+                                        false -> SplitResult {
+                                                status: SPLIT_ERR_CAPACITY,
+                                                segment_count: 0u64,
+                                                error_point: frag.start_point
+                                            },
                                         true -> {
                                             closing_scratch[frag_idx] = BlockMaskEntry { block_id: frag.block_id, mask: last_mask };
-                                        },
-                                        false -> {
+                                            partition_fragments_loop(
+                                                fragments,
+                                                slices,
+                                                frag_count,
+                                                spans,
+                                                fixed,
+                                                fixed_count,
+                                                transitions,
+                                                trans_count,
+                                                closing_scratch,
+                                                segments_out,
+                                                frag_idx + 1u64,
+                                                sub.segment_count
+                                            )
                                         }
-                                    };
-                                    partition_fragments_loop(
-                                        fragments,
-                                        slices,
-                                        frag_count,
-                                        spans,
-                                        fixed,
-                                        fixed_count,
-                                        transitions,
-                                        trans_count,
-                                        closing_scratch,
-                                        segments_out,
-                                        frag_idx + 1u64,
-                                        sub.segment_count
-                                    )
+                                    }
                                 }
                             }
                         },
@@ -762,26 +824,29 @@ machine partition_fragments_loop(
                                                 false -> 0u64
                                             };
                                             match frag_idx < closing_scratch.length {
+                                                false -> SplitResult {
+                                                        status: SPLIT_ERR_CAPACITY,
+                                                        segment_count: 0u64,
+                                                        error_point: frag.start_point
+                                                    },
                                                 true -> {
                                                     closing_scratch[frag_idx] = BlockMaskEntry { block_id: frag.block_id, mask: last_mask };
-                                                },
-                                                false -> {
+                                                    partition_fragments_loop(
+                                                        fragments,
+                                                        slices,
+                                                        frag_count,
+                                                        spans,
+                                                        fixed,
+                                                        fixed_count,
+                                                        transitions,
+                                                        trans_count,
+                                                        closing_scratch,
+                                                        segments_out,
+                                                        frag_idx + 1u64,
+                                                        sub.segment_count
+                                                    )
                                                 }
-                                            };
-                                            partition_fragments_loop(
-                                                fragments,
-                                                slices,
-                                                frag_count,
-                                                spans,
-                                                fixed,
-                                                fixed_count,
-                                                transitions,
-                                                trans_count,
-                                                closing_scratch,
-                                                segments_out,
-                                                frag_idx + 1u64,
-                                                sub.segment_count
-                                            )
+                                            }
                                         }
                                     }
                                 },
@@ -829,26 +894,30 @@ machine partition_fragments_loop(
                                                                 false -> 0u64
                                                             };
                                                             match frag_idx < closing_scratch.length {
+                                                                false ->
+                                                                    SplitResult {
+                                                                        status: SPLIT_ERR_CAPACITY,
+                                                                        segment_count: 0u64,
+                                                                        error_point: frag.start_point
+                                                                    },
                                                                 true -> {
                                                                     closing_scratch[frag_idx] = BlockMaskEntry { block_id: frag.block_id, mask: last_mask };
-                                                                },
-                                                                false -> {
+                                                                    partition_fragments_loop(
+                                                                        fragments,
+                                                                        slices,
+                                                                        frag_count,
+                                                                        spans,
+                                                                        fixed,
+                                                                        fixed_count,
+                                                                        transitions,
+                                                                        trans_count,
+                                                                        closing_scratch,
+                                                                        segments_out,
+                                                                        frag_idx + 1u64,
+                                                                        sub.segment_count
+                                                                    )
                                                                 }
-                                                            };
-                                                            partition_fragments_loop(
-                                                                fragments,
-                                                                slices,
-                                                                frag_count,
-                                                                spans,
-                                                                fixed,
-                                                                fixed_count,
-                                                                transitions,
-                                                                trans_count,
-                                                                closing_scratch,
-                                                                segments_out,
-                                                                frag_idx + 1u64,
-                                                                sub.segment_count
-                                                            )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -883,20 +952,36 @@ public machine partition_register_splits(
     match topo != SPLIT_OK {
         true -> SplitResult { status: topo, segment_count: 0u64, error_point: 0u32 },
         false ->
-            partition_fragments_loop(
-                fragments,
-                slices_scratch,
-                frag_count,
-                spans,
-                fixed,
-                fixed_count,
-                transitions,
-                trans_count,
-                closing_scratch,
-                segments_out,
-                0u64,
-                0u64
-            )
+            match frag_count > closing_scratch.length {
+                true -> SplitResult {
+                        status: SPLIT_ERR_CAPACITY,
+                        segment_count: 0u64,
+                        error_point: 0u32
+                    },
+                false ->
+                    match fixed_count > fixed.length || trans_count > transitions.length {
+                        true -> SplitResult {
+                                status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                                segment_count: 0u64,
+                                error_point: 0u32
+                            },
+                        false ->
+                            partition_fragments_loop(
+                                fragments,
+                                slices_scratch,
+                                frag_count,
+                                spans,
+                                fixed,
+                                fixed_count,
+                                transitions,
+                                trans_count,
+                                closing_scratch,
+                                segments_out,
+                                0u64,
+                                0u64
+                            )
+                    }
+            }
     }
 }
 
@@ -940,7 +1025,7 @@ machine upsert_closing_domain_loop(
                     closing[count] = BlockDomainEntry { block_id: block_id, domain_index: domain_idx };
                     count + 1u64
                 },
-                false -> count
+                false -> 18446744073709551615u64
             },
         true ->
             match closing[idx].block_id == block_id {
@@ -969,38 +1054,75 @@ machine build_domains_loop(
         false -> DomainBuildResult { status: SPLIT_OK, domain_count: domain_count },
         true -> {
             let seg: SourceSegmentOut = segments[idx];
-            match seg.opening_kind == OPENING_INCOMING_EDGE {
-                true -> {
-                    let parent_dom: u64 = lookup_closing_domain(closing_scratch, closing_count, seg.incoming_source_block, 0u64);
-                    match parent_dom == 18446744073709551615u64 || parent_dom >= domain_count || parent_dom >= domain_masks_out.length {
-                        true -> DomainBuildResult {
-                                status: SPLIT_ERR_MISSING_INCOMING_DOMAIN,
-                                domain_count: 0u64
-                            },
-                        false -> {
-                            let inter: u64 = domain_masks_out[parent_dom] & seg.candidates_mask;
-                            match inter == 0u64 {
+            match seg.candidates_mask == 0u64 {
+                true -> DomainBuildResult {
+                        status: SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION,
+                        domain_count: 0u64
+                    },
+                false ->
+                    match seg.opening_kind {
+                        1u8 -> {
+                            let parent_dom: u64 = lookup_closing_domain(closing_scratch, closing_count, seg.incoming_source_block, 0u64);
+                            match parent_dom == 18446744073709551615u64 || parent_dom >= domain_count || parent_dom >= domain_masks_out.length {
                                 true -> DomainBuildResult {
-                                        status: SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION,
+                                        status: SPLIT_ERR_MISSING_INCOMING_DOMAIN,
                                         domain_count: 0u64
                                     },
                                 false -> {
-                                    domain_masks_out[parent_dom] = inter;
-                                    let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, parent_dom, 0u64);
-                                    build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, idx + 1u64, domain_count, next_cc)
+                                    let inter: u64 = domain_masks_out[parent_dom] & seg.candidates_mask;
+                                    match inter == 0u64 {
+                                        true -> DomainBuildResult {
+                                                status: SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION,
+                                                domain_count: 0u64
+                                            },
+                                        false -> {
+                                            domain_masks_out[parent_dom] = inter;
+                                            let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, parent_dom, 0u64);
+                                            match next_cc == 18446744073709551615u64 {
+                                                true -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+                                                false ->
+                                                    build_domains_loop(
+                                                        segments,
+                                                        seg_count,
+                                                        domain_masks_out,
+                                                        closing_scratch,
+                                                        idx + 1u64,
+                                                        domain_count,
+                                                        next_cc
+                                                    )
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                },
-                false ->
-                    match domain_count < domain_masks_out.length && domain_count < 1000000000u64 {
-                        false -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
-                        true -> {
-                            domain_masks_out[domain_count] = seg.candidates_mask;
-                            let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, domain_count, 0u64);
-                            build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, idx + 1u64, domain_count + 1u64, next_cc)
-                        }
+                        },
+                        0u8 ->
+                            match domain_count < domain_masks_out.length && domain_count < 1000000000u64 {
+                                false -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+                                true -> {
+                                    domain_masks_out[domain_count] = seg.candidates_mask;
+                                    let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, domain_count, 0u64);
+                                    match next_cc == 18446744073709551615u64 {
+                                        true -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+                                        false ->
+                                            build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, idx + 1u64, domain_count + 1u64, next_cc)
+                                    }
+                                }
+                            },
+                        2u8 ->
+                            match domain_count < domain_masks_out.length && domain_count < 1000000000u64 {
+                                false -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+                                true -> {
+                                    domain_masks_out[domain_count] = seg.candidates_mask;
+                                    let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, domain_count, 0u64);
+                                    match next_cc == 18446744073709551615u64 {
+                                        true -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+                                        false ->
+                                            build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, idx + 1u64, domain_count + 1u64, next_cc)
+                                    }
+                                }
+                            },
+                        _ -> DomainBuildResult { status: SPLIT_ERR_NON_CANONICAL_SPAN, domain_count: 0u64 }
                     }
             }
         }
@@ -1013,5 +1135,8 @@ public machine build_home_domains(
     domain_masks_out: @mutable [u64],
     closing_scratch: @mutable [BlockDomainEntry]
 ) -> DomainBuildResult {
-    build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, 0u64, 0u64, 0u64)
+    match seg_count > segments.length {
+        true -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+        false -> build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, 0u64, 0u64, 0u64)
+    }
 }

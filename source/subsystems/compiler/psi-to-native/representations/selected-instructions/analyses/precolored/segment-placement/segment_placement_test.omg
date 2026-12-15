@@ -208,4 +208,56 @@ public machine test_block_closing_table_rehash_and_clear()
     require_ok(|sp|::block_closing_table_insert(@mutable closings, 7u32, 42u64));
     let reused: |sp|::BlockClosingLookup = |sp|::block_closing_table_get(@closings, 7u32);
     require_ok(reused.found && reused.domain_index == 42u64);
+
+    // Forced-queue exhaustion fails closed (returns true/stranded instead of dropping forced domain).
+    let conflicts: [|sp|::ConflictEntry; 2] = [
+        |sp|::ConflictEntry {
+            left_domain: 0u32,
+            left_view: 0u16,
+            right_domain: 1u32,
+            right_view: 0u16
+        },
+        |sp|::ConflictEntry {
+            left_domain: 1u32,
+            left_view: 1u16,
+            right_domain: 2u32,
+            right_view: 1u16
+        }
+    ];
+    mutable retained_cap: [u64; 3] = [0u64, 3u64, 6u64];
+    mutable queued_cap: [bool; 3] = [true, false, false];
+    mutable fd_small: [u32; 1] = [0u32];
+    mutable fv_small: [u16; 1] = [0u16];
+    require_ok(|sp|::propagate_forced(
+        @conflicts[..],
+        2u64,
+        3u64,
+        @mutable retained_cap[..],
+        @mutable queued_cap[..],
+        @mutable fd_small[..],
+        @mutable fv_small[..],
+        1u64
+    ));
+
+    // Undersized clique scratch fails closed on a 3-clique over a 2-view pool.
+    let conflict_masks: [u64; 3] = [6u64, 5u64, 3u64];
+    let tight_retained: [u64; 3] = [3u64, 3u64, 3u64];
+    mutable tiny_scratch: [u32; 2] = [0u32, 0u32];
+    require_ok(|sp|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable tiny_scratch[..]));
+
+    // BlockClosingTable ignores stale slot entries >= entry_count and cleans dirty slots on promotion.
+    mutable stale_tbl: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
+    stale_tbl.entries[0u64] = |sp|::BlockClosingEntry { block_id: 77u32, domain_index: 9u64 };
+    stale_tbl.entry_count = 0u64;
+    stale_tbl.use_slots = true;
+    stale_tbl.slots[0u64] = 1u16;
+    require_ok(!|sp|::block_closing_table_get(@stale_tbl, 77u32).found);
+
+    // Promotion clears pre-existing dirty slots before rehashing.
+    mutable dirty_tbl: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
+    dirty_tbl.slots[0u64] = 99u16;
+    dirty_tbl.slots[1u64] = 99u16;
+    fill_block_closings_loop(@mutable dirty_tbl, 0u64, 20u64);
+    require_ok(dirty_tbl.use_slots && dirty_tbl.entry_count == 20u64);
+    verify_block_closings_loop(@dirty_tbl, 0u64, 20u64);
 }
