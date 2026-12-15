@@ -4,40 +4,53 @@ use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::UseItem;
-use tokens::{PunctuationKind as P, TokenKind};
+use tokens::PunctuationKind;
 
 pub(crate) fn parse_use_item<'tokens, 'source>(
     trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, UseItem> {
-    let (root, mut rest) = if input.at_punctuation(P::LeftBrace) {
+    let (root, mut rest) = if input.at_punctuation(PunctuationKind::LeftBrace) {
         let (root, rest) = input
-            .take_punctuation(P::LeftBrace, "{")?
+            .take_punctuation(PunctuationKind::LeftBrace, "{")?
             .take_identifier()?;
         let rest = rest
-            .take_punctuation(P::RightBrace, "}")?
-            .take_punctuation(P::Slash, "/")?;
+            .take_punctuation(PunctuationKind::RightBrace, "}")?
+            .take_punctuation(PunctuationKind::Slash, "/")?;
         (Some(root), rest)
     } else {
         (None, input)
     };
-    let mut components = HandleSpan::empty();
-    let stem = loop {
-        let beginning = rest;
-        let (component, next) = file_component(rest)?;
-        let implicit_alias = beginning.first_token().is_some_and(|token| {
-            token.kind == TokenKind::Identifier && token.span == component.source_span().span
-        });
-        let is_last = next.at_punctuation(P::Dot);
-        let stem = (is_last && implicit_alias).then(|| component.clone());
-        components.push_contiguous(trees.items.append_identifier_path_member(component));
-        if is_last {
-            rest = next.take_punctuation(P::Dot, ".")?.take_contextual("omg")?;
-            break stem;
-        }
-        rest = next.take_punctuation(P::Slash, "/ or the .omg filename extension")?;
+    let mut item = UseItem {
+        root,
+        ..UseItem::default()
     };
-    let alias = if rest.at_contextual("as") {
+    item.components = trees.items.try_insert_identifier_path_members(|members| {
+        loop {
+            let (component, next) = file_component(rest)?;
+            if next.at_punctuation(PunctuationKind::Dot) {
+                let extension = next.take_punctuation(PunctuationKind::Dot, ".")?;
+                (item.alias, rest) = parse_extension(extension, rest, &component)?;
+                item.span = input.source_span_until(rest);
+                rest = rest.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                members.insert(component);
+                return Ok::<_, ParseError>(());
+            }
+            rest =
+                next.take_punctuation(PunctuationKind::Slash, "/ or the .omg filename extension")?;
+            members.insert(component);
+        }
+    })?;
+    Ok((item, rest))
+}
+
+fn parse_extension<'tokens, 'source>(
+    extension: Input<'tokens, 'source>,
+    stem_start: Input<'tokens, 'source>,
+    stem: &Identifier,
+) -> ParseResult<'tokens, 'source, Identifier> {
+    let rest = extension.take_contextual("omg")?;
+    if rest.at_contextual("as") {
         let at_alias = rest.take_contextual("as")?;
         if !at_alias.at_identifier() {
             return Err(at_alias.error_here_with_kind(
@@ -45,26 +58,14 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
                 "expected a file import alias",
             ));
         }
-        let (alias, next) = at_alias.take_identifier()?;
-        rest = next;
-        alias
-    } else {
-        stem.ok_or_else(|| {
-            rest.error_here_with_kind(
-                diagnostics::ParseRefusalKind::InvalidImport,
-                "this filename needs an explicit file alias (as name)",
-            )
-        })?
-    };
-    Ok((
-        UseItem {
-            qualifiers: HandleSpan::empty(),
-            root,
-            components,
-            alias,
-            span: input.source_span_until(rest),
-        },
-        rest.take_punctuation(P::Semicolon, ";")?,
+        return at_alias.take_identifier();
+    }
+    if stem_start.at_identifier() && stem_start.first_source_span() == Some(stem.source_span()) {
+        return Ok((stem.clone(), rest));
+    }
+    Err(rest.error_here_with_kind(
+        diagnostics::ParseRefusalKind::InvalidImport,
+        "this filename needs an explicit file alias (as name)",
     ))
 }
 
@@ -74,9 +75,8 @@ fn file_component<'tokens, 'source>(
     let mut rest = input;
     let mut end = None;
     while let Some(token) = rest.first_token() {
-        let spelling = rest.spelling(token);
         if end.is_some_and(|end| end != token.span.start)
-            || !language_core::logical_filename::is_component(spelling)
+            || !language_core::logical_filename::is_component(rest.spelling(token))
         {
             break;
         }

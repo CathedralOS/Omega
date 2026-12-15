@@ -459,46 +459,73 @@ fn file_qualifiers_keep_their_enclosing_declaration() {
 }
 
 #[test]
+fn refused_imports_leave_the_identifier_page_ready_for_the_next_file() {
+    let mut trees = SyntaxTrees::new(SourceId(1));
+    let first = Lexer::new("use retained.omg;").tokenize().unwrap();
+    let roots = parse(&mut trees, SourceId(1), &first).unwrap();
+    for source in [
+        "use library/;",
+        "use library/reader.other;",
+        "use library/value-cell.omg;",
+        "use library/reader.omg as machine;",
+        "use library/value-cell.omg as chosen",
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        parse(&mut trees, SourceId(2), &tokens).unwrap_err();
+    }
+    let next = Lexer::new("use library/writer.omg;").tokenize().unwrap();
+    let appended = parse(&mut trees, SourceId(3), &next).unwrap();
+    let Item::Use(retained) = trees.root_item(roots.items[0]) else {
+        panic!("expected the original import");
+    };
+    let Item::Use(writer) = trees.root_item(appended.items[0]) else {
+        panic!("expected the following import");
+    };
+    assert_eq!(
+        writer.components.start().arena_index(),
+        retained.components.start().arena_index() + 1
+    );
+    assert_eq!(
+        writer.components.start().generation(),
+        retained.components.start().generation()
+    );
+    assert_eq!(
+        trees.items.identifier_path_members(retained.components)[0].as_str(&trees),
+        "retained"
+    );
+    let members = trees.items.identifier_path_members(writer.components);
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0].as_str(&trees), "library");
+    assert_eq!(members[1].source_span(), writer.alias.source_span());
+    assert_eq!(writer.alias.as_str(&trees), "writer");
+}
+
+#[test]
 fn file_imports_keep_their_roots_filenames_and_local_aliases() {
-    use syntax_trees::item::UseItem;
-    let text = "use math/vector.omg; use {geometry}/math/value-cell.omg as chosen; use missing/u8.omg; use missing/value.omg as i32;";
+    let text = "use math/vector.omg; use {geometry}/math/value-cell.omg as chosen; use missing/u8.omg; use missing/value.omg as i32; use machine.omg as definitions;";
     let mut trees = SyntaxTrees::new(SourceId(1));
     let tokens = Lexer::new(text).tokenize().unwrap();
     let roots = parse(&mut trees, SourceId(1), &tokens).unwrap();
-    let targets = roots
-        .items
-        .iter()
-        .map(|item| {
-            let Item::Use(UseItem {
-                root,
-                components,
-                alias,
-                ..
-            }) = trees.root_item(*item)
-            else {
-                panic!("expected a file import");
-            };
-            (
-                root.as_ref().map(|root| root.as_str(&trees)),
-                trees
-                    .items
-                    .identifier_path_members(*components)
-                    .iter()
-                    .map(|name| name.as_str(&trees))
-                    .collect::<Vec<_>>(),
-                alias.as_str(&trees),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        targets,
-        [
-            (None, vec!["math", "vector"], "vector"),
-            (Some("geometry"), vec!["math", "value-cell"], "chosen"),
-            (None, vec!["missing", "u8"], "u8"),
-            (None, vec!["missing", "value"], "i32"),
-        ]
-    );
+    let expected = [
+        (None, &["math", "vector"][..], "vector"),
+        (Some("geometry"), &["math", "value-cell"][..], "chosen"),
+        (None, &["missing", "u8"][..], "u8"),
+        (None, &["missing", "value"][..], "i32"),
+        (None, &["machine"][..], "definitions"),
+    ];
+    assert_eq!(roots.items.len(), expected.len());
+    for (handle, (root, components, alias)) in roots.items.iter().zip(expected) {
+        let Item::Use(import) = trees.root_item(*handle) else {
+            panic!("expected a file import");
+        };
+        assert_eq!(import.root.as_ref().map(|name| name.as_str(&trees)), root);
+        let members = trees.items.identifier_path_members(import.components);
+        assert_eq!(members.len(), components.len());
+        for (member, spelling) in members.iter().zip(components) {
+            assert_eq!(member.as_str(&trees), *spelling);
+        }
+        assert_eq!(import.alias.as_str(&trees), alias);
+    }
 }
 
 #[test]

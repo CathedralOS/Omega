@@ -304,6 +304,7 @@ machine parse_extension(
     first: |input|::ParserCursor,
     at: |input|::ParserCursor,
     item: UseItem,
+    stem_start: |input|::ParserCursor,
     stem: |ids|::Identifier
 ) -> ImportResult
     crashes? Trap
@@ -323,8 +324,9 @@ machine parse_extension(
                         }
                     }
                 },
-                stem.kind == |ids|::IDENT_KIND_MISSING -> refuse(stream, rest, ImportStatus::ExplicitAliasRequired),
-                _ -> finish_import(stream, first, rest, item, stem)
+                |input|::cursor_code(stream, stem_start) == |tokens|::KIND_IDENTIFIER && stem.source_span.span.end == (|tokens|::stream_span(stream, stem_start.pos).end as u64) ->
+                    finish_import(stream, first, rest, item, stem),
+                _ -> refuse(stream, rest, ImportStatus::ExplicitAliasRequired)
             }
         }
     }
@@ -335,7 +337,9 @@ machine parse_components(
     stream: @|tokens|::CompactTokenStream,
     first: |input|::ParserCursor,
     at: |input|::ParserCursor,
-    item: UseItem,
+    root: |ids|::Identifier,
+    generation: u32,
+    first_member: u32,
     members: @mutable [|ids|::Identifier],
     used: u32
 ) -> ImportResult
@@ -348,24 +352,23 @@ machine parse_components(
     let index: u64 = used as u64;
     transition {
         rest.pos <= at.pos -> refuse(stream, at, ImportStatus::ExpectedComponent),
-        index >= members.length || used == 4294967295u32 || item.components.count == 4294967295u32 -> refuse(stream, at, ImportStatus::PageFull),
+        index >= members.length || used == 4294967295u32 -> refuse(stream, at, ImportStatus::PageFull),
         _ -> {
-            let member: |ids|::Identifier = name(stream, item.components.start.generation, at, rest);
+            let member: |ids|::Identifier = name(stream, generation, at, rest);
             members[index] = member;
-            mutable updated: UseItem = item;
-            updated.components.count = item.components.count + 1u32;
             let separator: u8 = |input|::cursor_code(stream, rest);
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
             transition {
                 separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT -> {
-                    let stem: |ids|::Identifier = match |input|::cursor_code(stream, at) == |tokens|::KIND_IDENTIFIER && member.source_span.span.end == (span.end as u64) {
-                        true -> member,
-                        false -> |ids|::ident_missing()
+                    let item: UseItem = UseItem {
+                        root: root,
+                        components: |page|::page_handle_span(first_member, used + 1u32, generation),
+                        ..
                     };
-                    parse_extension(source, stream, first, next, updated, stem)
+                    parse_extension(source, stream, first, next, item, at, member)
                 },
                 separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH && next.pos <= next.end && next.end - next.pos < at.end - at.pos ->
-                    parse_components(source, stream, first, next, updated, members, used + 1u32),
+                    parse_components(source, stream, first, next, root, generation, first_member, members, used + 1u32),
                 _ -> refuse(stream, rest, ImportStatus::ExpectedSeparator)
             }
         }
@@ -387,10 +390,8 @@ public machine parse_use_item(
             refuse(stream, first, ImportStatus::InvalidInput),
         used == 4294967295u32 -> refuse(stream, first, ImportStatus::PageFull),
         _ -> {
-            mutable item: UseItem = UseItem { .. };
-            item.components.start = |page|::PageHandle { arena_index: used + 1u32, generation: generation };
             transition |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE {
-                false -> parse_components(source, stream, first, first, item, members, used),
+                false -> parse_components(source, stream, first, first, |ids|::ident_missing(), generation, used, members, used),
                 true -> {
                     let root: |input|::ParserCursor = |input|::cursor_advance(stream, first);
                     let close: |input|::ParserCursor = |input|::cursor_advance(stream, root);
@@ -402,8 +403,7 @@ public machine parse_use_item(
                         |input|::cursor_code(stream, slash) != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH ->
                             refuse(stream, slash, ImportStatus::ExpectedRootSlash),
                         rest.pos <= rest.end -> {
-                            item.root = name(stream, generation, root, close);
-                            parse_components(source, stream, first, rest, item, members, used)
+                            parse_components(source, stream, first, rest, name(stream, generation, root, close), generation, used, members, used)
                         },
                         _ -> refuse(stream, rest, ImportStatus::InvalidInput)
                     }
