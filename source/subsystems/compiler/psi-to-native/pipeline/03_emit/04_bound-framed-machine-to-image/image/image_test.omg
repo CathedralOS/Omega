@@ -111,6 +111,14 @@ public machine test_relocations_patch_and_target_validation(
     require_ok(|rel|::patch_aarch64_add_page_offset(@mutable bufs.text_a[..], 36u64, 12544u64) == |rel|::REL_OK);
     // High opcode byte of ADRP still has bit 31 = 1 and bit 28 = 1 (0x90 base preserved outside mask 0x60ff_ffe0).
     require_ok((bufs.text_a[35u64] & 159u8) == 144u8);
+
+    // Unknown arch is rejected for Absolute64, and unaligned AArch64 instruction offsets/addresses fail closed.
+    require_ok(!|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_ABSOLUTE64, 99u8));
+    require_ok(|rel|::patch_aarch64_adrp(@mutable bufs.text_a[..], 34u64, 4096u64, 12544u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::patch_aarch64_adrp(@mutable bufs.text_a[..], 32u64, 4098u64, 12544u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::patch_aarch64_add_page_offset(@mutable bufs.text_a[..], 38u64, 12544u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::patch_aarch64_branch26(@mutable bufs.text_a[..], 24u64, 8218u64, 4098u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::validate_relative_relocation_target(|rel|::REL_KIND_AARCH64_BRANCH26, @bufs.text_a[..], 26u64, 8192u64, 4096u64) == |rel|::REL_ERR_ALIGNMENT);
 }
 
 public machine test_text_and_data_relocation_envelopes(
@@ -339,8 +347,9 @@ public machine test_imports_thunks_digest_and_builder(
     require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @bufs.text_a[..], 16u64));
     require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401000u64, 0x402018u64) == |it|::THUNK_OK);
     require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @bufs.text_a[..], 16u64));
-    // Unaligned slot address rejects on AArch64.
+    // Unaligned slot address or thunk address rejects on AArch64.
     require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401000u64, 0x402014u64) == |it|::THUNK_ERR_ALIGNMENT);
+    require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401002u64, 0x402018u64) == |it|::THUNK_ERR_ALIGNMENT);
 
     // 2. Closed import program validation (ELF requires resolver when non-empty; duplicate/missing reject).
     let isyms: [|it|::ImportSymbolEntry; 3] = [
@@ -397,6 +406,62 @@ public machine test_imports_thunks_digest_and_builder(
         @locs[..],
         @mutable bufs.seen_slots[..]
     ) == |it|::PROG_ERR_DUPLICATE_IMPORT);
+    // Two distinct symbols claiming the same locator_id breaks bijection and rejects.
+    let dup_loc_rows: [|it|::ImageImportRecord; 2] = [
+        irows[0u64],
+        |it|::ImageImportRecord {
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 },
+            has_plan: true,
+            locator_id: 100u64
+        }
+    ];
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @dup_loc_rows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_DUPLICATE_IMPORT);
+    // Duplicate body in prog_locators rejects as missing exact body.
+    let dup_prog_locs: [u64; 2] = [100u64, 100u64];
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @irows[..],
+        @dup_prog_locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_MISSING_BODY);
+    // Unknown arch or object format rejects even when prog matches image.
+    require_ok(|it|::validate_import_program(
+        99u8,
+        |it|::OBJ_FMT_MACHO,
+        99u8,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @irows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_TARGET_MISMATCH);
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        99u8,
+        |tp|::ARCH_X86_64,
+        99u8,
+        false,
+        @isyms[..],
+        @irows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_TARGET_MISMATCH);
 
     // 3. Strong BLAKE3 symbol-table digest detects same-handle name or offset substitution.
     let pool: [u8; 20] = "mainstateother_entry";
