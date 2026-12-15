@@ -91,6 +91,7 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
             instruction_id: 1u32,
             alternative_key: 0u32,
             offset: 0u64,
+            byte_len: 2u64,
             reference_offset: 2u64,
             branch_kind: |jt|::BRANCH_CONDITIONAL,
             source_block: 1u32,
@@ -106,6 +107,7 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
             instruction_id: 2u32,
             alternative_key: 0u32,
             offset: 2u64,
+            byte_len: 5u64,
             reference_offset: 5u64,
             branch_kind: |jt|::BRANCH_JUMP,
             source_block: 2u32,
@@ -123,6 +125,7 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
             instruction_id: 1u32,
             alternative_key: 0u32,
             offset: 0u64,
+            byte_len: 2u64,
             reference_offset: 2u64,
             branch_kind: |jt|::BRANCH_CONDITIONAL,
             source_block: 1u32,
@@ -190,6 +193,7 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
         instruction_id: 1u32,
         alternative_key: 0u32,
         offset: 0u64,
+        byte_len: 5u64,
         reference_offset: 5u64,
         branch_kind: |jt|::BRANCH_JUMP,
         source_block: 1u32,
@@ -205,6 +209,7 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
         instruction_id: 1u32,
         alternative_key: 0u32,
         offset: 0u64,
+        byte_len: 5u64,
         reference_offset: 5u64,
         branch_kind: |jt|::BRANCH_JUMP,
         source_block: 1u32,
@@ -230,4 +235,124 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
     let ok_before: [|jt|::BranchRow; 1] = [src];
     let bad_ref_after: [|jt|::BranchRow; 1] = [bad_ref_row];
     assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @ok_before[..], @bad_ref_after[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+}
+
+public machine test_elided_fallthrough_jump_into_relay()
+    satisfies JumpThreadingTests::run
+    crashes? Trap
+{
+    // Entry block 0 falls straight into relay block 10 (at offset 0), which jumps to terminal block 30 (at offset 16).
+    let blocks: [|jt|::BlockTrampolineRow; 3] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 0u32,
+            offset: 0u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 10u32,
+            offset: 0u64,
+            is_trampoline: true,
+            trampoline_target_block: 30u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 30u32,
+            offset: 16u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        }
+    ];
+    mutable state_kind: [u8; 4];
+    mutable state_next: [u64; 4];
+    mutable exit_block: [u32; 4];
+    mutable exit_offset: [u64; 4];
+    mutable trail: [u64; 4];
+    mutable exits: [|jt|::TrampolineExit; 4];
+    let rc: u32 = |jt|::resolve_trampoline_exits(
+        @blocks[..],
+        @mutable state_kind[..],
+        @mutable state_next[..],
+        @mutable exit_block[..],
+        @mutable exit_offset[..],
+        @mutable trail[..],
+        @mutable exits[..]
+    );
+    assert_true(rc == |jt|::OK);
+
+    let elided_entry: |jt|::BranchRow = |jt|::BranchRow {
+        instruction_id: 1u32,
+        alternative_key: 0u32,
+        offset: 0u64,
+        byte_len: 0u64,
+        reference_offset: 0u64,
+        branch_kind: |jt|::BRANCH_JUMP,
+        source_block: 0u32,
+        target_block: 10u32,
+        target_offset: 0u64,
+        fallthrough_block: 0u32,
+        fallthrough_offset: 0u64,
+        byte_displacement: 0i64,
+        decoded_target_offset: 0u64,
+        reaches_rel8: true
+    };
+    let cond_before: |jt|::BranchRow = |jt|::BranchRow {
+        instruction_id: 2u32,
+        alternative_key: 0u32,
+        offset: 8u64,
+        byte_len: 2u64,
+        reference_offset: 2u64,
+        branch_kind: |jt|::BRANCH_CONDITIONAL,
+        source_block: 0u32,
+        target_block: 10u32,
+        target_offset: 0u64,
+        fallthrough_block: 30u32,
+        fallthrough_offset: 16u64,
+        byte_displacement: -10i64,
+        decoded_target_offset: 0u64,
+        reaches_rel8: true
+    };
+    let cond_after: |jt|::BranchRow = |jt|::BranchRow {
+        instruction_id: 2u32,
+        alternative_key: 0u32,
+        offset: 8u64,
+        byte_len: 2u64,
+        reference_offset: 2u64,
+        branch_kind: |jt|::BRANCH_CONDITIONAL,
+        source_block: 0u32,
+        target_block: 30u32,
+        target_offset: 16u64,
+        fallthrough_block: 30u32,
+        fallthrough_offset: 16u64,
+        byte_displacement: 6i64,
+        decoded_target_offset: 16u64,
+        reaches_rel8: true
+    };
+
+    // Positive: elided entry jump stays unchanged; encoded conditional redirects (1 commit).
+    let before: [|jt|::BranchRow; 2] = [elided_entry, cond_before];
+    let after: [|jt|::BranchRow; 2] = [elided_entry, cond_after];
+    let vr: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @after[..]);
+    assert_true(vr.code == |jt|::OK);
+    assert_true(vr.usage.rule_evaluations == 2u64);
+    assert_true(vr.usage.commits == 1u64);
+
+    // Negative 1: adding a byte (byte_len = 1) to the elided entry fails validation.
+    mutable forged_after: |jt|::BranchRow = elided_entry;
+    forged_after.byte_len = 1u64;
+    let bad_after_1: [|jt|::BranchRow; 2] = [forged_after, cond_after];
+    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @bad_after_1[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+
+    // Negative 2: nonzero displacement on an elided jump fails validation.
+    mutable bad_disp: |jt|::BranchRow = elided_entry;
+    bad_disp.byte_displacement = 5i64;
+    let bad_before_2: [|jt|::BranchRow; 1] = [bad_disp];
+    let bad_after_2: [|jt|::BranchRow; 1] = [bad_disp];
+    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_2[..], @bad_after_2[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+
+    // Negative 3: zero-byte conditional branch targeting a relay must fail closed.
+    mutable bad_cond: |jt|::BranchRow = cond_before;
+    bad_cond.byte_len = 0u64;
+    let bad_before_3: [|jt|::BranchRow; 1] = [bad_cond];
+    let bad_after_3: [|jt|::BranchRow; 1] = [bad_cond];
+    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_3[..], @bad_after_3[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
 }
