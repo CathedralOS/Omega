@@ -956,11 +956,9 @@ fn posix_indexed_arguments_preserve_original_bytes_across_reads() {
     );
 }
 
-#[test]
-fn macos_indexed_arguments_agree_between_psi_and_native() {
-    let scratch = TemporaryDirectory::create("omega_macos_indexed_arguments", false).unwrap();
+fn indexed_posix_product(root: &Path) -> PathBuf {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run");
-    let product = scratch.path().join("product");
+    let product = root.join("product");
     fs::create_dir(&product).unwrap();
     fs::copy(
         fixtures.join("windows_indexed/main.omg"),
@@ -972,6 +970,31 @@ fn macos_indexed_arguments_agree_between_psi_and_native() {
         product.join("build.omg"),
     )
     .unwrap();
+    product
+}
+
+#[test]
+fn linux_x64_psi_reads_indexed_arguments_from_the_installed_provider() {
+    let scratch = TemporaryDirectory::create("omega_linux_indexed_arguments", false).unwrap();
+    let product = indexed_posix_product(scratch.path());
+    let psi = Command::new(omega_bin())
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .current_dir(&product)
+        .args(["run", "--target", "linux_x86_64", "build.omg", "--"])
+        .args(["notes draft", "", "a\"b", "trail \\", "é😀"])
+        .output()
+        .unwrap();
+    assert!(
+        psi.status.success(),
+        "Linux argument provider: {}",
+        show(&psi)
+    );
+}
+
+#[test]
+fn macos_indexed_arguments_agree_between_psi_and_native() {
+    let scratch = TemporaryDirectory::create("omega_macos_indexed_arguments", false).unwrap();
+    let product = indexed_posix_product(scratch.path());
     let arguments = ["notes draft", "", "a\"b", "trail \\", "é😀"];
     for target in ["macos_arm64", "macos_x86_64"] {
         let native = build_target(&product, target, &scratch.path().join(target));
