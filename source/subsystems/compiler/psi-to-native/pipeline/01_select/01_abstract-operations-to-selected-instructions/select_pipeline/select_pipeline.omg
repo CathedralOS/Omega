@@ -1697,16 +1697,103 @@ machine probe_slp_adjacent_loads(
     }
 }
 
+// Branch fusion can erase the materialized Boolean and its copies only
+// when no instruction or terminator outside this block observes them.
+// Mirror Rust's function-wide use accounting before selecting the branch.
+machine reserve_cross_block_uses(
+    program: @|abstract_ir|::AbstractOperationProgram,
+    state: @mutable BlockSelectionState,
+    current: u64,
+    index: u64,
+    end: u64
+)
+    requires index <= end && end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    terminates by end - index
+{
+    transition index < end {
+        false -> {},
+        true -> {
+            match index != current {
+                true -> {
+                    let block: |abstract_ir|::AbstractBlockEntry = program.blocks[index];
+                    let term: |abstract_ir|::AbstractTerminatorEntry = program.terminators[index];
+                    match term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                        true -> reserve(state, term.value_id),
+                        false -> {}
+                    };
+                    visit(program, state, block.operations_start, block.operations_len);
+                },
+                false -> {}
+            };
+            reserve_cross_block_uses(program, state, current, index + 1, end)
+        }
+    }
+
+    machine visit(
+        program: @|abstract_ir|::AbstractOperationProgram,
+        state: @mutable BlockSelectionState,
+        index: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition remaining != 0 && index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+            true -> {
+                let op: |abstract_ir|::AbstractOperationEntry = program.operations[index];
+                match {
+                    op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
+                        match op.call_arg_count > 0 {
+                            true -> reserve(state, op.call_arg_0),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 1 {
+                            true -> reserve(state, op.call_arg_1),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 2 {
+                            true -> reserve(state, op.call_arg_2),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 3 {
+                            true -> reserve(state, op.call_arg_3),
+                            false -> {}
+                        };
+                    },
+                    op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT -> {},
+                    _ -> {
+                        reserve(state, op.left_value_id);
+                        reserve(state, op.right_value_id);
+                    }
+                };
+                visit(program, state, index + 1, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine reserve(
+        state: @mutable BlockSelectionState,
+        value: u64
+    ) {
+        match value < MAX_TRACKED_VREGS {
+            true -> {
+                state.use_counts[value] = 2;
+            },
+            false -> {}
+        }
+    }
+}
+
 machine select_function_blocks_loop(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
-    parameter_count: u64,
+    block_start: u64,
     block_cursor: u64,
     block_end: u64,
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
-    requires block_cursor <= block_end && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires block_start <= block_cursor && block_cursor <= block_end && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by block_end - block_cursor
 {
     transition block_cursor < block_end {
@@ -1718,6 +1805,7 @@ machine select_function_blocks_loop(
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
                     reset_block_local_state(state);
+                    reserve_cross_block_uses(abstract_program, state, block_cursor, block_start, block_end);
                     let inst_start: u64 = out_selected.instruction_count;
                     let ops_status: u32 = select_block_operations_loop(
                         abstract_program,
@@ -1783,7 +1871,7 @@ machine select_function_blocks_loop(
                                                             };
                                                             select_function_blocks_loop(
                                                                 abstract_program,
-                                                                parameter_count,
+                                                                block_start,
                                                                 block_cursor + 1u64,
                                                                 block_end,
                                                                 state,
@@ -1834,7 +1922,7 @@ machine select_functions_loop(
                             init_block_state(state, fn_entry.parameter_count);
                             let block_status: u32 = select_function_blocks_loop(
                                 abstract_program,
-                                fn_entry.parameter_count,
+                                blocks_start,
                                 blocks_start,
                                 blocks_start + blocks_len,
                                 state,

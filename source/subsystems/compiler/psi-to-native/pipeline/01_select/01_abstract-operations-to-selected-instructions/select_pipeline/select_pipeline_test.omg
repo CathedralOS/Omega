@@ -463,3 +463,64 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
         require_ok(program.terminators[0].taken_target_block == 2 && program.terminators[0].fallthrough_target_block == 3)
     }
 }
+
+public machine test_branch_keeps_cross_block_boolean(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.block_count = 3;
+    bufs.abstract_program.functions[0].row.blocks_len = 3;
+    bufs.abstract_program.blocks[0].row.op_count = 1;
+    bufs.abstract_program.blocks[0].operations_len = 1;
+    bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CMP_EQ,
+        result_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+        left_value_id: 0,
+        right_value_id: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[0] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        value_id: 2,
+        true_target_block: 2,
+        false_target_block: 3,
+        ..
+    };
+    bufs.abstract_program.blocks[1] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow { block_id: 2, .. },
+        operations_start: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[1] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 1,
+        ..
+    };
+    bufs.abstract_program.blocks[2] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow { block_id: 3, op_count: 1, .. },
+        operations_start: 1,
+        operations_len: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[2] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 3,
+        ..
+    };
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MAT_BOOL && bufs.selected_program.instructions[1].destination_vreg == 2);
+    require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
+    bufs.abstract_program.operations[1].right_value_id = 0;
+    bufs.abstract_program.terminators[1].value_id = 2;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
+    bufs.abstract_program.terminators[1].value_id = 1;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.branch_fusions == 1 && bufs.selected_program.blocks[0].instructions_len == 1);
+}
