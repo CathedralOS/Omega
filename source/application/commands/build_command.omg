@@ -199,12 +199,16 @@ public machine parse_source(
                     roots.declares_build_plan = entries.declares_build_plan;
                     roots.authored_entry = entries.authored_entry;
                     roots.malformed = entries.malformed;
-                    transition roots.free_build_machine_count == 0 && roots.free_main_machine_count > 1 {
-                        true -> {
+                    transition {
+                        roots.free_build_machine_count > 1 -> {
+                            source_error(command, "multiple free build machines in ", display_path, "", "", "");
+                            false
+                        },
+                        roots.free_build_machine_count == 0 && roots.free_main_machine_count > 1 -> {
                             source_error(command, "multiple free main machines in ", display_path, "", "", "");
                             false
                         },
-                        false -> true
+                        _ -> true
                     }
                 }
             }
