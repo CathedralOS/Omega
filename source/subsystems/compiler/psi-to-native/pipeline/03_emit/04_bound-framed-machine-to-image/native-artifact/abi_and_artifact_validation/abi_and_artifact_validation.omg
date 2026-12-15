@@ -63,8 +63,8 @@ machine structural_params_match_loop(
         false -> {
             let d: StructuralParamRow = declared[index];
             let r: StructuralParamRow = retained[index];
-            let eq: bool = d.position == index && d.slot_id == r.slot_id && d.structural_type == r.structural_type && d.multiplicity == r.multiplicity
-                && d.access == r.access && d.qualifications_hash == r.qualifications_hash;
+            let eq: bool = d.position == index && r.position == index && d.slot_id == r.slot_id && d.structural_type == r.structural_type && d.multiplicity == r.multiplicity
+                && d.access <= ACCESS_WRITE_ONLY_BORROW && d.access == r.access && d.qualifications_hash == r.qualifications_hash;
             match eq {
                 false -> false,
                 true -> structural_params_match_loop(declared, retained, index + 1u64)
