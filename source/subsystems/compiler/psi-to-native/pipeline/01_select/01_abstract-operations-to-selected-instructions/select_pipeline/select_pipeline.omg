@@ -298,6 +298,58 @@ machine emit_instruction(
     }
 }
 
+machine select_trapping_shift(
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    target_arch: u8,
+    block_id: u64,
+    operation_index: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    let form: |abstract_ir|::TrappingInteger = operation.trapping;
+    let left: bool = form.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT;
+    let ty: u8 = operation.result_scalar_type;
+    let carrier_ok: bool = match form.value_bits {
+        64 -> ty == |abstract_ir|::SCALAR_TYPE_I64 || ty == |abstract_ir|::SCALAR_TYPE_U64,
+        _ ->
+            (form.value_bits == 8 || form.value_bits == 16 || form.value_bits == 32) && (ty == |abstract_ir|::SCALAR_TYPE_I32 || ty == |abstract_ir|::SCALAR_TYPE_U32)
+    };
+    let pos: u64 = out_selected.instruction_count;
+    transition {
+        target_arch != |abstract_ir|::TARGET_ARCH_X86_64 -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+        !carrier_ok || (!left && form.primitive != |abstract_ir|::TRAPPING_SHIFT_RIGHT) || form.psi_operation == 0 || (form.count_bits != 8 && form.count_bits != 16 && form.count_bits != 32 && form.count_bits != 64) || operation.has_immediate || operation.has_obligation || operation.overflow_policy != 0 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
+            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
+        operation.result_value_id == 0 || operation.left_value_id == 0 || operation.right_value_id == 0 || !note_vreg_use(state, operation.left_value_id, block_id, pos) || !note_vreg_use(state, operation.right_value_id, block_id, pos) ->
+            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+        _ -> {
+            let emitted: bool = emit_instruction(
+                out_selected,
+                |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
+                    register_class: operation.register_class,
+                    source_left_vreg: operation.left_value_id,
+                    source_right_vreg: operation.right_value_id,
+                    destination_vreg: operation.result_value_id,
+                    writes_flags: true,
+                    trapping_shift: |selected_ir|::TrappingShift {
+                        psi_operation: form.psi_operation,
+                        left: left,
+                        value_bits: form.value_bits,
+                        value_signed: scalar_is_signed(ty),
+                        count_bits: form.count_bits,
+                        count_signed: form.count_signed
+                    },
+                    ..
+                }
+            );
+            match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0) {
+                true -> |selected_ir|::SELECT_OK,
+                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+            }
+        }
+    }
+}
+
 machine select_single_operation(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     block_id: u64,
@@ -310,9 +362,11 @@ machine select_single_operation(
     let operation: |abstract_ir|::AbstractOperationEntry = abstract_program.operations[operation_index];
     let target_arch: u8 = abstract_program.target_arch;
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
-    match register_class_valid(operation.register_class) {
-        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
-        true -> {
+    match {
+        !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
+        operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
+            select_trapping_shift(@operation, target_arch, block_id, operation_index, state, out_selected),
+        _ -> {
             let op_kind: u8 = operation.operation_kind;
             let emit_pos: u64 = out_selected.instruction_count;
             match op_kind == |abstract_ir|::ADMIT_OP_CONST_INT {

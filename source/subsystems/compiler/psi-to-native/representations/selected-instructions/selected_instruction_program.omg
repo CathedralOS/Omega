@@ -60,6 +60,7 @@ public const SEL_OP_CSEL: u8 = 44u8;
 public const SEL_OP_MNEG: u8 = 45u8;
 public const SEL_OP_UBFX: u8 = 46u8;
 public const SEL_OP_SBFX: u8 = 47u8;
+public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
 
 // Auxiliary tags (`auxiliary_kind`) for saturating 64-bit arithmetic and signed/unsigned division.
 public const SEL_ARITH_WRAPPING: u8 = 0u8;
@@ -140,8 +141,20 @@ public data SelectedBlockEntry [copy] {
     conditional_bool_source: u8;
 }
 
+// The value and count can have different carriers even for one shift.
+// Keep the original Psi operation site through physical register binding.
+public data TrappingShift [copy] {
+    psi_operation: u64;
+    left: bool;
+    value_bits: u16;
+    value_signed: bool;
+    count_bits: u16;
+    count_signed: bool;
+}
+
 public data SelectedInstructionEntry [copy] {
     opcode: u8;
+    trapping_shift: TrappingShift;
     register_class: u8;
     destination_vreg: u64;
     source_left_vreg: u64;

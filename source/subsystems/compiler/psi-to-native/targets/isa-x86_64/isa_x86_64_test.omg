@@ -520,6 +520,32 @@ machine test_byte_loops(
     assert_true(!|mbl|::encode_scan_byte_sequence(|mbl|::PRED_VALID_UTF8, 7u8, 6u8, 4u8, 2u8, 0u8, @mutable bufs.scan_buf[..]).ok);
 }
 
+machine test_trapping_shift_forms(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // Scalar forms use R10, RCX, RAX, R11. Keep both conditional
+    // skips and both UD2 sites in the 64-bit left-shift encoding.
+    let round: |sfe|::AppendResult = |sff|::encode_trapping_shift(true, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(round.ok && round.next_len == 27);
+    assert_true(bufs.sel_buf[0] == 72 && bufs.sel_buf[1] == 131 && bufs.sel_buf[2] == 249 && bufs.sel_buf[3] == 64);
+    assert_true(bufs.sel_buf[4] == 114 && bufs.sel_buf[5] == 2 && bufs.sel_buf[6] == 15 && bufs.sel_buf[7] == 11);
+    assert_true(bufs.sel_buf[13] == 224 && bufs.sel_buf[19] == 235 && bufs.sel_buf[22] == 211);
+    assert_true(bufs.sel_buf[23] == 116 && bufs.sel_buf[24] == 2 && bufs.sel_buf[25] == 15 && bufs.sel_buf[26] == 11);
+    let right: |sfe|::AppendResult = |sff|::encode_trapping_shift(false, true, 8, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(right.ok && right.next_len == 14 && bufs.sel_buf[3] == 8 && bufs.sel_buf[13] == 248);
+    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_shift(true, false, 16, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(narrow.ok && narrow.next_len == 25 && bufs.sel_buf[20] == 16);
+    let signed: |sfe|::AppendResult = |sff|::encode_trapping_shift(true, true, 32, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
+    assert_true(signed.ok && signed.next_len == 24 && bufs.sel_buf[15] == 99);
+    assert_true(!|sff|::encode_trapping_shift(true, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..26]).ok);
+    assert_true(!|sff|::encode_trapping_shift(true, false, 64, 10, 2, 0, 11, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_shift(true, false, 64, 10, 1, 0, 10, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_shift(true, false, 7, 10, 1, 0, 11, @mutable bufs.sel_buf[..]).ok);
+}
+
 machine test_scalar_integer_forms(
     bufs: @mutable IsaX86Bufs
 )
