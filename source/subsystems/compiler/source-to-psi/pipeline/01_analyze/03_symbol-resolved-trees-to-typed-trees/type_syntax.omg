@@ -3857,7 +3857,7 @@ machine type_build_selection(
             let builder: u32 = get_expr_type(typed, expressions.expression_handles[at - 1]);
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
-                !values(expressions, at, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
+                !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
                 _ -> {
                     typed.call_targets[slot] = commit;
                     result_type
@@ -3935,7 +3935,7 @@ machine type_build_selection(
     // follows the designated slot, which has no runtime argument position.
     machine values(
         expressions: @|exprs|::ExpressionTable,
-        at: u64,
+        at: u32,
         description: bool,
         call: u32,
         plan: |selections|::BuildSelectionPlan,
@@ -3946,12 +3946,12 @@ machine type_build_selection(
         start: u64,
         end: u64
     ) -> bool
-        requires at <= 4294967295u64 && index > 0 && index <= arity
+        requires index > 0 && index <= arity
         terminates by arity - index
     {
-        let slot: u64 = at + ((index - 1) as u64) + match description {
-            true -> 1u64,
-            false -> 0u64
+        let slot: u64 = match description {
+            true -> (at as u64) + (index as u64),
+            false -> (at as u64) + ((index - 1) as u64)
         };
         transition {
             index == arity -> true,
