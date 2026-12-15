@@ -680,13 +680,20 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     // Preserve the existing expression-before-statement specialization order.
+    let mut scratch = FamilyArgumentScratch::default();
     for (site, binding, parameter_span) in expression_calls.into_iter().chain(statement_calls) {
         let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
         let record = &records[info.record_index];
         let enclosing_parameters = parameter_symbols.span_or_empty(parameter_span);
-        match classify_site_arguments(program, site, &info.family, enclosing_parameters)? {
+        match classify_site_arguments(
+            program,
+            site,
+            &info.family,
+            enclosing_parameters,
+            &mut scratch,
+        )? {
             CallDispatchKind::StaticRow(row_index) => {
                 let member = program.expression_table.insert(ExpressionNode::Member(
                     TableMemberExpression {
@@ -734,7 +741,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     program,
                     site,
                     binding.callee,
-                    &index_arguments,
+                    index_arguments,
                     dispatch_symbol,
                     dispatch_name,
                 );
@@ -744,19 +751,21 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     Ok(())
 }
 
-fn classify_site_arguments(
+fn classify_site_arguments<'scratch>(
     program: &mut TypedTrees,
     site: Site,
     family: &FiniteCallableFamily,
     enclosing_parameters: &[SymbolHandle],
-) -> Served<CallDispatchKind> {
+    scratch: &'scratch mut FamilyArgumentScratch,
+) -> Served<CallDispatchKind<'scratch>> {
     // Classification can insert expressions. Move the box across the mutable
     // borrow and restore it before propagating a refusal.
     let fields = site
         .static_fields_mut(program)
         .ok_or(Stop::Defect("missing finite-family call site"))?;
     let arguments = std::mem::take(fields.arguments);
-    let dispatch = classify_call_arguments(program, family, &arguments, enclosing_parameters);
+    let dispatch =
+        classify_call_arguments(program, family, &arguments, enclosing_parameters, scratch);
     let fields = site.static_fields_mut(program).ok_or(Stop::Defect(
         "finite-family classification lost the call site",
     ))?;
@@ -831,17 +840,32 @@ fn rewrite_runtime_dispatch(
     }
 }
 
-enum CallDispatchKind {
-    StaticRow(usize),
-    RuntimeValues(Vec<ExpressionHandle>),
+// Reuse the tuple and runtime handle storage across all sites in this pass.
+// An all-static call never needs runtime storage.
+#[derive(Default)]
+struct FamilyArgumentScratch {
+    static_values: Vec<FiniteFamilyValue>,
+    runtime_arguments: Vec<ExpressionHandle>,
 }
 
-fn classify_call_arguments(
+enum CallDispatchKind<'scratch> {
+    StaticRow(usize),
+    RuntimeValues(&'scratch [ExpressionHandle]),
+}
+
+fn classify_call_arguments<'scratch>(
     program: &mut TypedTrees,
     family: &FiniteCallableFamily,
     arguments: &[StaticMachineArgument],
-    enclosing_static_params: &[SymbolHandle],
-) -> Served<CallDispatchKind> {
+    enclosing_parameters: &[SymbolHandle],
+    scratch: &'scratch mut FamilyArgumentScratch,
+) -> Served<CallDispatchKind<'scratch>> {
+    let FamilyArgumentScratch {
+        static_values,
+        runtime_arguments,
+    } = scratch;
+    static_values.clear();
+    runtime_arguments.clear();
     if arguments.len() != family.parameters.len() {
         return Err(Stop::Rejected(format!(
             "finite-family callable expects {} family argument(s), got {}",
@@ -849,47 +873,69 @@ fn classify_call_arguments(
             arguments.len()
         )));
     }
-    let mut static_tuple: Vec<FiniteFamilyValue> = Vec::new();
-    let mut runtime_exprs: Option<Vec<ExpressionHandle>> = None;
-    for (arg_index, (arg, fparam)) in arguments.iter().zip(&family.parameters).enumerate() {
-        let resolved = extract_argument_static_value(program, arg, fparam.carrier);
-        let is_enclosing_static_param =
-            arg.symbol.is_valid() && enclosing_static_params.contains(&arg.symbol);
-        if resolved.is_none() && fparam.is_const && !is_enclosing_static_param {
+    for (argument, parameter) in arguments.iter().zip(&family.parameters) {
+        if let Some(value) = extract_argument_static_value(program, argument, parameter.carrier) {
+            if runtime_arguments.is_empty() {
+                if static_values.is_empty() {
+                    static_values.reserve(arguments.len());
+                }
+                static_values.push(value);
+            } else {
+                runtime_arguments.push(value.to_expression(program, parameter.carrier));
+            }
+            continue;
+        }
+        if parameter.is_const
+            && !(argument.symbol.is_valid() && enclosing_parameters.contains(&argument.symbol))
+        {
             return Err(Stop::Rejected(format!(
                 "cannot pass a runtime value to `const` finite-family parameter `{}`",
-                fparam.name.as_str()
+                parameter.name.as_str()
             )));
         }
-        if let Some(exprs) = runtime_exprs.as_mut() {
-            exprs.push(materialize_runtime_family_argument(
-                program, arg, fparam, resolved,
-            )?);
-            continue;
-        }
-        if let Some(val) = resolved {
-            if static_tuple.is_empty() {
-                static_tuple.reserve(arguments.len());
+        let source = runtime_argument_source(program, argument).ok_or_else(|| {
+            Stop::Rejected(format!(
+                "finite-family runtime argument for `{}` is not a valid value expression",
+                parameter.name.as_str()
+            ))
+        })?;
+        if runtime_arguments.is_empty() {
+            runtime_arguments.reserve(arguments.len());
+            for (value, prefix_parameter) in static_values.drain(..).zip(&family.parameters) {
+                runtime_arguments.push(value.to_expression(program, prefix_parameter.carrier));
             }
-            static_tuple.push(val);
-            continue;
         }
-        let mut exprs = Vec::with_capacity(arguments.len());
-        for (prefix_param, prefix_val) in family.parameters[..arg_index]
-            .iter()
-            .zip(static_tuple.drain(..))
-        {
-            exprs.push(prefix_val.to_expression(program, prefix_param.carrier));
-        }
-        exprs.push(materialize_runtime_family_argument(
-            program, arg, fparam, None,
-        )?);
-        runtime_exprs = Some(exprs);
+        runtime_arguments.push(match source {
+            RuntimeArgumentSource::Expression(expression) => expression,
+            RuntimeArgumentSource::Symbol(symbol) => {
+                let name = argument
+                    .path
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| Identifier::generated(program.symbols.name(symbol)));
+                let mut members = HandleSpan::empty();
+                program
+                    .expression_table
+                    .push_name_path_member(&mut members, name);
+                let mut member_symbols = HandleSpan::empty();
+                program
+                    .expression_table
+                    .push_name_path_member_symbol(&mut member_symbols, symbol);
+                program.expression_table.insert(ExpressionNode::Name(
+                    crate::source_state::expression::TableNamePath::new(
+                        members,
+                        member_symbols,
+                        symbol,
+                        symbol,
+                    ),
+                ))
+            }
+        });
     }
-    if let Some(exprs) = runtime_exprs {
-        return Ok(CallDispatchKind::RuntimeValues(exprs));
+    if !runtime_arguments.is_empty() {
+        return Ok(CallDispatchKind::RuntimeValues(runtime_arguments));
     }
-    let Some(index) = family.row_index(&static_tuple) else {
+    let Some(index) = family.row_index(static_values) else {
         return Err(Stop::Rejected(
             "static argument tuple is not in the declared finite family roster".to_owned(),
         ));
@@ -897,43 +943,37 @@ fn classify_call_arguments(
     Ok(CallDispatchKind::StaticRow(index))
 }
 
-fn materialize_runtime_family_argument(
-    program: &mut TypedTrees,
-    arg: &StaticMachineArgument,
-    fparam: &typed_trees::finite_family::FiniteFamilyParameter,
-    static_val: Option<FiniteFamilyValue>,
-) -> Served<ExpressionHandle> {
-    if let Some(val) = static_val {
-        return Ok(val.to_expression(program, fparam.carrier));
+enum RuntimeArgumentSource {
+    Symbol(SymbolHandle),
+    Expression(ExpressionHandle),
+}
+
+fn runtime_argument_source(
+    program: &TypedTrees,
+    argument: &StaticMachineArgument,
+) -> Option<RuntimeArgumentSource> {
+    if argument.symbol.is_valid() {
+        return Some(RuntimeArgumentSource::Symbol(argument.symbol));
     }
-    if arg.symbol.is_valid() {
-        let name = arg
-            .path
-            .last()
-            .cloned()
-            .unwrap_or_else(|| Identifier::generated(program.symbols.name(arg.symbol)));
-        let path = NamePath::resolved(vec![name], arg.symbol, arg.symbol);
-        return Ok(program.expression_table.insert_name_path(&path));
-    }
-    if arg.type_reference.is_valid()
-        && let TypeReferenceNode::ConstExpression(expr) = *program
+    if program
+        .type_reference_table
+        .contains_type_reference(argument.type_reference)
+        && let TypeReferenceNode::ConstExpression(expression) = *program
             .type_reference_table
-            .type_reference(arg.type_reference)
+            .type_reference(argument.type_reference)
+        && program.expression_table.expression_is_valid(expression)
     {
-        return Ok(expr);
+        return Some(RuntimeArgumentSource::Expression(expression));
     }
-    Err(Stop::Rejected(format!(
-        "finite-family runtime argument for `{}` is not a valid value expression",
-        fparam.name.as_str()
-    )))
+    None
 }
 
 fn extract_argument_static_value(
     program: &TypedTrees,
-    arg: &StaticMachineArgument,
+    argument: &StaticMachineArgument,
     carrier: FiniteFamilyCarrier,
 ) -> Option<FiniteFamilyValue> {
-    if let Some(literal) = &arg.const_literal
+    if let Some(literal) = &argument.const_literal
         && let FiniteFamilyCarrier::Integer(landed) = carrier
     {
         let value = literal.value_bignum()?;
@@ -942,16 +982,16 @@ fn extract_argument_static_value(
         }
         return None;
     }
-    if arg.type_reference.is_valid()
-        && let Some(val) = program.extract_static_family_value(arg.type_reference, carrier)
+    if argument.type_reference.is_valid()
+        && let Some(value) = program.extract_static_family_value(argument.type_reference, carrier)
     {
-        return Some(val);
+        return Some(value);
     }
-    if let Some(val) = program.extract_const_symbol_family_value(arg.symbol, carrier) {
-        return Some(val);
+    if let Some(value) = program.extract_const_symbol_family_value(argument.symbol, carrier) {
+        return Some(value);
     }
-    if carrier == FiniteFamilyCarrier::Boolean && arg.path.len() == 1 {
-        match arg.path[0].as_str() {
+    if carrier == FiniteFamilyCarrier::Boolean && argument.path.len() == 1 {
+        match argument.path[0].as_str() {
             "true" => return Some(FiniteFamilyValue::Boolean(true)),
             "false" => return Some(FiniteFamilyValue::Boolean(false)),
             _ => {}
@@ -1253,6 +1293,102 @@ mod tests {
     use crate::source_state::types::{TypeReferenceNode, TypeReferenceTable};
 
     #[test]
+    fn family_arguments_reuse_storage_across_wide_static_and_runtime_calls() {
+        use super::*;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::SymbolNameRef;
+        use typed_trees::finite_family::{FiniteFamilyParameter, FiniteFamilyRow};
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let symbol = builder
+            .insert_children(
+                root,
+                [(SymbolKind::Parameter, SymbolNameRef::Static("visible"))],
+            )
+            .handle_at(0);
+        let mut program = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let mut scratch = FamilyArgumentScratch::default();
+        let parameter = FiniteFamilyParameter {
+            symbol: SymbolHandle::invalid(),
+            name: Identifier::generated("enabled"),
+            carrier: FiniteFamilyCarrier::Boolean,
+            type_reference: TypeReferenceHandle::invalid(),
+            is_const: false,
+        };
+        let mut family = FiniteCallableFamily {
+            parameters: vec![parameter; 17],
+            rows: vec![FiniteFamilyRow {
+                values: vec![FiniteFamilyValue::Boolean(true); 17],
+            }],
+        };
+        let enabled = StaticMachineArgument {
+            path: Box::new([Identifier::generated("true")]),
+            ..Default::default()
+        };
+        let mut arguments = vec![enabled.clone(); 17];
+        assert!(matches!(
+            classify_call_arguments(&mut program, &family, &arguments, &[], &mut scratch),
+            Ok(CallDispatchKind::StaticRow(0))
+        ));
+        let tuple_storage = scratch.static_values.as_ptr();
+        assert_eq!(scratch.runtime_arguments.capacity(), 0);
+        arguments[8] = StaticMachineArgument {
+            symbol,
+            ..Default::default()
+        };
+        family.parameters[8].is_const = true;
+        let Ok(CallDispatchKind::RuntimeValues(handles)) =
+            classify_call_arguments(&mut program, &family, &arguments, &[symbol], &mut scratch)
+        else {
+            panic!("enclosing parameter should select runtime dispatch");
+        };
+        assert_eq!(handles.len(), 17);
+        assert!(matches!(
+            program.expression_table.expression(handles[7]),
+            ExpressionNode::Boolean(true)
+        ));
+        assert_eq!(
+            program
+                .expression_table
+                .single_name_member(handles[8])
+                .unwrap()
+                .1
+                .as_str(),
+            "visible"
+        );
+        assert!(matches!(
+            program.expression_table.expression(handles[9]),
+            ExpressionNode::Boolean(true)
+        ));
+        let runtime_storage = handles.as_ptr();
+        arguments[8] = enabled;
+        assert!(matches!(
+            classify_call_arguments(&mut program, &family, &arguments, &[], &mut scratch),
+            Ok(CallDispatchKind::StaticRow(0))
+        ));
+        assert_eq!(scratch.static_values.as_ptr(), tuple_storage);
+        assert!(scratch.runtime_arguments.is_empty());
+        assert_eq!(scratch.runtime_arguments.as_ptr(), runtime_storage);
+
+        // A stale reference is the first failure, ahead of a later const violation.
+        arguments[1] = StaticMachineArgument {
+            type_reference: TypeReferenceHandle::from_parts(13, 1),
+            ..Default::default()
+        };
+        arguments[8] = StaticMachineArgument::default();
+        let before = program.expression_table.expression_count();
+        assert!(matches!(
+            classify_call_arguments(&mut program, &family, &arguments, &[], &mut scratch),
+            Err(Stop::Rejected(reason)) if reason.contains("not a valid value expression")
+        ));
+        assert_eq!(program.expression_table.expression_count(), before);
+    }
+
+    #[test]
     fn runtime_dispatch_keeps_static_arguments_on_refusal() {
         use super::*;
         let mut program = TypedTrees::default();
@@ -1268,8 +1404,14 @@ mod tests {
                 machine_arguments: arguments,
                 ..Default::default()
             })));
-        let result =
-            classify_site_arguments(&mut program, Site::Expression(expression), &family, &[]);
+        let mut scratch = FamilyArgumentScratch::default();
+        let result = classify_site_arguments(
+            &mut program,
+            Site::Expression(expression),
+            &family,
+            &[],
+            &mut scratch,
+        );
         assert!(matches!(result, Err(Stop::Rejected(_))));
         let call = program.expression_table.call_node(expression).unwrap();
         assert_eq!(call.machine_arguments.len(), 1);

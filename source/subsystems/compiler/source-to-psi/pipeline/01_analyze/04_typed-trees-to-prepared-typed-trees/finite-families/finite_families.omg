@@ -168,219 +168,180 @@ public machine callable_contract_of(
     peel_callable_loop(type_references, carrier, carrier, 0u64)
 }
 
-machine slice_contains_u32(
-    items: @[u32],
+machine contains_symbol(
+    symbols: @[u32],
     target: u32,
-    i: u64
+    position: u64
 ) -> bool
-    requires i <= items.length
-    terminates by items.length - i
+    requires position <= symbols.length
+    terminates by symbols.length - position
 {
-    transition i < items.length {
-        true -> {
-            transition items[i] == target {
+    transition position < symbols.length {
+        false -> false,
+        true ->
+            match symbols[position] == target {
                 true -> true,
-                _ -> slice_contains_u32(items, target, i + 1u64)
+                false -> contains_symbol(symbols, target, position + 1u64)
             }
-        },
-        _ -> false
     }
 }
 
-machine check_const_gating(
-    params: @[FamilyParamSpec],
-    args: @[FamilyCallArg],
-    enclosing_static_params: @[u32],
-    i: u64,
-    all_static: bool
+machine argument_plan(
+    type_references: @[TypeRefEntry],
+    argument: FamilyCallArg
+) -> RuntimeArgPlan {
+    let type_index: u64 = argument.type_ref_id as u64;
+    match {
+        argument.has_static_value -> RuntimeArgPlan {
+                source_kind: ARG_SOURCE_STATIC_LIT,
+                value_or_id: argument.static_value
+            },
+        argument.symbol_valid -> RuntimeArgPlan {
+                source_kind: ARG_SOURCE_SYMBOL,
+                value_or_id: argument.symbol_id as u64
+            },
+        argument.type_ref_valid && type_index < type_references.length -> {
+            let reference: TypeRefEntry = type_references[type_index];
+            match reference.kind == TY_NODE_CONST_EXPR {
+                true -> RuntimeArgPlan {
+                        source_kind: ARG_SOURCE_CONST_EXPR,
+                        value_or_id: reference.payload as u64
+                    },
+                false -> RuntimeArgPlan { .. }
+            }
+        },
+        _ -> RuntimeArgPlan { .. }
+    }
+}
+
+// Preserve the first refusal in argument order. Only unresolved const
+// parameters need a search through the enclosing machine's symbols.
+machine classify_arguments_loop(
+    type_references: @[TypeRefEntry],
+    parameters: @[FamilyParamSpec],
+    arguments: @[FamilyCallArg],
+    enclosing_parameters: @[u32],
+    position: u64,
+    has_runtime_argument: bool
 ) -> u8
-    requires i <= args.length, args.length == params.length
-    terminates by args.length - i
+    requires position <= arguments.length, arguments.length == parameters.length
+    terminates by arguments.length - position
 {
-    transition i < args.length {
+    transition position < arguments.length {
+        false ->
+            match has_runtime_argument {
+                true -> DISPATCH_RUNTIME_VALUES,
+                false -> DISPATCH_STATIC_ROW
+            },
         true -> {
-            let arg: FamilyCallArg = args[i];
-            let p: FamilyParamSpec = params[i];
-            let is_enclosing: bool = arg.symbol_valid && slice_contains_u32(enclosing_static_params, arg.symbol_id, 0u64);
-            transition !arg.has_static_value && p.is_const && !is_enclosing {
-                true -> DISPATCH_ERR_CONST_RUNTIME,
-                _ -> check_const_gating(params, args, enclosing_static_params, i + 1u64, all_static && arg.has_static_value)
+            let argument: FamilyCallArg = arguments[position];
+            match {
+                argument.has_static_value ->
+                    classify_arguments_loop(type_references, parameters, arguments, enclosing_parameters, position + 1u64, has_runtime_argument),
+                parameters[position].is_const && (!argument.symbol_valid || !contains_symbol(enclosing_parameters, argument.symbol_id, 0u64)) ->
+                    DISPATCH_ERR_CONST_RUNTIME,
+                argument_plan(type_references, argument).source_kind == 0u8 -> DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                _ -> classify_arguments_loop(type_references, parameters, arguments, enclosing_parameters, position + 1u64, true)
             }
-        },
-        _ ->
-            match all_static {
-                true -> DISPATCH_STATIC_ROW,
-                _ -> DISPATCH_RUNTIME_VALUES
-            }
+        }
     }
 }
 
-machine row_matches_tuple(
-    roster_values: @[u64],
-    row_base: u64,
-    args: @[FamilyCallArg],
-    j: u64
+machine row_matches_arguments(
+    arguments: @[FamilyCallArg],
+    row: @[u64],
+    position: u64
 ) -> bool
-    requires j <= args.length, row_base <= roster_values.length
-    terminates by args.length - j
+    requires arguments.length == row.length, position <= arguments.length
+    terminates by arguments.length - position
 {
-    transition j < args.length {
-        true -> {
-            transition j < roster_values.length - row_base {
-                true -> {
-                    let pos: u64 = row_base + j;
-                    transition roster_values[pos] == args[j].static_value {
-                        true -> row_matches_tuple(roster_values, row_base, args, j + 1u64),
-                        _ -> false
-                    }
-                },
-                _ -> false
+    transition position < arguments.length {
+        false -> true,
+        true ->
+            match arguments[position].static_value == row[position] {
+                true -> row_matches_arguments(arguments, row, position + 1u64),
+                false -> false
             }
-        },
-        _ -> true
     }
 }
 
 machine find_roster_row(
+    arguments: @[FamilyCallArg],
     roster_values: @[u64],
     row_count: u64,
-    param_count: u64,
-    args: @[FamilyCallArg],
-    row_idx: u64,
-    row_base: u64
+    row_index: u64,
+    row_offset: u64
 ) -> u64
-    requires row_idx <= row_count, args.length == param_count
-    terminates by row_count - row_idx
+    requires row_index <= row_count, row_offset <= roster_values.length
+    ensures result <= row_count
+    terminates by row_count - row_index
 {
-    transition row_idx < row_count && row_base <= roster_values.length && param_count <= roster_values.length - row_base {
+    transition row_index < row_count && arguments.length <= roster_values.length - row_offset {
+        false -> row_count,
         true -> {
-            transition row_matches_tuple(roster_values, row_base, args, 0u64) {
-                true -> row_idx,
-                _ -> find_roster_row(roster_values, row_count, param_count, args, row_idx + 1u64, row_base + param_count)
+            let row_end: u64 = row_offset + arguments.length;
+            match row_matches_arguments(arguments, @roster_values[row_offset..row_end], 0u64) {
+                true -> row_index,
+                false -> find_roster_row(arguments, roster_values, row_count, row_index + 1u64, row_end)
             }
-        },
-        _ -> row_count
+        }
     }
 }
 
-machine build_runtime_plans(
-    type_refs: @[TypeRefEntry],
-    args: @[FamilyCallArg],
-    out_plans: @mutable [RuntimeArgPlan],
-    i: u64
-) -> bool
-    requires i <= args.length, args.length <= out_plans.length
-    terminates by args.length - i
+machine write_runtime_plans(
+    type_references: @[TypeRefEntry],
+    arguments: @[FamilyCallArg],
+    plans: @mutable [RuntimeArgPlan],
+    position: u64
+)
+    requires position <= arguments.length, arguments.length <= plans.length
+    terminates by arguments.length - position
 {
-    transition i < args.length {
+    transition position < arguments.length {
+        false -> {},
         true -> {
-            let arg: FamilyCallArg = args[i];
-            transition {
-                arg.has_static_value -> {
-                    out_plans[i] = RuntimeArgPlan {
-                        source_kind: ARG_SOURCE_STATIC_LIT,
-                        value_or_id: arg.static_value
-                    };
-                    build_runtime_plans(type_refs, args, out_plans, i + 1u64)
-                },
-                arg.symbol_valid -> {
-                    out_plans[i] = RuntimeArgPlan {
-                        source_kind: ARG_SOURCE_SYMBOL,
-                        value_or_id: arg.symbol_id as u64
-                    };
-                    build_runtime_plans(type_refs, args, out_plans, i + 1u64)
-                },
-                arg.type_ref_valid -> {
-                    let tidx: u64 = arg.type_ref_id as u64;
-                    transition tidx < type_refs.length {
-                        true -> {
-                            let node: TypeRefEntry = type_refs[tidx];
-                            transition node.kind == TY_NODE_CONST_EXPR {
-                                true -> {
-                                    out_plans[i] = RuntimeArgPlan {
-                                        source_kind: ARG_SOURCE_CONST_EXPR,
-                                        value_or_id: node.payload as u64
-                                    };
-                                    build_runtime_plans(type_refs, args, out_plans, i + 1u64)
-                                },
-                                _ -> false
-                            }
-                        },
-                        _ -> false
-                    }
-                },
-                _ -> false
-            }
-        },
-        _ -> true
+            plans[position] = argument_plan(type_references, arguments[position]);
+            write_runtime_plans(type_references, arguments, plans, position + 1u64)
+        }
     }
 }
 
-// 1:1 port of `classify_call_arguments`:
-// checks arity, enforces `const` parameter gating (allowing enclosing static
-// parameters), resolves all-static tuples against `roster_values` (row-major
-// `row_count * params.length`), or emits runtime argument plans.
 public machine classify_call_arguments(
-    type_refs: @[TypeRefEntry],
-    params: @[FamilyParamSpec],
+    type_references: @[TypeRefEntry],
+    parameters: @[FamilyParamSpec],
     roster_values: @[u64],
     row_count: u64,
-    args: @[FamilyCallArg],
-    enclosing_static_params: @[u32],
-    out_plans: @mutable [RuntimeArgPlan]
-) -> DispatchClassification {
-    transition args.length != params.length {
-        true -> DispatchClassification {
-                kind: DISPATCH_ERR_ARITY,
-                row_index: 0u64,
-                runtime_arg_count: 0u64
-            },
-        _ -> {
-            let mode: u8 = check_const_gating(params, args, enclosing_static_params, 0u64, true);
-            transition {
-                mode == DISPATCH_ERR_CONST_RUNTIME -> DispatchClassification {
-                        kind: DISPATCH_ERR_CONST_RUNTIME,
-                        row_index: 0u64,
-                        runtime_arg_count: 0u64
-                    },
+    arguments: @[FamilyCallArg],
+    enclosing_parameters: @[u32],
+    plans: @mutable [RuntimeArgPlan]
+) -> DispatchClassification
+    ensures result.runtime_arg_count <= plans.length
+{
+    match arguments.length != parameters.length {
+        true -> DispatchClassification { kind: DISPATCH_ERR_ARITY, .. },
+        false -> {
+            let mode: u8 = classify_arguments_loop(type_references, parameters, arguments, enclosing_parameters, 0u64, false);
+            match {
                 mode == DISPATCH_STATIC_ROW -> {
-                    let row_idx: u64 = find_roster_row(roster_values, row_count, params.length, args, 0u64, 0u64);
-                    transition row_idx < row_count {
-                        true -> DispatchClassification {
-                                kind: DISPATCH_STATIC_ROW,
-                                row_index: row_idx,
-                                runtime_arg_count: 0u64
-                            },
-                        _ -> DispatchClassification {
-                                kind: DISPATCH_ERR_NOT_IN_ROSTER,
-                                row_index: 0u64,
-                                runtime_arg_count: 0u64
-                            }
+                    let selected: u64 = find_roster_row(arguments, roster_values, row_count, 0u64, 0u64);
+                    match selected < row_count {
+                        true -> DispatchClassification { kind: DISPATCH_STATIC_ROW, row_index: selected, .. },
+                        false -> DispatchClassification { kind: DISPATCH_ERR_NOT_IN_ROSTER, .. }
                     }
                 },
-                _ -> {
-                    transition args.length <= out_plans.length {
+                mode == DISPATCH_RUNTIME_VALUES ->
+                    match arguments.length <= plans.length {
+                        false -> DispatchClassification { kind: DISPATCH_ERR_INVALID_RUNTIME_ARG, .. },
                         true -> {
-                            transition build_runtime_plans(type_refs, args, out_plans, 0u64) {
-                                true -> DispatchClassification {
-                                        kind: DISPATCH_RUNTIME_VALUES,
-                                        row_index: 0u64,
-                                        runtime_arg_count: args.length
-                                    },
-                                _ -> DispatchClassification {
-                                        kind: DISPATCH_ERR_INVALID_RUNTIME_ARG,
-                                        row_index: 0u64,
-                                        runtime_arg_count: 0u64
-                                    }
+                            write_runtime_plans(type_references, arguments, plans, 0u64);
+                            DispatchClassification {
+                                kind: DISPATCH_RUNTIME_VALUES,
+                                runtime_arg_count: arguments.length,
+                                ..
                             }
-                        },
-                        _ -> DispatchClassification {
-                                kind: DISPATCH_ERR_INVALID_RUNTIME_ARG,
-                                row_index: 0u64,
-                                runtime_arg_count: 0u64
-                            }
-                    }
-                }
+                        }
+                    },
+                _ -> DispatchClassification { kind: mode, .. }
             }
         }
     }

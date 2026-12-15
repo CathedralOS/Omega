@@ -97,6 +97,47 @@ public machine test_contract_table_and_callable_peeling()
     assert_true(!miss_id.found && miss_id.slot == 2u64);
 }
 
+public machine test_first_invalid_argument_precedes_a_later_const_refusal()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let parameters: [|ff|::FamilyParamSpec; 3] = [
+        |ff|::FamilyParamSpec { .. },
+        |ff|::FamilyParamSpec { .. },
+        |ff|::FamilyParamSpec { is_const: true, .. }
+    ];
+    let arguments: [|ff|::FamilyCallArg; 3] = [
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 33u64, .. },
+        |ff|::FamilyCallArg { type_ref_valid: true, type_ref_id: 2u32, .. },
+        |ff|::FamilyCallArg { symbol_valid: true, symbol_id: 44u32, .. }
+    ];
+    let references: [|ff|::TypeRefEntry; 0] = [];
+    let roster: [u64; 0] = [];
+    let enclosing: [u32; 0] = [];
+    mutable plans: [|ff|::RuntimeArgPlan; 3];
+    plans[0] = |ff|::RuntimeArgPlan { source_kind: |ff|::ARG_SOURCE_SYMBOL, value_or_id: 77u64 };
+    let refused: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(refused.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && refused.runtime_arg_count == 0u64);
+    let invalid_tail: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..2],
+        @roster[..],
+        0u64,
+        @arguments[..2],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(invalid_tail.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 77u64);
+}
+
 public machine test_classify_call_arguments_static_runtime_and_refusals()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
