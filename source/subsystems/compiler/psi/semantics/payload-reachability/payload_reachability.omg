@@ -78,40 +78,46 @@ public machine require_term(
     match !conds.feasible {
         true -> conds,
         _ ->
-            match term.kind == TERM_CONST {
-                true ->
+            match term.kind {
+                0u32 -> conds,
+                1u32 ->
                     match term.const_val == polarity {
                         true -> conds,
                         _ -> BoolConds { feasible: false, present: 0u64, values: 0u64 }
                     },
-                _ ->
-                    match term.kind == TERM_VAR || term.kind == TERM_NOT_VAR {
-                        true -> {
-                            let req_val: bool = match term.kind == TERM_NOT_VAR {
-                                true -> !polarity,
-                                _ -> polarity
-                            };
-                            let bit: u64 = bit_u64(term.var_bit);
-                            let already: bool = (conds.present & bit) != 0u64;
-                            let prev_val: bool = (conds.values & bit) != 0u64;
-                            match already && prev_val != req_val {
-                                true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-                                _ -> {
-                                    let next_vals: u64 = match req_val {
-                                        true -> conds.values | bit,
-                                        _ -> conds.values & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit)
-                                    };
-                                    BoolConds {
-                                        feasible: true,
-                                        present: conds.present | bit,
-                                        values: next_vals
-                                    }
-                                }
-                            }
-                        },
-                        _ -> conds
-                    }
+                2u32 -> require_var_term(conds, term.var_bit, polarity),
+                3u32 -> require_var_term(conds, term.var_bit, !polarity),
+                _ -> BoolConds { feasible: false, present: 0u64, values: 0u64 }
             }
+    }
+
+    machine require_var_term(
+        conds: BoolConds,
+        var_bit: u64,
+        req_val: bool
+    ) -> BoolConds {
+        match var_bit >= 64u64 {
+            true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
+            _ -> {
+                let bit: u64 = bit_u64(var_bit);
+                let already: bool = (conds.present & bit) != 0u64;
+                let prev_val: bool = (conds.values & bit) != 0u64;
+                match already && prev_val != req_val {
+                    true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
+                    _ -> {
+                        let next_vals: u64 = match req_val {
+                            true -> conds.values | bit,
+                            _ -> conds.values & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit)
+                        };
+                        BoolConds {
+                            feasible: true,
+                            present: conds.present | bit,
+                            values: next_vals
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -121,8 +127,13 @@ public machine meet_conds(
     a: BoolConds,
     b: BoolConds
 ) -> BoolConds {
-    let common: u64 = a.present & b.present & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (a.values ^ b.values));
-    BoolConds { feasible: true, present: common, values: a.values & common }
+    match !a.feasible || !b.feasible {
+        true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
+        _ -> {
+            let common: u64 = a.present & b.present & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (a.values ^ b.values));
+            BoolConds { feasible: true, present: common, values: a.values & common }
+        }
+    }
 }
 
 /// 1:1 port of `QueryFlow::before_edge`.
@@ -132,7 +143,8 @@ public machine before_edge(
     bindings: @[EdgeBinding],
     after: BoolConds
 ) -> BoolConds {
-    match !after.feasible || edge.src >= positions.length || edge.dst >= positions.length {
+    let bad_bindings: bool = edge.dst_is_block_entry && (edge.bindings_start > bindings.length || edge.bindings_len > bindings.length - edge.bindings_start);
+    match !after.feasible || edge.src >= positions.length || edge.dst >= positions.length || bad_bindings {
         true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
         _ -> {
             let dst_params: u64 = positions[edge.dst].param_mask;
@@ -182,17 +194,26 @@ public machine before_edge(
         transition offset < len {
             false -> acc,
             true ->
-                match !acc.feasible || start > bindings.length || offset >= bindings.length - start {
+                match !acc.feasible {
                     true -> acc,
-                    _ -> {
-                        let b: EdgeBinding = bindings[start + offset];
-                        let pbit: u64 = bit_u64(b.param_bit);
-                        let next_acc: BoolConds = match (after.present & pbit) != 0u64 {
-                            true -> require_term(acc, b.actual, (after.values & pbit) != 0u64),
-                            _ -> acc
-                        };
-                        apply_bindings(bindings, start, len, after, next_acc, offset + 1u64)
-                    }
+                    _ ->
+                        match start > bindings.length || offset >= bindings.length - start {
+                            true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
+                            _ -> {
+                                let b: EdgeBinding = bindings[start + offset];
+                                match b.param_bit >= 64u64 {
+                                    true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
+                                    _ -> {
+                                        let pbit: u64 = bit_u64(b.param_bit);
+                                        let next_acc: BoolConds = match (after.present & pbit) != 0u64 {
+                                            true -> require_term(acc, b.actual, (after.values & pbit) != 0u64),
+                                            _ -> acc
+                                        };
+                                        apply_bindings(bindings, start, len, after, next_acc, offset + 1u64)
+                                    }
+                                }
+                            }
+                        }
                 }
         }
     }
@@ -207,10 +228,10 @@ public machine predecessors_backward(
     has_any_predicates: bool,
     query: u64
 ) -> ReachSet {
-    match positions.length > MAX_POSITIONS || edges.length > MAX_EDGES || query >= positions.length {
+    match positions.length > MAX_POSITIONS || edges.length > MAX_EDGES || query >= positions.length || !edges_in_bounds(edges, positions.length, 0u64) {
         true -> ReachSet { positions: 0u64, edges: 0u64 },
         _ ->
-            match !has_any_predicates {
+            match !has_any_predicates && !edges_have_predicate(edges, 0u64) {
                 true -> fast_bfs(edges, bit_u64(query), 0u64, bit_u64(query), 0u64, MAX_POSITIONS),
                 _ -> {
                     let z: BoolConds = empty_conds();
@@ -254,6 +275,43 @@ public machine predecessors_backward(
                     pred_worklist(positions, edges, bindings, @mutable conds[..], init_seen, 0u64, init_seen, init_rank, init_q)
                 }
             }
+    }
+
+    machine edges_in_bounds(
+        edges: @[FlowEdgeDesc],
+        pos_len: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> true,
+            true -> {
+                let e: FlowEdgeDesc = edges[idx];
+                match e.src < pos_len && e.dst < pos_len {
+                    true -> edges_in_bounds(edges, pos_len, idx + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine edges_have_predicate(
+        edges: @[FlowEdgeDesc],
+        idx: u64
+    ) -> bool
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> false,
+            true ->
+                match edges[idx].has_predicate {
+                    true -> true,
+                    _ -> edges_have_predicate(edges, idx + 1u64)
+                }
+        }
     }
 
     machine fast_step(
@@ -521,12 +579,42 @@ public machine compatible_frontier(
     current: ReachSet,
     previous: ReachSet
 ) -> FrontierResult {
-    match edges_compatible(edges, current, previous, 0u64) {
-        false -> FrontierResult { compatible: false, frontier: 0u64 },
-        _ -> FrontierResult {
-                compatible: true,
-                frontier: collect_frontier(edges, current, previous, 0u64, 0u64)
+    match edges.length > MAX_EDGES || !edges_endpoints_valid(edges, 0u64) {
+        true -> FrontierResult { compatible: false, frontier: 0u64 },
+        _ -> {
+            let valid_edge_mask: u64 = match edges.length < 64u64 {
+                true -> (1u64 << edges.length) - 1u64,
+                _ -> 0xFFFF_FFFF_FFFF_FFFFu64
+            };
+            let invalid_edge_mask: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 ^ valid_edge_mask;
+            let stray_bits: bool = (current.edges & invalid_edge_mask) != 0u64 || (previous.edges & invalid_edge_mask) != 0u64;
+            match stray_bits || !edges_compatible(edges, current, previous, 0u64) {
+                true -> FrontierResult { compatible: false, frontier: 0u64 },
+                _ -> FrontierResult {
+                        compatible: true,
+                        frontier: collect_frontier(edges, current, previous, 0u64, 0u64)
+                    }
             }
+        }
+    }
+
+    machine edges_endpoints_valid(
+        edges: @[FlowEdgeDesc],
+        idx: u64
+    ) -> bool
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> true,
+            true -> {
+                let e: FlowEdgeDesc = edges[idx];
+                match e.src < 64u64 && e.dst < 64u64 {
+                    true -> edges_endpoints_valid(edges, idx + 1u64),
+                    _ -> false
+                }
+            }
+        }
     }
 
     machine edges_compatible(

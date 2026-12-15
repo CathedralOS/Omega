@@ -700,25 +700,20 @@ public machine required_authority_kind(
     result_is_ref: bool,
     result_access: u64
 ) -> u64 {
-    match op_kind == OP_UPGRADE_MUT {
-        true -> AUTH_UPGRADE_MUT,
-        false ->
-            match op_kind == OP_BORROW_AT {
-                false -> AUTH_NONE,
-                true ->
-                    match !result_is_ref {
-                        true -> AUTH_ERR_INVALID,
-                        false ->
-                            match result_access == ACCESS_SHARED {
-                                true -> AUTH_RAW_READ,
-                                false ->
-                                    match result_access == ACCESS_MUTABLE {
-                                        true -> AUTH_RAW_READ_WRITE,
-                                        false -> AUTH_ERR_INVALID
-                                    }
-                            }
+    match op_kind {
+        1u64 -> AUTH_UPGRADE_MUT,
+        2u64 ->
+            match !result_is_ref {
+                true -> AUTH_ERR_INVALID,
+                false ->
+                    match result_access {
+                        2u64 -> AUTH_RAW_READ,
+                        3u64 -> AUTH_RAW_READ_WRITE,
+                        _ -> AUTH_ERR_INVALID
                     }
-            }
+            },
+        3u64 -> AUTH_NONE,
+        _ -> AUTH_ERR_INVALID
     }
 }
 
