@@ -314,8 +314,9 @@ machine scan_bool_implicit_uses(
                                 event_position: 0u32
                             },
                         _ -> {
+                            let dup_i: u64 = find_reaching_for_unit(events, u, ev_i + 1u64);
                             let ev: ReachingCompare = events[ev_i];
-                            let conflict: bool = !ev.has_single_event || (has_flag && (ev.event_block != ev_block || ev.event_position != ev_pos));
+                            let conflict: bool = dup_i < events.length || !ev.has_single_event || (has_flag && (ev.event_block != ev_block || ev.event_position != ev_pos));
                             transition conflict {
                                 true -> FlagScanResult {
                                         ok: false,
