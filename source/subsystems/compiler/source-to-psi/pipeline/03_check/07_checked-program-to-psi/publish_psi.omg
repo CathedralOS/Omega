@@ -163,7 +163,7 @@ public machine publish_checked_program(
     artifact: @mutable |pubpsi|::PublishedPsiArtifact
 ) {
     |pubpsi|::init_published_artifact(artifact);
-    transition !|cverdict|::is_admitted(verdict) {
+    transition !|cverdict|::is_admitted(verdict) || !|lpir|::is_ok(program) {
         true -> |pubpsi|::record_refusal(artifact, |pubpsi|::PUB_REFUSAL_NOT_ADMITTED, verdict.refusal.kind as u32),
         false -> {
             transition program.machine_count == 0u32 {
@@ -205,9 +205,13 @@ public machine publish_checked_program(
                                             artifact.block_count = program.block_count;
                                             artifact.inst_count = program.inst_count;
                                             |pubpsi|::emit_u64_le(artifact, hash);
-                                            match |pubpsi|::verify_published_psi_bytes(artifact) {
-                                                true -> {},
-                                                false -> |pubpsi|::record_refusal(artifact, |pubpsi|::PUB_REFUSAL_CORRUPT_WIRE, 0u32)
+                                            match artifact.refusal.kind == |pubpsi|::PUB_REFUSAL_NONE {
+                                                true ->
+                                                    match |pubpsi|::verify_published_psi_bytes(artifact) {
+                                                        true -> {},
+                                                        false -> |pubpsi|::record_refusal(artifact, |pubpsi|::PUB_REFUSAL_CORRUPT_WIRE, 0u32)
+                                                    },
+                                                false -> {}
                                             };
                                         },
                                         false -> |pubpsi|::record_refusal(artifact, |pubpsi|::PUB_REFUSAL_CAPACITY, 0u32)
