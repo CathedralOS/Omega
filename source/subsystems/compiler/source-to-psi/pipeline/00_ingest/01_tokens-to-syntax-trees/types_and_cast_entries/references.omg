@@ -261,17 +261,20 @@ machine begin_generic(
                                         post_check,
                                         remaining - 1
                                     ),
-                                false ->
+                                false -> {
+                                    let empty: [|spans|::PageHandle; 0] = [];
                                     finish_generic(
                                         source,
                                         stream,
                                         rest,
                                         name,
                                         |args|::span(first, slot + 1 - first, generation),
-                                        |spans|::PageHandleSpan { .. },
+                                        @empty[..],
+                                        |spans|::PageHandle { .. },
                                         post_check,
                                         table
                                     )
+                                }
                             }
                         }
                     }
@@ -300,12 +303,18 @@ machine finish_generic(
     cursor: |input|::ParserCursor,
     name: |types|::StaticName,
     lifetimes: |spans|::PageHandleSpan,
-    arguments: |spans|::PageHandleSpan,
+    preceding: @[|spans|::PageHandle],
+    last: |spans|::PageHandle,
     post_check: |args|::NamedPostCheck,
     table: @mutable |types|::TypeReferenceTable
-) -> Step {
+) -> Step
+    requires preceding.length <= |types|::TYPE_NODE_CAPACITY
+{
     let index: u64 = name.path.start.arena_index as u64;
-    let first: u64 = arguments.start.arena_index as u64;
+    let argument_count: u64 = match last.arena_index == 0 {
+        true -> 0,
+        false -> preceding.length + 1
+    };
     transition {
         |input|::cursor_code(stream, cursor) != GREATER -> expected(cursor, GREATER),
         index == 0 || index > table.names.length -> Step::Stop { result: TypeResult::Incomplete },
@@ -317,7 +326,7 @@ machine finish_generic(
             // built-in type. The caller owns the following ::requirement.
             let kind: u32 = match !post_check.application_only && name.path.count == 1 && name.qualifier.kind == |ids|::IDENT_KIND_MISSING && location.start < location.end
                     && location.end <= source.length {
-                true -> |dispatch|::classify_generic_type_completion(@source[location.start..location.end], lifetimes.count as u64, arguments.count as u64),
+                true -> |dispatch|::classify_generic_type_completion(@source[location.start..location.end], lifetimes.count as u64, argument_count),
                 false -> |dispatch|::GENERIC_COMPLETION_GENERIC
             };
             transition {
@@ -341,23 +350,28 @@ machine finish_generic(
                         post_check: post_check,
                         position: |generic|::SelectionPosition::Type
                     },
-                kind == |dispatch|::GENERIC_COMPLETION_SLICE && first > 0 && first == table.argument_count && first <= table.arguments.length -> {
-                    let element: |spans|::PageHandle = table.arguments[first - 1];
-                    table.argument_count = first - 1;
-                    Step::Emit {
-                        node: |types|::TypeReferenceNode::Slice { element_type: element },
+                kind == |dispatch|::GENERIC_COMPLETION_SLICE -> Step::Emit {
+                        node: |types|::TypeReferenceNode::Slice { element_type: last },
                         rest: rest
+                    },
+                _ -> {
+                    let arguments: |spans|::PageHandleSpan = match argument_count == 0 {
+                        true -> |spans|::PageHandleSpan { .. },
+                        false -> |args|::publish_arguments(preceding, last, table, name.path.start.generation)
+                    };
+                    transition (arguments.count as u64) == argument_count {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true ->
+                            Step::Emit {
+                                node: |types|::TypeReferenceNode::Generic {
+                                    base_name: name,
+                                    lifetime_arguments: lifetimes,
+                                    arguments: arguments
+                                },
+                                rest: rest
+                            }
                     }
-                },
-                _ ->
-                    Step::Emit {
-                        node: |types|::TypeReferenceNode::Generic {
-                            base_name: name,
-                            lifetime_arguments: lifetimes,
-                            arguments: arguments
-                        },
-                        rest: rest
-                    }
+                }
             }
         }
     }
@@ -488,52 +502,70 @@ machine finish_argument(
     table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
+    let end: u64 = pending.handles.argument_count;
     transition {
-        !|args|::push_argument(@mutable pending.handles, current) -> Step::Stop { result: TypeResult::Incomplete },
-        code == |input|::PUNCT_COMMA -> Step::Enter {
-                frame: TypeFrame::Application { call: call },
-                rest: |input|::cursor_advance(stream, cursor)
-            },
+        code == |input|::PUNCT_COMMA -> {
+            transition |args|::push_argument(@mutable pending.handles, current) {
+                false -> Step::Stop { result: TypeResult::Incomplete },
+                true -> Step::Enter {
+                        frame: TypeFrame::Application { call: call },
+                        rest: |input|::cursor_advance(stream, cursor)
+                    }
+            }
+        },
         code != GREATER -> expected(cursor, GREATER),
+        call.start > end || end > pending.handles.arguments.length -> Step::Stop { result: TypeResult::Incomplete },
         _ -> {
-            let range: |spans|::PageHandleSpan = |args|::finish_arguments(@mutable pending.handles, call.start, table, current.generation);
-            transition range.count == 0 {
-                true -> Step::Stop { result: TypeResult::Incomplete },
-                false -> {
-                    transition call.target {
-                        |args|::Target::Generic { lifetimes, post_check } ->
-                            finish_generic(source, stream, cursor, call.name, lifetimes, range, post_check, table),
-                        |args|::Target::Membership { test } -> {
-                            mutable complete: |membership|::Test = test;
-                            complete.node.domain_arguments = range;
-                            Step::Expression {
-                                next: |expressions|::Step::Membership {
-                                    action: |membership|::Action::Publish {
-                                        test: complete,
-                                        rest: |input|::cursor_advance(stream, cursor)
-                                    }
-                                }
-                            }
-                        },
-                        |args|::Target::Cast { site } -> {
-                            mutable cast: |casts|::Site = site;
-                            cast.node.semantic_domain = |types|::DomainConstraint { name: call.name, arguments: range };
-                            Step::Cast {
-                                action: |casts|::Action::Ready { site: cast, rest: |input|::cursor_advance(stream, cursor) }
-                            }
-                        },
-                        |args|::Target::DomainIndices -> Step::DomainIndices {
-                                arguments: range,
-                                rest: |input|::cursor_advance(stream, cursor)
-                            },
-                        |args|::Target::Domain { base, first } -> {
-                            let domain: |types|::DomainConstraint = |types|::DomainConstraint { name: call.name, arguments: range };
-                            finish_domain(stream, |input|::cursor_advance(stream, cursor), base, first, domain, table, pending)
-                        }
+            pending.handles.argument_count = call.start;
+            transition call.target {
+                |args|::Target::Generic { lifetimes, post_check } ->
+                    finish_generic(source, stream, cursor, call.name, lifetimes, @pending.handles.arguments[call.start..end], current, post_check, table),
+                _ -> {
+                    let range: |spans|::PageHandleSpan = |args|::publish_arguments(
+                        @pending.handles.arguments[call.start..end],
+                        current,
+                        table,
+                        current.generation
+                    );
+                    transition range.count == 0 {
+                        true -> Step::Stop { result: TypeResult::Incomplete },
+                        false -> finish_domain_arguments(stream, |input|::cursor_advance(stream, cursor), call, range, pending, table)
                     }
                 }
             }
         }
+    }
+}
+
+machine finish_domain_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    call: |args|::Application,
+    range: |spans|::PageHandleSpan,
+    pending: @mutable |args|::Pending,
+    table: @mutable |types|::TypeReferenceTable
+) -> Step {
+    transition call.target {
+        |args|::Target::Membership { test } -> {
+            mutable complete: |membership|::Test = test;
+            complete.node.domain_arguments = range;
+            Step::Expression {
+                next: |expressions|::Step::Membership {
+                    action: |membership|::Action::Publish { test: complete, rest: rest }
+                }
+            }
+        },
+        |args|::Target::Cast { site } -> {
+            mutable cast: |casts|::Site = site;
+            cast.node.semantic_domain = |types|::DomainConstraint { name: call.name, arguments: range };
+            Step::Cast { action: |casts|::Action::Ready { site: cast, rest: rest } }
+        },
+        |args|::Target::DomainIndices -> Step::DomainIndices { arguments: range, rest: rest },
+        |args|::Target::Domain { base, first } -> {
+            let domain: |types|::DomainConstraint = |types|::DomainConstraint { name: call.name, arguments: range };
+            finish_domain(stream, rest, base, first, domain, table, pending)
+        },
+        |args|::Target::Generic { .. } -> Step::Stop { result: TypeResult::Incomplete }
     }
 }
 

@@ -86,15 +86,39 @@ public machine finish_arguments(
     generation: u32
 ) -> |spans|::PageHandleSpan {
     let end: u64 = pending.argument_count;
+    transition start < end && end <= pending.arguments.length {
+        false -> |spans|::PageHandleSpan { .. },
+        true -> {
+            let result: |spans|::PageHandleSpan = publish_arguments(@pending.arguments[start..end - 1], pending.arguments[end - 1], table, generation);
+            match result.count > 0 {
+                true -> {
+                    pending.argument_count = start;
+                },
+                false -> {}
+            };
+            result
+        }
+    }
+}
+
+// Commas suspend earlier arguments. The closing handle can go straight
+// to the page. Reserve the whole span before writing any part of it.
+public machine publish_arguments(
+    preceding: @[|spans|::PageHandle],
+    last: |spans|::PageHandle,
+    table: @mutable |types|::TypeReferenceTable,
+    generation: u32
+) -> |spans|::PageHandleSpan {
     let first: u64 = table.argument_count;
     transition {
-        start >= end || end > pending.arguments.length -> |spans|::PageHandleSpan { .. },
-        first > table.arguments.length || end - start > table.arguments.length - first -> |spans|::PageHandleSpan { .. },
+        last.arena_index == 0 || preceding.length >= table.arguments.length -> |spans|::PageHandleSpan { .. },
+        first >= table.arguments.length || preceding.length >= table.arguments.length - first -> |spans|::PageHandleSpan { .. },
         _ -> {
-            append_arguments(@pending.arguments[start..end], table, first, 0);
-            table.argument_count = first + (end - start);
-            pending.argument_count = start;
-            span(first, end - start, generation)
+            let end: u64 = first + preceding.length;
+            append_arguments(preceding, table, first, 0);
+            table.arguments[end] = last;
+            table.argument_count = end + 1;
+            span(first, preceding.length + 1, generation)
         }
     }
 }
