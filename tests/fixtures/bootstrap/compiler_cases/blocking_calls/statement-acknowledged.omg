@@ -1,0 +1,1 @@
+machine main() -> u8 blocks? { blocks? work(); 42 machine work() blocks? {} }

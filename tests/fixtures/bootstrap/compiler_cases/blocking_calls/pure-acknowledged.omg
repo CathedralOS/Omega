@@ -1,0 +1,2 @@
+machine main() -> u8 { blocks? answer() }
+machine answer() -> u8 { 42 }

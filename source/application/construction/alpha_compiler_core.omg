@@ -260,7 +260,15 @@ public data CompilerState {
     m_param: [u8; 24576];
     m_parent: [u64; 512];
     m_count: u64;
+    // Each call links to the previous call of the same target. The low
+    // part of the word is still the tape offset to patch.
     fx_pos: [u64; 5120];
+    incoming: [u64; 512];
+    block_queue: [u64; 512];
+    block_count: u64;
+    may_block: [u8; 512];
+    must_not_block: [u8; 512];
+    acknowledged: bool;
     // Target machine plus an optional one-based destination parameter.
     fx_fn: [u64; 5120];
     fx_count: u64;
@@ -2201,8 +2209,9 @@ machine add_fixup(
     fn_idx: u64
 ) {
     let idx: u64 = st.fx_count;
-    transition idx < MAX_FIXUPS {
-        true -> add_fixup_ok(st, idx, patch_pos, fn_idx),
+    let caller: u64 = st.cur_fn;
+    transition idx < MAX_FIXUPS && caller < MAX_MACHINES && fn_idx < MAX_MACHINES && patch_pos < OUT_CAP {
+        true -> add_fixup_ok(st, idx, patch_pos, fn_idx, caller),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
@@ -2211,13 +2220,114 @@ machine add_fixup_ok(
     st: @mutable CompilerState,
     idx: u64,
     patch_pos: u64,
-    fn_idx: u64
+    fn_idx: u64,
+    caller: u64
 )
-    requires idx < MAX_FIXUPS
+    requires idx < MAX_FIXUPS, fn_idx < MAX_MACHINES, caller < MAX_MACHINES, patch_pos < OUT_CAP
 {
-    st.fx_pos[idx] = patch_pos;
+    let prior: u64 = st.incoming[fn_idx];
+    match prior <= idx {
+        true -> {
+            st.fx_pos[idx] = (prior * MAX_MACHINES + caller) * OUT_CAP + patch_pos;
+            st.incoming[fn_idx] = idx + 1;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    };
     st.fx_fn[idx] = fn_idx;
     st.fx_count = idx + 1;
+}
+
+// An omitted call marker and a "blocks false" clause both require the
+// same fact. Check it even for a tail call that needs no tape fixup.
+public machine require_nonblocking(
+    st: @mutable CompilerState,
+    index: u64
+) {
+    transition index < MAX_MACHINES {
+        true -> {
+            st.must_not_block[index] = 1;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+public machine mark_blocking(
+    st: @mutable CompilerState,
+    index: u64
+) {
+    transition index < MAX_MACHINES {
+        true -> enqueue_blocking(st, index),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine enqueue_blocking(
+    st: @mutable CompilerState,
+    index: u64
+)
+    requires index < MAX_MACHINES
+{
+    let count: u64 = st.block_count;
+    transition {
+        st.may_block[index] != 0 -> {},
+        count < MAX_MACHINES -> {
+            st.may_block[index] = 1;
+            st.block_queue[count] = index;
+            st.block_count = count + 1;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// Follow calls backwards after all bodies are known. A machine enters
+// the queue at most once, including in a cycle of tail calls.
+public machine check_blocking(
+    st: @mutable CompilerState,
+    cursor: u64
+)
+    requires cursor <= MAX_MACHINES
+    terminates by MAX_MACHINES - cursor
+{
+    transition cursor < st.block_count && cursor < MAX_MACHINES && st.err == ERR_OK {
+        true -> {
+            let target: u64 = st.block_queue[cursor];
+            match target < MAX_MACHINES {
+                true -> {
+                    match st.must_not_block[target] != 0 {
+                        true -> set_err(st, ERR_CHECKING),
+                        _ -> {
+                            let head: u64 = st.incoming[target];
+                            mark_callers(st, head);
+                        }
+                    };
+                },
+                _ -> set_err(st, ERR_CAPACITY)
+            };
+            check_blocking(st, cursor + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine mark_callers(
+    st: @mutable CompilerState,
+    head: u64
+)
+    terminates by head
+{
+    transition {
+        head == 0 || st.err != ERR_OK -> {},
+        head <= MAX_FIXUPS -> {
+            let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
+            let prior: u64 = link / MAX_MACHINES;
+            mark_blocking(st, link % MAX_MACHINES);
+            transition prior < head {
+                true -> mark_callers(st, prior),
+                _ -> set_err(st, ERR_CAPACITY)
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
 }
 
 public machine add_var(

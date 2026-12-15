@@ -1,0 +1,14 @@
+direct-missing	refuse	1
+direct-acknowledged	exit	42
+pure-acknowledged	exit	42
+argument-missing	refuse	1
+argument-acknowledged	exit	42
+wrapper-missing	refuse	1
+wrapper-forbidden	refuse	1
+nested-missing	refuse	1
+nested-acknowledged	exit	42
+statement-missing	refuse	1
+statement-acknowledged	exit	42
+branch-missing	refuse	1
+branch-acknowledged	exit	42
+earlier-missing	refuse	1

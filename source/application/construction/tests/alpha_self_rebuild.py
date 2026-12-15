@@ -489,20 +489,21 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     verify_division(binary, gen2)
     verify_arithmetic_carriers(binary, gen2)
     # The bootstrap stages share source inputs. The construction application
-    # reports a type error directly and must never publish a partial tape.
+    # reports type and effect errors directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     cases = []
     for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals",
                   "byte_arguments", "scalar_constants", "cast_operands", "boolean_values", "boolean_arguments",
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
                   "call_statements", "match_results", "array_elements", "scalar_comparisons"):
-        cases.extend(fixture_rows(directory / suite))
-    for name, packet, outcome, expected in cases:
+        cases.extend((249, row) for row in fixture_rows(directory / suite))
+    cases.extend((247, row) for row in fixture_rows(directory / "blocking_calls"))
+    for refusal, (name, packet, outcome, expected) in cases:
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
             assert not result.stderr, (name, compiler, result.stderr)
             if outcome == "refuse":
-                assert (result.returncode, result.stdout) == (249, b""), (name, compiler)
+                assert (result.returncode, result.stdout) == (refusal, b""), (name, compiler)
             else:
                 assert result.returncode == 0 and result.stdout, (name, compiler)
                 assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
