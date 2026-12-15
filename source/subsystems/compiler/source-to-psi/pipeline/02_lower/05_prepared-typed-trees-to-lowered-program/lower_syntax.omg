@@ -1646,18 +1646,13 @@ machine bind_domain_indices(
                                     |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT && (constant.kind == |pside|::CONST_UINT
                                         || constant.kind == |pside|::CONST_INT)
                             };
-                            match scalar {
-                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binding.binder),
-                                true -> {
-                                    check_integer_destination(tables, typed, prepared, binding.value, destination, program);
-                                    match used && |lpir|::is_ok(program) {
-                                        true -> {
-                                            let value: u32 = emit_const_value(program, block, destination, constant);
-                                            bind_predicate_value(binding.binder, value, WORK_INDEX_RETURN, |rel|::PageHandle { .. }, stack, values, program);
-                                        },
-                                        false -> {}
-                                    };
-                                }
+                            match {
+                                !scalar -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binding.binder),
+                                used -> {
+                                    let value: u32 = emit_const_value(program, block, destination, constant);
+                                    bind_predicate_value(binding.binder, value, WORK_INDEX_RETURN, |rel|::PageHandle { .. }, stack, values, program);
+                                },
+                                _ -> {}
                             };
                             bind_domain_indices(tables, typed, prepared, block, first, count, offset + 1, used, stack, values, program)
                         }
