@@ -582,6 +582,23 @@ machine lookup_row_bsearch(
     }
 }
 
+machine row_strictly_sorted_loop(
+    entries: @[u32],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx < entries.length {
+        false -> true,
+        true ->
+            match neighbor_id(entries[idx - 1u64]) < neighbor_id(entries[idx]) {
+                false -> false,
+                true -> row_strictly_sorted_loop(entries, idx + 1u64)
+            }
+    }
+}
+
 public machine lookup_domain_pair(
     offsets: @[u32],
     row_ends: @[u32],
@@ -589,17 +606,26 @@ public machine lookup_domain_pair(
     left: u64,
     right: u32
 ) -> DomainPair {
+    let fail_closed: DomainPair = DomainPair { interferes: true, left_defines: true, right_defines: true };
     match left < offsets.length && left < row_ends.length {
-        false -> DomainPair { interferes: false, left_defines: false, right_defines: false },
+        false -> fail_closed,
         _ -> {
             let start: u64 = offsets[left] as u64;
             let end: u64 = row_ends[left] as u64;
             transition start <= end && end <= entries.length {
                 true -> {
                     let row: @[u32] = @entries[start..end];
-                    lookup_row_bsearch(row, right, 0u64, row.length)
+                    let span: u64 = end - start;
+                    let sorted_ok: bool = match row.length <= 1u64 {
+                        true -> true,
+                        false -> row_strictly_sorted_loop(row, 1u64)
+                    };
+                    match sorted_ok && start <= entries.length && span <= entries.length - start {
+                        false -> fail_closed,
+                        true -> lookup_row_bsearch(entries, right, start, span)
+                    }
                 },
-                _ -> DomainPair { interferes: false, left_defines: false, right_defines: false }
+                _ -> fail_closed
             }
         }
     }
@@ -860,7 +886,7 @@ public machine query_conflict_mask(
     let idx: u64 = (other_view as u64) * 8u64 + (domain_pair_to_mask(pair) as u64);
     match idx < conflict_masks_flat.length {
         true -> conflict_masks_flat[idx],
-        _ -> 0u64
+        _ -> 18446744073709551615u64
     }
 }
 
@@ -1007,28 +1033,39 @@ public machine propagate_singleton_domains_csr_worklist(
                 let target_domain: u64 = neighbor_id(packed) as u64;
                 let rev_rel: u64 = neighbor_rev_rel_mask(packed) as u64;
                 let table_index: u64 = fixed_view * 8u64 + rev_rel;
-                let forbidden_mask: u64 = match table_index < cm_flat.length {
-                    true -> cm_flat[table_index],
-                    false -> 0u64
-                };
-                match target_domain < d_count && target_domain < masks.length && target_domain < done.length {
-                    false -> relax_neighbors_for_singleton(d_count, fixed_view, nbrs, pos + 1u64, end_pos, cm_flat, masks, wl, done, tail),
+                match table_index < cm_flat.length && target_domain < d_count && target_domain < masks.length && target_domain < done.length {
+                    false -> SingletonRelaxResult { satisfiable: false, queue_tail: tail },
                     true -> {
+                        let forbidden_mask: u64 = cm_flat[table_index];
                         let current_mask: u64 = masks[target_domain];
                         let narrowed_mask: u64 = current_mask & (18446744073709551615u64 ^ forbidden_mask);
                         masks[target_domain] = narrowed_mask;
                         match narrowed_mask == 0u64 {
                             true -> SingletonRelaxResult { satisfiable: false, queue_tail: tail },
                             false -> {
-                                let next_tail: u64 = match is_singleton_mask(narrowed_mask) && !done[target_domain] && tail < wl.length {
-                                    true -> {
-                                        done[target_domain] = true;
-                                        wl[tail] = target_domain;
-                                        tail + 1u64
-                                    },
-                                    false -> tail
-                                };
-                                relax_neighbors_for_singleton(d_count, fixed_view, nbrs, pos + 1u64, end_pos, cm_flat, masks, wl, done, next_tail)
+                                match is_singleton_mask(narrowed_mask) && !done[target_domain] {
+                                    true ->
+                                        match tail < wl.length {
+                                            false -> SingletonRelaxResult { satisfiable: false, queue_tail: tail },
+                                            true -> {
+                                                done[target_domain] = true;
+                                                wl[tail] = target_domain;
+                                                relax_neighbors_for_singleton(
+                                                    d_count,
+                                                    fixed_view,
+                                                    nbrs,
+                                                    pos + 1u64,
+                                                    end_pos,
+                                                    cm_flat,
+                                                    masks,
+                                                    wl,
+                                                    done,
+                                                    tail + 1u64
+                                                )
+                                            }
+                                        },
+                                    false -> relax_neighbors_for_singleton(d_count, fixed_view, nbrs, pos + 1u64, end_pos, cm_flat, masks, wl, done, tail)
+                                }
                             }
                         }
                     }
@@ -1055,44 +1092,60 @@ public machine propagate_singleton_domains_csr_worklist(
         requires head <= tail && tail <= wl.length
         terminates by budget
     {
-        transition head >= tail || budget == 0u64 {
+        transition head >= tail {
             true -> true,
-            false -> {
-                let source_domain: u64 = wl[head];
-                match source_domain < d_count {
-                    false -> drain_singleton_queue(d_count, offs, ends, nbrs, cm_flat, masks, wl, done, head + 1u64, tail, budget - 1u64),
-                    true -> {
-                        let source_mask: u64 = masks[source_domain];
-                        match source_mask == 0u64 {
-                            true -> false,
-                            false -> {
-                                let fixed_view: u64 = find_single_view_bit(source_mask, 0u64);
-                                match fixed_view < 64u64 {
-                                    false -> false,
-                                    true -> {
-                                        let edge_start: u64 = offs[source_domain] as u64;
-                                        let edge_end: u64 = ends[source_domain] as u64;
-                                        let step: SingletonRelaxResult = match edge_start <= edge_end && edge_end <= nbrs.length {
-                                            true ->
-                                                relax_neighbors_for_singleton(d_count, fixed_view, nbrs, edge_start, edge_end, cm_flat, masks, wl, done, tail),
-                                            false -> SingletonRelaxResult { satisfiable: true, queue_tail: tail }
-                                        };
-                                        match step.satisfiable && head + 1u64 <= step.queue_tail && step.queue_tail <= wl.length {
-                                            true ->
-                                                drain_singleton_queue(
-                                                    d_count,
-                                                    offs,
-                                                    ends,
-                                                    nbrs,
-                                                    cm_flat,
-                                                    masks,
-                                                    wl,
-                                                    done,
-                                                    head + 1u64,
-                                                    step.queue_tail,
-                                                    budget - 1u64
-                                                ),
-                                            false -> false
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let source_domain: u64 = wl[head];
+                        match source_domain < d_count {
+                            false -> false,
+                            true -> {
+                                let source_mask: u64 = masks[source_domain];
+                                match source_mask == 0u64 {
+                                    true -> false,
+                                    false -> {
+                                        let fixed_view: u64 = find_single_view_bit(source_mask, 0u64);
+                                        match fixed_view < 64u64 {
+                                            false -> false,
+                                            true -> {
+                                                let edge_start: u64 = offs[source_domain] as u64;
+                                                let edge_end: u64 = ends[source_domain] as u64;
+                                                let step: SingletonRelaxResult = match edge_start <= edge_end && edge_end <= nbrs.length {
+                                                    true ->
+                                                        relax_neighbors_for_singleton(
+                                                            d_count,
+                                                            fixed_view,
+                                                            nbrs,
+                                                            edge_start,
+                                                            edge_end,
+                                                            cm_flat,
+                                                            masks,
+                                                            wl,
+                                                            done,
+                                                            tail
+                                                        ),
+                                                    false -> SingletonRelaxResult { satisfiable: false, queue_tail: tail }
+                                                };
+                                                match step.satisfiable && head + 1u64 <= step.queue_tail && step.queue_tail <= wl.length {
+                                                    true ->
+                                                        drain_singleton_queue(
+                                                            d_count,
+                                                            offs,
+                                                            ends,
+                                                            nbrs,
+                                                            cm_flat,
+                                                            masks,
+                                                            wl,
+                                                            done,
+                                                            head + 1u64,
+                                                            step.queue_tail,
+                                                            budget - 1u64
+                                                        ),
+                                                    false -> false
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1100,7 +1153,6 @@ public machine propagate_singleton_domains_csr_worklist(
                         }
                     }
                 }
-            }
         }
     }
 }

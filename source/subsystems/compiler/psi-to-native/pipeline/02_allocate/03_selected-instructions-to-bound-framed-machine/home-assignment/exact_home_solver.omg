@@ -343,9 +343,7 @@ public machine score_homes(
     homes: @[u64]
 ) -> ScoreResult {
     let invalid: ScoreResult = ScoreResult { valid: false, saved_count: 0u64, broken_copies: 0u64 };
-    let counts_ok: bool = homes.length == problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS && problem.view_count <= MAX_SOLVER_VIEWS
-        && problem.interference_len <= MAX_SOLVER_EDGES && problem.early_len <= MAX_SOLVER_EDGES && problem.copies_len <= MAX_SOLVER_EDGES;
-    match counts_ok {
+    match homes.length == problem.domain_count && problem_is_valid(problem) {
         false -> invalid,
         true -> {
             mutable saved_mask: u64 = 0u64;
@@ -1292,15 +1290,7 @@ public machine solve_exact_homes(
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> SolveResult {
-    let within_limits: bool = problem.domain_count <= MAX_SOLVER_DOMAINS && problem.view_count <= MAX_SOLVER_VIEWS && problem.interference_len <= MAX_SOLVER_EDGES
-        && problem.early_len <= MAX_SOLVER_EDGES && problem.copies_len <= MAX_SOLVER_EDGES;
-    let edges_ok: bool = within_limits && validate_edges_loop(@problem.interference, problem.interference_len, problem.domain_count, 0u64) && validate_edges_loop(
-        @problem.early,
-        problem.early_len,
-        problem.domain_count,
-        0u64
-    ) && validate_edges_loop(@problem.copies, problem.copies_len, problem.domain_count, 0u64);
-    match !edges_ok {
+    match problem.domain_count > MAX_SOLVER_DOMAINS || !problem_is_valid(problem) {
         true -> SolveResult {
                 status: SOLVER_STATUS_UNSUPPORTED,
                 has_optimum: false,
