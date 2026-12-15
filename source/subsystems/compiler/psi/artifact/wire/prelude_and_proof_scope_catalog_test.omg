@@ -444,6 +444,15 @@ machine put_empty_proof_plan(
     crashes? Trap
 {
     put_u32(writer, buffer, 0u32); // callables
+    put_proof_plan_tail(writer, buffer);
+}
+
+machine put_proof_plan_tail(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
     put_bool(writer, buffer, false); // has_obligations
     put_bool(writer, buffer, false); // unscoped_recipe
     put_u32(writer, buffer, 0u32); // plan.machines
@@ -2192,4 +2201,58 @@ public machine test_proof_header_must_match_its_own_callable()
 {
     check_header_binding(6, |codec|::CODEC_OK);
     check_header_binding(5, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+machine check_proof_association(
+    last_owner: u32,
+    last_tag: u8,
+    last_id: u64,
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable buffer: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 1 };
+    put_u32(@mutable writer, @mutable buffer[..], 3);
+    put_u8(@mutable writer, @mutable buffer[..], 1);
+    put_u32(@mutable writer, @mutable buffer[..], 1);
+    put_u8(@mutable writer, @mutable buffer[..], 1);
+    put_u32(@mutable writer, @mutable buffer[..], 2);
+    put_u8(@mutable writer, @mutable buffer[..], 1);
+    put_u32(@mutable writer, @mutable buffer[..], 3);
+    put_u32(@mutable writer, @mutable buffer[..], 0); // no headers
+    put_u32(@mutable writer, @mutable buffer[..], 3);
+    // Owner 3 emits Machine(MAX), owner 1 emits Boundary(1).
+    put_u32(@mutable writer, @mutable buffer[..], 3);
+    put_u8(@mutable writer, @mutable buffer[..], 1);
+    put_id(@mutable writer, @mutable buffer[..], 18446744073709551615u64);
+    put_u32(@mutable writer, @mutable buffer[..], 1);
+    put_u8(@mutable writer, @mutable buffer[..], 2);
+    put_id(@mutable writer, @mutable buffer[..], 1);
+    put_u32(@mutable writer, @mutable buffer[..], last_owner);
+    put_u8(@mutable writer, @mutable buffer[..], last_tag);
+    put_id(@mutable writer, @mutable buffer[..], last_id);
+    put_proof_plan_tail(@mutable writer, @mutable buffer[..]);
+    let end: u64 = writer.offset;
+    require_in_bounds(end, buffer.length);
+    mutable scratch: [u32; 1];
+    let result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@buffer[..end], 1, 7, @mutable scratch[..0]);
+    require_true(result.status == expected);
+    match expected == |codec|::CODEC_OK {
+        true -> require_true(result.next == end && result.callable_association_count == 3),
+        false -> require_true(result.next == 1 && result.callable_association_count == 0)
+    };
+}
+
+public machine test_proof_callable_associations_are_one_to_one()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    // Ordering is free. Machine and boundary IDs have distinct namespaces.
+    check_proof_association(2, 1, 1, |codec|::CODEC_OK);
+    check_proof_association(2, 1, 9223372036854775807u64, |codec|::CODEC_OK);
+    check_proof_association(2, 2, 18446744073709551615u64, |codec|::CODEC_OK);
+    check_proof_association(3, 1, 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_proof_association(2, 1, 18446744073709551615u64, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_proof_association(2, 2, 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
