@@ -9,7 +9,7 @@ path = "psi_to_native.rs"
 
 [features]
 dag-bytes = ["selected-rewrites/dag-bytes"]
-graph-probes = ["selected-rewrites/dag-trial", "placement/recovery-trace"]
+graph-probes = ["allocation/home-probes", "selected-rewrites/dag-trial", "placement/recovery-trace"]
 test-support = ["provider-realization/test-support"]
 
 [dependencies]

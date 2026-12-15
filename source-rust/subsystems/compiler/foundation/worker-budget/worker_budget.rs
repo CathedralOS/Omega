@@ -158,28 +158,49 @@ type EventCounts = std::collections::BTreeMap<(u64, String), usize>;
 /// Probe events are excluded from the published run's report.
 pub struct Experiment(Arc<PoolState>);
 
+type SharedState = Arc<dyn std::any::Any + Send + Sync>;
+
+struct ExperimentState {
+    primary: SharedState,
+    companion: Option<SharedState>,
+}
+
 pub fn begin_experiment<T: std::any::Any + Send + Sync>(state: Arc<T>) -> Option<Experiment> {
     let pool = current_pool()?;
     let mut slot = pool.context.lock().ok()?;
     if slot.is_some() {
         return None;
     }
-    *slot = Some(state);
+    *slot = Some(ExperimentState {
+        primary: state,
+        companion: None,
+    });
     pool.probing.store(true, Ordering::Release);
     drop(slot);
     Some(Experiment(pool))
 }
 pub fn experiment<T: std::any::Any + Send + Sync>() -> Option<Arc<T>> {
-    current_pool()?
-        .context
-        .lock()
-        .ok()?
-        .as_ref()?
-        .clone()
-        .downcast()
-        .ok()
+    let pool = current_pool()?;
+    let slot = pool.context.lock().ok()?;
+    let state = slot.as_ref()?;
+    if state.primary.is::<T>() {
+        state.primary.clone().downcast().ok()
+    } else {
+        state.companion.as_ref()?.clone().downcast().ok()
+    }
 }
 impl Experiment {
+    /// Bind a second stage to this same trial. Both states expire together.
+    pub fn attach<T: std::any::Any + Send + Sync>(&self, state: Arc<T>) -> Option<()> {
+        let mut slot = self.0.context.lock().ok()?;
+        let context = slot.as_mut()?;
+        if context.primary.is::<T>() || context.companion.is_some() {
+            return None;
+        }
+        context.companion = Some(state);
+        Some(())
+    }
+
     /// Buffer one trial's events until its result is accepted. The caller joins
     /// all work for the trial before returning from the closure.
     pub fn capture_events<T>(&self, run: impl FnOnce() -> T) -> (T, EventCounts) {
@@ -267,7 +288,7 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
 }
 
 pub(crate) struct PoolState {
-    context: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    context: Mutex<Option<ExperimentState>>,
     probing: AtomicBool,
     reporting: AtomicBool,
     events: Mutex<EventCounts>,
@@ -1462,14 +1483,21 @@ fn experiment_is_pool_scoped_and_reports_only_published_events() {
         let report = begin_event_report().unwrap();
         let guard = begin_experiment(Arc::new(42u32)).unwrap();
         assert!(begin_experiment(Arc::new(0u32)).is_none());
+        assert!(guard.attach(Arc::new(1u32)).is_none());
+        guard.attach(Arc::new(7u64)).unwrap();
+        assert!(guard.attach(Arc::new(3u16)).is_none());
         join(
             || record_event(1, format_args!("trial")),
-            || assert_eq!(*experiment::<u32>().unwrap(), 42),
+            || {
+                assert_eq!(*experiment::<u32>().unwrap(), 42);
+                assert_eq!(*experiment::<u64>().unwrap(), 7);
+            },
         );
         guard.publish();
         record_event(2, format_args!("published"));
         drop(guard);
         assert!(experiment::<u32>().is_none());
+        assert!(experiment::<u64>().is_none());
         assert_eq!(report.counts().len(), 1);
     });
 }

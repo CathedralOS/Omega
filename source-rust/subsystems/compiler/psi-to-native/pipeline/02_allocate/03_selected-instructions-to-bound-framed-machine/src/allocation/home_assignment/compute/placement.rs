@@ -47,6 +47,45 @@ pub(crate) fn compute_function_with_avoided_views(
     avoid_views: &[bool],
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let compute = |pressure: Option<&mut Vec<RegisterHomeError>>| {
+        assign(
+            function,
+            legality,
+            ranges,
+            selected,
+            physical,
+            avoid_mask,
+            avoid_views,
+            pressure,
+        )
+    };
+    #[cfg(feature = "home-probes")]
+    return crate::home_probe::place(
+        function,
+        legality,
+        ranges,
+        selected,
+        physical,
+        avoid_mask,
+        avoid_views,
+        pressure,
+        compute,
+    );
+    #[cfg(not(feature = "home-probes"))]
+    compute(pressure)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assign(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    selected: Option<&SelectedFunction>,
+    physical: &ValidatedPhysicalRegisterModel,
+    avoid_mask: u128,
+    avoid_views: &[bool],
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     if legality.virtual_registers.len() != ranges.virtual_registers.len() {
         return Err(RegisterHomeError::FunctionMismatch { function });
     }

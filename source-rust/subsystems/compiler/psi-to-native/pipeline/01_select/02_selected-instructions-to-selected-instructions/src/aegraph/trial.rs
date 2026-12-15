@@ -25,6 +25,10 @@ pub struct GraphComparison {
 }
 
 impl GraphComparison {
+    pub fn attach<T: std::any::Any + Send + Sync>(&self, state: Arc<T>) -> Option<()> {
+        self.scope.attach(state)
+    }
+
     pub fn begin(sites: &[&str], mask: usize) -> Option<Self> {
         Self::begin_with_reuse(sites, mask, None)
     }

@@ -60,6 +60,12 @@ pub fn requires_publication_capture() -> bool {
     cfg!(feature = "allocation-research") && std::env::var_os("OMEGA_ALLOCATION_DIR").is_some()
 }
 
+#[cfg(feature = "home-probes")]
+#[path = "src/home_probe.rs"]
+mod home_probe;
+#[cfg(feature = "home-probes")]
+pub use home_probe::{HomeCapture, HomeProbe};
+
 #[path = "src/spill_cost.rs"]
 mod spill_cost;
 #[cfg(feature = "allocation-research")]

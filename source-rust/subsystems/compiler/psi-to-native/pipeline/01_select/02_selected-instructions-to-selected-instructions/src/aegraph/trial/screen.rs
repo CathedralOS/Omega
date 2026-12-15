@@ -102,6 +102,10 @@ pub struct GraphScreen {
 }
 
 impl GraphScreen {
+    pub fn attach<T: std::any::Any + Send + Sync>(&self, state: Arc<T>) -> Option<()> {
+        self._scope.attach(state)
+    }
+
     pub fn begin() -> Option<Self> {
         Self::begin_with_capture(false)
     }
