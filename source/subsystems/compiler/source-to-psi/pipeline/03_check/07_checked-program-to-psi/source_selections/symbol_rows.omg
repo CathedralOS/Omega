@@ -187,7 +187,7 @@ public machine retain_declaration_identity(
                             },
                         true -> {
                             rows[row_count] = DeclarationIdentityRow { symbol: symbol, identity_id: identity_id, emitted: emitted };
-                            let next_count: u64 = row_count +% 1u64;
+                            let next_count: u64 = row_count + 1u64;
                             positions[arena_slot] = saturate_u64_to_u32(next_count);
                             DeclarationIdentityInsertResult {
                                 status: SYMBOL_ROW_OK,
@@ -243,6 +243,11 @@ public machine retain_declaration_identity(
     }
 }
 
+data AppendBindingOutcome [copy] {
+    ok: bool;
+    binding_count: u64;
+}
+
 // Mirrors `package_callables.rs::retain_bindings`: collects deduplicated
 // `(callable, opening_state, witness)` bindings from package projections and
 // repacked package literals, skipping literals that have zero callable fields.
@@ -261,8 +266,26 @@ public machine retain_package_callable_bindings(
                 skipped_non_callable_literals: 0u32
             },
         false -> {
-            let count_after_projections: u64 = scan_projections(projections, 0u64, out_bindings, 0u64);
-            scan_literals(opening_witnesses, literals, literal_witness_inputs, literal_fields, 0u64, out_bindings, count_after_projections, 0u32)
+            let after_projections: AppendBindingOutcome = scan_projections(projections, 0u64, out_bindings, 0u64);
+            transition !after_projections.ok {
+                true ->
+                    RetainPackageBindingsResult {
+                        status: SYMBOL_ROW_ERR_CAPACITY_EXCEEDED,
+                        binding_count: after_projections.binding_count,
+                        skipped_non_callable_literals: 0u32
+                    },
+                false ->
+                    scan_literals(
+                        opening_witnesses,
+                        literals,
+                        literal_witness_inputs,
+                        literal_fields,
+                        0u64,
+                        out_bindings,
+                        after_projections.binding_count,
+                        0u32
+                    )
+            }
         }
     }
     machine binding_exists(
@@ -293,16 +316,16 @@ public machine retain_package_callable_bindings(
         bindings: @mutable [PackageCallableBinding],
         binding_count: u64,
         candidate: PackageCallableBinding
-    ) -> u64 {
+    ) -> AppendBindingOutcome {
         transition binding_exists(bindings, binding_count, candidate, 0u64) {
-            true -> binding_count,
+            true -> AppendBindingOutcome { ok: true, binding_count: binding_count },
             false ->
                 match binding_count < bindings.length {
                     true -> {
                         bindings[binding_count] = candidate;
-                        binding_count +% 1u64
+                        AppendBindingOutcome { ok: true, binding_count: binding_count + 1u64 }
                     },
-                    false -> binding_count
+                    false -> AppendBindingOutcome { ok: false, binding_count: binding_count }
                 }
         }
     }
@@ -311,17 +334,18 @@ public machine retain_package_callable_bindings(
         projection_index: u64,
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
-    ) -> u64
+    ) -> AppendBindingOutcome
         requires projection_index <= projection_rows.length
         terminates by projection_rows.length - projection_index
     {
         transition projection_index >= projection_rows.length {
-            true -> written_count,
+            true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
                 let row: PackageProjectionRow = projection_rows[projection_index];
-                let next_written: u64 = match row.result_is_callable && row.mentions_witness {
-                    true ->
-                        append_unique_binding(
+                transition row.result_is_callable && row.mentions_witness {
+                    false -> scan_projections(projection_rows, projection_index + 1u64, bindings, written_count),
+                    true -> {
+                        let appended: AppendBindingOutcome = append_unique_binding(
                             bindings,
                             written_count,
                             PackageCallableBinding {
@@ -329,74 +353,65 @@ public machine retain_package_callable_bindings(
                                 state_symbol: row.opening_state_symbol,
                                 witness_symbol: row.witness_symbol
                             }
-                        ),
-                    false -> written_count
-                };
-                scan_projections(projection_rows, projection_index + 1u64, bindings, next_written)
-            }
-        }
-    }
-    machine literal_has_any_callable_field(
-        fields: @[PackageLiteralFieldRow],
-        field_start: u64,
-        field_count: u64,
-        offset: u64
-    ) -> bool
-        requires offset <= field_count
-        terminates by field_count - offset
-    {
-        transition offset >= field_count {
-            true -> false,
-            false -> {
-                let field_index: u64 = field_start +% offset;
-                transition field_index < fields.length {
-                    false -> false,
-                    true -> {
-                        transition fields[field_index].is_callable {
-                            true -> true,
-                            false -> literal_has_any_callable_field(fields, field_start, field_count, offset + 1u64)
+                        );
+                        transition !appended.ok {
+                            true -> appended,
+                            false -> scan_projections(projection_rows, projection_index + 1u64, bindings, appended.binding_count)
                         }
                     }
                 }
             }
         }
     }
+    machine literal_has_any_callable_field(
+        field_slice: @[PackageLiteralFieldRow],
+        offset: u64
+    ) -> bool
+        requires offset <= field_slice.length
+        terminates by field_slice.length - offset
+    {
+        transition offset >= field_slice.length {
+            true -> false,
+            false -> {
+                transition field_slice[offset].is_callable {
+                    true -> true,
+                    false -> literal_has_any_callable_field(field_slice, offset + 1u64)
+                }
+            }
+        }
+    }
     machine scan_literal_fields_for_owner(
-        fields: @[PackageLiteralFieldRow],
-        field_start: u64,
-        field_count: u64,
+        field_slice: @[PackageLiteralFieldRow],
         offset: u64,
         state_symbol: SymbolHandleKey,
         witness_symbol: SymbolHandleKey,
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
-    ) -> u64
-        requires offset <= field_count
-        terminates by field_count - offset
+    ) -> AppendBindingOutcome
+        requires offset <= field_slice.length
+        terminates by field_slice.length - offset
     {
-        transition offset >= field_count {
-            true -> written_count,
+        transition offset >= field_slice.length {
+            true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
-                let field_index: u64 = field_start +% offset;
-                transition field_index < fields.length {
-                    false -> written_count,
-                    true -> {
-                        let field_row: PackageLiteralFieldRow = fields[field_index];
-                        let matches: bool = field_row.is_callable && symbol_handle_equals(field_row.mentioned_witness_symbol, witness_symbol);
-                        let next_written: u64 = match matches {
-                            true ->
-                                append_unique_binding(
-                                    bindings,
-                                    written_count,
-                                    PackageCallableBinding {
-                                        callable_symbol: field_row.callable_symbol,
-                                        state_symbol: state_symbol,
-                                        witness_symbol: witness_symbol
-                                    }
-                                ),
-                            false -> written_count
-                        };
-                        scan_literal_fields_for_owner(fields, field_start, field_count, offset + 1u64, state_symbol, witness_symbol, bindings, next_written)
+                let field_row: PackageLiteralFieldRow = field_slice[offset];
+                let matches: bool = field_row.is_callable && symbol_handle_equals(field_row.mentioned_witness_symbol, witness_symbol);
+                transition !matches {
+                    true -> scan_literal_fields_for_owner(field_slice, offset + 1u64, state_symbol, witness_symbol, bindings, written_count),
+                    false -> {
+                        let appended: AppendBindingOutcome = append_unique_binding(
+                            bindings,
+                            written_count,
+                            PackageCallableBinding {
+                                callable_symbol: field_row.callable_symbol,
+                                state_symbol: state_symbol,
+                                witness_symbol: witness_symbol
+                            }
+                        );
+                        transition !appended.ok {
+                            true -> appended,
+                            false -> scan_literal_fields_for_owner(field_slice, offset + 1u64, state_symbol, witness_symbol, bindings, appended.binding_count)
+                        }
                     }
                 }
             }
@@ -406,72 +421,55 @@ public machine retain_package_callable_bindings(
         witness_rows: @[PackageOpeningWitnessRow],
         witness_index: u64,
         target_witness: SymbolHandleKey,
-        fields: @[PackageLiteralFieldRow],
-        field_start: u64,
-        field_count: u64,
+        field_slice: @[PackageLiteralFieldRow],
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
-    ) -> u64
+    ) -> AppendBindingOutcome
         requires witness_index <= witness_rows.length
         terminates by witness_rows.length - witness_index
     {
         transition witness_index >= witness_rows.length {
-            true -> written_count,
+            true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
                 let opening: PackageOpeningWitnessRow = witness_rows[witness_index];
-                let next_written: u64 = match symbol_handle_equals(opening.witness_symbol, target_witness) {
-                    true -> scan_literal_fields_for_owner(fields, field_start, field_count, 0u64, opening.state_symbol, target_witness, bindings, written_count),
-                    false -> written_count
-                };
-                scan_owners_for_witness(witness_rows, witness_index + 1u64, target_witness, fields, field_start, field_count, bindings, next_written)
+                transition symbol_handle_equals(opening.witness_symbol, target_witness) {
+                    false -> scan_owners_for_witness(witness_rows, witness_index + 1u64, target_witness, field_slice, bindings, written_count),
+                    true -> {
+                        let res: AppendBindingOutcome = scan_literal_fields_for_owner(
+                            field_slice,
+                            0u64,
+                            opening.state_symbol,
+                            target_witness,
+                            bindings,
+                            written_count
+                        );
+                        transition !res.ok {
+                            true -> res,
+                            false -> scan_owners_for_witness(witness_rows, witness_index + 1u64, target_witness, field_slice, bindings, res.binding_count)
+                        }
+                    }
+                }
             }
         }
     }
     machine scan_literal_inputs(
         witness_rows: @[PackageOpeningWitnessRow],
-        inputs: @[SymbolHandleKey],
-        input_start: u64,
-        input_count: u64,
+        input_slice: @[SymbolHandleKey],
         offset: u64,
-        fields: @[PackageLiteralFieldRow],
-        field_start: u64,
-        field_count: u64,
+        field_slice: @[PackageLiteralFieldRow],
         bindings: @mutable [PackageCallableBinding],
         written_count: u64
-    ) -> u64
-        requires offset <= input_count
-        terminates by input_count - offset
+    ) -> AppendBindingOutcome
+        requires offset <= input_slice.length
+        terminates by input_slice.length - offset
     {
-        transition offset >= input_count {
-            true -> written_count,
+        transition offset >= input_slice.length {
+            true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
-                let input_index: u64 = input_start +% offset;
-                transition input_index < inputs.length {
-                    false -> written_count,
-                    true -> {
-                        let next_written: u64 = scan_owners_for_witness(
-                            witness_rows,
-                            0u64,
-                            inputs[input_index],
-                            fields,
-                            field_start,
-                            field_count,
-                            bindings,
-                            written_count
-                        );
-                        scan_literal_inputs(
-                            witness_rows,
-                            inputs,
-                            input_start,
-                            input_count,
-                            offset + 1u64,
-                            fields,
-                            field_start,
-                            field_count,
-                            bindings,
-                            next_written
-                        )
-                    }
+                let res: AppendBindingOutcome = scan_owners_for_witness(witness_rows, 0u64, input_slice[offset], field_slice, bindings, written_count);
+                transition !res.ok {
+                    true -> res,
+                    false -> scan_literal_inputs(witness_rows, input_slice, offset + 1u64, field_slice, bindings, res.binding_count)
                 }
             }
         }
@@ -499,23 +497,69 @@ public machine retain_package_callable_bindings(
                 let literal: PackageLiteralHeaderRow = literal_rows[literal_index];
                 let field_start: u64 = literal.field_start as u64;
                 let field_count: u64 = literal.field_count as u64;
-                let has_callable: bool = literal_has_any_callable_field(fields, field_start, field_count, 0u64);
-                transition !has_callable {
-                    true -> scan_literals(witness_rows, literal_rows, inputs, fields, literal_index + 1u64, bindings, written_count, skipped_count +% 1u32),
-                    false -> {
-                        let next_written: u64 = scan_literal_inputs(
-                            witness_rows,
-                            inputs,
-                            literal.witness_input_start as u64,
-                            literal.witness_input_count as u64,
-                            0u64,
-                            fields,
-                            field_start,
-                            field_count,
-                            bindings,
-                            written_count
-                        );
-                        scan_literals(witness_rows, literal_rows, inputs, fields, literal_index + 1u64, bindings, next_written, skipped_count)
+                let input_start: u64 = literal.witness_input_start as u64;
+                let input_count: u64 = literal.witness_input_count as u64;
+                transition field_start <= fields.length && input_start <= inputs.length {
+                    false ->
+                        RetainPackageBindingsResult {
+                            status: SYMBOL_ROW_ERR_OUT_OF_BOUNDS,
+                            binding_count: written_count,
+                            skipped_non_callable_literals: skipped_count
+                        },
+                    true -> {
+                        let field_tail: @[PackageLiteralFieldRow] = @fields[field_start..];
+                        let input_tail: @[SymbolHandleKey] = @inputs[input_start..];
+                        transition field_count <= field_tail.length && input_count <= input_tail.length {
+                            false ->
+                                RetainPackageBindingsResult {
+                                    status: SYMBOL_ROW_ERR_OUT_OF_BOUNDS,
+                                    binding_count: written_count,
+                                    skipped_non_callable_literals: skipped_count
+                                },
+                            true -> {
+                                let field_slice: @[PackageLiteralFieldRow] = @field_tail[..field_count];
+                                let input_slice: @[SymbolHandleKey] = @input_tail[..input_count];
+                                let has_callable: bool = literal_has_any_callable_field(field_slice, 0u64);
+                                transition !has_callable {
+                                    true -> {
+                                        let next_skipped: u32 = match skipped_count < 4294967295u32 {
+                                            true -> skipped_count + 1u32,
+                                            false -> skipped_count
+                                        };
+                                        scan_literals(witness_rows, literal_rows, inputs, fields, literal_index + 1u64, bindings, written_count, next_skipped)
+                                    },
+                                    false -> {
+                                        let res: AppendBindingOutcome = scan_literal_inputs(
+                                            witness_rows,
+                                            input_slice,
+                                            0u64,
+                                            field_slice,
+                                            bindings,
+                                            written_count
+                                        );
+                                        transition !res.ok {
+                                            true ->
+                                                RetainPackageBindingsResult {
+                                                    status: SYMBOL_ROW_ERR_CAPACITY_EXCEEDED,
+                                                    binding_count: res.binding_count,
+                                                    skipped_non_callable_literals: skipped_count
+                                                },
+                                            false ->
+                                                scan_literals(
+                                                    witness_rows,
+                                                    literal_rows,
+                                                    inputs,
+                                                    fields,
+                                                    literal_index + 1u64,
+                                                    bindings,
+                                                    res.binding_count,
+                                                    skipped_count
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

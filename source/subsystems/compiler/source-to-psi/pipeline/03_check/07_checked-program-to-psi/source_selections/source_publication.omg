@@ -265,7 +265,7 @@ public machine sort_and_dedup_u32(
                     true -> compact_step(buffer, count, read_index + 1u64, write_index),
                     false -> {
                         buffer[write_index] = current_value;
-                        compact_step(buffer, count, read_index + 1u64, write_index +% 1u64)
+                        compact_step(buffer, count, read_index + 1u64, write_index + 1u64)
                     }
                 }
             }
@@ -295,7 +295,7 @@ public machine binary_search_u32(
         transition low >= high || remaining_steps == 0u64 {
             true -> false,
             false -> {
-                let middle: u64 = low +% ((high -% low) / 2u64);
+                let middle: u64 = low + ((high - low) / 2u64);
                 transition middle < values.length {
                     false -> false,
                     true -> {
@@ -304,7 +304,7 @@ public machine binary_search_u32(
                             true -> true,
                             false -> {
                                 transition candidate < target {
-                                    true -> search(values, target, middle +% 1u64, high, remaining_steps - 1u64),
+                                    true -> search(values, target, middle + 1u64, high, remaining_steps - 1u64),
                                     false -> search(values, target, low, middle, remaining_steps - 1u64)
                                 }
                             }
@@ -409,7 +409,7 @@ public machine issue_entry_custody(
                             schema_declaration_id: contract.schema_declaration_id,
                             status: row_status
                         };
-                        process_entries(contracts, has_owners, owners_valid, contract_index + 1u64, seen_entries, out_rows, written_count +% 1u64)
+                        process_entries(contracts, has_owners, owners_valid, contract_index + 1u64, seen_entries, out_rows, written_count + 1u64)
                     }
                 }
             }
@@ -431,7 +431,7 @@ public machine issue_entry_custody(
                 transition request.declaration_ok {
                     true -> {
                         out_ids[written_count] = request.declaration_id;
-                        collect_calling(requests, request_index + 1u64, out_ids, written_count +% 1u64)
+                        collect_calling(requests, request_index + 1u64, out_ids, written_count + 1u64)
                     },
                     false -> collect_calling(requests, request_index + 1u64, out_ids, written_count)
                 }
@@ -496,7 +496,7 @@ public machine compute_numeric_review_requirements(
         bitmap: @mutable [bool],
         counted: u64
     ) -> u64
-        requires row_index <= rows.length
+        requires row_index <= rows.length && counted <= row_index
         terminates by rows.length - row_index
     {
         transition row_index >= rows.length {
@@ -512,7 +512,7 @@ public machine compute_numeric_review_requirements(
                             },
                             false -> {}
                         };
-                        counted +% 1u64
+                        counted + 1u64
                     },
                     false -> counted
                 };
@@ -536,7 +536,7 @@ public machine compute_numeric_review_requirements(
                 transition row.is_numeric_primitive {
                     true -> {
                         out_ids[written_count] = row.boundary_id;
-                        copy_all_numeric(rows, row_index + 1u64, out_ids, written_count +% 1u64)
+                        copy_all_numeric(rows, row_index + 1u64, out_ids, written_count + 1u64)
                     },
                     false -> copy_all_numeric(rows, row_index + 1u64, out_ids, written_count)
                 }
@@ -571,7 +571,7 @@ public machine compute_numeric_review_requirements(
                 transition machine_reached && boundary_numeric {
                     true -> {
                         out_ids[written_count] = call.boundary_id;
-                        scan_reached_calls(calls, reached_machines, numeric_bitmap, call_index + 1u64, out_ids, written_count +% 1u64)
+                        scan_reached_calls(calls, reached_machines, numeric_bitmap, call_index + 1u64, out_ids, written_count + 1u64)
                     },
                     false -> scan_reached_calls(calls, reached_machines, numeric_bitmap, call_index + 1u64, out_ids, written_count)
                 }
@@ -610,7 +610,12 @@ public machine retain_publication_once(
                         refusal_code: state.refusal_code,
                         updated_state: state
                     },
-                _ ->
+                0u8 -> {
+                    let next_attempts: u32 = match
+                    state.produce_attempt_count < 4294967295u32 {
+                        true -> state.produce_attempt_count + 1u32, false -> state.produce_attempt_count
+                    }
+                    ;
                     match produce_succeeds {
                         true -> {
                             let next_state: PublicationRetainState = PublicationRetainState {
@@ -618,7 +623,7 @@ public machine retain_publication_once(
                                 lifecycle_state: PUB_STATE_PUBLISHED,
                                 artifact_id: produced_artifact_id,
                                 refusal_code: 0u32,
-                                produce_attempt_count: state.produce_attempt_count +% 1u32
+                                produce_attempt_count: next_attempts
                             };
                             PublicationRetainOutcome {
                                 status: PUB_RESULT_PUBLISHED,
@@ -633,7 +638,7 @@ public machine retain_publication_once(
                                 lifecycle_state: PUB_STATE_REFUSED,
                                 artifact_id: 0u32,
                                 refusal_code: produced_refusal_code,
-                                produce_attempt_count: state.produce_attempt_count +% 1u32
+                                produce_attempt_count: next_attempts
                             };
                             PublicationRetainOutcome {
                                 status: PUB_RESULT_REFUSED,
@@ -642,6 +647,13 @@ public machine retain_publication_once(
                                 updated_state: next_state
                             }
                         }
+                    }
+                },
+                _ -> PublicationRetainOutcome {
+                        status: PUB_RESULT_REFUSED,
+                        artifact_id: 0u32,
+                        refusal_code: state.refusal_code,
+                        updated_state: state
                     }
             }
     }
@@ -821,58 +833,66 @@ public machine admit_captured_execution(
                 transition join.join_kind == JOIN_KIND_OTHER {
                     true -> collect_admitted_joins(join_rows, question_rows, descriptor_rows, consent_questions, join_index + 1u64, out_admitted, written_count),
                     false -> {
-                        let descriptor_machine: u32 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
-                            true -> find_descriptor_machine(descriptor_rows, join.descriptor_id, 0u64),
-                            false -> join.target_id
-                        };
-                        transition join.join_kind == JOIN_KIND_DESCRIPTOR && descriptor_machine == NO_VALUE {
+                        transition join.join_kind != JOIN_KIND_INVOCATION && join.join_kind != JOIN_KIND_DESCRIPTOR {
                             true -> CollectAdmittedResult {
-                                    status: ADMIT_ERR_MISSING_DESCRIPTOR,
+                                    status: ADMIT_ERR_CALL_NO_CONSENT,
                                     admitted_count: written_count
                                 },
                             false -> {
-                                let selected_kind: u8 = find_question_selected_kind(question_rows, join.question_id, 0u64);
-                                transition selected_kind == 255u8 {
+                                let descriptor_machine: u32 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
+                                    true -> find_descriptor_machine(descriptor_rows, join.descriptor_id, 0u64),
+                                    false -> join.target_id
+                                };
+                                transition join.join_kind == JOIN_KIND_DESCRIPTOR && descriptor_machine == NO_VALUE {
                                     true -> CollectAdmittedResult {
-                                            status: ADMIT_ERR_MISSING_QUESTION,
+                                            status: ADMIT_ERR_MISSING_DESCRIPTOR,
                                             admitted_count: written_count
                                         },
                                     false -> {
-                                        let consented: bool = selected_kind == SELECTION_REF_DECLARATION && binary_search_u32(
-                                            consent_questions,
-                                            consent_questions.length,
-                                            join.question_id
-                                        );
-                                        let next_written: u64 = match consented && written_count < out_admitted.length {
-                                            true -> {
-                                                let has_site: bool = join.join_kind == JOIN_KIND_INVOCATION;
-                                                let target_kind: u8 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
-                                                    true -> CALLABLE_KIND_MACHINE,
-                                                    false -> join.target_kind
-                                                };
-                                                out_admitted[written_count] = CapturedCallKey {
-                                                    caller_machine_id: join.machine_id,
-                                                    has_site: has_site,
-                                                    site_id: match has_site {
-                                                        true -> join.site_id,
-                                                        false -> 0u32
+                                        let selected_kind: u8 = find_question_selected_kind(question_rows, join.question_id, 0u64);
+                                        transition selected_kind == 255u8 {
+                                            true -> CollectAdmittedResult {
+                                                    status: ADMIT_ERR_MISSING_QUESTION,
+                                                    admitted_count: written_count
+                                                },
+                                            false -> {
+                                                let consented: bool = selected_kind == SELECTION_REF_DECLARATION && binary_search_u32(
+                                                    consent_questions,
+                                                    consent_questions.length,
+                                                    join.question_id
+                                                );
+                                                let next_written: u64 = match consented && written_count < out_admitted.length {
+                                                    true -> {
+                                                        let has_site: bool = join.join_kind == JOIN_KIND_INVOCATION;
+                                                        let target_kind: u8 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
+                                                            true -> CALLABLE_KIND_MACHINE,
+                                                            false -> join.target_kind
+                                                        };
+                                                        out_admitted[written_count] = CapturedCallKey {
+                                                            caller_machine_id: join.machine_id,
+                                                            has_site: has_site,
+                                                            site_id: match has_site {
+                                                                true -> join.site_id,
+                                                                false -> 0u32
+                                                            },
+                                                            target_kind: target_kind,
+                                                            target_id: descriptor_machine
+                                                        };
+                                                        written_count + 1u64
                                                     },
-                                                    target_kind: target_kind,
-                                                    target_id: descriptor_machine
+                                                    false -> written_count
                                                 };
-                                                written_count +% 1u64
-                                            },
-                                            false -> written_count
-                                        };
-                                        collect_admitted_joins(
-                                            join_rows,
-                                            question_rows,
-                                            descriptor_rows,
-                                            consent_questions,
-                                            join_index + 1u64,
-                                            out_admitted,
-                                            next_written
-                                        )
+                                                collect_admitted_joins(
+                                                    join_rows,
+                                                    question_rows,
+                                                    descriptor_rows,
+                                                    consent_questions,
+                                                    join_index + 1u64,
+                                                    out_admitted,
+                                                    next_written
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -967,14 +987,14 @@ public machine admit_captured_execution(
             transition low >= high || remaining_steps == 0u64 {
                 true -> false,
                 false -> {
-                    let middle: u64 = low +% ((high -% low) / 2u64);
+                    let middle: u64 = low + ((high - low) / 2u64);
                     transition middle < calls.length {
                         false -> false,
                         true -> {
                             let ordering: u8 = compare_captured_call_key(calls[middle], target);
                             transition ordering {
                                 1u8 -> true,
-                                0u8 -> search(calls, target, middle +% 1u64, high, remaining_steps - 1u64),
+                                0u8 -> search(calls, target, middle + 1u64, high, remaining_steps - 1u64),
                                 _ -> search(calls, target, low, middle, remaining_steps - 1u64)
                             }
                         }
