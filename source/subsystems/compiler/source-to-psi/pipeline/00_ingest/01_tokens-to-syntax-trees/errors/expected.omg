@@ -159,6 +159,7 @@ data Reason [copy] {
     case Packed;
     case RetiredAbi;
     case RetiredTarget;
+    case RetiredTargetPrefix;
     case RetiredInvariant;
     case RetiredLibrary;
     case RetiredOperator;
@@ -436,6 +437,18 @@ public machine retired_target(
     ParseError { start: start, end: end, reason: Reason::RetiredTarget, .. }
 }
 
+public machine retired_target_prefix(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError {
+        start: start,
+        end: end,
+        reason: Reason::RetiredTargetPrefix,
+        ..
+    }
+}
+
 public machine retired_invariant(
     start: u64,
     end: u64
@@ -688,7 +701,7 @@ machine expected_token(
     ensures result <= out.length
 {
     transition {
-        error.found == |tokens|::TAG_INVALID && error.reason in Reason::Assembly -> {
+        error.found == |tokens|::TAG_INVALID && (error.reason in Reason::Assembly || error.reason in Reason::Declaration) -> {
             let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
             let expected: u64 = append_expected(out, prefix, error.reason);
             |src|::append_bytes(out, expected, ", found EOF")
@@ -1081,6 +1094,12 @@ public machine error_message(
                 "`abi \"...\"` was removed; declare an exported `boundary machine ...` and let its satisfied requirement select the calling convention"
             ),
         Reason::RetiredTarget -> |src|::append_bytes(out, 0, "`target` declarations were removed; pass the target to the compiler invocation instead"),
+        Reason::RetiredTargetPrefix ->
+            |src|::append_bytes(
+                out,
+                0,
+                "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`"
+            ),
         Reason::RetiredInvariant ->
             |src|::append_bytes(out, 0, "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts"),
         Reason::RetiredLibrary ->

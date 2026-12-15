@@ -215,32 +215,50 @@ public machine test_import_delimiter_diagnostics()
 {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("use {pkg}/x.omg;", @mutable text) in |syntax|::ParseResult::Complete);
-    refused(@mutable text, "use {pkg]/x.omg;", 8, 9, "expected `}`, found punctuation `]`");
-    refused(@mutable text, "use {pkg\n", 9, 9, "expected token, found EOF");
-    refused(@mutable text, "use x.omg);", 9, 10, "expected `;`, found punctuation `)`");
+    check_parse_diagnostic(@mutable text, "use {pkg]/x.omg;", 8, 9, "expected `}`, found punctuation `]`");
+    check_parse_diagnostic(@mutable text, "use {pkg\n", 9, 9, "expected token, found EOF");
+    check_parse_diagnostic(@mutable text, "use x.omg);", 9, 10, "expected `;`, found punctuation `)`");
+}
 
-    machine refused(
-        text: @mutable |syntax|::ParsedText,
-        source: @[u8],
-        start: u64,
-        end: u64,
-        message: @[u8]
-    )
-        crashes? Trap
-    {
-        match |syntax|::parse_text(source, text) {
-            |syntax|::ParseResult::Parse { error } -> {
-                check(error.start == start && error.end == end);
-                mutable bytes: [u8; 128];
-                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
-                check(|keywords|::lexeme_equals(@bytes[..size], message));
-            },
-            _ -> {
-                crash Trap;
-            }
-        };
-        check(text.roots.count == 0 && text.roots.import_count == 0);
-    }
+public machine test_declaration_prefix_diagnostics()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let missing: @[u8] = "expected one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`, found EOF";
+    check_parse_diagnostic(@mutable text, "public", 6, 6, missing);
+    check_parse_diagnostic(@mutable text, "public public //x\n", 18, 18, missing);
+    check_parse_diagnostic(@mutable text, "use x.omg; public", 17, 17, missing);
+    let retired: @[u8] = "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`";
+    check_parse_diagnostic(@mutable text, "linux_x86_64 machine helper() -> u64 { 1 }", 0, 12, retired);
+    check_parse_diagnostic(@mutable text, "public linux_x86_64 /*x*/ boundary machine f() {}", 7, 19, retired);
+    check_parse_diagnostic(@mutable text, "machine ok() {} module machine f() {}", 16, 22, retired);
+    check(|syntax|::parse_text("", @mutable text) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("public machine f() {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("Adapter satisfies T {}", @mutable text) in |syntax|::ParseResult::Complete);
+}
+
+machine check_parse_diagnostic(
+    text: @mutable |syntax|::ParsedText,
+    source: @[u8],
+    start: u64,
+    end: u64,
+    message: @[u8]
+)
+    crashes? Trap
+{
+    match |syntax|::parse_text(source, text) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == start && error.end == end);
+            mutable bytes: [u8; 256];
+            let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+            check(|keywords|::lexeme_equals(@bytes[..size], message));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.count == 0 && text.roots.import_count == 0);
 }
 
 public machine test_unterminated_literals_follow_the_lexer()
