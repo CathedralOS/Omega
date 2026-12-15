@@ -16,7 +16,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "image-elf" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "image-macho" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "image-pe" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "image-emission/structural_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "image-emission/function_fragments/structural_validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native-artifact/artifact_emission_and_identity" }));
     _ = builder.tests.group::<|test|::EmitImageTests::run, |test|::with_emit_workspace>();
 }
