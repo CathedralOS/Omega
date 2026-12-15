@@ -855,7 +855,7 @@ machine move_argument(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !states.initialized[resident] ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
-                field && ((source.imm_u64 != 0 && verdict.payload_test[slot] == 0) || !owned_field(program, typed, source, root, slot, block_idx)) ->
+                field && ((source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || !owned_field(program, typed, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     check_write_against_active_loans(root, field, workspace.val_origin_field_offset[slot], machine_idx, block_idx, inst_id, workspace, verdict);
@@ -2399,11 +2399,12 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
-                    verdict.payload_test[inst_slot] = |branch_bounds|::payload_test(
+                    verdict.payload_case[inst_slot] = |branch_bounds|::payload_case(
                         program,
                         typed,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
                         inst
                     );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;

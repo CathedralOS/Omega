@@ -2794,7 +2794,7 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     // Even a well-typed read cannot use a test of another case.
     _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U64, selected, 0, full as u64);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    verdict.payload_test[7] = 6;
+    verdict.payload_case[7] = empty;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 

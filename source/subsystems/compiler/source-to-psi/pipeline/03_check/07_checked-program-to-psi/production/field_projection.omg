@@ -129,21 +129,6 @@ machine field(
     }
 }
 
-public machine verified_payload(
-    program: @|ir|::LoweredProgram,
-    read: |ir|::LoweredInst,
-    evidence: u32
-) -> bool {
-    let slot: u64 = (evidence as u64) -| 1;
-    transition {
-        evidence == 0 || evidence > program.inst_count || slot >= program.insts.length -> false,
-        _ -> {
-            let test: |ir|::LoweredInst = program.insts[slot];
-            test.op == |ir|::OP_CASE_TEST && test.arg_a == read.arg_a && test.imm_u64 == read.imm_u64
-        }
-    }
-}
-
 public machine append_path(
     path: @Projection,
     input: @mutable |codec|::CanonicalPublishInput,
