@@ -467,7 +467,8 @@ machine publish(
     let row: u32 = stack.published;
     let depth: u64 = stack.depth;
     transition {
-        row == 4294967295u32 || !append_handle(table, row, generation) -> ExpressionStep::Stop { result: Result::Incomplete },
+        row == 4294967295u32 || (row as u64) >= table.statements.length || !append_handle(table, row, generation) ->
+            ExpressionStep::Stop { result: Result::Incomplete },
         _ -> {
             stack.published = row + 1u32;
             let next: ExpressionStep = match row + 1u32 < table.count {

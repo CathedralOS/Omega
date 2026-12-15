@@ -161,6 +161,7 @@ public machine test_assembly_machine_refuses_inline_labels_and_rewinds()
 {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("asm machine f();", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("asm machine f(native callback x from F) {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("asm machine f() { machine bad() {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("asm machine f() { entry: ret }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("asm machine f() { asm machine next {} nop }", @mutable file) in |syntax|::ParseResult::Parse);
