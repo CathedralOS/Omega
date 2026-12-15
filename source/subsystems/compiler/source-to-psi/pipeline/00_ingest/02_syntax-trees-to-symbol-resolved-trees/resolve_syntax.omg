@@ -596,7 +596,7 @@ public machine index_type_alias(
                     index_generic_parameters(source, tables, definition.generics, alias_sym, resolved);
                     match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS {
                         true -> {
-                            let target: u32 = alias_target(source, tables, definition.expansion, resolved);
+                            let target: u32 = simple_type_name(source, tables, definition.expansion, resolved);
                             resolved.alias_target_name[(alias_sym - 1) as u64] = target;
                         },
                         false -> {}
@@ -985,7 +985,7 @@ machine scoped_domain_name_id(
 
 // Keep the target name during indexing so forward aliases do not depend on
 // which machine body or alias expansion is visited first.
-machine alias_target(
+machine simple_type_name(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     expansion: |rel|::PageHandle,
@@ -996,23 +996,23 @@ machine alias_target(
         false -> 0u32,
         true ->
             match tables.type_references.nodes[at - 1] {
-                |types|::TypeReferenceNode::Named { name } -> target_name(source, tables, name, resolved),
-                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> target_name(source, tables, base_name, resolved),
+                |types|::TypeReferenceNode::Named { name } -> simple_static_name(source, tables, name, resolved),
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> simple_static_name(source, tables, base_name, resolved),
                 _ -> 0u32
             }
     }
+}
 
-    machine target_name(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        name: |types|::StaticName,
-        resolved: @mutable ResolvedSyntaxSideTable
-    ) -> u32 {
-        let at: u64 = name.path.start.arena_index as u64;
-        transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && at > 0 && at <= tables.type_references.names.length {
-            true -> intern_identifier(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], resolved),
-            false -> 0u32
-        }
+machine simple_static_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = name.path.start.arena_index as u64;
+    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && at > 0 && at <= tables.type_references.names.length {
+        true -> intern_identifier(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], resolved),
+        false -> 0u32
     }
 }
 
@@ -1857,6 +1857,7 @@ machine process_dispatch_arm(
 machine enqueue_domain_constraints(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    base_type: |rel|::PageHandle,
     constraints_span: |rel|::PageHandleSpan,
     scope_symbol: u32,
     stack: @mutable WorkStack,
@@ -1864,10 +1865,11 @@ machine enqueue_domain_constraints(
 ) {
     transition constraints_span.count > 0u32 && constraints_span.start.arena_index > 0u32 && is_ok(resolved) {
         true -> {
+            let owner: u32 = simple_type_name(source, tables, base_type, resolved);
             let start_slot: u64 = (constraints_span.start.arena_index - 1u32) as u64;
             let count: u64 = constraints_span.count as u64;
             transition start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
-                true -> walk_constraints(source, tables, start_slot, 0u64, count, scope_symbol, stack, resolved),
+                true -> walk_constraints(source, tables, owner, start_slot, 0u64, count, scope_symbol, stack, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
@@ -1877,6 +1879,7 @@ machine enqueue_domain_constraints(
     machine walk_constraints(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        owner: u32,
         start_slot: u64,
         offset: u64,
         count: u64,
@@ -1890,9 +1893,21 @@ machine enqueue_domain_constraints(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let constraint: |types|::DomainConstraint = tables.type_references.constraints[start_slot + offset];
-                _ = resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved);
+                // A fixed domain is indexed as C::D, even when its use is
+                // written C in D. Qualify only a bare leaf on a visible
+                // carrier. Explicit, generic and builtin names keep their
+                // existing lookup and refusal sites.
+                let leaf: u32 = simple_static_name(source, tables, constraint.name, resolved);
+                let carrier: u32 = lookup_lexical(resolved, scope_symbol, owner, NS_TYPE);
+                let visible: bool = carrier > 0 && (carrier as u64) <= MAX_SYMBOLS && resolved.symbol_parent[(carrier - 1) as u64] == ROOT_SYMBOL;
+                match visible && domain_candidate(resolved, leaf, owner, true, false, SYMBOL_NONE, resolved.domain_count) != SYMBOL_NONE {
+                    true -> {},
+                    false -> {
+                        _ = resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved);
+                    }
+                };
                 enqueue_handle_slice(@tables.type_references.arguments[..], constraint.arguments, WORK_TYPE, scope_symbol, stack, resolved);
-                walk_constraints(source, tables, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
+                walk_constraints(source, tables, owner, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
             },
             false -> {}
         }
@@ -2042,7 +2057,7 @@ machine drain_worklist(
                                 };
                             },
                             |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-                                enqueue_domain_constraints(source, tables, constraints, scope_symbol, stack, resolved);
+                                enqueue_domain_constraints(source, tables, base_type, constraints, scope_symbol, stack, resolved);
                                 push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
                             },
                             |types|::TypeReferenceNode::SomeOpening { name } -> {
