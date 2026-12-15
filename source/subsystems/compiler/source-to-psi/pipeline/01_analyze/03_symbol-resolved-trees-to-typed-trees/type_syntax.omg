@@ -3849,15 +3849,21 @@ machine proof_application(
     {
         let formal: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, offset, |rside|::KIND_PARAMETER);
         let at: u64 = (args.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = match at > 0 {
+            true -> at - 1,
+            false -> 0
+        };
         transition {
             !|tside|::is_ok(typed) -> {},
             offset == args.count && formal == 0 -> {},
-            offset == args.count || formal == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, offset, args.count),
-            at == 0 || at >(tables.expressions.handle_count as u64) || at > tables.expressions.expression_handles.length ->
+            offset == args.count ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, input_count(resolved, symbol, offset), args.count),
+            formal == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, offset, args.count),
+            at == 0 || at >(tables.expressions.handle_count as u64) || slot >= tables.expressions.expression_handles.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
             _ -> {
                 let expected: u32 = |type_declarations|::get_sym_type(typed, formal);
-                let value: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+                let value: |rel|::PageHandle = tables.expressions.expression_handles[slot];
                 transition expected == |tside|::TYPE_NONE || value.arena_index == 0 || value.generation != args.start.generation {
                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
                     false -> {
@@ -3866,6 +3872,20 @@ machine proof_application(
                     }
                 }
             }
+        }
+    }
+
+    // Only a short argument list leaves more formals to count.
+    machine input_count(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        offset: u32
+    ) -> u32
+        terminates by 4294967295u32 - offset
+    {
+        transition offset < resolved.symbol_count && |rside|::find_child_by_decl_and_kind(resolved, symbol, offset, |rside|::KIND_PARAMETER) != 0 {
+            true -> input_count(resolved, symbol, offset + 1),
+            false -> offset
         }
     }
 
