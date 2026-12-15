@@ -407,9 +407,9 @@ python3.13 tests/bootstrap/independent/whole_rebuild.py "$work/product.bin" \
   "$work/omega" "$work/rebuild" --deployment-revision "$revision"
 cmp "$work/rebuild/omega-2.tape" "$work/rebuild/omega-3.tape"
 for generation in omega-1 omega-2; do
-  python3.13 source/application/construction/tests/authored_build_sources.py \
+  python3.13 tests/bootstrap/construction/authored_build_sources.py \
     --omega "$oracle" --binary "$work/rebuild/$generation"
-  python3.13 source/application/construction/tests/alpha_self_rebuild.py \
+  python3.13 tests/bootstrap/construction/alpha_self_rebuild.py \
     --omega "$oracle" --binary "$work/rebuild/$generation"
 done
 ```

@@ -1,7 +1,7 @@
 [
   {
     "name": "app",
-    "root": "source/application/construction",
+    "root": "bootstrap/omega/construction",
     "uses": ["system"],
     "files": ["driver.omg", "alpha_compiler.omg", "alpha_compiler_core.omg"]
   },

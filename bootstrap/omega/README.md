@@ -1,6 +1,6 @@
 # Building Omega
 
-The Epsilon bootstrap compiler emits Alpha tape for a checked Omega subset. Its construction entry receives frozen source bytes, Build entries and requester-local package edges. [Compiler](compiler/README.md) · [Subset](SUBSET.md) · [Construction application](../../source/application/construction/README.md)
+The Epsilon bootstrap compiler emits Alpha tape for a checked Omega subset. Its construction entry receives frozen source bytes, Build entries and requester-local package edges. [Compiler](compiler/README.md) · [Subset](SUBSET.md) · [Construction application](construction/README.md)
 
 On macOS ARM64 the compiled Epsilon bootstrap compiler built the 368-unit Omega construction application from its frozen sources and three authored Build files. The first Omega generation rebuilt the application on Alpha. The next generation reproduced the 319,074-byte tape byte for byte. Both generations passed the authored Build and provider tests. [Run and hashes](../../wiki/development/bootstrap/macos-arm64.md#368-unit-construction-fixed-point)
 

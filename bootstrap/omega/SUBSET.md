@@ -1,7 +1,7 @@
 # Self-host Omega subset contract
 
 This document defines the Omega language subset allowed in the self-hosted
-Omega compiler source closure (`source/`) and required from the Epsilon-written
+Omega compiler source closure listed below and required from the Epsilon-written
 bootstrap compiler (`bootstrap/omega/compiler/`). It keeps the single language
 specification in [`wiki/spec/`](../../wiki/spec/) free of bootstrap annotations
 and keeps [`source/library/`](../../source/library/) designed for ordinary
@@ -31,7 +31,7 @@ self-hosted compiler closure:
 - [`source/subsystems/compiler/`](../../source/subsystems/compiler/)
 - [`source/subsystems/interpreter/`](../../source/subsystems/interpreter/)
 - [`source/subsystems/package-manager/`](../../source/subsystems/package-manager/)
-- [`source/application/construction/`](../../source/application/construction/)
+- [`bootstrap/omega/construction/`](construction/)
 
 Bundled libraries under [`source/library/`](../../source/library/) (`core`,
 `allocation`, `system`, and others) are **not** restricted to this subset.

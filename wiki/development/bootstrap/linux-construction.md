@@ -5,8 +5,8 @@ The Epsilon-written compiler built the Omega construction application from
 itself from the same 3,946,526 bytes. Its successor repeated the build and
 produced the identical 320,069-byte tape.
 
-This establishes a fixed point for the Alpha construction profile rooted at
-`source/application/construction/`. The [optimized hosted compiler](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
+This establishes a fixed point for the Alpha construction profile now rooted at
+`bootstrap/omega/construction/`. The [optimized hosted compiler](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
 still needs pinned optimization rules, providers, target and product tests.
 
 ## Reproduce the run

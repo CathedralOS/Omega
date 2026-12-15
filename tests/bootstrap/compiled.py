@@ -414,7 +414,7 @@ def omega_control_customer(work, timeout):
 def omega_storage_program():
     gate = ROOT / "tests/bootstrap/conformance/omega"
     source_files = ROOT / "source/subsystems/compiler/source-to-psi/representations/source_files/source.omg"
-    construction = (ROOT / "source/application/construction/main.omg").read_bytes()
+    construction = (ROOT / "bootstrap/omega/construction/main.omg").read_bytes()
     start = construction.index(b"data ConstructionInput {")
     end = construction.index(b"\n}", start) + 2
     return b"\n\n".join((

@@ -2585,7 +2585,7 @@ so adding 4294967296 is safe.
 [Wide divisor checks](../../../tests/fixtures/bootstrap/compiler_cases/wide_divisor_bounds/cases.tsv)
 cover exact ceilings and sums one past the limit.
 
-For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
+For standalone process entry lowering (`bootstrap/omega/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,
 `construction/units.epsilon`, and `scalar_compilation.epsilon` now:
 - accept the crash-free and terminating defaults on `ProcessExit`

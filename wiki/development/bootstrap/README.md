@@ -384,10 +384,10 @@ Running each constructor on the package produced the same 22-byte program,
 which exited 42 on the seed. [Reproduce both matrix rows](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#compare-the-complete-omega-compiler-across-routes)
 
 The first self-build milestone is an Alpha tape for
-`source/application/construction/main.omg::entry_start`. Then run that tape
+`bootstrap/omega/construction/main.omg::entry_start`. Then run that tape
 on the same package graph, and replay its output to check reproducibility.
 The construction driver accepts a framed producer with `--epsilon-compiler`
-and a raw Omega-built tape with `--compiler-tape`. [Construction driver](../../../source/application/construction/README.md)
+and a raw Omega-built tape with `--compiler-tape`. [Construction driver](../../../bootstrap/omega/construction/README.md)
 
 For the constructor at `bcf71f0bbfc`, the Alpha compiler emitted 57,004,893
 bytes of ordinary instructions before packing. Independent decoding reproduced
@@ -524,7 +524,7 @@ The Omega-written compiler's scalar entry lowerer admits a clause-free
 byte-returning machine. Its construction application returns unit,
 reads from `Console`, and ends
 through `ProcessExit`. A second-generation self-build needs lowering for
-that entry and its effects. [Construction entry](../../../source/application/construction/main.omg)
+that entry and its effects. [Construction entry](../../../bootstrap/omega/construction/main.omg)
 
 <a id="current-305-unit-product"></a>
 

@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import authored_build_sources as abs_mod  # noqa: E402
 
@@ -1144,7 +1144,7 @@ machine main() -> u8 {
 
 
 def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
-    construction_dir = ROOT / "source/application/construction"
+    construction_dir = abs_mod.CONSTRUCTION
     src = (construction_dir / "alpha_compiler.omg").read_bytes()
     core_src = (construction_dir / "alpha_compiler_core.omg").read_bytes()
     build_src = (construction_dir / "build.omg").read_bytes()
@@ -1364,7 +1364,7 @@ public machine main() -> u8 {
 
         # Compile and run the real input.omg + input_reader.omg
         # units together on Alpha, feeding both a valid packet and a truncated one.
-        constr_dir = Path(__file__).resolve().parents[1]
+        constr_dir = abs_mod.CONSTRUCTION
         input_omg = (constr_dir / "input.omg").read_bytes()
         input_reader_omg = (constr_dir / "input_reader.omg").read_bytes()
         reader_driver = b"""
@@ -1503,7 +1503,7 @@ machine entry_start()
     # Only the standalone bootstrap adapter supplies services without a
     # Build. Resolving the same aliases in a graph does not grant them.
     authorized = [encode_packet(app, [], units, 0, "entry_start")]
-    build = (ROOT / "source/application/construction/build.omg").read_bytes()
+    build = (abs_mod.CONSTRUCTION / "build.omg").read_bytes()
     for alias in ("system", "tools"):
         graph = [(0, 1, alias)]
         files = [(0, "main.omg", source.replace(b"{system}", b"{" + alias.encode() + b"}")), *installed[1:]]
@@ -2721,12 +2721,12 @@ def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
 
 
 def verify_full_multi_unit_self_compilation(binary: Path) -> None:
-    """Compile all six authored units of source/application/construction/
+    """Compile all six authored units of bootstrap/omega/construction/
     (main.omg, alpha_compiler.omg, alpha_compiler_core.omg, build_sources.omg,
     input.omg, input_reader.omg) with entry `entry_start` and
     verify a FullGen1 == FullGen2 == FullGen3 Alpha fixed point plus end-to-end
     Build validation and fresh compilation on FullGen2."""
-    constr_dir = Path(__file__).resolve().parents[1]
+    constr_dir = abs_mod.CONSTRUCTION
     full_pkt = encode_packet(
         packages=[("omega_construction", 0)],
         edges=[],
@@ -2857,7 +2857,7 @@ def main() -> None:
     parser.add_argument(
         "--project-build",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "build.omg",
+        default=abs_mod.CONSTRUCTION / "build.omg",
         help="path to construction build.omg",
     )
     args = parser.parse_args()

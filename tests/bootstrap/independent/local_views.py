@@ -5,7 +5,7 @@ from returned_views import first
 
 
 def construction_views():
-    directory = ROOT / "source/application/construction"
+    directory = ROOT / "bootstrap/omega/construction"
     packet_type = declaration((directory / "input.omg").read_bytes(), b"public data ConstructionInput")
     byte_slice = declaration((directory / "build_sources.omg").read_bytes(), b"machine byte_slice(")
     driver = (b"use input.omg as input_packet; machine main()->u8{"
