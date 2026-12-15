@@ -350,7 +350,7 @@ public machine plan_wide_to_narrow_convert(
     dst_signed: bool,
     policy: u64
 ) -> WideConvertNarrowPlan {
-    match dst_bits == 0u64 || dst_bits > 64u64 {
+    match dst_bits == 0u64 || dst_bits > 64u64 || policy > WIDE_POLICY_TRAPPING {
         true ->
             WideConvertNarrowPlan {
                 valid: false,
@@ -524,28 +524,33 @@ public machine wide_compare_limbs(
     b_signed: bool,
     pred: u64
 ) -> bool {
-    let a_ext: u64 = limb_ext_word(a, a_signed);
-    let b_ext: u64 = limb_ext_word(b, b_signed);
-    let ord: u64 = match a_ext != b_ext {
-        true ->
-            match a_ext != 0u64 {
-                true -> 1u64,
-                false -> 2u64
-            },
+    match a.length == 0u64 || b.length == 0u64 || pred > CMP_LESS_OR_EQUAL {
+        true -> false,
         false -> {
-            let max_len: u64 = match a.length >= b.length {
-                true -> a.length,
-                false -> b.length
+            let a_ext: u64 = limb_ext_word(a, a_signed);
+            let b_ext: u64 = limb_ext_word(b, b_signed);
+            let ord: u64 = match a_ext != b_ext {
+                true ->
+                    match a_ext != 0u64 {
+                        true -> 1u64,
+                        false -> 2u64
+                    },
+                false -> {
+                    let max_len: u64 = match a.length >= b.length {
+                        true -> a.length,
+                        false -> b.length
+                    };
+                    compare_limbs_down_loop(a, a_ext, b, b_ext, max_len)
+                }
             };
-            compare_limbs_down_loop(a, a_ext, b, b_ext, max_len)
-        }
-    };
-    match pred == CMP_EQUAL {
-        true -> ord == 0u64,
-        false ->
-            match pred == CMP_LESS_THAN {
-                true -> ord == 1u64,
-                false -> ord != 2u64
+            match pred == CMP_EQUAL {
+                true -> ord == 0u64,
+                false ->
+                    match pred == CMP_LESS_THAN {
+                        true -> ord == 1u64,
+                        false -> ord != 2u64
+                    }
             }
+        }
     }
 }

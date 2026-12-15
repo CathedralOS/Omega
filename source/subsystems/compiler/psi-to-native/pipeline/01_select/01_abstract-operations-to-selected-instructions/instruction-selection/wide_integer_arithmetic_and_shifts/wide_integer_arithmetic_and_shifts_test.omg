@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -123,4 +122,10 @@ public machine test_3fold_barrett_mod_compare_and_convert_plans()
     assert_true(!|wa|::wide_compare_limbs(@neg_one[..], true, @pos_five[..], false, |wa|::CMP_EQUAL));
     // Unsigned 2^128 - 1 > unsigned 5.
     assert_true(!|wa|::wide_compare_limbs(@neg_one[..], false, @pos_five[..], false, |wa|::CMP_LESS_OR_EQUAL));
+
+    // Unknown conversion policy, unknown comparison predicate, and empty limb slices fail closed.
+    let bad_policy: |wa|::WideConvertNarrowPlan = |wa|::plan_wide_to_narrow_convert(false, 32u64, true, 4u64);
+    assert_true(!bad_policy.valid);
+    assert_true(!|wa|::wide_compare_limbs(@neg_one[..], true, @pos_five[..], false, 9u64));
+    assert_true(!|wa|::wide_compare_limbs(@neg_one[..0u64], false, @pos_five[..0u64], false, |wa|::CMP_EQUAL));
 }
