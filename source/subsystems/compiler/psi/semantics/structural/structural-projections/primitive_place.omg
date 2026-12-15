@@ -30,6 +30,17 @@ machine count_type(
     ty.some && |integers|::int_type_eq(ty.value, count.value)
 }
 
+machine last_step(
+    segments: @[|path|::PathSegment],
+    start: u64,
+    size: u64
+) -> |path|::PathSegment
+    requires start <= segments.length, size > 0, size <= segments.length - start
+{
+    let end: u64 = start + size;
+    segments[end - 1]
+}
+
 // The path stops before the index being proved. The caller resolves the
 // final field to its declaration ID, or supplies zero for a non-field.
 // A zero result means that no adjacent observation supplies this extent.
@@ -65,7 +76,7 @@ public machine preceding_collection_length(
                     LengthOperand::View { access } ->
                         access in |capabilities|::StructuralAccess::SharedBorrow && |path|::structural_paths_select_same_location(segments, op.path, prefix),
                     LengthOperand::ByteField { field as selected } ->
-                        selected != 0 && selected == field && prefix.len > 0 && segments[prefix.start + (prefix.len - 1)].kind == |path|::SP_SEG_FIELD
+                        selected != 0 && selected == field && prefix.len > 0 && last_step(segments, prefix.start, prefix.len).kind == |path|::SP_SEG_FIELD
                             && |path|::structural_paths_select_same_location(segments, op.path, |path|::PathSpan { start: prefix.start, len: prefix.len - 1 }),
                     LengthOperand::Other -> false
                 };
@@ -105,7 +116,7 @@ public machine measured_index_goal(
             MeasuredIndexGoal::InvalidPath,
         _ -> {
             let prefix: |path|::PathSpan = |path|::PathSpan { start: selection.start, len: selection.len - 1 };
-            let step: |path|::PathSegment = segments[selection.start + (selection.len - 1)];
+            let step: |path|::PathSegment = last_step(segments, selection.start, selection.len);
             transition {
                 step.kind != |path|::SP_SEG_RUNTIME_INDEX || step.b == 0 -> MeasuredIndexGoal::InvalidPath,
                 step.a == 0 || !selector_type.some -> MeasuredIndexGoal::MissingSelector,
