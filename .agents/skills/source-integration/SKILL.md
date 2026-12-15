@@ -6,8 +6,8 @@ description: Use only when the user explicitly requests source-integration. Conn
 
 # Source integration
 
-Advance one real program through the Omega-written compiler. Keep testing
-the original command and expected behavior across batches. Follow
+Advance one real program at a time toward passing every sample Rust passes.
+Keep testing the original command and expected behavior across batches. Follow
 [AGENTS.md](../../../AGENTS.md) for isolation, claims, verification and landing.
 
 ## Find the first broken handoff
@@ -17,8 +17,9 @@ the original command and expected behavior across batches. Follow
    the Rust reference binary and the hosted binary built from `source/application`
    by absolute path. Record which one produced each result.
 2. Choose the requested program. For an open-ended first run, start with
-   [standalone](../../../samples/programs/basics/standalone/main.omg) and its
-   Build binding. Expect exit 0 and empty output. Follow it with
+   [standalone](../../../samples/programs/basics/standalone/main.omg) for `run`
+   and its [Build root](../../../samples/programs/basics/standalone/build.omg)
+   for native publication. Expect exit 0 and empty output. Follow it with
    [process_exit_binding/build.omg](../../../samples/spec/language/process_exit_binding/build.omg)
    when testing providers. Pass this Build root to both `run` and `build`.
    Its `system` dependency supplies the console and process exit services.
@@ -75,6 +76,33 @@ time timeout 30s "$HOSTED_OMEGA" run samples/programs/basics/standalone/main.omg
 Use another `--group` for a relevant neighbor. Use `build --compare-tests`
 for registered native/Psi comparisons. A green frontend group proves only
 the paths it exercises. Report separately if the hosted check did not run.
+
+## Verify all samples against Rust
+
+Use focused checks to iterate. Reserve **verified** for the full, unfiltered
+[sample gate](../../../wiki/development/testing.md#sample-check-gate) on
+the target host. Run it on the designated VM with a fresh report path.
+For example, on Linux x86-64 run
+
+```sh
+timeout 2h mbx xtask sample-gate --compare-hosted --target linux_x86_64 \
+  --out build/sample-parity-linux_x86_64.json < /dev/null
+```
+
+- Every sample Rust passes must pass with the Omega-written compiler at the
+  same revision, target and inputs. Compare by sample path and role. Include
+  expected refusals and check-only cases. Report Rust failures separately.
+  A shared failure still leaves the gate red.
+- For each runnable application, require the hosted CLI to build a fresh
+  native executable. Launch the exact file named in its build report on
+  the target host. Check termination, stdout, stderr and declared files
+  against expectations, hosted Psi and Rust. Keep the executable path and
+  run evidence. `omega run` alone proves only interpretation.
+- Require a successful gate and a complete report with `filtered: false`
+  and `hosted_sha256`. Report matches over Rust's passing set, failed or
+  missing paths and the number of native programs actually run. List
+  unavailable targets and cases without an oracle separately. If a required
+  run is missing, report partial progress and the first gap.
 
 ## Measure only what changes the next decision
 
