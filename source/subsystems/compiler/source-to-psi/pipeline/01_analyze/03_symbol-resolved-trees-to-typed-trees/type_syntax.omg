@@ -4914,7 +4914,7 @@ public machine type_domain_predicates(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let empty: [|machines|::StateParameterNode; 0] = [];
-    type_predicates(source, tables, resolved, @empty[..], clauses, facts, typed);
+    type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, typed);
 }
 
 machine type_predicates(
@@ -4924,6 +4924,7 @@ machine type_predicates(
     parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
+    machine_contract: bool,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     transition facts.count > 0 {
@@ -4934,7 +4935,21 @@ machine type_predicates(
             init_local_type_context(@mutable local_ctx);
             mutable expr_index_ctx: LoweredExprIndexContext;
             init_lowered_expr_index_context(@mutable expr_index_ctx);
-            type_predicate_facts(source, tables, resolved, parameters, clauses, facts, 0, 0, @mutable stack, @mutable local_ctx, @mutable expr_index_ctx, typed);
+            type_predicate_facts(
+                source,
+                tables,
+                resolved,
+                parameters,
+                clauses,
+                facts,
+                machine_contract,
+                0,
+                0,
+                @mutable stack,
+                @mutable local_ctx,
+                @mutable expr_index_ctx,
+                typed
+            );
         },
         false -> {}
     }
@@ -4998,9 +5013,12 @@ machine identity_fact(
                 // erase a higher application to its base declaration.
                 let owner: u32 = resolved.static_syms[argument - 1];
                 let kind: u8 = lookup_symbol_kind(resolved, owner);
+                let id: u64 = owner as u64;
+                let plain_data: bool = kind == |rside|::KIND_DATA && id > 0 && id <= resolved.type_parameters.length && id <= resolved.data_lifetime_count.length
+                    && resolved.type_parameters[id - 1].count == 0 && resolved.data_lifetime_count[id - 1] == 0;
                 let carrier: u32 = match tables.expressions.static_arguments[argument - 1] {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
-                        match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (kind == |rside|::KIND_DATA
+                        match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data
                                 || kind == |rside|::KIND_BUILTIN_TYPE) {
                             true -> get_sym_type(typed, owner),
                             false -> |tside|::TYPE_NONE
@@ -5038,6 +5056,7 @@ machine type_predicate_facts(
     parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
+    machine_contract: bool,
     offset: u32,
     previous: u32,
     stack: @mutable ExprWorkStack,
@@ -5070,7 +5089,7 @@ machine type_predicate_facts(
                         }
                     };
                     typed.fact_values[slot] = value;
-                    let proof: bool = fact in |machines|::ProofFact::Expression && identity_fact(tables, resolved, value, stack, typed);
+                    let proof: bool = machine_contract && fact in |machines|::ProofFact::Expression && identity_fact(tables, resolved, value, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
@@ -5107,6 +5126,7 @@ machine type_predicate_facts(
                         parameters,
                         clauses,
                         facts,
+                        machine_contract,
                         offset + 1,
                         value.arena_index,
                         stack,
@@ -5324,7 +5344,7 @@ public machine type_machine_body(
             true -> {
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                     |machines|::Precondition::Invalid -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    |machines|::Precondition::Requires { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, typed),
+                    |machines|::Precondition::Requires { facts } -> type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
                     |machines|::Precondition::Other -> {}
                 };
                 type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, typed)

@@ -399,31 +399,72 @@ public machine test_identity_keeps_the_written_carrier_and_proof_sort()
     crashes? Trap
 {
     identity_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; data Item [copy] { n: u64; } machine check(x: Item) requires |proof|::Identity::<Item>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        153,
+        |typed_side|::TYPE_REFUSAL_NONE,
+        |typed_side|::TY_KIND_DATA
+    );
+    identity_case(
         "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity::<u64>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         122,
-        |typed_side|::TYPE_REFUSAL_NONE
+        |typed_side|::TYPE_REFUSAL_NONE,
+        |typed_side|::TY_KIND_INT
     );
     identity_case(
         "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity::<bool>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         123,
-        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
+        |typed_side|::TY_KIND_INT
     );
     identity_case(
         "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64, y: bool) requires |proof|::Identity::<u64>(x, y) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         131,
-        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
+        |typed_side|::TY_KIND_INT
     );
     identity_case(
         "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity::<u64>(x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         119,
-        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS,
+        |typed_side|::TY_KIND_INT
+    );
+}
+
+public machine test_identity_checks_its_application_only_in_proof_position()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    identity_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine add(x: u64) -> u64 { x } machine check(x: u64) requires |proof|::Identity::<u64>(add(x), add(x)) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        165,
+        |typed_side|::TYPE_REFUSAL_NONE,
+        |typed_side|::TY_KIND_INT
+    );
+    identity_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        115,
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS,
+        |typed_side|::TY_KIND_INT
+    );
+    identity_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity::<u64, u64>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        127,
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS,
+        |typed_side|::TY_KIND_INT
+    );
+    identity_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) -> bool { |proof|::Identity::<u64>(x, x) }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        121,
+        |typed_side|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
+        |typed_side|::TY_KIND_INT
     );
 }
 
 machine identity_case(
     bytes: @[u8],
     count: u64,
-    refusal_kind: u8
+    refusal_kind: u8,
+    carrier_kind: u8
 )
     crashes? Trap
 {
@@ -439,7 +480,8 @@ machine identity_case(
                 true -> {
                     let sort: u32 = output[0].expr_types[call - 1];
                     check(output[0].call_targets[call - 1] == symbols.first_fixed_core +| (|builtin|::CORE_IDENTITY as u32));
-                    check(output[0].static_types[0] == |typed_side|::TYPE_U64);
+                    check(|typed_side|::type_kind(@typed.pool, output[0].static_types[0]) == carrier_kind);
+                    check(carrier_kind == |typed_side|::TY_KIND_DATA || output[0].static_types[0] == |typed_side|::TYPE_U64);
                     check(|typed_side|::type_kind(@typed.pool, sort) == |typed_side|::TY_KIND_MATHEMATICAL_SORT);
                     check(|typed_side|::type_data_a(@typed.pool, sort) == symbols.first_fixed_core +| (|builtin|::CORE_TYPE as u32));
                 },
