@@ -825,6 +825,44 @@ public machine test_call_modifiers_require_a_call_and_rewind()
     check(|syntax|::parse_text("machine await_packet() { suspends suspends? wait() }", @mutable file) in |syntax|::ParseResult::Parse);
 }
 
+public machine test_static_arithmetic_keeps_the_selected_name_as_an_operand()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine prepare_buffer() { allocate::<Header, Layout::<Entry>::size /* gap */ + 1, Trailer>() }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 5 && file.roots.tables.expressions.static_count == 5);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Name { application,.. } -> {
+            check(application.arguments.count == 1 && application.member.arena_index == 2);
+        },
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Add);
+            check(expression.left.arena_index == 2 && expression.right.arena_index == 3);
+        },
+        _ -> check(false)
+    };
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 4),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::Call { value } -> check(value.machine_arguments.start.arena_index == 3 && value.machine_arguments.count == 3),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine prepare_buffer() { allocate::<encoded_size::<Entry> * 2>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Binary { expression } -> check(expression.operator in |values|::BinaryOperator::Multiply),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine prepare_buffer() { allocate::<Header, Layout::<Entry>::size + >() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.static_count == 0 && file.roots.tables.type_references.count == 0);
+}
+
 public machine test_static_operands_keep_called_members_on_their_receiver()
     satisfies CallTests::run
     crashes? Trap

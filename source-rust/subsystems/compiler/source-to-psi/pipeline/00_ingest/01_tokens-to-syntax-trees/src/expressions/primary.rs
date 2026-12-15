@@ -46,11 +46,16 @@ pub(crate) fn spanned(
     expression
 }
 
-/// Find the separator before the invoked member without allocating or
-/// publishing the selections along the way. A plain reference has no call.
+pub(crate) enum RequirementHead<'tokens, 'source> {
+    Called { separator: Input<'tokens, 'source> },
+    Uninvoked { rest: Input<'tokens, 'source> },
+}
+
+/// Stop before the called member or at the end of the selection. The
+/// static argument parser needs the latter cursor to recognize arithmetic.
 pub(crate) fn applied_requirement_member<'tokens, 'source>(
     mut separator: Input<'tokens, 'source>,
-) -> Option<Input<'tokens, 'source>> {
+) -> Option<RequirementHead<'tokens, 'source>> {
     while separator.at_path_member() {
         let (_, rest) = separator
             .take_path_separator()
@@ -65,11 +70,11 @@ pub(crate) fn applied_requirement_member<'tokens, 'source>(
             rest
         };
         if after.at_punctuation(PunctuationKind::LeftParen) {
-            return Some(separator);
+            return Some(RequirementHead::Called { separator });
         }
         separator = after;
     }
-    None
+    Some(RequirementHead::Uninvoked { rest: separator })
 }
 
 pub(crate) struct AppliedRequirementHead {
