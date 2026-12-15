@@ -20,7 +20,7 @@ pub(crate) fn prepare(
             || (domain.predicate_presence == language_core::DomainPredicatePresence::Absent
                 && domain.facts.is_empty()
                 && domain.content_projections.is_empty())
-            || demanded.is_some_and(|d| !d.contains(domain.symbol))
+            || demanded.is_some_and(|selection| !selection.contains(domain.symbol))
             || !domain::has_direct_index_telescope(program, domain)
         {
             continue;
@@ -289,7 +289,7 @@ mod tests {
             let parameter = symbols
                 .insert_children(
                     declaration,
-                    [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
+                    [(SymbolKind::TypeParameter, SymbolNameRef::Static("Element"))],
                 )
                 .start();
             (name, declaration, parameter)
@@ -308,13 +308,13 @@ mod tests {
                     .type_reference_table
                     .insert(TypeReferenceNode::Named {
                         symbol: parameter,
-                        name: Identifier::generated("T"),
+                        name: Identifier::generated("Element"),
                     })
             };
             let type_parameters = program
                 .data_type_parameters
                 .insert_many([data::TypeParameter {
-                    name: Identifier::generated("T"),
+                    name: Identifier::generated("Element"),
                     symbol: parameter,
                     kind: data::TypeParameterKind::Type,
                     ..Default::default()

@@ -70,7 +70,8 @@ public machine update_span_in_place_or_alloc(
     incoming_len: u64
 ) -> SpanUpdateResult
     requires arena_len <= arena.length
-    requires previous.start <= arena.length
+    requires previous.start <= arena_len
+    requires previous.len <= arena_len - previous.start
     requires previous.len <= arena.length - previous.start
     requires incoming_len <= incoming.length
     requires previous.len == incoming_len || incoming_len <= arena.length - arena_len
@@ -161,20 +162,20 @@ machine copy_within_arena_loop(
 
 public machine find_capture_position_loop(
     captures: @[u64],
-    idx: u64,
-    len: u64,
+    position: u64,
+    count: u64,
     target: u64
 ) -> u64
-    requires idx <= len
-    requires len <= captures.length
-    terminates by len - idx
+    requires position <= count
+    requires count <= captures.length
+    terminates by count - position
 {
-    match idx < len {
-        false -> len,
+    match position < count {
+        false -> count,
         true ->
-            match captures[idx] == target {
-                true -> idx,
-                false -> find_capture_position_loop(captures, idx + 1u64, len, target)
+            match captures[position] == target {
+                true -> position,
+                false -> find_capture_position_loop(captures, position + 1u64, count, target)
             }
     }
 }

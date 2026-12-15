@@ -82,19 +82,19 @@ public machine applied_domain_row_empty(
 // (demanded, has type parameters, has predicate/facts/projections, and
 // owns a direct index telescope). Mirrors `domain_applications.rs::prepare`.
 public machine domain_needs_self_schema(
-    decl: DomainDecl,
+    declaration: DomainDecl,
     demanded_mask: u64,
     has_demand_filter: bool
 ) -> bool {
-    let demanded_ok: bool = match has_demand_filter {
+    let is_demanded: bool = match has_demand_filter {
         false -> true,
         _ ->
-            match (decl.symbol as u64) < 64u64 {
-                true -> ((demanded_mask >>(decl.symbol as u64)) & 1u64) != 0u64,
+            match (declaration.symbol as u64) < 64u64 {
+                true -> ((demanded_mask >>(declaration.symbol as u64)) & 1u64) != 0u64,
                 _ -> false
             }
     };
-    demanded_ok && decl.param_len > 0u32 && decl.has_predicate_or_facts && decl.has_direct_index_telescope
+    is_demanded && declaration.param_len > 0u32 && declaration.has_predicate_or_facts && declaration.has_direct_index_telescope
 }
 
 // Checks whether every argument `args[arg_start + offset]` is `TY_NAMED` pointing to
