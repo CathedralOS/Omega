@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -116,6 +114,7 @@ public machine test_captured_entries_accounting_and_sort_detection()
         pad
     ];
     let s1: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@sorted_entries, 4u64);
+    assert_eq_bool(s1.valid, true);
     assert_eq_bool(s1.already_sorted, true);
     assert_eq_u64(s1.entry_count, 4u64);
     assert_eq_u64(s1.file_count, 3u64);
@@ -142,6 +141,7 @@ public machine test_captured_entries_accounting_and_sort_detection()
         pad
     ];
     let s2: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@unsorted_entries, 2u64);
+    assert_eq_bool(s2.valid, true);
     assert_eq_bool(s2.already_sorted, false);
     assert_eq_u64(s2.file_count, 2u64);
     assert_eq_u64(s2.byte_count, 75u64);
@@ -152,12 +152,107 @@ public machine test_local_observation_envelope_framing()
     crashes? Trap
 {
     let unix_env: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_UNIX, 24u64, 3u64, 200u64);
+    assert_eq_bool(unix_env.valid, true);
     assert_eq_u64(unix_env.schema_version, |ltco|::LOCAL_OBSERVATION_SCHEMA_VERSION);
     assert_eq_u64(unix_env.platform_tag, |ltco|::PLATFORM_UNIX);
     assert_eq_u64(unix_env.framed_path_units, 24u64);
 
     // Windows wide-unit framing adds the length-prefix unit header
     let win_env: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_WINDOWS, 24u64, 3u64, 200u64);
+    assert_eq_bool(win_env.valid, true);
     assert_eq_u64(win_env.platform_tag, |ltco|::PLATFORM_WINDOWS);
     assert_eq_u64(win_env.framed_path_units, 25u64);
+
+    // Large path lengths are preserved without 20-bit truncation; unknown platforms and u64 overflow fail closed.
+    let big_unix: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_UNIX, 2000000u64, 1u64, 1u64);
+    assert_eq_bool(big_unix.valid, true);
+    assert_eq_u64(big_unix.framed_path_units, 2000000u64);
+    assert_eq_bool(|ltco|::build_observation_envelope(99u64, 10u64, 1u64, 1u64).valid, false);
+    assert_eq_bool(|ltco|::build_observation_envelope(|ltco|::PLATFORM_WINDOWS, 18446744073709551615u64, 1u64, 1u64).valid, false);
+}
+
+public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
+    satisfies LocalTreeCaptureAndObservationTests::run
+    crashes? Trap
+{
+    let dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
+        is_dir: true,
+        dev_id: 1u64,
+        ino_id: 42u64,
+        size: 128u64,
+        mtime_secs: 1000u64,
+        mode: 493u64
+    };
+    assert_eq_u64(|ltco|::verify_policy_entry_stability(99u64, dir, dir), |ltco|::ERR_INVALID_POLICY);
+    assert_eq_u64(|ltco|::verify_capture_root_bookends(99u64, dir, dir, dir), |ltco|::ERR_INVALID_POLICY);
+
+    let pad: |ltco|::CapturedEntry = |ltco|::CapturedEntry {
+        sort_key: 0u64,
+        kind: |ltco|::ENTRY_DIR,
+        byte_len: 0u64,
+        executable: false
+    };
+    let large_files: [|ltco|::CapturedEntry; 8] = [
+        |ltco|::CapturedEntry {
+            sort_key: 1u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 2097152u64,
+            executable: false
+        },
+        |ltco|::CapturedEntry {
+            sort_key: 2u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 3145728u64,
+            executable: false
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let ok_large: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@large_files, 2u64);
+    assert_eq_bool(ok_large.valid, true);
+    assert_eq_u64(ok_large.byte_count, 5242880u64);
+    assert_eq_bool(|ltco|::summarize_captured_entries(@large_files, 9u64).valid, false);
+
+    let bad_kind: [|ltco|::CapturedEntry; 8] = [
+        |ltco|::CapturedEntry {
+            sort_key: 1u64,
+            kind: 99u64,
+            byte_len: 10u64,
+            executable: false
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    assert_eq_bool(|ltco|::summarize_captured_entries(@bad_kind, 1u64).valid, false);
+
+    let overflow_files: [|ltco|::CapturedEntry; 8] = [
+        |ltco|::CapturedEntry {
+            sort_key: 1u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 18446744073709551610u64,
+            executable: false
+        },
+        |ltco|::CapturedEntry {
+            sort_key: 2u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 10u64,
+            executable: false
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    assert_eq_bool(|ltco|::summarize_captured_entries(@overflow_files, 2u64).valid, false);
 }
