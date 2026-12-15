@@ -240,6 +240,10 @@ For two spans that share a base, check and relocate each span in one helper.
 In installed entry publication, a combined guard proved the first addition
 but lost the second. Check for empty spans before committing either row.
 Keep a refused input in the test and confirm the name pool is unchanged.
+When a saved byte slice loses its bound across a mutable call, create the
+slice inside one checked helper taking the immutable retained record.
+A package --check can skip registered bodies. Confirm every expected test
+was scheduled before treating a successful package check as test coverage.
 
 When trimming a temporary parser manifest, retain whole dependency
 statements. A nested `Build::dependency(builder, ...from_source(...))`

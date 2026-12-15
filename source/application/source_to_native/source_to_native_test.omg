@@ -321,6 +321,20 @@ machine retain_saved_targets(
     require_ok(buffers.retained.length == publication.written && buffers.retained.length <= buffers.retained.bytes.length);
 }
 
+machine retained_bytes(
+    retained: @|application|::SharedPsi
+) -> @[u8]
+    crashes? Trap
+{
+    let length: u64 = retained.length;
+    transition length > 0 && length <= retained.bytes.length {
+        true -> @retained.bytes[..length],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_checked_saved_application_inspection(
     buffers: @mutable SourceToNativeTestBuffers
 )
@@ -328,8 +342,7 @@ public machine test_checked_saved_application_inspection(
     crashes? Trap
 {
     retain_saved_targets(buffers);
-    require_ok(buffers.retained.length <= buffers.retained.bytes.length);
-    let bytes: @[u8] = @buffers.retained.bytes[..buffers.retained.length];
+    let bytes: @[u8] = retained_bytes(@buffers.retained);
     require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     buffers.image_output[0] = 33;
     require_ok(|application|::emit_saved_application(
@@ -349,8 +362,7 @@ public machine test_checked_saved_application_targets(
     crashes? Trap
 {
     retain_saved_targets(buffers);
-    require_ok(buffers.retained.length <= buffers.retained.bytes.length);
-    let bytes: @[u8] = @buffers.retained.bytes[..buffers.retained.length];
+    let bytes: @[u8] = retained_bytes(@buffers.retained);
     require_ok(|application|::emit_saved_application(
         bytes,
         buffers.retained.manifest,
