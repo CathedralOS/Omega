@@ -1248,16 +1248,13 @@ public machine encode_div_rem_mulhi(
                         }
                     }
                 },
+                // Both products define operand 2 (RAX, low) and operand 3 (RDX, high) (#16751).
                 op == MUL_HIGH_U64 || op == MUL_HIGH_I64 -> {
                     let ext: u8 = match op == MUL_HIGH_U64 {
                         true -> 4u8,
                         _ -> 5u8
                     };
-                    let r0: |sfe|::AppendResult = p3(out, 0u64, |sfe|::rex64(0u8, 0u8, divisor), 247u8, |sfe|::modrm(3u8, ext, divisor));
-                    transition !r0.ok {
-                        true -> r0,
-                        _ -> |sfe|::append_rr64(out, r0.next_len, 137u8, rem_reg, out_reg)
-                    }
+                    p3(out, 0u64, |sfe|::rex64(0u8, 0u8, divisor), 247u8, |sfe|::modrm(3u8, ext, divisor))
                 },
                 op == DIV_EXACT_I64 -> append_idiv(out, 0u64, divisor),
                 op == REM_EXACT_I64 -> {

@@ -753,6 +753,16 @@ machine test_scalar_integer_forms(
     let dv: |sfe|::AppendResult = |sff|::encode_div_rem_mulhi(|sff|::DIV_WRAP_I64, 0u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
     assert_true(dv.ok && dv.next_len == 16u64 && bufs.sel_buf[11u64] == 72u8 && bufs.sel_buf[12u64] == 153u8);
     assert_true(!|sff|::encode_div_rem_mulhi(|sff|::DIV_EXACT_U64, 1u8, 3u8, 0u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    // #16751: MUL_HIGH_U64 / MUL_HIGH_I64 emit 3-byte MUL/IMUL only (preserving RAX low & RDX high).
+    let mu: |sfe|::AppendResult = |sff|::encode_div_rem_mulhi(|sff|::MUL_HIGH_U64, 0u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mu.ok && mu.next_len == 3u64 && bufs.sel_buf[0u64] == 0x48u8 && bufs.sel_buf[1u64] == 0xf7u8 && bufs.sel_buf[2u64] == 0xe1u8);
+    let mi: |sfe|::AppendResult = |sff|::encode_div_rem_mulhi(|sff|::MUL_HIGH_I64, 0u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mi.ok && mi.next_len == 3u64 && bufs.sel_buf[0u64] == 0x48u8 && bufs.sel_buf[1u64] == 0xf7u8 && bufs.sel_buf[2u64] == 0xe9u8);
+    let mu_r9: |sfe|::AppendResult = |sff|::encode_div_rem_mulhi(|sff|::MUL_HIGH_U64, 0u8, 9u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mu_r9.ok && mu_r9.next_len == 3u64 && bufs.sel_buf[0u64] == 0x49u8 && bufs.sel_buf[1u64] == 0xf7u8 && bufs.sel_buf[2u64] == 0xe1u8);
+    // Negative twins: divisor == RDX (2), wrong low/high layout must be rejected.
+    assert_true(!|sff|::encode_div_rem_mulhi(|sff|::MUL_HIGH_U64, 0u8, 2u8, 0u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_div_rem_mulhi(|sff|::MUL_HIGH_I64, 0u8, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]).ok);
 }
 
 machine test_scalar_float_reg_forms(
