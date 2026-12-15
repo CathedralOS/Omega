@@ -78,7 +78,7 @@ pub(super) fn derive(
                     );
                 }
                 arrived.clear();
-                arrived.reserve(registers.len().saturating_sub(arrived.capacity()));
+                arrived.reserve(registers.len());
                 for ((&view, &argument), parameter) in
                     registers.iter().zip(arguments).zip(&next.parameters)
                 {

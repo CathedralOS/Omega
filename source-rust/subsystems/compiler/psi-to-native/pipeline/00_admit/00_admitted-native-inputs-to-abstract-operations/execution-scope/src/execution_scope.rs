@@ -201,31 +201,44 @@ impl TargetReach {
             provider_correspondence::CallbackProviderDeclarations::installed_helper_roots(module);
         // Resolve each occurrence once. A registrar's local operation number
         // identifies its callback entries only together with the owning machine.
-        let mut callback_entries = Vec::with_capacity(callbacks.len());
-        let mut reached_callbacks = vec![false; callbacks.len()];
-        for (position, callback) in callbacks.iter().enumerate() {
-            let application = module
-                .callback_application(callback.application_index())
-                .ok_or_else(|| {
-                    NativeExecutionScopeError::TargetContext(
-                        "callback occurrence lost its canonical application".into(),
-                    )
-                })?;
-            if application.registrar != callback.terminal_operation() {
-                return Err(NativeExecutionScopeError::TargetContext(
-                    "callback occurrence changed its canonical registrar operation".into(),
+        let callback_entries = if callbacks.is_empty() {
+            Vec::new()
+        } else {
+            let mut entries = Vec::with_capacity(callbacks.len());
+            for (position, callback) in callbacks.iter().enumerate() {
+                let application = module
+                    .callback_application(callback.application_index())
+                    .ok_or_else(|| {
+                        NativeExecutionScopeError::TargetContext(
+                            "callback occurrence lost its canonical application".into(),
+                        )
+                    })?;
+                if application.registrar != callback.terminal_operation() {
+                    return Err(NativeExecutionScopeError::TargetContext(
+                        "callback occurrence changed its canonical registrar operation".into(),
+                    ));
+                }
+                entries.push((
+                    (application.registrar_machine, application.registrar),
+                    position,
                 ));
             }
-            callback_entries.push((
-                (application.registrar_machine, application.registrar),
-                position,
-            ));
-        }
-        callback_entries.sort_by_key(|(key, _)| *key);
-        let mut visited = vec![false; module.machines.len()];
+            if !entries.is_sorted_by_key(|(key, _)| *key) {
+                entries.sort_by_key(|(key, _)| *key);
+            }
+            entries
+        };
+        let mut reached_callbacks = if callbacks.is_empty() {
+            Vec::new()
+        } else {
+            vec![false; callbacks.len()]
+        };
+        // Pack per-machine visited and direct_only flags into one flat byte table.
         // Classify every incoming edge, including edges to already visited
         // bodies. An export, callback or address use overrides any direct call.
-        let mut direct_only = vec![true; module.machines.len()];
+        const FLAG_VISITED: u8 = 1 << 0;
+        const FLAG_DIRECT_ONLY: u8 = 1 << 1;
+        let mut machine_flags = vec![FLAG_DIRECT_ONLY; module.machines.len()];
         let mut pending = Vec::with_capacity(1 + extra_roots.len());
         pending.push((entry, false));
         pending.extend(extra_roots.iter().map(|&id| (id, false)));
@@ -237,10 +250,13 @@ impl TargetReach {
                 .binary_search_by_key(&machine, |(identity, _)| *identity)
                 .map_err(|_| NativeExecutionScopeError::MissingMachine(machine))?;
             let function_position = function_positions[position].1;
-            direct_only[function_position] &= is_direct;
-            if std::mem::replace(&mut visited[function_position], true) {
+            if !is_direct {
+                machine_flags[function_position] &= !FLAG_DIRECT_ONLY;
+            }
+            if (machine_flags[function_position] & FLAG_VISITED) != 0 {
                 continue;
             }
+            machine_flags[function_position] |= FLAG_VISITED;
             machines.push(machine);
             let body = &module.machines[function_position];
             let requirement = body.assembly_target_requirement;
@@ -450,8 +466,7 @@ impl TargetReach {
             .into_iter()
             .filter_map(|(id, pos)| {
                 let body = &module.machines[pos];
-                (visited[pos]
-                    && direct_only[pos]
+                (machine_flags[pos] == (FLAG_VISITED | FLAG_DIRECT_ONLY)
                     && body
                         .blocks
                         .iter()
