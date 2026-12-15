@@ -7,6 +7,18 @@ mod reload_spans;
 mod structural_uses;
 mod uses;
 
+/// Promotion and streaming change how the bytes move, but all three
+/// retain the same source, destination and count operand positions.
+fn is_byte_copy(kind: selected_instructions::SelectedInstructionKind) -> bool {
+    use selected_instructions::SelectedInstructionKind;
+    matches!(
+        kind,
+        SelectedInstructionKind::CopyBytes
+            | SelectedInstructionKind::VectorCopyBytes
+            | SelectedInstructionKind::StreamingCopy
+    )
+}
+
 pub(crate) use call_boundary::HoistedLoopReload;
 pub(crate) use constraints::{SpillAccessConstraints, SpillTransferKind, verify_spill_constraints};
 pub(crate) use uses::is_foreign_call_return_transport;

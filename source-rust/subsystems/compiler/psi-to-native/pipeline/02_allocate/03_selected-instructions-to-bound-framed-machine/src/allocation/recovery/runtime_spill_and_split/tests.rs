@@ -2763,7 +2763,45 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
 }
 
 #[test]
-fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
+fn frame_address_spill_retains_the_initializing_byte_destination() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    for (kind, key, destination_operand) in [
+        (
+            SelectedInstructionKind::CopyBytes,
+            keys.copy_bytes.unwrap(),
+            1,
+        ),
+        (
+            SelectedInstructionKind::VectorCopyBytes,
+            keys.vector_copy_bytes.unwrap(),
+            1,
+        ),
+        (
+            SelectedInstructionKind::StreamingCopy,
+            keys.streaming_copy.unwrap(),
+            1,
+        ),
+        (
+            SelectedInstructionKind::ZeroBytes,
+            keys.zero_bytes.unwrap(),
+            0,
+        ),
+        (
+            SelectedInstructionKind::VectorZeroBytes,
+            keys.vector_zero_bytes.unwrap(),
+            0,
+        ),
+    ] {
+        check_initializing_byte_destination(kind, key, destination_operand);
+    }
+}
+
+fn check_initializing_byte_destination(
+    kind: SelectedInstructionKind,
+    key: RegisterConstraintKey,
+    destination_operand: usize,
+) {
     let environment = environment();
     let keys = environment.selected_keys();
     let frame_address = keys.frame_address.unwrap();
@@ -2804,15 +2842,15 @@ fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
             keys.materialize_i64,
             &[2],
         );
-        let mut copy_registers = [1, victim.0, 2, 3, 4];
+        let mut operands = if destination_operand == 1 {
+            vec![1, victim.0, 2, 3, 4]
+        } else {
+            vec![victim.0, 2, 3]
+        };
         if !destination {
-            copy_registers.swap(0, 1);
+            operands.swap(0, 1);
         }
-        let copy = body.push(
-            SelectedInstructionKind::CopyBytes,
-            keys.copy_bytes.unwrap(),
-            &copy_registers,
-        );
+        let initializer = body.push(kind, key, &operands);
         let late_store = body.push(
             SelectedInstructionKind::Store {
                 byte_offset: 0,
@@ -2821,7 +2859,7 @@ fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
             keys.store.unwrap(),
             &[victim.0, 2],
         );
-        let mut registers = (0..5)
+        let mut registers = (0..4 + destination_operand as u32)
             .map(|register| scratch(register, class, unsigned(64)))
             .collect::<Vec<_>>();
         registers[0].origin = VirtualRegisterOrigin::AbiTransport {
@@ -2829,14 +2867,12 @@ fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
             place,
             byte_offset: 0,
         };
-        registers[4].origin = VirtualRegisterOrigin::InstructionScratch {
-            instruction: copy,
-            operand: 4,
-        };
-        registers[3].origin = VirtualRegisterOrigin::InstructionScratch {
-            instruction: copy,
-            operand: 3,
-        };
+        for (operand, &register) in operands.iter().enumerate().skip(2 + destination_operand) {
+            registers[register as usize].origin = VirtualRegisterOrigin::InstructionScratch {
+                instruction: initializer,
+                operand: operand as u16,
+            };
+        }
         let slots = [destination_slot, source_slot]
             .into_iter()
             .map(|id| SelectedLocalStorageSlot {
@@ -2846,7 +2882,7 @@ fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
             })
             .collect();
         let write = SelectedMemoryAccess {
-            instruction: copy,
+            instruction: initializer,
             role: SelectedMemoryAccessRole::WritePlace,
             origin: SelectedMemoryAccessOrigin::Operation(operation),
             place,
@@ -2883,15 +2919,18 @@ fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
             selected.plan.functions[0].memory_accesses
         );
         let instructions = &function.blocks[0].instructions;
-        let rewritten_copy = instructions
+        let rewritten_initializer = instructions
             .iter()
-            .find(|instruction| instruction.id == copy)
+            .find(|instruction| instruction.id == initializer)
             .unwrap();
         let rewritten_store = instructions
             .iter()
             .find(|instruction| instruction.id == late_store)
             .unwrap();
-        assert_eq!(rewritten_copy.operands[1].virtual_register, victim);
+        assert_eq!(
+            rewritten_initializer.operands[destination_operand].virtual_register,
+            victim
+        );
         assert_ne!(rewritten_store.operands[0].virtual_register, victim);
         assign(&environment, &rewrite).unwrap();
     }

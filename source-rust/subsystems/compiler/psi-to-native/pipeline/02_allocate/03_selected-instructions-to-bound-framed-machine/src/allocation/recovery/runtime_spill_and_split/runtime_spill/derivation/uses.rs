@@ -652,9 +652,10 @@ pub(super) fn collect_victim_uses<'source>(
                                 {
                                     // Keep the operand that establishes the place.
                                     let destination = match instruction.kind {
-                                        SelectedInstructionKind::CopyBytes => 1,
+                                        kind if super::is_byte_copy(kind) => 1,
                                         SelectedInstructionKind::Store { .. }
                                         | SelectedInstructionKind::ZeroBytes
+                                        | SelectedInstructionKind::VectorZeroBytes
                                         | SelectedInstructionKind::PackedStore256 { .. }
                                         | SelectedInstructionKind::PackedStore512 { .. }
                                         | SelectedInstructionKind::PackedStore128 { .. }
