@@ -2771,10 +2771,14 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(x64_img.admitted && x64_img.text_byte_length == 15u64);
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 10u64);
+    // TEST RDI, RSI (3B: 48 85 F7)
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 133u8 && bufs.workspace.text_bytes[2] == 247u8);
-    require_ok(bufs.workspace.text_bytes[3] == 169u8 && bufs.workspace.text_bytes[4] == 7u8 && bufs.workspace.text_bytes[7] == 0u8);
-    require_ok(bufs.workspace.text_bytes[8] == 247u8 && bufs.workspace.text_bytes[9] == 199u8 && bufs.workspace.text_bytes[10] == 7u8 && bufs.workspace.text_bytes[14] == 195u8);
+    // TEST AL, 7 (2B: A8 07)
+    require_ok(bufs.workspace.text_bytes[3] == 168u8 && bufs.workspace.text_bytes[4] == 7u8);
+    // TEST DIL, 7 (4B: 40 F6 C7 07) + RET (1B: C3)
+    require_ok(bufs.workspace.text_bytes[5] == 64u8 && bufs.workspace.text_bytes[6] == 246u8 && bufs.workspace.text_bytes[7] == 199u8 && bufs.workspace.text_bytes[8] == 7u8
+        && bufs.workspace.text_bytes[9] == 195u8);
 
     // 2. AArch64:
     //    - TST X0, X1 (`ANDS XZR, X0, X1`): 0xEA01_001F (4 bytes)
@@ -3459,4 +3463,65 @@ public machine test_emit_x86_64_scaled_index_lea(
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 141u8 && bufs.workspace.text_bytes[2] == 4u8 && bufs.workspace.text_bytes[3] == 247u8,);
     require_ok(bufs.workspace.text_bytes[4] == 78u8 && bufs.workspace.text_bytes[5] == 141u8 && bufs.workspace.text_bytes[6] == 68u8 && bufs.workspace.text_bytes[7] == 165u8
         && bufs.workspace.text_bytes[8] == 0u8 && bufs.workspace.text_bytes[9] == 195u8,);
+}
+
+public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. AND_RI(RAX, RCX, 0xFF) -> MOVZX EAX, CL (3B: 0F B6 C1)
+    // 2. AND_RI(RAX, RDI, 0xFFFF) -> MOVZX EAX, DI (3B: 0F B7 C7)
+    // 3. AND_MASK(RAX, RSI, 0xFFFF_FFFF) -> MOV EAX, ESI (2B: 89 F0)
+    // 4. AND_RI(RAX, RAX, 0x8000_00FF) -> AND EAX, 0x800000FF (5B: 25 FF 00 00 80)
+    // 5. RET (1B: C3) => Total = 14 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 4u64;
+    bufs.bound.blocks[0].instructions_len = 4u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        immediate_value: 255u64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        immediate_value: 65535u64,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        destination_preg: 0u8,
+        source_left_preg: 6u8,
+        immediate_value: 4294967295u64,
+        ..
+    };
+    bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 2147483903u64, // 0x8000_00FF
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img.admitted && img.text_byte_length == 14u64);
+    require_ok(bufs.workspace.text_bytes[0] == 15u8 && bufs.workspace.text_bytes[1] == 182u8 && bufs.workspace.text_bytes[2] == 193u8);
+    require_ok(bufs.workspace.text_bytes[3] == 15u8 && bufs.workspace.text_bytes[4] == 183u8 && bufs.workspace.text_bytes[5] == 199u8);
+    require_ok(bufs.workspace.text_bytes[6] == 137u8 && bufs.workspace.text_bytes[7] == 240u8);
+    require_ok(bufs.workspace.text_bytes[8] == 37u8 && bufs.workspace.text_bytes[9] == 255u8 && bufs.workspace.text_bytes[10] == 0u8 && bufs.workspace.text_bytes[11] == 0u8
+        && bufs.workspace.text_bytes[12] == 128u8 && bufs.workspace.text_bytes[13] == 195u8,);
 }
