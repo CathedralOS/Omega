@@ -489,9 +489,14 @@ public machine push_framed(
     pos: u64,
     bytes: @[u8]
 ) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
-    match w1.ok {
-        true -> |cb|::write_bytes(out, w1.next_pos, bytes),
-        _ -> w1
+    match pos <= out.length && 8 <= out.length - pos && bytes.length <= out.length - pos - 8 {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
+            match w1.ok {
+                true -> |cb|::write_bytes(out, w1.next_pos, bytes),
+                _ -> w1
+            }
+        }
     }
 }

@@ -301,3 +301,80 @@ public machine test_staging_protocol_and_path_binding()
     require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 35, 1).status == |st|::STAGING_OPEN_DESCRIPTOR_NOT_FOUND);
     require_true(|st|::commit_mutation(@mutable account, @mutable writers[..], p_cl.transaction_id).status == |st|::STAGING_TRANSACTION_NO_LONGER_CURRENT);
 }
+
+public machine test_filesystem_authority_fail_closed_guards()
+    satisfies FilesystemAuthorityTests::run
+    crashes? Trap
+{
+    // 1. bind_normalized_path and owns_private_staging_root reject trailing slash and unnormalized `..` traversal.
+    let sroot: [u8; 9] = "/tmp/root";
+    let trailing_slash: [u8; 10] = "/tmp/root/";
+    require_true(|st|::bind_normalized_path(@sroot[..], @trailing_slash[..]).status != |st|::STAGING_OK);
+    require_true(!|st|::owns_private_staging_root(@sroot[..], true, @trailing_slash[..]));
+
+    let traversal: [u8; 26] = "/tmp/root/../../etc/passwd";
+    require_true(|st|::bind_normalized_path(@sroot[..], @traversal[..]).status == |st|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
+    require_true(!|st|::owns_private_staging_root(@sroot[..], true, @traversal[..]));
+
+    let dot_seg: [u8; 13] = "/tmp/root/./x";
+    require_true(|st|::bind_normalized_path(@sroot[..], @dot_seg[..]).status == |st|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
+
+    // 2. normalize_absolute_posix leaves caller buffer untouched on root escape.
+    mutable norm_guard: [u8; 16] = [
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8,
+        88u8
+    ];
+    let escape_path: [u8; 8] = "/a/../..";
+    let esc_res: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@escape_path[..], @mutable norm_guard[..]);
+    require_true(esc_res.status == |st|::STAGING_PATH_ESCAPES_ROOT && norm_guard[0] == 88u8 && norm_guard[1] == 88u8);
+
+    // 3. push_framed checks combined length before writing the 8-byte length prefix.
+    mutable frame_buf: [u8; 10] = [77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8];
+    let payload4: [u8; 4] = "abcd";
+    let pf_fail: |cb|::WriteResult = |fa|::push_framed(@mutable frame_buf[..], 0, @payload4[..]);
+    require_true(!pf_fail.ok && pf_fail.next_pos == 0 && frame_buf[0] == 77u8 && frame_buf[7] == 77u8);
+
+    // 4. Unknown host tag returns 0 record size instead of falling through to 144.
+    require_true(|gr|::host_layout_record_size(|gr|::HOST_LINUX_X86_64) == 144);
+    require_true(|gr|::host_layout_record_size(|gr|::HOST_LINUX_AARCH64) == 128);
+    require_true(|gr|::host_layout_record_size(|gr|::HOST_MACOS) == 144);
+    require_true(|gr|::host_layout_record_size(|gr|::HOST_WINDOWS_X86_64) == 144);
+    require_true(|gr|::host_layout_record_size(99u8) == 0);
+
+    // 5. Unsorted metadata rows fail closed in lookup_metadata_row.
+    let paths: [u8; 2] = "ba";
+    let unsorted_rows: [|md|::MetadataRowRef; 2] = [
+        |md|::MetadataRowRef {
+            path_start: 0,
+            path_len: 1,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 1
+        },
+        |md|::MetadataRowRef {
+            path_start: 1,
+            path_len: 1,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 1
+        }
+    ];
+    let key_b: [u8; 1] = "b";
+    let key_a: [u8; 1] = "a";
+    require_true(!|md|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_b[..]).found);
+    require_true(!|md|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_a[..]).found);
+}
