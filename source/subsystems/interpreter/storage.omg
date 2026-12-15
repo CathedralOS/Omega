@@ -47,8 +47,28 @@ public data PathKey [copy] {
     ids: [u64; 8];
 }
 
+// WholeRepresentation keeps the original scalar cells. Offsets and lengths
+// count target elements, including after a subslice or another conversion.
+public data ScalarViewLayout [copy] {
+    backing_bytes: u8;
+    element_bytes: u8;
+    tag: u8;
+    sub_tag: u8;
+}
+
+public machine plain_layout(
+) -> ScalarViewLayout {
+    ScalarViewLayout {
+        backing_bytes: 0u8,
+        element_bytes: 0u8,
+        tag: 0u8,
+        sub_tag: 0u8
+    }
+}
+
 public data PlaceBinding [copy] {
     kind: u8;
+    layout: ScalarViewLayout;
     root_id: u64;
     type_id: u64;
     offset: u64;
@@ -198,6 +218,7 @@ public machine empty_place(
 ) -> PlaceBinding {
     PlaceBinding {
         kind: PLACE_EMPTY,
+        layout: plain_layout(),
         root_id: 0u64,
         type_id: 0u64,
         offset: 0u64,
@@ -872,28 +893,26 @@ public machine copy_subtree_cases(
 }
 
 machine stage_elem_view_loop(
+    semantic: @[u8],
     vm: @mutable InterpreterState,
-    root_id: u64,
-    base_path: PathKey,
-    base_off: u64,
+    binding: PlaceBinding,
     len: u64,
     idx: u64
-)
+) -> bool
     requires len <= MAX_OUT_BUF, idx <= len
     terminates by len - idx
 {
     transition idx >= len {
-        true -> {},
+        true -> true,
         false -> {
-            let elem_idx: u64 = |vals|::wadd64(base_off, idx);
-            let p: PathKey = path_append(base_path, SEG_KIND_INDEX, elem_idx);
-            let cell: ScalarLookupResult = cell_get(vm, root_id, p);
-            let byte: u8 = match cell.found {
-                true -> (cell.val.lo & 255u64) as u8,
-                false -> 0u8
-            };
-            vm.out_buf[idx] = byte;
-            stage_elem_view_loop(vm, root_id, base_path, base_off, len, idx + 1u64)
+            let byte: ScalarLookupResult = read_place_byte_at(semantic, vm, binding, idx);
+            match byte.found {
+                false -> false,
+                true -> {
+                    vm.out_buf[idx] = (byte.val.lo & 255u64) as u8;
+                    stage_elem_view_loop(semantic, vm, binding, len, idx + 1u64)
+                }
+            }
         }
     }
 }
@@ -945,8 +964,7 @@ public machine stage_place_bytes_to_out(
                         }
                     }
                 },
-                binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME -> {
-                    stage_elem_view_loop(vm, binding.root_id, binding.path, binding.offset, binding.len, 0u64);
+                (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && stage_elem_view_loop(semantic, vm, binding, binding.len, 0u64) -> {
                     match append_newline {
                         true -> {
                             vm.out_buf[binding.len] = 10u8;
@@ -957,6 +975,56 @@ public machine stage_place_bytes_to_out(
                     true
                 },
                 _ -> false
+            }
+        }
+    }
+}
+
+// A target scalar fits wholly in one backing cell. Select its little-endian
+// lane from that cell's raw bits, preserving zero-initialized storage.
+public machine read_scalar_representation(
+    vm: @InterpreterState,
+    binding: PlaceBinding,
+    position: u64
+) -> ScalarLookupResult {
+    let layout: ScalarViewLayout = binding.layout;
+    let backing: u64 = layout.backing_bytes as u64;
+    let width: u64 = layout.element_bytes as u64;
+    let missing: ScalarLookupResult = ScalarLookupResult { found: false, val: |vals|::zero_val() };
+    transition {
+        width == 0u64 || width > backing || backing > 8u64 || backing % width != 0u64 -> missing,
+        _ -> {
+            let lanes: u64 = backing / width;
+            transition lanes == 0u64 || lanes > 8u64 {
+                true -> missing,
+                false -> {
+                    let path: PathKey = path_append(binding.path, SEG_KIND_INDEX, position / lanes);
+                    let cell: ScalarLookupResult = cell_get(vm, binding.root_id, path);
+                    let byte_offset: u64 = (position % lanes) * width;
+                    transition {
+                        byte_offset >= 8u64 || (cell.found && cell.val.width_bits as u64 != backing * 8u64) -> missing,
+                        _ -> {
+                            let raw: u64 = match cell.found {
+                                true -> |vals|::wshr64(cell.val.lo, (byte_offset * 8u64) as u8),
+                                false -> 0u64
+                            };
+                            transition {
+                                layout.tag == |places|::SCALAR_INTEGER ->
+                                    ScalarLookupResult {
+                                        found: true,
+                                        val: |vals|::normalize_int(layout.sub_tag, (width * 8u64) as u16, raw, 0u64)
+                                    },
+                                layout.tag == |places|::SCALAR_IEEE_FLOAT && width == 4u64 ->
+                                    ScalarLookupResult {
+                                        found: true,
+                                        val: |vals|::float32_val((raw & 4294967295u64) as u32)
+                                    },
+                                layout.tag == |places|::SCALAR_IEEE_FLOAT && width == 8u64 -> ScalarLookupResult { found: true, val: |vals|::float64_val(raw) },
+                                _ -> missing
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -990,6 +1058,12 @@ public machine read_place_byte_at(
                             }
                     }
                 },
+                binding.layout.backing_bytes != 0u8 -> {
+                    match binding.layout.element_bytes == 1u8 && binding.offset <= |bs_store|::U64_MAX_VALUE - idx {
+                        true -> read_scalar_representation(vm, binding, binding.offset + idx),
+                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+                    }
+                },
                 binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME -> {
                     let elem_idx: u64 = |vals|::wadd64(binding.offset, idx);
                     let p: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
@@ -1016,7 +1090,7 @@ public machine write_place_byte_at(
             vm.byte_arena[binding.offset + idx] = byte;
             true
         },
-        (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && idx < binding.len -> {
+        (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && binding.layout.backing_bytes == 0u8 && idx < binding.len -> {
             let elem_idx: u64 = |vals|::wadd64(binding.offset, idx);
             let p: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
             cell_set(vm, binding.root_id, p, |vals|::u8_val(byte))
@@ -1268,8 +1342,7 @@ public machine eval_place_byte_predicate(
                             )
                     }
                 },
-                (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && byte_length <= MAX_OUT_BUF -> {
-                    stage_elem_view_loop(vm, binding.root_id, binding.path, binding.offset, byte_length, 0u64);
+                (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && byte_length <= MAX_OUT_BUF && stage_elem_view_loop(semantic, vm, binding, byte_length, 0u64) -> {
                     |bs_pred|::execute_byte_sequence_predicate(result_is_boolean, predicate_kind, @vm.out_buf[0u64..byte_length], byte_length)
                 },
                 _ -> |bs_pred|::ByteSequencePredicateOutcome {

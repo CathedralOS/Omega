@@ -9,6 +9,7 @@ use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_byte_sequences}/field_store.omg as bs_fstore;
 use {interpreter_byte_sequences}/predicate.omg as bs_pred;
 use {interpreter_element_views}/element_views.omg as elem_views;
+use {interpreter_element_views}/representation_views.omg as representation;
 use {interpreter_host_numerics}/c_integer_word.omg as c_int;
 use {interpreter_host_numerics}/integer_division.omg as c_div;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
@@ -1866,6 +1867,7 @@ machine exec_op_payload(
                     };
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_BYTES_SEMANTIC,
+                        layout: |st|::plain_layout(),
                         root_id: |st|::fresh_root_id(vm),
                         type_id: pres_ty,
                         offset: span.start,
@@ -1890,6 +1892,7 @@ machine exec_op_payload(
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let b: |st|::PlaceBinding = |st|::PlaceBinding {
                 kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
                 root_id: |st|::fresh_root_id(vm),
                 type_id: pres_ty,
                 offset: 0u64,
@@ -1906,6 +1909,7 @@ machine exec_op_payload(
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let b: |st|::PlaceBinding = |st|::PlaceBinding {
                 kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
                 root_id: |st|::fresh_root_id(vm),
                 type_id: pres_ty,
                 offset: 0u64,
@@ -1922,6 +1926,7 @@ machine exec_op_payload(
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let b: |st|::PlaceBinding = |st|::PlaceBinding {
                 kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
                 root_id: |st|::fresh_root_id(vm),
                 type_id: pres_ty,
                 offset: 0u64,
@@ -1944,6 +1949,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: rid,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -2045,6 +2051,7 @@ machine exec_op_payload(
                     let ok_fields: bool = exec_scalar_case_fields_loop(r, semantic, vm, rid, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: rid,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -2074,6 +2081,7 @@ machine exec_op_payload(
                     let ok_fields: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: rid,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -2126,6 +2134,7 @@ machine exec_op_payload(
                     let ok_f: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: rid,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -2150,6 +2159,7 @@ machine exec_op_payload(
                     let ok_e: bool = exec_scalar_array_loop(r, semantic, vm, rid, 0u64, ecnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: rid,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -2972,6 +2982,7 @@ machine exec_byte_sequence_concat(
                     let combined_len: u64 = |vals|::wadd64(left_op.binding.len, right_op.binding.len);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_BYTES_ARENA,
+                        layout: |st|::plain_layout(),
                         root_id: |st|::fresh_root_id(vm),
                         type_id: pres_ty,
                         offset: allocated.offset,
@@ -3088,6 +3099,7 @@ machine exec_struct_byte_field_store(
                     let field_path: |st|::PathKey = |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value));
                     let field_binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_BYTES_ARENA,
+                        layout: |st|::plain_layout(),
                         root_id: dest_lookup.binding.root_id,
                         type_id: 0u64,
                         offset: copied.offset,
@@ -3382,9 +3394,19 @@ machine exec_elem_view_read(
                 access: |elem_views|::ACCESS_SHARED_BORROW
             };
             let indexed: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(view_meta, true, idx_val.val.lo);
-            transition indexed.ok {
-                false -> yield_op(RunEvent::Malformed { code: 196u8 }),
-                true ->
+            transition {
+                !indexed.ok -> yield_op(RunEvent::Malformed { code: 196u8 }),
+                source_read.binding.layout.backing_bytes != 0u8 -> {
+                    let layout: |st|::ScalarViewLayout = source_read.binding.layout;
+                    let scalar: |st|::ScalarLookupResult = |st|::read_scalar_representation(vm, source_read.binding, indexed.position);
+                    transition {
+                        inner_path.path.len != 0u8 || !scalar.found || sres_ty.tag != layout.tag || sres_ty.sub_tag != layout.sub_tag || (sres_ty.tag == |places|::SCALAR_INTEGER && sres_ty.width_bits != scalar.val.width_bits) ->
+                            yield_op(RunEvent::Malformed { code: 197u8 }),
+                        |st|::frame_set_scalar(vm, sres_id, scalar.val) -> cont_op(),
+                        _ -> yield_op(RunEvent::Malformed { code: 198u8 })
+                    }
+                },
+                _ ->
                     match !projected_element && (source_read.binding.kind == |st|::PLACE_BYTES_SEMANTIC || source_read.binding.kind == |st|::PLACE_BYTES_ARENA) {
                         true -> {
                             let byte_res: |st|::ScalarLookupResult = |st|::read_place_byte_at(semantic, vm, source_read.binding, idx_val.val.lo);
@@ -3450,7 +3472,7 @@ machine exec_elem_view_write(
     let write_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
     let len_val: |st|::ScalarLookupResult = view_count(vm, len_id.value);
     transition len_id.status == |codec|::CODEC_OK && idx_val.found && write_val.found && len_val.found && len_val.val.lo == dest_arg.binding.len
-            && dest_arg.binding.offset <= |elem_views|::U64_MAX_EV - dest_arg.binding.len {
+            && dest_arg.binding.layout.backing_bytes == 0u8 && dest_arg.binding.offset <= |elem_views|::U64_MAX_EV - dest_arg.binding.len {
         false -> yield_op(RunEvent::Malformed { code: 199u8 }),
         true -> {
             let view_meta: |elem_views|::ElementViewMeta = |elem_views|::ElementViewMeta {
@@ -3621,6 +3643,7 @@ machine exec_move_struct_field(
                     let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: fresh_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -3708,6 +3731,7 @@ machine exec_establish_struct_array(
             let copied: bool = exec_struct_array_elements_loop(r, semantic, stypes, vm, root_id, 0u64, total);
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                 kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
                 root_id: root_id,
                 type_id: pres_ty,
                 offset: 0u64,
@@ -3798,6 +3822,7 @@ machine exec_packed_float_unary(
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: dst_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -3824,6 +3849,7 @@ machine exec_packed_float_unary(
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: dst_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -3850,6 +3876,7 @@ machine exec_packed_float_unary(
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: dst_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -3876,6 +3903,7 @@ machine exec_packed_float_unary(
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: dst_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -3913,6 +3941,7 @@ machine exec_packed_float_unary(
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: dst_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -3951,6 +3980,7 @@ machine exec_packed_float_unary(
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: dst_root,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -4182,6 +4212,89 @@ machine whole_collection_view(
     view
 }
 
+machine scalar_view_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    element: u64
+) -> |st|::ScalarViewLayout {
+    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, element, 0u64);
+    transition {
+        !row.found || row.index >= stypes.length || stypes[row.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> |st|::plain_layout(),
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: stypes[row.index].header.shape.offset };
+            let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+            let scalar: |places|::ScalarTypeWire = decoded.value;
+            let kind: u8 = match {
+                scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED) ->
+                    |representation|::CLOSED_SCALAR_INT,
+                scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY32 -> |representation|::CLOSED_SCALAR_FLOAT32,
+                scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY64 -> |representation|::CLOSED_SCALAR_FLOAT64,
+                _ -> |representation|::CLOSED_SCALAR_OTHER
+            };
+            let width: u64 = |representation|::rep_scalar_width(kind, scalar.width_bits as u64, false);
+            transition {
+                decoded.status != |codec|::CODEC_OK || width > 8u64 -> |st|::plain_layout(),
+                _ -> |st|::ScalarViewLayout {
+                        backing_bytes: width as u8,
+                        element_bytes: width as u8,
+                        tag: scalar.tag,
+                        sub_tag: scalar.sub_tag
+                    }
+            }
+        }
+    }
+}
+
+machine bind_whole_representation(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    destination: u64,
+    source: |st|::PlaceBinding,
+    whole: |st|::PlaceBinding
+) -> OpOutcome {
+    let source_element: u64 = match source.kind == |st|::PLACE_HOME {
+        true -> lookup_elem_target_type(stypes, source.type_id),
+        false -> source.type_id
+    };
+    let original: |st|::ScalarViewLayout = match source.layout.backing_bytes != 0u8 {
+        true -> source.layout,
+        false -> scalar_view_layout(semantic, stypes, source_element)
+    };
+    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, whole.type_id);
+    let source_width: u64 = original.element_bytes as u64;
+    let target_width: u64 = target.element_bytes as u64;
+    transition {
+        // An identity view of an aggregate has no scalar lanes to select.
+        source_element == whole.type_id && original.tag == 0u8 ->
+            match |st|::frame_set_place(vm, destination, whole) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 145u8 })
+            },
+        source.kind != |st|::PLACE_HOME && source.kind != |st|::PLACE_ELEM_VIEW -> yield_op(RunEvent::Unavailable),
+        original.tag == 0u8 || target.tag == 0u8 -> yield_op(RunEvent::Unavailable),
+        _ -> {
+            let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, whole.len, source_width, target_width);
+            let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, whole.offset, source_width, target_width);
+            transition {
+                !count.ok || !start.ok || start.value > |elem_views|::U64_MAX_EV - count.value -> yield_op(RunEvent::Malformed { code: 144u8 }),
+                _ -> {
+                    mutable view: |st|::PlaceBinding = whole;
+                    view.layout = target;
+                    view.layout.backing_bytes = original.backing_bytes;
+                    view.offset = start.value;
+                    view.len = count.value;
+                    view.cap = count.value;
+                    match |st|::frame_set_place(vm, destination, view) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 145u8 })
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine exec_establish_elem_view(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -4247,8 +4360,7 @@ machine exec_establish_elem_view(
                     transition {
                         access != |tags|::ACCESS_SHARED_BORROW || len_id.status != |codec|::CODEC_OK || !len_v.found || len_v.val.lo != whole.len ->
                             yield_op(RunEvent::Malformed { code: 144u8 }),
-                        !|st|::frame_set_place(vm, pres_id, whole) -> yield_op(RunEvent::Malformed { code: 145u8 }),
-                        _ -> cont_op()
+                        _ -> bind_whole_representation(semantic, stypes, vm, pres_id, sa.binding, whole)
                     }
                 },
                 _ -> yield_op(RunEvent::Malformed { code: 146u8 })
@@ -4299,6 +4411,7 @@ machine exec_struct_leaf_copy(
                     };
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
                         root_id: rid,
                         type_id: pres_ty,
                         offset: 0u64,
@@ -4510,6 +4623,7 @@ machine exec_c_numeric_boundary(
                             let r_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.remainder, |places|::INT_WIRE_SIGNED, 64u16);
                             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                                 kind: |st|::PLACE_HOME,
+                                layout: |st|::plain_layout(),
                                 root_id: root_id,
                                 type_id: 0u64,
                                 offset: 0u64,
