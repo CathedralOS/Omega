@@ -325,7 +325,17 @@ Reject extra writes, interleaved moves, copies on conditional branches
 and missing edge evidence. Counts include assignments that preserve a
 register's previous value.
 
-Argument setup before the first branch remains outside the comparison.
+`initial_scalars` counts the initial loop parameters checked at both
+snapshots. The removed helper must supply unsigned literals of at most
+64 bits from the call block. Follow the retained leaf's register inputs
+and private copies to the first header assignment in sealed Psi order.
+Require a single external predecessor of the inlined header, tagged with
+the outer call. Each mapped scalar destination must receive one copy from
+a local materialization of the required constant. Equal unsigned values
+can share that instruction across widths when its source is one of the
+sealed actuals and the destination retains its own declared type.
+
+Structural argument setup remains outside this comparison.
 Unused address calculations contribute only their offsets.
 Rows with omitted opcodes supply operand relationships alone. The check
 does not establish full semantic equivalence or later uses of the result.

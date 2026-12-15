@@ -1,6 +1,6 @@
 //! Specialize one equality edge only when sealed Psi supplies the exact
 //! unsigned actual. The call must be reachable before removing that edge.
-use super::super::super::bindings::expansions::Literal;
+use super::super::super::bindings::expansions::{Initial, Literal};
 use super::super::super::visits::{field, list};
 use semantic_vocabulary::{BlockId, IntegerSign, IntegerValue, ScalarType, ValueId};
 use terminal_psi::{Block, Operation, OperationKind, TerminalMachine, Terminator};
@@ -74,6 +74,68 @@ pub(super) fn call_site(machine: &TerminalMachine, operation: u64) -> Option<(&B
                 .position(|row| row.id.get() == operation)?,
         ))
     })
+}
+
+// Match the helper's actuals to the leaf's first jump in parameter order.
+// Equal machine constants can be shared across different unsigned widths.
+pub(super) fn initial(
+    helper: &TerminalMachine,
+    inner: u64,
+    leaf: &TerminalMachine,
+) -> Option<Vec<Initial>> {
+    let (caller, position) = call_site(helper, inner)?;
+    let call = caller.operations[position].module_invocation()?;
+    if call.callee != leaf.id
+        || !call.crash_continuations.is_empty()
+        || call.arguments.len() != leaf.parameters.len()
+    {
+        return None;
+    }
+    let entry = leaf.blocks.iter().find(|block| block.id == leaf.entry)?;
+    let Terminator::Jump {
+        target, arguments, ..
+    } = &entry.terminator
+    else {
+        return None;
+    };
+    let header = leaf.blocks.iter().find(|block| block.id == *target)?;
+    if header.parameters.len() != arguments.len() || arguments.len() != leaf.parameters.len() {
+        return None;
+    }
+    arguments
+        .iter()
+        .zip(&header.parameters)
+        .enumerate()
+        .map(|(index, (source, destination))| {
+            let slot = leaf
+                .parameters
+                .iter()
+                .position(|formal| formal.id == *source)?;
+            let kind = leaf.parameters[slot].scalar_type;
+            if destination.scalar_type != kind {
+                return None;
+            }
+            let actual = call.arguments[slot];
+            let (node, value) = constant(&caller.operations[..position], actual, kind)?;
+            let scalar = format!("{kind:?}").replace(' ', "");
+            Some(Initial {
+                formal: format!(
+                    "0~{scalar}~{}~Some(FunctionParameter({slot}))",
+                    source.get()
+                ),
+                parameter: format!(
+                    "0~{scalar}~{}~Some(BlockParameter{{block:{target:?},position:{index}}})",
+                    destination.id.get()
+                ),
+                literal: format!(
+                    "0~{scalar}~{}~Some(Node{{block:{:?},node:{node}}})",
+                    actual.get(),
+                    caller.id
+                ),
+                value,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn excluded(
