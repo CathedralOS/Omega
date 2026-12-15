@@ -624,6 +624,86 @@ public machine test_branch_patching_widening_and_order()
     require_true(order_out[0u64] == 50u64 && order_out[1u64] == 40u64 && order_out[2u64] == 20u64 && order_out[3u64] == 10u64 && order_out[4u64] == 30u64);
     // Single-entry policy rejects multi-block function.
     require_true(!|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, true, @mutable order_out[..]));
+
+    // 40-block jump chain above MAX_ORDER_BLOCKS = 32 via derive_block_order_with_scratch.
+    // Stored in reverse order: index i has block_id = 40 - i, jumping to 39 - i (last returns).
+    mutable wide_blocks: [|oo|::OrderBlock; 40];
+    fill_wide_order_blocks(@mutable wide_blocks[..], 0u64);
+    mutable positions: [|jt|::BlockIndexEntry; 40];
+    mutable following: [u64; 40];
+    mutable preceding: [u64; 40];
+    mutable in_degree: [u64; 40];
+    mutable jump_target: [u64; 40];
+    mutable chain_head: [u64; 40];
+    mutable chain_tail: [u64; 40];
+    mutable visited: [bool; 40];
+    mutable wide_out: [u64; 40];
+    visited[0u64] = true;
+    visited[39u64] = true;
+    require_true(|oo|::derive_block_order_with_scratch(
+        @wide_blocks[..],
+        40u64,
+        40u64,
+        false,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable wide_out[..]
+    ));
+    require_true(wide_out[0u64] == 40u64 && wide_out[1u64] == 39u64 && wide_out[39u64] == 1u64);
+
+    // Undersized scratch fails closed with false.
+    mutable tiny_visited: [bool; 8];
+    require_true(!|oo|::derive_block_order_with_scratch(
+        @wide_blocks[..],
+        40u64,
+        40u64,
+        false,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable tiny_visited[..],
+        @mutable wide_out[..]
+    ));
+
+    machine fill_wide_order_blocks(
+        rows: @mutable [|oo|::OrderBlock],
+        i: u64
+    )
+        requires i <= rows.length && rows.length == 40u64
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> {},
+            true -> {
+                let bid: u64 = 40u64 - i;
+                rows[i] = match bid > 1u64 {
+                    true -> |oo|::OrderBlock {
+                        block_id: bid,
+                        term_kind: |oo|::TERM_JUMP,
+                        taken_or_jump_target: bid - 1u64,
+                        fallthrough_target: 0u64
+                    },
+                    false -> |oo|::OrderBlock {
+                        block_id: bid,
+                        term_kind: |oo|::TERM_RETURN,
+                        taken_or_jump_target: 0u64,
+                        fallthrough_target: 0u64
+                    }
+                };
+                fill_wide_order_blocks(rows, i + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_text_placement_dense_calls_trampolines_and_fields()
