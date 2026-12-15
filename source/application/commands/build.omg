@@ -57,10 +57,7 @@ machine report_source_error(
     mutable message: [u8; 1152];
     let length: u64 = |src|::format_source_diagnostic("", source_bytes, start_pos, end_pos, reason, @mutable message[..]);
     |err|::ErrorConsole::write(path);
-    match length <= message.length {
-        true -> |err|::ErrorConsole::write_line(@message[0u64..length]),
-        false -> |err|::ErrorConsole::write_line(": source error")
-    };
+    |err|::ErrorConsole::write_line(@message[0u64..length]);
 }
 
 machine extract_all_root_machines(
@@ -131,10 +128,7 @@ machine parse_source(
         |src|::SourceEncoding::Invalid { diagnostic } -> {
             let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
             |err|::ErrorConsole::write(display_path);
-            match length <= message.length {
-                true -> |err|::ErrorConsole::write_line(@message[0u64..length]),
-                false -> |err|::ErrorConsole::write_line(": invalid source encoding")
-            };
+            |err|::ErrorConsole::write_line(@message[0u64..length]);
             false
         },
         |src|::SourceEncoding::Valid -> {
@@ -142,21 +136,13 @@ machine parse_source(
                 |syntax|::ParseResult::Lex { error } -> {
                     mutable reason: [u8; 128];
                     let count: u64 = |lexer|::error_message(source_bytes, error, @mutable reason[..]);
-                    let safe_count: u64 = match count <= reason.length {
-                        true -> count,
-                        false -> reason.length
-                    };
-                    report_source_error(display_path, source_bytes, error.span_start, error.span_end, @reason[0u64..safe_count]);
+                    report_source_error(display_path, source_bytes, error.span_start, error.span_end, @reason[0u64..count]);
                     false
                 },
                 |syntax|::ParseResult::Parse { error } -> {
                     mutable reason: [u8; 1024];
                     let count: u64 = |expected|::error_message(source_bytes, error, @mutable reason[..]);
-                    let safe_count: u64 = match count <= reason.length {
-                        true -> count,
-                        false -> reason.length
-                    };
-                    report_source_error(display_path, source_bytes, error.start, error.end, @reason[0u64..safe_count]);
+                    report_source_error(display_path, source_bytes, error.start, error.end, @reason[0u64..count]);
                     false
                 },
                 |syntax|::ParseResult::TokenCapacity -> {

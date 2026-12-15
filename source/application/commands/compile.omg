@@ -239,7 +239,7 @@ machine execute_targets(
                     project.loaded = false;
                     match result {
                         |staged|::Preparation::Ready { root_end as _, name_start as _, end } -> {
-                            transition end <= path.length {
+                            match end <= path.length {
                                 true -> blocks? |build|::load(@path[..end], entry, @mutable project),
                                 false -> unavailable()
                             }
@@ -314,19 +314,18 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            match rows[index].created && result in |staged|::Preparation::Ready {
-                false -> report_preparation(@rows[index], result, entry, path, request.verbose),
-                true -> {
-                    match result {
-                        |staged|::Preparation::Ready { root_end as _, name_start, end } -> {
-                            transition project.loaded && name_start <= end && end <= path.length {
-                                true -> |build|::plan_target(project, entry, @path[name_start..end], name, request),
-                                false -> {}
-                            }
-                        },
-                        _ -> {}
-                    }
-                }
+            let selected: |staged|::Preparation = match rows[index].created {
+                true -> result,
+                false -> |staged|::Preparation::Unavailable
+            };
+            match selected {
+                |staged|::Preparation::Ready { root_end as _, name_start, end } -> {
+                    match project.loaded && name_start <= end && end <= path.length {
+                        true -> |build|::plan_target(project, entry, @path[name_start..end], name, request),
+                        false -> {}
+                    };
+                },
+                _ -> report_preparation(@rows[index], selected, entry, path, request.verbose)
             };
             match batch {
                 true -> {
