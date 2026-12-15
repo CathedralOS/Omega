@@ -829,4 +829,110 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
     require_true(res.promotable_mask == 1u32);
     require_true(vreg_slot[3u64] == 0u32 && vreg_off[3u64] == 24u32);
     require_true(vreg_slot[5u64] == 1u32 && vreg_off[5u64] == 8u32);
+
+    // High offsets beyond 1e9 compute exact overlap masks without saturation.
+    require_true(|vp|::overlap_mask_32(2000000000u32, 2000000008u32, 8u32) == 65280u32);
+    require_true(|vp|::overlap_mask_32(2000000000u32, 2000000032u32, 8u32) == 0u32);
+
+    // Pointer offset overflow and unknown op kinds conservatively escape tracked slots.
+    let overflow_insts: [|vp|::InstOp; 4] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 4294967280u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ADDR_OFFSET,
+            dst: 1u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 32u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 2u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: 99u8,
+            dst: 0u32,
+            src0: 2u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        }
+    ];
+    let esc_ov: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @blocks[..], @overflow_insts[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
+    require_true(esc_ov.escaped_mask == 3u32 && esc_ov.promotable_mask == 0u32);
+
+    // Unknown op in block promotion flushes pending vector chunks and invalidates cache.
+    let promo_chunks: [|vp|::ChunkDesc; 1] = [|vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 }];
+    let promo_insts: [|vp|::InstOp; 3] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 10u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: 99u8,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 11u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        }
+    ];
+    mutable cv: [u32; 1] = [0u32];
+    mutable qv: [u32; 1] = [0u32];
+    let zr: |vp|::RewriteOutcome = |vp|::RewriteOutcome { action: 0u8, forwarded_vreg: 0u32, flushed_before: false };
+    mutable promo_out: [|vp|::RewriteOutcome; 3] = [zr, zr, zr];
+    let promo_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
+        @promo_insts[..],
+        @promo_chunks[..],
+        1u64,
+        @mutable cv[..],
+        @mutable qv[..],
+        @mutable promo_out[..]
+    );
+    require_true(promo_sum.flushes_emitted == 1u32 && promo_sum.forwarded_loads == 0u32 && promo_sum.pending_flush_mask == 0u64);
+    require_true(promo_out[1u64].action == |vp|::ACTION_FLUSH_AND_KEEP && promo_out[1u64].flushed_before);
+    require_true(promo_out[2u64].action == |vp|::ACTION_KEEP);
+
+    // Unsorted or duplicate slot-vector tables fail closed.
+    let unsorted_sv: [|vp|::SortedSlotVectorEntry; 2] = [
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 32u32, vector_vreg: 21u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 20u32 }
+    ];
+    require_true(!|vp|::find_covering_slot_vector_qword(@unsorted_sv[..], 2u64, 1u32, 8u32, 32u32).matched);
+
+    let duplicate_sv: [|vp|::SortedSlotVectorEntry; 2] = [
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 20u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 21u32 }
+    ];
+    require_true(!|vp|::find_covering_slot_vector_qword(@duplicate_sv[..], 2u64, 1u32, 8u32, 32u32).matched);
 }

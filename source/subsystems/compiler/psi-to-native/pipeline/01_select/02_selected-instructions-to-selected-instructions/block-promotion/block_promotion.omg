@@ -69,17 +69,6 @@ public data ExternalStoreDecision [copy] {
     splat_lane_bytes: u8;
 }
 
-machine saturating_add_u32(
-    left: u32,
-    right: u32
-) -> u32 {
-    let limit: u32 = 4294967295u32 - right;
-    match left <= limit {
-        true -> left + right,
-        false -> 4294967295u32
-    }
-}
-
 public machine load_overlaps_pending(
     pending_entries: @[PendingVecWrite],
     pending_count: u64,
@@ -89,16 +78,17 @@ public machine load_overlaps_pending(
 ) -> bool
     requires pending_count <= pending_entries.length
 {
-    let end_offset: u32 = saturating_add_u32(byte_offset, byte_length);
-    scan_pending_overlap(pending_entries, pending_count, slot_id, byte_offset, end_offset, 0u64)
+    let start64: u64 = byte_offset as u64;
+    let end64: u64 = start64 + (byte_length as u64);
+    scan_pending_overlap(pending_entries, pending_count, slot_id, start64, end64, 0u64)
 }
 
 machine scan_pending_overlap(
     pending_entries: @[PendingVecWrite],
     pending_count: u64,
     slot_id: u32,
-    byte_offset: u32,
-    end_offset: u32,
+    start64: u64,
+    end64: u64,
     entry_index: u64
 ) -> bool
     requires pending_count <= pending_entries.length
@@ -109,10 +99,11 @@ machine scan_pending_overlap(
         false -> false,
         true -> {
             let entry: PendingVecWrite = pending_entries[entry_index];
-            let entry_end: u32 = saturating_add_u32(entry.byte_offset, entry.byte_length);
-            match entry.slot_id == slot_id && entry.byte_offset < end_offset && byte_offset < entry_end {
+            let entry_start: u64 = entry.byte_offset as u64;
+            let entry_end: u64 = entry_start + (entry.byte_length as u64);
+            match entry.slot_id == slot_id && entry_start < end64 && start64 < entry_end {
                 true -> true,
-                false -> scan_pending_overlap(pending_entries, pending_count, slot_id, byte_offset, end_offset, entry_index + 1u64)
+                false -> scan_pending_overlap(pending_entries, pending_count, slot_id, start64, end64, entry_index + 1u64)
             }
         }
     }
@@ -143,50 +134,51 @@ machine inst_reads_slot_raw(
     block_local_ptrs: @[LocalPtrEntry],
     target_slot: u32
 ) -> bool {
-    match inst.kind == LATER_INST_CALL_LIKE {
+    match inst.kind > LATER_INST_STORE_GENERIC || inst.operand_count > 3u8 {
         true -> true,
         false ->
-            match inst.kind == LATER_INST_DIRECT_FRAME_READ {
-                true -> inst.direct_local_slot == target_slot,
+            match inst.kind == LATER_INST_CALL_LIKE {
+                true -> true,
                 false ->
-                    match inst.kind == LATER_INST_PACKED_OP {
-                        true -> {
-                            let op0_read: bool = inst.operand_count >= 1u8 && !inst.op0_is_def && inst.packed_in_count != 0u8 && operand_points_to_local_slot(
-                                block_local_ptrs,
-                                inst.op0_vreg,
-                                target_slot
-                            );
-                            let op1_read: bool = inst.operand_count >= 2u8 && !inst.op1_is_def && inst.packed_in_count != 1u8 && operand_points_to_local_slot(
-                                block_local_ptrs,
-                                inst.op1_vreg,
-                                target_slot
-                            );
-                            let op2_read: bool = inst.operand_count >= 3u8 && !inst.op2_is_def && inst.packed_in_count != 2u8 && operand_points_to_local_slot(
-                                block_local_ptrs,
-                                inst.op2_vreg,
-                                target_slot
-                            );
-                            op0_read || op1_read || op2_read
-                        },
-                        false -> {
-                            let derives_op0: bool = inst.kind == LATER_INST_COPY_I64 || inst.kind == LATER_INST_ADDRESS_OFFSET;
-                            let op0_read: bool = inst.operand_count >= 1u8 && !inst.op0_is_def && !(inst.writes_through_op0 || derives_op0) && operand_points_to_local_slot(
-                                block_local_ptrs,
-                                inst.op0_vreg,
-                                target_slot
-                            );
-                            let op1_read: bool = inst.operand_count >= 2u8 && !inst.op1_is_def && operand_points_to_local_slot(
-                                block_local_ptrs,
-                                inst.op1_vreg,
-                                target_slot
-                            );
-                            let op2_read: bool = inst.operand_count >= 3u8 && !inst.op2_is_def && operand_points_to_local_slot(
-                                block_local_ptrs,
-                                inst.op2_vreg,
-                                target_slot
-                            );
-                            op0_read || op1_read || op2_read
-                        }
+                    match inst.kind == LATER_INST_DIRECT_FRAME_READ {
+                        true -> inst.direct_local_slot == target_slot,
+                        false ->
+                            match inst.kind == LATER_INST_PACKED_OP {
+                                true -> {
+                                    let op0_read: bool = inst.operand_count >= 1u8 && !inst.op0_is_def && inst.packed_in_count != 0u8 && operand_points_to_local_slot(
+                                        block_local_ptrs,
+                                        inst.op0_vreg,
+                                        target_slot
+                                    );
+                                    let op1_read: bool = inst.operand_count >= 2u8 && !inst.op1_is_def && inst.packed_in_count != 1u8 && operand_points_to_local_slot(
+                                        block_local_ptrs,
+                                        inst.op1_vreg,
+                                        target_slot
+                                    );
+                                    let op2_read: bool = inst.operand_count >= 3u8 && !inst.op2_is_def && inst.packed_in_count != 2u8 && operand_points_to_local_slot(
+                                        block_local_ptrs,
+                                        inst.op2_vreg,
+                                        target_slot
+                                    );
+                                    op0_read || op1_read || op2_read
+                                },
+                                false -> {
+                                    let derives_op0: bool = inst.kind == LATER_INST_COPY_I64 || inst.kind == LATER_INST_ADDRESS_OFFSET;
+                                    let op0_read: bool = inst.operand_count >= 1u8 && !inst.op0_is_def && !(inst.writes_through_op0 || derives_op0)
+                                        && operand_points_to_local_slot(block_local_ptrs, inst.op0_vreg, target_slot);
+                                    let op1_read: bool = inst.operand_count >= 2u8 && !inst.op1_is_def && operand_points_to_local_slot(
+                                        block_local_ptrs,
+                                        inst.op1_vreg,
+                                        target_slot
+                                    );
+                                    let op2_read: bool = inst.operand_count >= 3u8 && !inst.op2_is_def && operand_points_to_local_slot(
+                                        block_local_ptrs,
+                                        inst.op2_vreg,
+                                        target_slot
+                                    );
+                                    op0_read || op1_read || op2_read
+                                }
+                            }
                     }
             }
     }
@@ -286,6 +278,7 @@ machine any_later_uses_tracked(
     }
 }
 
+// Fail closed when a vreg or slot index falls outside the conservative flag table.
 machine flag_at(
     flags: @[bool],
     vreg: u32
@@ -293,7 +286,7 @@ machine flag_at(
     let slot: u64 = vreg as u64;
     match slot < flags.length {
         true -> flags[slot],
-        false -> false
+        false -> true
     }
 }
 
@@ -320,42 +313,26 @@ machine scan_dst_consumed_symbolically(
         false -> true,
         true -> {
             let inst: LaterInstruction = rest_insts[inst_index];
-            transition (inst.kind == LATER_INST_CALL_LIKE) {
-                true -> !any_later_uses_tracked(rest_insts, inst_index, inst_count, tracked_scratch, tracked_len),
+            transition (inst.kind > LATER_INST_STORE_GENERIC || inst.operand_count > 3u8) {
+                true -> false,
                 false -> {
-                    transition (inst.kind == LATER_INST_COPY_I64 && inst.operand_count == 2u8 && tracked_contains(
-                            tracked_scratch,
-                            tracked_len,
-                            inst.op0_vreg,
-                            0u64
-                        )) {
-                        true -> {
-                            let dst: u32 = inst.op1_vreg;
-                            transition (flag_at(multi_def_vregs, dst) || flag_at(escapes_block_vregs, dst)) {
-                                true -> false,
-                                false -> {
-                                    let already: bool = tracked_contains(tracked_scratch, tracked_len, dst, 0u64);
-                                    transition already {
-                                        true ->
-                                            scan_dst_consumed_symbolically(
-                                                rest_insts,
-                                                inst_index + 1u64,
-                                                inst_count,
-                                                block_local_ptrs,
-                                                multi_def_vregs,
-                                                escapes_block_vregs,
-                                                slot_read_externally,
-                                                loaded_width,
-                                                is_low_vec,
-                                                ext_offset_ok_limit,
-                                                tracked_scratch,
-                                                tracked_len
-                                            ),
+                    transition (inst.kind == LATER_INST_CALL_LIKE) {
+                        true -> !any_later_uses_tracked(rest_insts, inst_index, inst_count, tracked_scratch, tracked_len),
+                        false -> {
+                            transition (inst.kind == LATER_INST_COPY_I64 && inst.operand_count == 2u8 && tracked_contains(
+                                    tracked_scratch,
+                                    tracked_len,
+                                    inst.op0_vreg,
+                                    0u64
+                                )) {
+                                true -> {
+                                    let dst: u32 = inst.op1_vreg;
+                                    transition (flag_at(multi_def_vregs, dst) || flag_at(escapes_block_vregs, dst)) {
+                                        true -> false,
                                         false -> {
-                                            transition (tracked_len < tracked_scratch.length) {
-                                                false -> false,
-                                                true -> {
-                                                    tracked_scratch[tracked_len] = dst;
+                                            let already: bool = tracked_contains(tracked_scratch, tracked_len, dst, 0u64);
+                                            transition already {
+                                                true ->
                                                     scan_dst_consumed_symbolically(
                                                         rest_insts,
                                                         inst_index + 1u64,
@@ -368,58 +345,13 @@ machine scan_dst_consumed_symbolically(
                                                         is_low_vec,
                                                         ext_offset_ok_limit,
                                                         tracked_scratch,
-                                                        tracked_len + 1u64
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (inst.kind == LATER_INST_STORE64_LOCAL) {
-                                true -> {
-                                    let uses_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
-                                    let slot_ext: bool = flag_at(slot_read_externally, inst.direct_local_slot);
-                                    let read_later: bool = uses_tracked && slot_read_raw_later(
-                                        slot_ext,
-                                        false,
-                                        rest_insts,
-                                        inst_index + 1u64,
-                                        inst_count,
-                                        block_local_ptrs,
-                                        inst.direct_local_slot
-                                    );
-                                    transition read_later {
-                                        true -> false,
-                                        false ->
-                                            scan_dst_consumed_symbolically(
-                                                rest_insts,
-                                                inst_index + 1u64,
-                                                inst_count,
-                                                block_local_ptrs,
-                                                multi_def_vregs,
-                                                escapes_block_vregs,
-                                                slot_read_externally,
-                                                loaded_width,
-                                                is_low_vec,
-                                                ext_offset_ok_limit,
-                                                tracked_scratch,
-                                                tracked_len
-                                            )
-                                    }
-                                },
-                                false -> {
-                                    transition (inst.kind == LATER_INST_STORE_GENERIC) {
-                                        true -> {
-                                            let addr_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
-                                            transition addr_tracked {
-                                                true -> false,
+                                                        tracked_len
+                                                    ),
                                                 false -> {
-                                                    let val_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op1_vreg, 0u64);
-                                                    transition val_tracked {
-                                                        false ->
+                                                    transition (tracked_len < tracked_scratch.length) {
+                                                        false -> false,
+                                                        true -> {
+                                                            tracked_scratch[tracked_len] = dst;
                                                             scan_dst_consumed_symbolically(
                                                                 rest_insts,
                                                                 inst_index + 1u64,
@@ -432,77 +364,30 @@ machine scan_dst_consumed_symbolically(
                                                                 is_low_vec,
                                                                 ext_offset_ok_limit,
                                                                 tracked_scratch,
-                                                                tracked_len
-                                                            ),
-                                                        true -> {
-                                                            let ptr_info: LocalPtrEntry = lookup_ptr(block_local_ptrs, inst.op0_vreg);
-                                                            transition (ptr_info.kind == PTR_KIND_LOCAL) {
-                                                                true -> {
-                                                                    let slot_ext: bool = flag_at(slot_read_externally, ptr_info.slot_id);
-                                                                    let read_later: bool = slot_read_raw_later(
-                                                                        slot_ext,
-                                                                        false,
-                                                                        rest_insts,
-                                                                        inst_index + 1u64,
-                                                                        inst_count,
-                                                                        block_local_ptrs,
-                                                                        ptr_info.slot_id
-                                                                    );
-                                                                    transition read_later {
-                                                                        true -> false,
-                                                                        false ->
-                                                                            scan_dst_consumed_symbolically(
-                                                                                rest_insts,
-                                                                                inst_index + 1u64,
-                                                                                inst_count,
-                                                                                block_local_ptrs,
-                                                                                multi_def_vregs,
-                                                                                escapes_block_vregs,
-                                                                                slot_read_externally,
-                                                                                loaded_width,
-                                                                                is_low_vec,
-                                                                                ext_offset_ok_limit,
-                                                                                tracked_scratch,
-                                                                                tracked_len
-                                                                            )
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition (ptr_info.kind == PTR_KIND_EXTERNAL) {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            let eff: u32 = saturating_add_u32(ptr_info.byte_offset, inst.store_byte_offset);
-                                                                            let width_ok: bool = is_low_vec && ((inst.store_byte_size == 4u8 && loaded_width == 4u8)
-                                                                                || (inst.store_byte_size == 8u8 && loaded_width == 8u8));
-                                                                            transition (eff <= ext_offset_ok_limit && width_ok) {
-                                                                                false -> false,
-                                                                                true ->
-                                                                                    scan_dst_consumed_symbolically(
-                                                                                        rest_insts,
-                                                                                        inst_index + 1u64,
-                                                                                        inst_count,
-                                                                                        block_local_ptrs,
-                                                                                        multi_def_vregs,
-                                                                                        escapes_block_vregs,
-                                                                                        slot_read_externally,
-                                                                                        loaded_width,
-                                                                                        is_low_vec,
-                                                                                        ext_offset_ok_limit,
-                                                                                        tracked_scratch,
-                                                                                        tracked_len
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
+                                                                tracked_len + 1u64
+                                                            )
                                                         }
                                                     }
                                                 }
                                             }
-                                        },
-                                        false -> {
-                                            transition inst_uses_any_tracked(inst, tracked_scratch, tracked_len) {
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (inst.kind == LATER_INST_STORE64_LOCAL) {
+                                        true -> {
+                                            let uses_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
+                                            let slot_ext: bool = flag_at(slot_read_externally, inst.direct_local_slot);
+                                            let read_later: bool = uses_tracked && slot_read_raw_later(
+                                                slot_ext,
+                                                false,
+                                                rest_insts,
+                                                inst_index + 1u64,
+                                                inst_count,
+                                                block_local_ptrs,
+                                                inst.direct_local_slot
+                                            );
+                                            transition read_later {
                                                 true -> false,
                                                 false ->
                                                     scan_dst_consumed_symbolically(
@@ -519,6 +404,120 @@ machine scan_dst_consumed_symbolically(
                                                         tracked_scratch,
                                                         tracked_len
                                                     )
+                                            }
+                                        },
+                                        false -> {
+                                            transition (inst.kind == LATER_INST_STORE_GENERIC) {
+                                                true -> {
+                                                    let addr_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
+                                                    transition addr_tracked {
+                                                        true -> false,
+                                                        false -> {
+                                                            let val_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op1_vreg, 0u64);
+                                                            transition val_tracked {
+                                                                false ->
+                                                                    scan_dst_consumed_symbolically(
+                                                                        rest_insts,
+                                                                        inst_index + 1u64,
+                                                                        inst_count,
+                                                                        block_local_ptrs,
+                                                                        multi_def_vregs,
+                                                                        escapes_block_vregs,
+                                                                        slot_read_externally,
+                                                                        loaded_width,
+                                                                        is_low_vec,
+                                                                        ext_offset_ok_limit,
+                                                                        tracked_scratch,
+                                                                        tracked_len
+                                                                    ),
+                                                                true -> {
+                                                                    let ptr_info: LocalPtrEntry = lookup_ptr(block_local_ptrs, inst.op0_vreg);
+                                                                    transition (ptr_info.kind == PTR_KIND_LOCAL) {
+                                                                        true -> {
+                                                                            let slot_ext: bool = flag_at(slot_read_externally, ptr_info.slot_id);
+                                                                            let read_later: bool = slot_read_raw_later(
+                                                                                slot_ext,
+                                                                                false,
+                                                                                rest_insts,
+                                                                                inst_index + 1u64,
+                                                                                inst_count,
+                                                                                block_local_ptrs,
+                                                                                ptr_info.slot_id
+                                                                            );
+                                                                            transition read_later {
+                                                                                true -> false,
+                                                                                false ->
+                                                                                    scan_dst_consumed_symbolically(
+                                                                                        rest_insts,
+                                                                                        inst_index + 1u64,
+                                                                                        inst_count,
+                                                                                        block_local_ptrs,
+                                                                                        multi_def_vregs,
+                                                                                        escapes_block_vregs,
+                                                                                        slot_read_externally,
+                                                                                        loaded_width,
+                                                                                        is_low_vec,
+                                                                                        ext_offset_ok_limit,
+                                                                                        tracked_scratch,
+                                                                                        tracked_len
+                                                                                    )
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition (ptr_info.kind == PTR_KIND_EXTERNAL) {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let eff64: u64 = (ptr_info.byte_offset as u64) + (inst.store_byte_offset as u64);
+                                                                                    let width_ok: bool = is_low_vec && ((inst.store_byte_size == 4u8
+                                                                                        && loaded_width == 4u8) || (inst.store_byte_size == 8u8
+                                                                                        && loaded_width == 8u8));
+                                                                                    transition (eff64 <= (ext_offset_ok_limit as u64) && width_ok) {
+                                                                                        false -> false,
+                                                                                        true ->
+                                                                                            scan_dst_consumed_symbolically(
+                                                                                                rest_insts,
+                                                                                                inst_index + 1u64,
+                                                                                                inst_count,
+                                                                                                block_local_ptrs,
+                                                                                                multi_def_vregs,
+                                                                                                escapes_block_vregs,
+                                                                                                slot_read_externally,
+                                                                                                loaded_width,
+                                                                                                is_low_vec,
+                                                                                                ext_offset_ok_limit,
+                                                                                                tracked_scratch,
+                                                                                                tracked_len
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition inst_uses_any_tracked(inst, tracked_scratch, tracked_len) {
+                                                        true -> false,
+                                                        false ->
+                                                            scan_dst_consumed_symbolically(
+                                                                rest_insts,
+                                                                inst_index + 1u64,
+                                                                inst_count,
+                                                                block_local_ptrs,
+                                                                multi_def_vregs,
+                                                                escapes_block_vregs,
+                                                                slot_read_externally,
+                                                                loaded_width,
+                                                                is_low_vec,
+                                                                ext_offset_ok_limit,
+                                                                tracked_scratch,
+                                                                tracked_len
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
