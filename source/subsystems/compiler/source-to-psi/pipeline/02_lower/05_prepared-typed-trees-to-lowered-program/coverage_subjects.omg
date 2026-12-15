@@ -1,0 +1,204 @@
+// patterns/equality_and_exhaustiveness/exhaustiveness/{arms,subjects}.rs.
+// Keep the expression handles so coverage can compare resolved paths without
+// evaluating a guard or interning another copy of the source expressions.
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public data Test [copy] {
+    left: |rel|::PageHandle;
+    // Zero for a Boolean subject. Otherwise the axis is the ordered pair.
+    right: |rel|::PageHandle;
+    expected: u32;
+}
+
+machine same_parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    left: u32,
+    right: u32
+) -> bool {
+    transition left != 0 && left == right {
+        false -> false,
+        true -> {
+            let slot: u64 = (left - 1) as u64;
+            transition slot < resolved.symbol_kind.length {
+                true -> resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER,
+                false -> false
+            }
+        }
+    }
+}
+
+machine same_atom(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    left: |rel|::PageHandle,
+    right: |rel|::PageHandle
+) -> bool {
+    let a: u64 = left.arena_index as u64;
+    let b: u64 = right.arena_index as u64;
+    transition {
+        left.generation == 0 || left.generation != right.generation || a == 0 || b == 0 || a > table.count || b > table.count -> false,
+        a > table.nodes.length || b > table.nodes.length || a > typed.expr_types.length || b > typed.expr_types.length -> false,
+        typed.expr_types[a - 1] != typed.expr_types[b - 1] -> false,
+        _ -> {
+            let other: |exprs|::ExpressionNode = table.nodes[b - 1];
+            transition table.nodes[a - 1] {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    transition other in |exprs|::ExpressionNode::Name && a <= resolved.expr_syms.length && b <= resolved.expr_syms.length {
+                        false -> false,
+                        true -> {
+                            same_parameter(resolved, resolved.expr_syms[a - 1], resolved.expr_syms[b - 1])
+                        }
+                    }
+                },
+                |exprs|::ExpressionNode::Integer { value,.. } ->
+                    match other {
+                        |exprs|::ExpressionNode::Integer { value as n,.. } ->
+                            !value.is_large && !n.is_large && value.negative == n.negative && value.magnitude == n.magnitude,
+                        _ -> false
+                    },
+                _ -> false
+            }
+        }
+    }
+}
+
+// An index and its collection must both agree. Calls never acquire an
+// identity just because they use the same callee or syntax handle.
+machine same_path(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    left: |rel|::PageHandle,
+    right: |rel|::PageHandle,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    let a: u64 = left.arena_index as u64;
+    let b: u64 = right.arena_index as u64;
+    transition {
+        fuel == 0 || left.generation == 0 || left.generation != right.generation || a == 0 || b == 0 || a > table.count || b > table.count -> false,
+        a > table.nodes.length || b > table.nodes.length || a > typed.member_fields.length || b > typed.member_fields.length -> false,
+        _ -> {
+            let other: |exprs|::ExpressionNode = table.nodes[b - 1];
+            transition table.nodes[a - 1] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let field: u32 = typed.member_fields[a - 1];
+                    transition other {
+                        |exprs|::ExpressionNode::Member { value as member } -> {
+                            transition field != 0 && field == typed.member_fields[b - 1] {
+                                true -> same_path(table, resolved, typed, value.receiver, member.receiver, fuel - 1),
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                |exprs|::ExpressionNode::Indexed { expression } -> {
+                    transition other {
+                        |exprs|::ExpressionNode::Indexed { expression as index } -> {
+                            transition same_atom(table, resolved, typed, expression.index, index.index) {
+                                true -> same_path(table, resolved, typed, expression.collection, index.collection, fuel - 1),
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> same_atom(table, resolved, typed, left, right)
+            }
+        }
+    }
+}
+
+public machine same(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    first: Test,
+    second: Test
+) -> bool {
+    same_path(table, resolved, typed, first.left, second.left, table.count) && ((first.right.arena_index == 0 && second.right.arena_index == 0)
+        || same_path(table, resolved, typed, first.right, second.right, table.count))
+}
+
+public machine classify(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    condition: |rel|::PageHandle
+) -> Test {
+    let id: u64 = condition.arena_index as u64;
+    let opaque: Test = Test { .. };
+    transition id > 0 && id <= table.nodes.length {
+        false -> opaque,
+        true -> {
+            transition table.nodes[id - 1] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let equal: bool = expression.operator in |exprs|::BinaryOperator::Equal;
+                    let a: u64 = expression.left.arena_index as u64;
+                    let b: u64 = expression.right.arena_index as u64;
+                    transition {
+                        !equal && !(expression.operator in |exprs|::BinaryOperator::NotEqual) -> opaque,
+                        a == 0 || b == 0 || a > table.nodes.length || b > table.nodes.length || a > typed.expr_types.length || b > typed.expr_types.length ->
+                            opaque,
+                        expression.left.generation != condition.generation || expression.right.generation != condition.generation -> opaque,
+                        _ -> {
+                            let left: u32 = typed.expr_types[a - 1];
+                            let right: u32 = typed.expr_types[b - 1];
+                            let candidate: Test = match {
+                                left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL && equal ->
+                                    match table.nodes[b - 1] {
+                                        |exprs|::ExpressionNode::Boolean { value } -> boolean_test(expression.left, value),
+                                        _ ->
+                                            match table.nodes[a - 1] {
+                                                |exprs|::ExpressionNode::Boolean { value } -> boolean_test(expression.right, value),
+                                                _ -> comparison(expression, equal)
+                                            }
+                                    },
+                                (left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL) || (|types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right)) ->
+                                    comparison(expression, equal),
+                                _ -> opaque
+                            };
+                            match same(table, resolved, typed, candidate, candidate) {
+                                true -> candidate,
+                                false -> opaque
+                            }
+                        }
+                    }
+                },
+                _ -> opaque
+            }
+        }
+    }
+    machine boolean_test(
+        subject: |rel|::PageHandle,
+        value: bool
+    ) -> Test {
+        Test {
+            left: subject,
+            expected: match value {
+                true -> 2,
+                false -> 1
+            },
+            ..
+        }
+    }
+    machine comparison(
+        expression: |exprs|::TableBinaryExpression,
+        equal: bool
+    ) -> Test {
+        Test {
+            left: expression.left,
+            right: expression.right,
+            expected: match equal {
+                true -> 2,
+                false -> 1
+            }
+        }
+    }
+}
