@@ -2184,9 +2184,12 @@ machine finish_prep_expr(
                             |pside|::const_none()
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
-                            match require_const {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                false ->
+                            match {
+                                require_const -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                |rside|::is_selection(resolved.call_routes[expr_slot]) -> {
+                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Selection { request: typed.selection_ids[expr_slot] };
+                                },
+                                _ ->
                                     prepare_call_expression(
                                         caller,
                                         tables,
@@ -2467,16 +2470,42 @@ machine drain_prep_worklist(
                                                 |exprs|::ExpressionNode::Call { value } -> {
                                                     match |rside|::is_selection(resolved.call_routes[expr_slot]) {
                                                         true -> {
-                                                            // A protocol requirement has no ordinary callable body. Refuse until
-                                                            // the Build activation and Product operands can be prepared together.
+                                                            let request: u64 = typed.selection_ids[expr_slot] as u64;
                                                             let span: |rel|::SyntaxSpan = tables.expressions.spans[expr_slot].span;
-                                                            |pside|::record_refusal(
-                                                                prepared,
-                                                                |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
-                                                                span.start,
-                                                                span.end,
-                                                                typed.call_targets[expr_slot]
-                                                            );
+                                                            match request > 0 && request <= typed.selection_count && request <= typed.selections.length {
+                                                                false ->
+                                                                    |pside|::record_refusal(
+                                                                        prepared,
+                                                                        |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                                                        span.start,
+                                                                        span.end,
+                                                                        0
+                                                                    ),
+                                                                true -> {
+                                                                    let selection: |tside|::BuildSelection = typed.selections[request - 1];
+                                                                    match selection.builder.generation == work.handle.generation && selection.commit == typed.call_targets[expr_slot]
+                                                                            && selection.commit != 0 {
+                                                                        false ->
+                                                                            |pside|::record_refusal(
+                                                                                prepared,
+                                                                                |pside|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                                span.start,
+                                                                                span.end,
+                                                                                selection.commit
+                                                                            ),
+                                                                        true -> {
+                                                                            push_expr_handles(
+                                                                                @tables.expressions.expression_handles[..],
+                                                                                selection.values,
+                                                                                false,
+                                                                                stack,
+                                                                                prepared
+                                                                            );
+                                                                            push_work(stack, WORK_EXPR_EXPAND, selection.builder, false, prepared);
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         },
                                                         false -> {
                                                             push_expr_handles(

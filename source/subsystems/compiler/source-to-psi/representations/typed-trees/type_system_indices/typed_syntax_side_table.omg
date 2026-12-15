@@ -218,8 +218,26 @@ public data WaitingContract [copy] {
     block_modality: u8;
 }
 
+// One Build request on a frozen syntax page. A Product request names
+// static machine arguments. A root request names entries on the expression
+// handle page. Only the builder and the remaining values are evaluated.
+public data BuildSelection [copy] {
+    route: |symbols|::CallRoute;
+    protocol: u8;
+    receiver: u32;
+    prepare: u32;
+    commit: u32;
+    target: u32;
+    builder: |rel|::PageHandle;
+    names: |rel|::PageHandleSpan;
+    values: |rel|::PageHandleSpan;
+}
+
 public data TypedSyntaxSideTable {
     waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
+    selections: [BuildSelection; MAX_TYPES];
+    selection_count: u64;
+    selection_ids: [u32; MAX_EXPR_TYPES];
     projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
     boundary_applications: [BoundaryApplication; MAX_TYPES];
@@ -980,6 +998,7 @@ public machine init_typed_side_table(
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.selection_count = 0;
     typed.boundary_count = 0;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
@@ -994,6 +1013,7 @@ public machine init_typed_side_table(
     typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
     typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.selection_ids = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();

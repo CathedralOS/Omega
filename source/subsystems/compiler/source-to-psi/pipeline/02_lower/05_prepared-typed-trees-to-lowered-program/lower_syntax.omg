@@ -1055,6 +1055,7 @@ machine finish_lower_expr(
                                     let id: u32 = match target {
                                         |pside|::CallTarget::Machine { spec } -> spec,
                                         |pside|::CallTarget::Boundary { application } -> application,
+                                        |pside|::CallTarget::Selection { .. } -> 0,
                                         |pside|::CallTarget::Missing -> 0
                                     };
                                     match id == 0 {

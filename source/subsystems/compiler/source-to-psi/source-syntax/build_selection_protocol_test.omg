@@ -269,7 +269,29 @@ machine verify_pages(
                         @mutable typed,
                         @mutable prepared,
                         @mutable facts[..count_pages + 1]
-                    ) in |prepare|::ModuleResult::Refused);
+                    ) in |prepare|::ModuleResult::Complete);
+                    check(count <= facts[0].calls.length);
+                    match facts[0].calls[count - 1].target {
+                        |prep|::CallTarget::Selection { request } -> {
+                            let id: u64 = request as u64;
+                            check(id > 0 && id <= typed.selection_count && id <= typed.selections.length);
+                            let row: |types|::BuildSelection = typed.selections[id - 1];
+                            check(row.commit == picked && row.prepare != 0 && row.receiver == symbols.selection_receiver);
+                            check(row.builder.generation == 1 && row.builder.arena_index > 0);
+                            check(row.names.count > 0 && row.names.start.generation == 1);
+                            match row.route.kind {
+                                |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),
+                                |side|::CALL_ROOT_DESCRIPTION -> check(row.names.count == 1 && row.values.count == 1),
+                                |side|::CALL_PRODUCT -> check(row.target == 0 || (row.target == symbols.selection_target && row.values.count > 0)),
+                                _ -> {
+                                    crash Trap;
+                                }
+                            }
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 _ -> {
                     crash Trap;
