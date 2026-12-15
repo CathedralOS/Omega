@@ -109,11 +109,11 @@ public machine test_first_invalid_argument_precedes_a_later_const_refusal()
     let arguments: [|ff|::FamilyCallArg; 3] = [
         |ff|::FamilyCallArg { has_static_value: true, static_value: 33u64, .. },
         |ff|::FamilyCallArg { type_ref_valid: true, type_ref_id: 2u32, .. },
-        |ff|::FamilyCallArg { symbol_valid: true, symbol_id: 44u32, .. }
+        |ff|::FamilyCallArg { symbol_id: 44u32, .. }
     ];
     let references: [|ff|::TypeRefEntry; 0] = [];
     let roster: [u64; 0] = [];
-    let enclosing: [u32; 0] = [];
+    let enclosing: [|ff|::EnclosingParameter; 0] = [];
     mutable plans: [|ff|::RuntimeArgPlan; 3];
     plans[0] = |ff|::RuntimeArgPlan { source_kind: |ff|::ARG_SOURCE_SYMBOL, value_or_id: 77u64 };
     let refused: |ff|::DispatchClassification = |ff|::classify_call_arguments(
@@ -142,184 +142,163 @@ public machine test_classify_call_arguments_static_runtime_and_refusals()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let type_refs: [|ff|::TypeRefEntry; 2] = [
+    let type_references: [|ff|::TypeRefEntry; 2] = [
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 },
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
     ];
-    let params: [|ff|::FamilyParamSpec; 2] = [
+    let parameters: [|ff|::FamilyParamSpec; 2] = [
         |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
         |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
     ];
     // Roster rows: (16, 1), (32, 2), (64, 4)
     let roster: [u64; 6] = [16u64, 1u64, 32u64, 2u64, 64u64, 4u64];
-    let enclosing: [u32; 1] = [900u32];
+    let enclosing: [|ff|::EnclosingParameter; 1] = [|ff|::EnclosingParameter { symbol: 900u32, is_const_or_value: true }];
     mutable plans: [|ff|::RuntimeArgPlan; 4];
 
     // 1. All-static call hits row 1 ((32, 2)).
-    let static_args: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 32u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 2u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+    let static_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 32u64, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 2u64, .. }
     ];
-    let r_static: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let static_result: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @static_args[..],
+        @static_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_static.kind == |ff|::DISPATCH_STATIC_ROW && r_static.row_index == 1u64);
+    assert_true(static_result.kind == |ff|::DISPATCH_STATIC_ROW && static_result.row_index == 1u64);
 
     // 2. All-static tuple outside roster is rejected.
     let bad_tuple: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 32u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 9u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 32u64, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 9u64, .. }
     ];
-    let r_oob: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let missing_row: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
         @bad_tuple[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_oob.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
+    assert_true(missing_row.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
 
     // 3. Runtime value for non-enclosing `const` param is refused.
-    let bad_const: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: true,
-            symbol_id: 500u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 1u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+    let non_enclosing_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { symbol_id: 500u32, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 1u64, .. }
     ];
-    let r_const: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let const_refusal: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @bad_const[..],
+        @non_enclosing_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_const.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    assert_true(const_refusal.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
 
     // 4. Enclosing static param for `const` + ConstExpression for non-const lowers to runtime dispatch.
-    let runtime_args: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: true,
-            symbol_id: 900u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: true,
-            type_ref_id: 0u32
-        }
+    let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { symbol_id: 900u32, .. },
+        |ff|::FamilyCallArg { type_ref_valid: true, .. }
     ];
-    let r_rt: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let runtime_result: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @runtime_args[..],
+        @runtime_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_rt.kind == |ff|::DISPATCH_RUNTIME_VALUES && r_rt.runtime_arg_count == 2u64);
+    assert_true(runtime_result.kind == |ff|::DISPATCH_RUNTIME_VALUES && runtime_result.runtime_arg_count == 2u64);
     assert_true(plans[0].source_kind == |ff|::ARG_SOURCE_SYMBOL && plans[0].value_or_id == 900u64);
     assert_true(plans[1].source_kind == |ff|::ARG_SOURCE_CONST_EXPR && plans[1].value_or_id == 77u64);
 
     // 5. Arity mismatch is rejected.
-    let short_args: [|ff|::FamilyCallArg; 1] = [static_args[0]];
-    let r_arity: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let short_arguments: [|ff|::FamilyCallArg; 1] = [static_arguments[0]];
+    let arity_error: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @short_args[..],
+        @short_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_arity.kind == |ff|::DISPATCH_ERR_ARITY);
+    assert_true(arity_error.kind == |ff|::DISPATCH_ERR_ARITY);
 }
 
-public machine test_static_param_pool_and_call_rewrite_planning()
+public machine test_const_arguments_require_an_enclosing_const_or_value_symbol()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    // 1. Static-parameter pool skips empty slices and appends non-empty spans once per machine.
-    mutable entries: [|dl|::StaticParamPoolEntry; 4];
-    mutable parameter_symbols: [u32; 8];
-    let empty_parameters: [u32; 0] = [];
-    let empty_pool: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
-        @mutable entries[..],
+    let type_references: [|ff|::TypeRefEntry; 0] = [];
+    let parameters: [|ff|::FamilyParamSpec; 1] = [|ff|::FamilyParamSpec { is_const: true,.. }];
+    let roster: [u64; 0] = [];
+    let declarations: [|ff|::EnclosingParameter; 3] = [
+        |ff|::EnclosingParameter { symbol: 17u32, is_const_or_value: false },
+        |ff|::EnclosingParameter { symbol: 0u32, is_const_or_value: true },
+        |ff|::EnclosingParameter { symbol: 23u32, is_const_or_value: true }
+    ];
+    let arguments: [|ff|::FamilyCallArg; 3] = [
+        |ff|::FamilyCallArg { symbol_id: 17u32, .. },
+        |ff|::FamilyCallArg { .. },
+        |ff|::FamilyCallArg { symbol_id: 23u32, .. }
+    ];
+    mutable plans: [|ff|::RuntimeArgPlan; 1];
+    let type_parameter: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
         0u64,
-        @mutable parameter_symbols[..],
+        @arguments[..1],
+        @declarations[..2],
+        @mutable plans[..]
+    );
+    assert_true(type_parameter.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    let invalid_symbol: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
         0u64,
-        @empty_parameters[..]
+        @arguments[1..2],
+        @declarations[..2],
+        @mutable plans[..]
     );
-    assert_true(empty_pool.ok && empty_pool.entry_index == 4294967295u32 && empty_pool.new_entry_count == 0u64);
-
-    let machine_parameters: [u32; 2] = [900u32, 901u32];
-    let populated_pool: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
-        @mutable entries[..],
-        empty_pool.new_entry_count,
-        @mutable parameter_symbols[..],
-        empty_pool.new_symbol_count,
-        @machine_parameters[..]
+    assert_true(invalid_symbol.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    let other_machine: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[2..],
+        @declarations[..2],
+        @mutable plans[..]
     );
-    assert_true(populated_pool.ok && populated_pool.entry_index == 0u32 && populated_pool.new_entry_count == 1u64 && populated_pool.new_symbol_count == 2u64);
-    assert_true(entries[0].offset == 0u32 && entries[0].len == 2u32);
-    assert_true(parameter_symbols[0] == 900u32 && parameter_symbols[1] == 901u32);
+    assert_true(other_machine.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    let enclosing_value: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[2..],
+        @declarations[2..],
+        @mutable plans[..]
+    );
+    assert_true(enclosing_value.kind == |ff|::DISPATCH_RUNTIME_VALUES && plans[0].value_or_id == 23u64);
+}
 
+public machine test_call_rewrite_borrows_the_enclosing_parameters()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
     // Static projection leaves the output untouched.
     let type_references: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }];
     let parameters: [|ff|::FamilyParamSpec; 2] = [
@@ -329,28 +308,14 @@ public machine test_static_param_pool_and_call_rewrite_planning()
     let roster: [u64; 4] = [16u64, 1u64, 32u64, 2u64];
     let field_symbols: [u32; 2] = [501u32, 502u32];
     let row_contracts: [u32; 2] = [601u32, 602u32];
-    let enclosing: [u32; 1] = [900u32];
+    let enclosing: [|ff|::EnclosingParameter; 1] = [|ff|::EnclosingParameter { symbol: 900u32, is_const_or_value: true }];
     let ordinary_arguments: [u32; 2] = [40u32, 41u32];
     mutable runtime_plans: [|ff|::RuntimeArgPlan; 4];
     mutable dispatch_arguments: [u64; 5] = [91u64, 92u64, 93u64, 94u64, 95u64];
 
     let static_arguments: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 32u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 2u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 32u64, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 2u64, .. }
     ];
     let static_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
         @type_references[..],
@@ -372,22 +337,8 @@ public machine test_static_param_pool_and_call_rewrite_planning()
 
     // Runtime dispatch writes the callee, indices and ordinary arguments in order.
     let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: true,
-            symbol_id: 900u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: true,
-            type_ref_id: 0u32
-        }
+        |ff|::FamilyCallArg { symbol_id: 900u32, .. },
+        |ff|::FamilyCallArg { type_ref_valid: true, .. }
     ];
     let short_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
         @type_references[..],

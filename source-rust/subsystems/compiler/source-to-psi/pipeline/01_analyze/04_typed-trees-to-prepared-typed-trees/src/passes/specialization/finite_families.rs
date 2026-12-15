@@ -18,7 +18,9 @@ use crate::source_state::TypedTrees;
 use crate::source_state::callable_values::{
     MachineValue, RuntimeCallBinding, RuntimeCallableContractHandle,
 };
-use crate::source_state::data::{DataDefinition, DataField, DataMember, DataProperties};
+use crate::source_state::data::{
+    DataDefinition, DataField, DataMember, DataProperties, TypeParameter,
+};
 use crate::source_state::expression::{
     ExpressionHandle, ExpressionNode, MatchPattern, MemberSelection, StaticMachineArgument,
     TableCallExpression, TableMatchArm, TableMatchExpression, TableMemberExpression, TableNamePath,
@@ -620,7 +622,6 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // arguments for `const` family parameters).
     let mut dispatch_machines: ContractTable<(SymbolHandle, Identifier)> = ContractTable::default();
     let machine_count = program.machines().len();
-    let mut parameter_symbols = arena::Arena::new();
     let mut expression_calls = Vec::new();
     let mut statement_calls = Vec::new();
     for position in 0..machine_count {
@@ -628,21 +629,9 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         if machine.body_status == MachineBodyStatus::Deferred {
             continue;
         }
-        let mut parameter_span = None;
-        let mut enclosing_parameters = || {
-            *parameter_span.get_or_insert_with(|| {
-                // Conformance bounds add implementation binders only.
-                let declared = program.machine_type_parameters(machine);
-                parameter_symbols.insert_many(declared.iter().filter_map(|parameter| {
-                    matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Const { .. }
-                            | crate::source_state::data::TypeParameterKind::Value { .. }
-                    )
-                    .then_some(parameter.symbol)
-                }))
-            })
-        };
+        // Keep the declaration span across expression and statement rewrites.
+        // Only unresolved const arguments need to inspect the binders.
+        let enclosing_parameters = machine.type_parameters;
         for state in program.machine_states(machine) {
             for statement_handle in state.statement_nodes.handles() {
                 let statement = program.statement_table.statement(statement_handle);
@@ -653,7 +642,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     statement_calls.push((
                         Site::Statement(statement_handle),
                         binding,
-                        enclosing_parameters(),
+                        enclosing_parameters,
                     ));
                 }
                 for (_, root) in program.tables.expression_roots(statement) {
@@ -671,7 +660,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                                 expression_calls.push((
                                     Site::Expression(expression_handle),
                                     binding,
-                                    enclosing_parameters(),
+                                    enclosing_parameters,
                                 ));
                             }
                         },
@@ -683,12 +672,12 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
 
     // Preserve the existing expression-before-statement specialization order.
     let mut scratch = FamilyArgumentScratch::default();
-    for (site, binding, parameter_span) in expression_calls.into_iter().chain(statement_calls) {
+    for (site, binding, enclosing_parameters) in expression_calls.into_iter().chain(statement_calls)
+    {
         let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
         let record = &records[info.record_index];
-        let enclosing_parameters = parameter_symbols.span_or_empty(parameter_span);
         match classify_site_arguments(
             program,
             site,
@@ -757,7 +746,7 @@ fn classify_site_arguments<'scratch>(
     program: &mut TypedTrees,
     site: Site,
     family: &FiniteCallableFamily,
-    enclosing_parameters: &[SymbolHandle],
+    enclosing_parameters: HandleSpan<TypeParameter>,
     scratch: &'scratch mut FamilyArgumentScratch,
 ) -> Served<CallDispatchKind<'scratch>> {
     // Classification can insert expressions. Move the box across the mutable
@@ -855,11 +844,24 @@ enum CallDispatchKind<'scratch> {
     RuntimeValues(&'scratch [ExpressionHandle]),
 }
 
+fn is_enclosing_static_parameter(
+    program: &TypedTrees,
+    enclosing_parameters: HandleSpan<TypeParameter>,
+    symbol: SymbolHandle,
+) -> bool {
+    symbol.is_valid()
+        && program
+            .data_type_parameters
+            .span_or_empty(enclosing_parameters)
+            .iter()
+            .any(|parameter| parameter.symbol == symbol && parameter.kind.is_const_or_value())
+}
+
 fn classify_call_arguments<'scratch>(
     program: &mut TypedTrees,
     family: &FiniteCallableFamily,
     arguments: &[StaticMachineArgument],
-    enclosing_parameters: &[SymbolHandle],
+    enclosing_parameters: HandleSpan<TypeParameter>,
     scratch: &'scratch mut FamilyArgumentScratch,
 ) -> Served<CallDispatchKind<'scratch>> {
     let FamilyArgumentScratch {
@@ -888,7 +890,7 @@ fn classify_call_arguments<'scratch>(
             continue;
         }
         if parameter.is_const
-            && !(argument.symbol.is_valid() && enclosing_parameters.contains(&argument.symbol))
+            && !is_enclosing_static_parameter(program, enclosing_parameters, argument.symbol)
         {
             return Err(Stop::Rejected(format!(
                 "cannot pass a runtime value to `const` finite-family parameter `{}`",
@@ -1460,6 +1462,59 @@ mod tests {
     }
 
     #[test]
+    fn enclosing_static_parameters_use_only_the_current_machine_declarations() {
+        use super::*;
+        use crate::source_state::data::TypeParameterKind;
+
+        let mut program = TypedTrees::default();
+        let width = SymbolHandle::from_arena_index(1);
+        let height = SymbolHandle::from_arena_index(2);
+        let element = SymbolHandle::from_arena_index(3);
+        let implementation = SymbolHandle::from_arena_index(4);
+        let other_width = SymbolHandle::from_arena_index(5);
+        let type_reference = TypeReferenceHandle::invalid();
+        let parameter = |symbol, kind| TypeParameter {
+            symbol,
+            kind,
+            ..Default::default()
+        };
+        let declared = program.data_type_parameters.insert_many([
+            parameter(element, TypeParameterKind::Type),
+            parameter(width, TypeParameterKind::Const { type_reference }),
+            parameter(implementation, TypeParameterKind::Implementation),
+            parameter(height, TypeParameterKind::Value { type_reference }),
+        ]);
+        let other = program.data_type_parameters.insert_many([parameter(
+            other_width,
+            TypeParameterKind::Const { type_reference },
+        )]);
+        assert!(is_enclosing_static_parameter(&program, declared, width));
+        assert!(is_enclosing_static_parameter(&program, declared, height));
+        assert!(!is_enclosing_static_parameter(&program, declared, element));
+        assert!(!is_enclosing_static_parameter(
+            &program,
+            declared,
+            implementation
+        ));
+        assert!(!is_enclosing_static_parameter(
+            &program,
+            declared,
+            other_width
+        ));
+        assert!(is_enclosing_static_parameter(&program, other, other_width));
+        assert!(!is_enclosing_static_parameter(
+            &program,
+            HandleSpan::empty(),
+            width
+        ));
+        assert!(!is_enclosing_static_parameter(
+            &program,
+            declared,
+            SymbolHandle::invalid()
+        ));
+    }
+
+    #[test]
     fn family_arguments_reuse_storage_across_wide_static_and_runtime_calls() {
         use super::*;
         use crate::source_symbols::SymbolTableBuilder;
@@ -1498,7 +1553,13 @@ mod tests {
         };
         let mut arguments = vec![enabled.clone(); 17];
         assert!(matches!(
-            classify_call_arguments(&mut program, &family, &arguments, &[], &mut scratch),
+            classify_call_arguments(
+                &mut program,
+                &family,
+                &arguments,
+                HandleSpan::empty(),
+                &mut scratch
+            ),
             Ok(CallDispatchKind::StaticRow(0))
         ));
         let tuple_storage = scratch.static_values.as_ptr();
@@ -1508,9 +1569,20 @@ mod tests {
             ..Default::default()
         };
         family.parameters[8].is_const = true;
-        let Ok(CallDispatchKind::RuntimeValues(handles)) =
-            classify_call_arguments(&mut program, &family, &arguments, &[symbol], &mut scratch)
-        else {
+        let enclosing_parameters = program.data_type_parameters.insert_many([TypeParameter {
+            symbol,
+            kind: crate::source_state::data::TypeParameterKind::Value {
+                type_reference: TypeReferenceHandle::invalid(),
+            },
+            ..Default::default()
+        }]);
+        let Ok(CallDispatchKind::RuntimeValues(handles)) = classify_call_arguments(
+            &mut program,
+            &family,
+            &arguments,
+            enclosing_parameters,
+            &mut scratch,
+        ) else {
             panic!("enclosing parameter should select runtime dispatch");
         };
         assert_eq!(handles.len(), 17);
@@ -1534,7 +1606,13 @@ mod tests {
         let runtime_storage = handles.as_ptr();
         arguments[8] = enabled;
         assert!(matches!(
-            classify_call_arguments(&mut program, &family, &arguments, &[], &mut scratch),
+            classify_call_arguments(
+                &mut program,
+                &family,
+                &arguments,
+                HandleSpan::empty(),
+                &mut scratch
+            ),
             Ok(CallDispatchKind::StaticRow(0))
         ));
         assert_eq!(scratch.static_values.as_ptr(), tuple_storage);
@@ -1549,7 +1627,7 @@ mod tests {
         arguments[8] = StaticMachineArgument::default();
         let before = program.expression_table.expression_count();
         assert!(matches!(
-            classify_call_arguments(&mut program, &family, &arguments, &[], &mut scratch),
+            classify_call_arguments(&mut program, &family, &arguments, HandleSpan::empty(), &mut scratch),
             Err(Stop::Rejected(reason)) if reason.contains("not a valid value expression")
         ));
         assert_eq!(program.expression_table.expression_count(), before);
@@ -1576,7 +1654,7 @@ mod tests {
             &mut program,
             Site::Expression(expression),
             &family,
-            &[],
+            HandleSpan::empty(),
             &mut scratch,
         );
         assert!(matches!(result, Err(Stop::Rejected(_))));
