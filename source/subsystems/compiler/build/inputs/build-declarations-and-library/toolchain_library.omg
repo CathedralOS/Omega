@@ -122,14 +122,14 @@ public machine toolchain_once_select(
             TOOLCHAIN_OK
         },
         _ -> {
-            transition cell.state == LOCK_FAILED {
-                true -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED,
-                _ -> {
+            transition cell.state == LOCK_SELECTED {
+                true -> {
                     transition cell.selected_root_id == root_id {
                         true -> TOOLCHAIN_OK,
                         _ -> TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT
                     }
-                }
+                },
+                _ -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED
             }
         }
     }

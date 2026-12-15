@@ -96,7 +96,8 @@ public machine build_declaration_canonical_tag(
         0u8 -> BUILD_DECL_PACKAGE,
         1u8 -> BUILD_DECL_APPLICATION,
         2u8 -> BUILD_DECL_WORKSPACE,
-        _ -> BUILD_DECL_SHARED_LIBRARY
+        3u8 -> BUILD_DECL_SHARED_LIBRARY,
+        _ -> 255u8
     }
 }
 
@@ -105,7 +106,8 @@ public machine dependency_purpose_canonical_tag(
 ) -> u8 {
     match purpose {
         0u8 -> PURPOSE_PRODUCT,
-        _ -> PURPOSE_BUILD
+        1u8 -> PURPOSE_BUILD,
+        _ -> 255u8
     }
 }
 

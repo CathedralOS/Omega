@@ -162,6 +162,94 @@ machine lower_bound_files(
     }
 }
 
+machine dirs_strictly_sorted_loop(
+    pool: @[u8],
+    dirs: @[|core|::TextSpan],
+    dir_count: u64,
+    idx: u64
+) -> bool
+    requires dir_count <= dirs.length
+    requires idx >= 1u64 && idx <= dir_count
+    terminates by dir_count - idx
+{
+    transition idx >= dir_count {
+        true -> true,
+        false -> {
+            transition |core|::compare_spans(pool, dirs[idx - 1u64], dirs[idx]) == 1u8 {
+                false -> false,
+                true -> dirs_strictly_sorted_loop(pool, dirs, dir_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine dirs_strictly_sorted(
+    pool: @[u8],
+    dirs: @[|core|::TextSpan],
+    dir_count: u64
+) -> bool
+    requires dir_count <= dirs.length
+{
+    transition dir_count == 0u64 {
+        true -> true,
+        false -> {
+            transition !|core|::span_valid(dirs[0u64], pool.length) {
+                true -> false,
+                false -> {
+                    transition dir_count == 1u64 {
+                        true -> true,
+                        false -> dirs_strictly_sorted_loop(pool, dirs, dir_count, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine files_strictly_sorted_loop(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    file_count: u64,
+    idx: u64
+) -> bool
+    requires file_count <= files.length
+    requires idx >= 1u64 && idx <= file_count
+    terminates by file_count - idx
+{
+    transition idx >= file_count {
+        true -> true,
+        false -> {
+            transition |core|::compare_spans(pool, files[idx - 1u64].name, files[idx].name) == 1u8 {
+                false -> false,
+                true -> files_strictly_sorted_loop(pool, files, file_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine files_strictly_sorted(
+    pool: @[u8],
+    files: @[MemoryFileEntry],
+    file_count: u64
+) -> bool
+    requires file_count <= files.length
+{
+    transition file_count == 0u64 {
+        true -> true,
+        false -> {
+            transition !|core|::span_valid(files[0u64].name, pool.length) {
+                true -> false,
+                false -> {
+                    transition file_count == 1u64 {
+                        true -> true,
+                        false -> files_strictly_sorted_loop(pool, files, file_count, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine memory_contains_dir(
     pool: @[u8],
     dirs: @[|core|::TextSpan],
@@ -170,10 +258,15 @@ public machine memory_contains_dir(
 ) -> bool
     requires dir_count <= dirs.length
 {
-    let pos: u64 = lower_bound_dirs(pool, dirs, 0u64, dir_count, target);
-    transition pos < dir_count {
-        true -> |core|::spans_equal(pool, dirs[pos], target),
-        false -> false
+    transition dirs_strictly_sorted(pool, dirs, dir_count) {
+        false -> false,
+        true -> {
+            let pos: u64 = lower_bound_dirs(pool, dirs, 0u64, dir_count, target);
+            transition pos < dir_count {
+                true -> |core|::spans_equal(pool, dirs[pos], target),
+                false -> false
+            }
+        }
     }
 }
 
@@ -185,10 +278,15 @@ public machine memory_contains_file(
 ) -> bool
     requires file_count <= files.length
 {
-    let pos: u64 = lower_bound_files(pool, files, 0u64, file_count, target);
-    transition pos < file_count {
-        true -> |core|::spans_equal(pool, files[pos].name, target),
-        false -> false
+    transition files_strictly_sorted(pool, files, file_count) {
+        false -> false,
+        true -> {
+            let pos: u64 = lower_bound_files(pool, files, 0u64, file_count, target);
+            transition pos < file_count {
+                true -> |core|::spans_equal(pool, files[pos].name, target),
+                false -> false
+            }
+        }
     }
 }
 
@@ -217,6 +315,42 @@ machine has_file_ancestor(
                     }
                 },
                 false -> has_file_ancestor(pool, files, file_count, name, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine parent_dirs_fit(
+    pool: @[u8],
+    dirs: @[|core|::TextSpan],
+    dir_count: u64,
+    name: |core|::TextSpan,
+    cursor: u64,
+    rem: u64
+) -> bool
+    requires dir_count <= dirs.length
+    requires name.offset <= pool.length
+    requires name.len <= pool.length - name.offset
+    requires cursor <= name.len
+    terminates by name.len - cursor
+{
+    transition cursor == name.len {
+        true -> true,
+        false -> {
+            transition pool[name.offset + cursor] == 47u8 {
+                true -> {
+                    let ancestor: |core|::TextSpan = |core|::TextSpan { offset: name.offset, len: cursor };
+                    match memory_contains_dir(pool, dirs, dir_count, ancestor) {
+                        true -> parent_dirs_fit(pool, dirs, dir_count, name, cursor + 1u64, rem),
+                        false -> {
+                            transition rem == 0u64 {
+                                true -> false,
+                                false -> parent_dirs_fit(pool, dirs, dir_count, name, cursor + 1u64, rem - 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> parent_dirs_fit(pool, dirs, dir_count, name, cursor + 1u64, rem)
             }
         }
     }
@@ -351,7 +485,11 @@ public machine memory_write_file(
     ensures result.file_count <= files.length
     ensures result.dir_count <= dirs.length
 {
-    transition !|core|::relative_name_is_canonical(pool, name, false) || !|core|::span_valid(content, pool.length) {
+    transition !|core|::relative_name_is_canonical(pool, name, false) || !|core|::span_valid(content, pool.length) || !files_strictly_sorted(
+            pool,
+            files,
+            file_count
+        ) || !dirs_strictly_sorted(pool, dirs, dir_count) {
         true -> MemoryTreeCounts {
                 status: FS_ERR_INVALID_INPUT,
                 file_count: file_count,
@@ -379,14 +517,30 @@ public machine memory_write_file(
                                         dir_count: dir_count
                                     },
                                 false -> {
-                                    let dir_res: MemoryTreeCounts = insert_parent_dirs(pool, dirs, dir_count, name, 0u64);
-                                    transition dir_res.status != FS_OK {
+                                    let file_exists: bool = memory_contains_file(pool, files, file_count, name);
+                                    let need_file_slot: u64 = match file_exists {
+                                        true -> 0u64,
+                                        false -> 1u64
+                                    };
+                                    let dirs_rem: u64 = dirs.length - dir_count;
+                                    let dirs_fit: bool = parent_dirs_fit(pool, dirs, dir_count, name, 0u64, dirs_rem);
+                                    transition need_file_slot > files.length - file_count || !dirs_fit {
                                         true -> MemoryTreeCounts {
-                                                status: dir_res.status,
+                                                status: FS_ERR_CAPACITY,
                                                 file_count: file_count,
-                                                dir_count: dir_res.dir_count
+                                                dir_count: dir_count
                                             },
-                                        false -> insert_or_replace_file(pool, files, file_count, dir_res.dir_count, name, content)
+                                        false -> {
+                                            let dir_res: MemoryTreeCounts = insert_parent_dirs(pool, dirs, dir_count, name, 0u64);
+                                            transition dir_res.status != FS_OK {
+                                                true -> MemoryTreeCounts {
+                                                        status: dir_res.status,
+                                                        file_count: file_count,
+                                                        dir_count: dir_res.dir_count
+                                                    },
+                                                false -> insert_or_replace_file(pool, files, file_count, dir_res.dir_count, name, content)
+                                            }
+                                        }
                                     }
                                 }
                             }

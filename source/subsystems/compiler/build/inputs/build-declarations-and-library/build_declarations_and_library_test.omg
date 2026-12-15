@@ -31,13 +31,15 @@ public machine test_declarations_and_entry_validation()
     satisfies BuildDeclarationsAndLibraryTests::run
     crashes? Trap
 {
-    // Canonical tags.
+    // Canonical tags (unknown kind/purpose returns 255u8 instead of forging valid tags).
     require_true(|bd|::build_declaration_canonical_tag(0u8) == |bd|::BUILD_DECL_PACKAGE);
     require_true(|bd|::build_declaration_canonical_tag(1u8) == |bd|::BUILD_DECL_APPLICATION);
     require_true(|bd|::build_declaration_canonical_tag(2u8) == |bd|::BUILD_DECL_WORKSPACE);
     require_true(|bd|::build_declaration_canonical_tag(3u8) == |bd|::BUILD_DECL_SHARED_LIBRARY);
+    require_true(|bd|::build_declaration_canonical_tag(4u8) == 255u8);
     require_true(|bd|::dependency_purpose_canonical_tag(0u8) == 0u8);
     require_true(|bd|::dependency_purpose_canonical_tag(1u8) == 1u8);
+    require_true(|bd|::dependency_purpose_canonical_tag(2u8) == 255u8);
     require_true(|bd|::dependency_purpose_is_product(|bd|::PURPOSE_PRODUCT));
     require_true(!|bd|::dependency_purpose_is_product(|bd|::PURPOSE_BUILD));
 
@@ -320,6 +322,21 @@ public machine test_build_prelude_and_supplied_library()
     require_true(out_edges[0u64].requester == 7u64 && out_edges[0u64].target == 9u64);
     require_true(out_edges[1u64].requester == 1u64 && out_edges[1u64].target == 7u64);
 
+    // Edge overflow fails closed with packages_len == 0 and leaves out_pkgs untouched.
+    out_pkgs[0u64] = 888u64;
+    mutable tiny_edges: [|bl|::ClosureEdge; 1];
+    let ovf_res: |bl|::ScopeCollectResult = |bl|::collect_supplied_library_declaration_scope(
+        @lib_roots[..],
+        @closure_pkgs[..],
+        @closure_edges[..],
+        true,
+        1u64,
+        @mutable out_pkgs[..],
+        @mutable tiny_edges[..]
+    );
+    require_true(ovf_res.overflow && ovf_res.packages_len == 0u64 && ovf_res.edges_len == 0u64);
+    require_true(out_pkgs[0u64] == 888u64);
+
     // SuppliedLibraryConsent::allows_supplied_library.
     let bindings: [|bl|::SuppliedLibraryBinding; 1] = [|bl|::SuppliedLibraryBinding { root_package: 7u64, has_package_root: true, package_root_id: 42u64 }];
     let ok_file: |bl|::SuppliedLibraryFileInfo = |bl|::SuppliedLibraryFileInfo {
@@ -422,7 +439,7 @@ public machine test_toolchain_library_discovery_and_once_select()
     require_true(|toolchain|::validate_capture(true, true, true, true, @d_a[..], @d_a[..]) == |toolchain|::TOOLCHAIN_ERR_CONTAINS_SYMLINK);
     require_true(|toolchain|::validate_capture(true, true, true, false, @d_a[..], @d_a[..]) == |toolchain|::TOOLCHAIN_ERR_CONTAINS_SYMLINK);
 
-    // Once-select: same root succeeds twice, different root refused, failed cell refused.
+    // Once-select: same root succeeds twice, different root refused, failed or unknown cell state refused.
     mutable cell: |toolchain|::ToolchainOnceCell = |toolchain|::ToolchainOnceCell { state: |toolchain|::LOCK_UNSET, selected_root_id: 0u64 };
     require_true(|toolchain|::toolchain_once_select(@mutable cell, 100u64) == |toolchain|::TOOLCHAIN_OK);
     require_true(|toolchain|::toolchain_once_select(@mutable cell, 100u64) == |toolchain|::TOOLCHAIN_OK);
@@ -430,4 +447,7 @@ public machine test_toolchain_library_discovery_and_once_select()
 
     mutable failed_cell: |toolchain|::ToolchainOnceCell = |toolchain|::ToolchainOnceCell { state: |toolchain|::LOCK_FAILED, selected_root_id: 0u64 };
     require_true(|toolchain|::toolchain_once_select(@mutable failed_cell, 100u64) == |toolchain|::TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED);
+
+    mutable bad_cell: |toolchain|::ToolchainOnceCell = |toolchain|::ToolchainOnceCell { state: 99u8, selected_root_id: 100u64 };
+    require_true(|toolchain|::toolchain_once_select(@mutable bad_cell, 100u64) == |toolchain|::TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED);
 }

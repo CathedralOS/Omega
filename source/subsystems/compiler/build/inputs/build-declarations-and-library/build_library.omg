@@ -301,22 +301,32 @@ public machine collect_supplied_library_declaration_scope(
                 overflow: false
             },
         _ -> {
-            transition has_check_owner {
-                true -> {
-                    transition out_packages.length == 0u64 {
-                        true -> ScopeCollectResult {
-                                has_scope: true,
-                                packages_len: 0u64,
-                                edges_len: 0u64,
-                                overflow: true
-                            },
-                        _ -> {
+            let owner_pkg: u64 = match has_check_owner {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let owner_edges: u64 = match has_check_owner {
+                true -> library_roots.length,
+                _ -> 0u64
+            };
+            let pkgs_fit: bool = owner_pkg <= out_packages.length && closure_packages.length <= out_packages.length - owner_pkg;
+            let edges_fit: bool = closure_edges.length <= out_edges.length && owner_edges <= out_edges.length - closure_edges.length;
+            transition !pkgs_fit || !edges_fit {
+                true -> ScopeCollectResult {
+                        has_scope: true,
+                        packages_len: 0u64,
+                        edges_len: 0u64,
+                        overflow: true
+                    },
+                _ -> {
+                    transition has_check_owner {
+                        true -> {
                             out_packages[0u64] = check_owner;
                             copy_packages(library_roots, closure_packages, closure_edges, has_check_owner, check_owner, out_packages, out_edges, 0u64, 1u64)
-                        }
+                        },
+                        _ -> copy_packages(library_roots, closure_packages, closure_edges, has_check_owner, check_owner, out_packages, out_edges, 0u64, 0u64)
                     }
-                },
-                _ -> copy_packages(library_roots, closure_packages, closure_edges, has_check_owner, check_owner, out_packages, out_edges, 0u64, 0u64)
+                }
             }
         }
     }
