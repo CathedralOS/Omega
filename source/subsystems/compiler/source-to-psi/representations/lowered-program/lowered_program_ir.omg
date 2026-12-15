@@ -138,6 +138,8 @@ public data ParameterIdentity [copy] {
 
 public data LoweredLocal [copy] {
     entry_range: EntryRange;
+    // Only a successful store synthesized for an omitted initializer sets this.
+    defaulted: bool;
     sym_id: u32;
     type_id: u32;
     is_param: bool;
@@ -340,6 +342,7 @@ public machine append_local(
         },
         true -> {
             program.locals[slot] = LoweredLocal {
+                defaulted: false,
                 entry_range: EntryRange::Unrestricted,
                 sym_id: sym_id,
                 type_id: type_id,

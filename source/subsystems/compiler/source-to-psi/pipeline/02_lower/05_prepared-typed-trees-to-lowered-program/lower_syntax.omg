@@ -862,7 +862,13 @@ machine initialize_local(
             };
             match zero != |lpir|::VALUE_NONE {
                 true -> {
-                    _ = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, ty, id, zero, 0);
+                    let store: u32 = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, ty, id, zero, 0);
+                    match store != |lpir|::VALUE_NONE && id > 0 && id <= program.local_count && id as u64 <= program.locals.length {
+                        true -> {
+                            program.locals[(id - 1) as u64].defaulted = true;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
