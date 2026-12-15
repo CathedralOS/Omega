@@ -468,26 +468,67 @@ public machine prepare_data_layout(
                 let member: |decl|::DataMember = tables.data_members[member_slot];
                 let updated_idx: u32 = match member {
                     |decl|::DataMember::Field { .. } -> {
-                        let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
-                        match field_sym != |rside|::SYMBOL_NONE {
-                            true -> {
-                                let field_slot: u64 = (field_sym - 1u32) as u64;
-                                match field_slot < prepared.sym_field_offset.length {
-                                    true -> {
-                                        prepared.sym_field_offset[field_slot] = next_field_idx;
-                                    },
-                                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, field_sym)
-                                };
-                            },
-                            false -> {}
-                        };
+                        assign_field(resolved, data_sym, member_slot as u32, next_field_idx, prepared);
                         increment_u32_saturating(next_field_idx)
                     },
-                    _ -> next_field_idx
+                    |decl|::DataMember::Variant { payload,.. } -> {
+                        let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_VARIANT);
+                        match owner > 0 && owner as u64 <= prepared.sym_field_count.length {
+                            true -> {
+                                prepared.sym_field_count[(owner - 1) as u64] = payload.count;
+                                assign_payload(tables, resolved, owner, payload.start.arena_index, payload.count, prepared);
+                            },
+                            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
+                        };
+                        next_field_idx
+                    }
                 };
                 assign_fields(tables, resolved, data_sym, base_slot, offset + 1u64, member_count, updated_idx, prepared)
             },
             false -> next_field_idx
+        }
+    }
+
+    // Each case owns a fresh sequence of positions starting at zero.
+    machine assign_payload(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        first: u32,
+        remaining: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 && |pside|::is_ok(prepared) {
+            true -> {
+                let position: u32 = remaining - 1;
+                let handle: u64 = (first as u64) + (position as u64);
+                transition first > 0 && handle > 0 && handle <= tables.payload_field_count && handle <= tables.payload_fields.length {
+                    true -> {
+                        assign_field(resolved, owner, (handle - 1) as u32, position, prepared);
+                        assign_payload(tables, resolved, owner, first, position, prepared)
+                    },
+                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine assign_field(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        declaration: u32,
+        position: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) {
+        let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, declaration, |rside|::KIND_FIELD);
+        transition symbol > 0 && symbol as u64 <= prepared.sym_field_offset.length {
+            true -> {
+                prepared.sym_field_offset[(symbol - 1) as u64] = position;
+            },
+            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
         }
     }
 }

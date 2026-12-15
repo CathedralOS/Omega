@@ -536,6 +536,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
     typed.expr_types[5] = |tside|::TYPE_U64;
     typed.expr_types[6] = point_type;
     typed.expr_types[7] = |tside|::TYPE_U64;
+    typed.member_fields[7] = field_y_sym;
     typed.expr_types[8] = |tside|::TYPE_U64;
     typed.expr_types[9] = |tside|::TYPE_U64;
     typed.expr_types[10] = |tside|::TYPE_U64;
