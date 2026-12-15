@@ -213,12 +213,15 @@ public data BlockSet [copy] {
     words: [u64; WORDS];
 }
 
+// A predecessor contributes a value. No operation borrows or
+// updates the workspace row this value was copied from.
 public machine include(
-    set: @mutable BlockSet,
+    prior: BlockSet,
     slot: u64
-)
+) -> BlockSet
     requires slot < |ir|::MAX_LOWERED_BLOCKS
 {
+    mutable set: BlockSet = prior;
     let word: u64 = slot >> 6u64;
     match slot >= set.limit {
         true -> {
@@ -227,6 +230,7 @@ public machine include(
         false -> {}
     };
     set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
+    set
 }
 
 public machine has_block(
@@ -238,30 +242,30 @@ public machine has_block(
 }
 
 public machine intersect(
-    set: @mutable BlockSet,
-    other: @BlockSet
-) {
-    match other.limit < set.limit {
-        true -> {
-            set.limit = other.limit;
-        },
-        false -> {}
+    left: BlockSet,
+    right: BlockSet
+) -> BlockSet {
+    let limit: u64 = match left.limit < right.limit {
+        true -> left.limit,
+        false -> right.limit
     };
-    step(set, other, 0);
+    step(left, right, BlockSet { limit: limit,.. }, 0)
 
     machine step(
-        set: @mutable BlockSet,
-        other: @BlockSet,
+        left: BlockSet,
+        right: BlockSet,
+        prior: BlockSet,
         i: u64
-    )
+    ) -> BlockSet
         requires i <= WORDS
         terminates by WORDS - i
     {
         transition i < WORDS {
-            false -> {},
+            false -> prior,
             true -> {
-                set.words[i] = set.words[i] & other.words[i];
-                step(set, other, i + 1)
+                mutable set: BlockSet = prior;
+                set.words[i] = left.words[i] & right.words[i];
+                step(left, right, set, i + 1)
             }
         }
     }

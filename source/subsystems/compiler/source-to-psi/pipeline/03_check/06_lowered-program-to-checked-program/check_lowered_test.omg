@@ -1483,13 +1483,12 @@ public machine test_comparison_outcomes_in_distinct_block_words()
     mutable branches: [|bounds|::Branch; 129];
     branches[0] = |bounds|::Branch { left: value, right: zero, op: |lpir|::OP_EQ, .. };
     branches[128] = branches[0];
-    mutable positive: |bounds|::BlockSet;
-    mutable negative: |bounds|::BlockSet;
-    |bounds|::include(@mutable negative, 128);
-    let nonzero: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @negative, value, zero);
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
+    let negative: |bounds|::BlockSet = |bounds|::include(empty, 128);
+    let nonzero: |bounds|::Order = |bounds|::relative(@branches[..], @empty, @negative, value, zero);
     require_ok(!nonzero.equal && nonzero.less && nonzero.greater);
-    |bounds|::include(@mutable positive, 0);
-    |bounds|::intersect(@mutable negative, @positive);
-    let equal: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @negative, value, zero);
+    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
+    let neither: |bounds|::BlockSet = |bounds|::intersect(negative, positive);
+    let equal: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @neither, value, zero);
     require_ok(equal.equal && !equal.less && !equal.greater);
 }
