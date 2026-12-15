@@ -3748,7 +3748,10 @@ machine drain_expr_worklist(
                                                         true -> {},
                                                         false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed)
                                                     };
-                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed);
+                                                    match value.target_is_static && resolved.expr_syms[slot] != |rside|::SYMBOL_NONE {
+                                                        true -> {},
+                                                        false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed)
+                                                    };
                                                 },
                                                 |exprs|::ExpressionNode::Member { value } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed),
