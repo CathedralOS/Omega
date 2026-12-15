@@ -101,6 +101,10 @@ const ARM64_OPC_ORN_X: u32 = 2854223872u32; // 0xAA20_0000
 const ARM64_OPC_EON_X: u32 = 3391094784u32; // 0xCA20_0000
 const ARM64_OPC_STP_X_OFF: u32 = 2835349504u32; // 0xA900_0000
 const ARM64_OPC_LDP_X_OFF: u32 = 2839543808u32; // 0xA940_0000
+const ARM64_OPC_STP_X_PRE: u32 = 2843738112u32; // 0xA980_0000 (STP Xt1, Xt2, [Xn, #imm7*8]!)
+const ARM64_OPC_LDP_X_POST: u32 = 2831155200u32; // 0xA8C0_0000 (LDP Xt1, Xt2, [Xn], #imm7*8)
+const ARM64_OPC_STR_X_PRE: u32 = 4160752640u32; // 0xF800_0C00 (STR Xt, [Xn, #simm9]!)
+const ARM64_OPC_LDR_X_POST: u32 = 4164944896u32; // 0xF840_0400 (LDR Xt, [Xn], #simm9)
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -644,9 +648,28 @@ machine emit_parameter_moves(
     }
 }
 
+machine find_next_mask_reg(
+    mask: u32,
+    start_reg: u64,
+    limit: u64
+) -> u8
+    requires start_reg <= limit && limit <= 30u64
+    terminates by limit - start_reg
+{
+    transition start_reg >= limit {
+        true -> 31u8,
+        false ->
+            match (mask & (1u32 << (start_reg as u32))) != 0u32 {
+                true -> start_reg as u8,
+                false -> find_next_mask_reg(mask, start_reg + 1u64, limit)
+            }
+    }
+}
+
 machine emit_function_prologue(
     target_arch: u8,
     frame_bytes: u64,
+    spill_slot_count: u64,
     has_calls: bool,
     callee_saved_mask: u32,
     text_len: u64,
@@ -658,56 +681,110 @@ machine emit_function_prologue(
             match frame_bytes > 4080u64 || (frame_bytes & 7u64) != 0u64 {
                 true -> MAX_TEXT_BYTES + 1u64,
                 false -> {
-                    let after_sub_and_lr: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true ->
-                            match frame_bytes <= 127u64 {
-                                true -> {
-                                    // SUB RSP, imm8 (48 83 EC imm8)
-                                    let seq: [u8; 4] = [72u8, 131u8, 236u8, (frame_bytes & 255u64) as u8];
-                                    append_text_slice(@seq[..], 4u64, text_len, @mutable workspace.text_bytes)
-                                },
-                                false -> {
-                                    // SUB RSP, imm32 (48 81 EC imm32)
-                                    let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
-                                    let seq: [u8; 7] = [
-                                        72u8,
-                                        129u8,
-                                        236u8,
-                                        (imm32 & 255u32) as u8,
-                                        ((imm32 >> 8u32) & 255u32) as u8,
-                                        ((imm32 >> 16u32) & 255u32) as u8,
-                                        ((imm32 >> 24u32) & 255u32) as u8
-                                    ];
-                                    append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
-                                }
-                            },
-                        false -> {
-                            // SUB SP, SP, #frame_bytes (LR x30 is paired with the first callee-saved register below).
-                            let sub_word: u32 = ARM64_OPC_SUB_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
-                            append_u32_le_text(sub_word, text_len, @mutable workspace.text_bytes)
-                        }
-                    };
                     let include_lr: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
-                    match (callee_saved_mask == 0u32 && !include_lr) || after_sub_and_lr > MAX_TEXT_BYTES {
-                        true -> after_sub_and_lr,
-                        false -> {
-                            let total_slots: u64 = frame_bytes >> 3u64;
-                            match total_slots == 0u64 {
-                                true -> MAX_TEXT_BYTES + 1u64,
+                    let saved_count: u64 = count_callee_saved_regs(target_arch, callee_saved_mask) + (
+                        match include_lr {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    let arm64_single_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
+                        && frame_bytes <= 240u64;
+                    let arm64_pair_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 2u64
+                        && frame_bytes <= 504u64;
+                    match {
+                        arm64_single_pre -> {
+                            // Fold `SUB SP, SP, #frame_bytes` + `STR reg, [SP, #off]` into `STR reg, [SP, #-frame_bytes]!`.
+                            let reg0: u8 = match include_lr {
+                                true -> 30u8,
+                                false -> find_next_mask_reg(callee_saved_mask, 0u64, 30u64)
+                            };
+                            match reg0 <= 30u8 {
+                                true -> {
+                                    let neg_imm9: u32 = (0u32 -% (frame_bytes as u32)) & 511u32;
+                                    let str_word: u32 = ARM64_OPC_STR_X_PRE | (neg_imm9 <<% 12u32) | (31u32 <<% 5u32) | (reg0 as u32);
+                                    append_u32_le_text(str_word, text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> MAX_TEXT_BYTES + 1u64
+                            }
+                        },
+                        arm64_pair_pre -> {
+                            // Fold `SUB SP, SP, #frame_bytes` + `STP reg1, reg0, [SP, #0]` into `STP reg1, reg0, [SP, #-frame_bytes]!`.
+                            let reg0: u8 = match include_lr {
+                                true -> 30u8,
+                                false -> find_next_mask_reg(callee_saved_mask, 0u64, 30u64)
+                            };
+                            let next_start: u64 = match include_lr {
+                                true -> 0u64,
+                                false ->
+                                    match (reg0 as u64) < 30u64 {
+                                        true -> (reg0 as u64) + 1u64,
+                                        false -> 30u64
+                                    }
+                            };
+                            let reg1: u8 = find_next_mask_reg(callee_saved_mask, next_start, 30u64);
+                            match reg0 <= 30u8 && reg1 <= 30u8 {
+                                true -> {
+                                    let slots_u32: u32 = ((frame_bytes >> 3u64) & 63u64) as u32;
+                                    let neg_imm7: u32 = (0u32 -% slots_u32) & 127u32;
+                                    let stp_word: u32 = ARM64_OPC_STP_X_PRE | (neg_imm7 <<% 15u32) | ((reg0 as u32) <<% 10u32) | (31u32 <<% 5u32) | (reg1 as u32);
+                                    append_u32_le_text(stp_word, text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> MAX_TEXT_BYTES + 1u64
+                            }
+                        },
+                        _ -> {
+                            let after_sub_and_lr: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                true ->
+                                    match frame_bytes <= 127u64 {
+                                        true -> {
+                                            // SUB RSP, imm8 (48 83 EC imm8)
+                                            let seq: [u8; 4] = [72u8, 131u8, 236u8, (frame_bytes & 255u64) as u8];
+                                            append_text_slice(@seq[..], 4u64, text_len, @mutable workspace.text_bytes)
+                                        },
+                                        false -> {
+                                            // SUB RSP, imm32 (48 81 EC imm32)
+                                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                                            let seq: [u8; 7] = [
+                                                72u8,
+                                                129u8,
+                                                236u8,
+                                                (imm32 & 255u32) as u8,
+                                                ((imm32 >> 8u32) & 255u32) as u8,
+                                                ((imm32 >> 16u32) & 255u32) as u8,
+                                                ((imm32 >> 24u32) & 255u32) as u8
+                                            ];
+                                            append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
+                                        }
+                                    },
                                 false -> {
-                                    let slot_base: u16 = total_slots as u16;
-                                    let limit: u64 = callee_saved_reg_limit(target_arch);
-                                    emit_callee_saved_slots(
-                                        target_arch,
-                                        callee_saved_mask,
-                                        false,
-                                        slot_base,
-                                        0u64,
-                                        limit,
-                                        include_lr,
-                                        after_sub_and_lr,
-                                        workspace
-                                    )
+                                    // SUB SP, SP, #frame_bytes (LR x30 is paired with the first callee-saved register below).
+                                    let sub_word: u32 = ARM64_OPC_SUB_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
+                                    append_u32_le_text(sub_word, text_len, @mutable workspace.text_bytes)
+                                }
+                            };
+                            match (callee_saved_mask == 0u32 && !include_lr) || after_sub_and_lr > MAX_TEXT_BYTES {
+                                true -> after_sub_and_lr,
+                                false -> {
+                                    let total_slots: u64 = frame_bytes >> 3u64;
+                                    match total_slots == 0u64 {
+                                        true -> MAX_TEXT_BYTES + 1u64,
+                                        false -> {
+                                            let slot_base: u16 = total_slots as u16;
+                                            let limit: u64 = callee_saved_reg_limit(target_arch);
+                                            emit_callee_saved_slots(
+                                                target_arch,
+                                                callee_saved_mask,
+                                                false,
+                                                slot_base,
+                                                0u64,
+                                                limit,
+                                                include_lr,
+                                                after_sub_and_lr,
+                                                workspace
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -720,6 +797,7 @@ machine emit_function_prologue(
 machine emit_function_epilogue(
     target_arch: u8,
     frame_bytes: u64,
+    spill_slot_count: u64,
     has_calls: bool,
     callee_saved_mask: u32,
     text_len: u64,
@@ -732,52 +810,115 @@ machine emit_function_epilogue(
                 true -> MAX_TEXT_BYTES + 1u64,
                 false -> {
                     let include_lr: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
-                    let after_restore: u64 = match callee_saved_mask == 0u32 && !include_lr {
-                        true -> text_len,
-                        false -> {
-                            let total_slots: u64 = frame_bytes >> 3u64;
-                            match total_slots == 0u64 {
-                                true -> MAX_TEXT_BYTES + 1u64,
+                    let saved_count: u64 = count_callee_saved_regs(target_arch, callee_saved_mask) + (
+                        match include_lr {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    let arm64_single_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
+                        && frame_bytes <= 240u64;
+                    let arm64_pair_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 2u64
+                        && frame_bytes <= 504u64;
+                    match {
+                        arm64_single_post -> {
+                            // Fold `LDR reg, [SP, #off]` + `ADD SP, SP, #frame_bytes` into `LDR reg, [SP], #frame_bytes`.
+                            let reg0: u8 = match include_lr {
+                                true -> 30u8,
+                                false -> find_next_mask_reg(callee_saved_mask, 0u64, 30u64)
+                            };
+                            match reg0 <= 30u8 {
+                                true -> {
+                                    let pos_imm9: u32 = (frame_bytes as u32) & 511u32;
+                                    let ldr_word: u32 = ARM64_OPC_LDR_X_POST | (pos_imm9 <<% 12u32) | (31u32 <<% 5u32) | (reg0 as u32);
+                                    append_u32_le_text(ldr_word, text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> MAX_TEXT_BYTES + 1u64
+                            }
+                        },
+                        arm64_pair_post -> {
+                            // Fold `LDP reg1, reg0, [SP, #0]` + `ADD SP, SP, #frame_bytes` into `LDP reg1, reg0, [SP], #frame_bytes`.
+                            let reg0: u8 = match include_lr {
+                                true -> 30u8,
+                                false -> find_next_mask_reg(callee_saved_mask, 0u64, 30u64)
+                            };
+                            let next_start: u64 = match include_lr {
+                                true -> 0u64,
+                                false ->
+                                    match (reg0 as u64) < 30u64 {
+                                        true -> (reg0 as u64) + 1u64,
+                                        false -> 30u64
+                                    }
+                            };
+                            let reg1: u8 = find_next_mask_reg(callee_saved_mask, next_start, 30u64);
+                            match reg0 <= 30u8 && reg1 <= 30u8 {
+                                true -> {
+                                    let pos_imm7: u32 = ((frame_bytes >> 3u64) & 63u64) as u32;
+                                    let ldp_word: u32 = ARM64_OPC_LDP_X_POST | (pos_imm7 <<% 15u32) | ((reg0 as u32) <<% 10u32) | (31u32 <<% 5u32) | (reg1 as u32);
+                                    append_u32_le_text(ldp_word, text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> MAX_TEXT_BYTES + 1u64
+                            }
+                        },
+                        _ -> {
+                            let after_restore: u64 = match callee_saved_mask == 0u32 && !include_lr {
+                                true -> text_len,
                                 false -> {
-                                    let slot_base: u16 = total_slots as u16;
-                                    let limit: u64 = callee_saved_reg_limit(target_arch);
-                                    emit_callee_saved_slots(target_arch, callee_saved_mask, true, slot_base, 0u64, limit, include_lr, text_len, workspace)
+                                    let total_slots: u64 = frame_bytes >> 3u64;
+                                    match total_slots == 0u64 {
+                                        true -> MAX_TEXT_BYTES + 1u64,
+                                        false -> {
+                                            let slot_base: u16 = total_slots as u16;
+                                            let limit: u64 = callee_saved_reg_limit(target_arch);
+                                            emit_callee_saved_slots(
+                                                target_arch,
+                                                callee_saved_mask,
+                                                true,
+                                                slot_base,
+                                                0u64,
+                                                limit,
+                                                include_lr,
+                                                text_len,
+                                                workspace
+                                            )
+                                        }
+                                    }
                                 }
+                            };
+                            match after_restore > MAX_TEXT_BYTES {
+                                true -> after_restore,
+                                false ->
+                                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                        true ->
+                                            match frame_bytes <= 127u64 {
+                                                true -> {
+                                                    // ADD RSP, imm8 (48 83 C4 imm8)
+                                                    let seq: [u8; 4] = [72u8, 131u8, 196u8, (frame_bytes & 255u64) as u8];
+                                                    append_text_slice(@seq[..], 4u64, after_restore, @mutable workspace.text_bytes)
+                                                },
+                                                false -> {
+                                                    // ADD RSP, imm32 (48 81 C4 imm32)
+                                                    let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                                                    let seq: [u8; 7] = [
+                                                        72u8,
+                                                        129u8,
+                                                        196u8,
+                                                        (imm32 & 255u32) as u8,
+                                                        ((imm32 >> 8u32) & 255u32) as u8,
+                                                        ((imm32 >> 16u32) & 255u32) as u8,
+                                                        ((imm32 >> 24u32) & 255u32) as u8
+                                                    ];
+                                                    append_text_slice(@seq[..], 7u64, after_restore, @mutable workspace.text_bytes)
+                                                }
+                                            },
+                                        false -> {
+                                            // ADD SP, SP, #frame_bytes (LR x30 was already restored above with callee-saved slots).
+                                            let add_word: u32 = ARM64_OPC_ADD_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
+                                            append_u32_le_text(add_word, after_restore, @mutable workspace.text_bytes)
+                                        }
+                                    }
                             }
                         }
-                    };
-                    match after_restore > MAX_TEXT_BYTES {
-                        true -> after_restore,
-                        false ->
-                            match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                                true ->
-                                    match frame_bytes <= 127u64 {
-                                        true -> {
-                                            // ADD RSP, imm8 (48 83 C4 imm8)
-                                            let seq: [u8; 4] = [72u8, 131u8, 196u8, (frame_bytes & 255u64) as u8];
-                                            append_text_slice(@seq[..], 4u64, after_restore, @mutable workspace.text_bytes)
-                                        },
-                                        false -> {
-                                            // ADD RSP, imm32 (48 81 C4 imm32)
-                                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
-                                            let seq: [u8; 7] = [
-                                                72u8,
-                                                129u8,
-                                                196u8,
-                                                (imm32 & 255u32) as u8,
-                                                ((imm32 >> 8u32) & 255u32) as u8,
-                                                ((imm32 >> 16u32) & 255u32) as u8,
-                                                ((imm32 >> 24u32) & 255u32) as u8
-                                            ];
-                                            append_text_slice(@seq[..], 7u64, after_restore, @mutable workspace.text_bytes)
-                                        }
-                                    },
-                                false -> {
-                                    // ADD SP, SP, #frame_bytes (LR x30 was already restored above with callee-saved slots).
-                                    let add_word: u32 = ARM64_OPC_ADD_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
-                                    append_u32_le_text(add_word, after_restore, @mutable workspace.text_bytes)
-                                }
-                            }
                     }
                 }
             }
@@ -4193,6 +4334,7 @@ machine encode_terminator(
     selected_profile: u8,
     is_entry_fn: bool,
     frame_bytes: u64,
+    spill_slot_count: u64,
     has_calls: bool,
     callee_saved_mask: u32,
     has_next_block: bool,
@@ -4830,15 +4972,13 @@ machine encode_terminator(
                 false -> append_u32_le_text(ARM64_OPC_BRK_0, cursor.text_len, @mutable workspace.text_bytes)
             };
             match final_len <= MAX_TEXT_BYTES {
-                true ->
-                    EncodeCursor {
+                true -> EncodeCursor {
                         status: EMIT_OK,
                         site: 0u64,
                         text_len: final_len,
                         encoded_count: cursor.encoded_count +% 1u64
                     },
-                false ->
-                    EncodeCursor {
+                false -> EncodeCursor {
                         status: EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
                         text_len: 0u64,
@@ -4883,7 +5023,15 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, callee_saved_mask, after_move, workspace);
+                            let after_epi: u64 = emit_function_epilogue(
+                                target_arch,
+                                frame_bytes,
+                                spill_slot_count,
+                                has_calls,
+                                callee_saved_mask,
+                                after_move,
+                                workspace
+                            );
                             // Emit Linux x86-64 `exit_group(eax)` for entry function, or `ret` (0xC3) for helper/Windows/macOS.
                             let final_len: u64 = match after_epi > MAX_TEXT_BYTES {
                                 true -> after_epi,
@@ -4949,7 +5097,15 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, callee_saved_mask, after_move, workspace);
+                            let after_epi: u64 = emit_function_epilogue(
+                                target_arch,
+                                frame_bytes,
+                                spill_slot_count,
+                                has_calls,
+                                callee_saved_mask,
+                                after_move,
+                                workspace
+                            );
                             let final_len: u64 = match after_epi > MAX_TEXT_BYTES {
                                 true -> after_epi,
                                 false ->
@@ -5255,6 +5411,7 @@ public machine emit_bound_program_to_image(
                                 let saved_entry: u64 = emit_function_prologue(
                                     prog.target_arch,
                                     frame_bytes,
+                                    spill_slots,
                                     func.has_calls,
                                     func.callee_saved_mask,
                                     cursor.text_len,
@@ -5397,6 +5554,7 @@ public machine emit_bound_program_to_image(
                                             profile,
                                             is_entry_fn,
                                             frame_bytes,
+                                            spill_slot_count,
                                             has_calls,
                                             callee_saved_mask,
                                             has_next_block,
