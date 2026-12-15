@@ -111,8 +111,8 @@ machine count_equal_field_actions(
     match index < field_actions.length {
         false -> count,
         true -> {
-            let next_count: u32 = match field_actions[index] == FIELD_ACTION_EQUAL {
-                true -> count +% 1u32,
+            let next_count: u32 = match field_actions[index] == FIELD_ACTION_EQUAL && count < 4294967295u32 {
+                true -> count + 1u32,
                 false -> count
             };
             count_equal_field_actions(field_actions, index + 1u64, next_count)
@@ -129,7 +129,11 @@ public machine plan_destructure_condition(
         true -> 1u32,
         false -> 0u32
     };
-    let total_terms: u32 = eq_count +% guard_term;
+    let total_sum: u64 = (eq_count as u64) + (guard_term as u64);
+    let total_terms: u32 = match total_sum <= 4294967295u64 {
+        true -> total_sum as u32,
+        false -> 4294967295u32
+    };
     let and_joins: u32 = match total_terms > 1u32 {
         true -> total_terms - 1u32,
         false -> 0u32

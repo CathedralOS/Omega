@@ -167,7 +167,7 @@ public machine lookup_unique_generic_data_template(
                         template_symbol: MACHINE_ABSENT
                     },
                 true -> {
-                    let second_index: u64 = first_index +% 1u64;
+                    let second_index: u64 = first_index + 1u64;
                     let has_duplicate: bool = match second_index < templates.length {
                         true -> span_key_equal(templates[second_index], source_id, span_start, span_end),
                         false -> false

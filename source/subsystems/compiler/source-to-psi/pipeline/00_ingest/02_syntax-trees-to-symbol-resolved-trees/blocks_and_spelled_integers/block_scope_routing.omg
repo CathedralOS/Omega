@@ -345,5 +345,5 @@ public machine visible_prefix_count_in_block(
     enclosing_statement_ordinal: u32,
     block_statement_ordinal: u32
 ) -> u32 {
-    enclosing_statement_ordinal +% block_statement_ordinal
+    clamp_u64_to_u32((enclosing_statement_ordinal as u64) + (block_statement_ordinal as u64))
 }
