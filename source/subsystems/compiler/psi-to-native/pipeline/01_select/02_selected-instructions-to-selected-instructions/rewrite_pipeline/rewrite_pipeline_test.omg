@@ -153,10 +153,8 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
-    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64
-        && bufs.selected_program.instructions[0u64].destination_vreg == 1u64);
-    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_CSEL
-        && bufs.selected_program.instructions[2u64].source_right_vreg == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].destination_vreg == 1u64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[2u64].source_right_vreg == 1u64);
 
     // 2. Two SEL_OP_CSEL instructions with identical operands after DIFFERENT CMP flags
     //    must NOT be CSE'd together by LVN.
@@ -4057,4 +4055,156 @@ public machine test_fuses_x86_64_scaled_index_lea_shifted_add(
     require_ok(status_no == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+}
+
+public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hoisting(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. FUSED_CMP_BRANCH where taken returns MOV_IMM64(100) and fall returns MOV_IMM64(0):
+    //    Both MOV_IMM64s MUST be hoisted BEFORE CMP_RR so x86-64 `XOR r32, r32` for 0 never clobbers flags!
+    //    Block 0 becomes: MOV_IMM64 100, MOV_IMM64 0, CMP_RR(v0, v1), CSEL -> RETURN_VALUE; blocks 1 & 2 pruned.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.block_count = 3u64;
+    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 0u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 0u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 100u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 4u64, // ULT
+        taken_target_block: 1u64,
+        fallthrough_target_block: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let status_diff: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_diff == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 100u64,);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[1u64].immediate_value == 0u64,);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[3u64].auxiliary_kind == 4u8);
+    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT,);
+
+    // 2. Identical constant arms (both return MOV_IMM64 42): collapses without CSEL!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.block_count = 3u64;
+    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 0u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 0u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 42u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 42u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 2u64, // EQ
+        taken_target_block: 1u64,
+        fallthrough_target_block: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let status_same: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_same == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[1u64].immediate_value == 42u64,);
+    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT,);
 }
