@@ -2119,7 +2119,7 @@ public machine publish_for_entry(
                                     false -> increment_u64_clamped(value)
                                 };
                                 let next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
-                                emit_block_ops(resolved, typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                             }
                         }
                     },
