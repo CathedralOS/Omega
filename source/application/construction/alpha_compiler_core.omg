@@ -957,23 +957,39 @@ public machine emit_struct_base(
 machine emit_arguments(
     st: @mutable CompilerState,
     count: u64
-)
-    terminates by count
-{
+) {
     transition count > 0 {
         true -> {
             let idx: u64 = count - 1;
             let slot_reg: u8 = slot_operand(st, 1, ((idx as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping);
             emit_rr(st, OP_STORE, slot_reg, 0);
-            transition idx > 0 {
-                true -> {
-                    emit_pop(st, 0);
-                    emit_arguments(st, idx)
-                },
-                _ -> {}
-            }
+            earlier(st, idx)
         },
         _ -> {}
+    }
+
+    // Popping into r0 preserves r1. Walk the destination back one
+    // word at a time and address the first slot through FP directly.
+    machine earlier(
+        st: @mutable CompilerState,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            true -> {
+                emit_pop(st, 0);
+                transition remaining == 1 {
+                    true -> emit_rr(st, OP_STORE, REG_FP, 0),
+                    _ -> {
+                        emit_rr(st, OP_SUB, 1, REG_WORD);
+                        emit_rr(st, OP_STORE, 1, 0);
+                        earlier(st, remaining - 1)
+                    }
+                }
+            },
+            _ -> {}
+        }
     }
 }
 

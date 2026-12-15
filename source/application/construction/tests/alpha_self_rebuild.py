@@ -2298,6 +2298,39 @@ def verify_wrapping_bytes(binary: Path, rebuilt: Path) -> None:
         check_resolution(binary, rebuilt, packet, status, value, expression)
 
 
+def verify_argument_slots(native: Path, rebuilt: Path) -> None:
+    # Check every slot, including the last allowed parameter. A normal
+    # call advances FP, and a tail transfer reuses the caller's frame.
+    for count in (1, 2, 3, 5, 17, 48):
+        params = ", ".join(f"a{i}:u8" for i in range(count))
+        args = ", ".join(str(i + 1) for i in range(count))
+        check = " && ".join(f"a{i} == {i + 1}" for i in range(count))
+        for body in (f"choose({args})", f"let result:u8 = choose({args}); result"):
+            source = f"""
+machine choose({params})->u8 {{
+    transition {check} {{ true -> 42, _ -> 1 }}
+}}
+machine main()->u8 {{ {body} }}
+"""
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, 0, 42, body)
+
+    source = b"""
+machine rotate(a:u8, b:u8, c:u8, n:u64)->u8
+    terminates by n
+{
+    transition {
+        n > 0 -> rotate(b, c, a, n - 1),
+        a == 42 && b == 7 && c == 9 -> 42,
+        _ -> 1
+    }
+}
+machine main()->u8 { rotate(7, 9, 42, 2) }
+"""
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    check_resolution(native, rebuilt, packet, 0, 42, "self tail parameter rotation")
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2817,6 +2850,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_short_circuit_calls(binary, g2_exe)
         verify_comparison_arms(binary, g2_exe)
         verify_wrapping_bytes(binary, g2_exe)
+        verify_argument_slots(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)
