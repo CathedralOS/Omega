@@ -36,8 +36,8 @@ public machine validate_stage01_target_lowering_envelope(
     requires op_count <= 16u64
 {
     let zero_ops: [|tl_oib|::FloatOpRow; 16];
-    let zero_decls: [|tl_oib|::BoundaryDeclRow; 16];
-    let q_err: u8 = |tl_oib|::validate_qualified_numeric_ops(@zero_ops, op_count, @zero_decls, 0u64);
+    let zero_decls: [|tl_oib|::BoundaryDeclRow; 1];
+    let q_err: u8 = |tl_oib|::validate_qualified_numeric_ops(@zero_ops[0u64..op_count], @zero_decls[0u64..0u64]);
     match q_err == 0u8 {
         false ->
             Stage01TargetLoweringEnvelopeResult {
