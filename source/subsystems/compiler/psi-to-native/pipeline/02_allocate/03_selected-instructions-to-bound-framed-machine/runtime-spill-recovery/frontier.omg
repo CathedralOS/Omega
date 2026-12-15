@@ -520,8 +520,28 @@ machine views_subset_of_palette(
     }
 }
 
+machine sorted_views_strictly_ascending_loop(
+    views: @[u32],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= views.length && len <= views.length - start && offset >= 1u64 && offset <= len
+    terminates by len - offset
+{
+    transition offset < len {
+        false -> true,
+        true ->
+            match views[start + offset - 1u64] < views[start + offset] {
+                true -> sorted_views_strictly_ascending_loop(views, start, len, offset + 1u64),
+                false -> false
+            }
+    }
+}
+
 machine validate_domain_rows_loop(
     domain_rows: @[FrontierDomainRow],
+    sorted_views: @[u32],
     row_index: u64
 ) -> bool
     requires row_index <= domain_rows.length
@@ -530,9 +550,21 @@ machine validate_domain_rows_loop(
     transition row_index < domain_rows.length {
         true -> {
             let row: FrontierDomainRow = domain_rows[row_index];
-            match (row.views_len as u64) > FRONTIER_MAX_PEERS || row.has_entry_transitions {
+            let vstart: u64 = row.views_start as u64;
+            let vlen: u64 = row.views_len as u64;
+            let span_ok: bool = vlen <= FRONTIER_MAX_PEERS && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart;
+            match !span_ok {
                 true -> false,
-                _ -> validate_domain_rows_loop(domain_rows, row_index + 1u64)
+                _ -> {
+                    let order_ok: bool = match vlen <= 1u64 {
+                        true -> true,
+                        false -> sorted_views_strictly_ascending_loop(sorted_views, vstart, vlen, 1u64)
+                    };
+                    match order_ok {
+                        false -> false,
+                        true -> validate_domain_rows_loop(domain_rows, sorted_views, row_index + 1u64)
+                    }
+                }
             }
         },
         _ -> true
@@ -1041,7 +1073,7 @@ public machine certify_shortage(
             || failures.length == 0u64 || failures.length > FRONTIER_MAX_STEPS {
         true -> invalid,
         _ ->
-            match !validate_domain_rows_loop(domain_rows, 0u64) {
+            match !validate_domain_rows_loop(domain_rows, sorted_views, 0u64) {
                 true -> invalid,
                 _ -> {
                     let seed_reg: u32 = failures[0u64];
@@ -1195,43 +1227,52 @@ public machine choose_frontier_route(
     obstruction_score: RouteScore,
     rematerialize_score: RouteScore
 ) -> RouteChoice {
-    let same_plan: bool = plans_identical(cert);
-    match mode != MODE_RETAIN {
-        true -> {
-            let primary_route: u8 = match mode == MODE_OBSTRUCTION || (mode == MODE_PREDICT && same_plan) {
-                true -> ROUTE_OBSTRUCTION,
-                _ -> ROUTE_REMATERIALIZE
-            };
-            let primary_score: RouteScore = match primary_route == ROUTE_OBSTRUCTION {
-                true -> obstruction_score,
-                _ -> rematerialize_score
-            };
-            match primary_score.completed {
-                true -> RouteChoice {
-                        winning_route: primary_route,
-                        attempts: 1u64,
-                        attempted_routes: [primary_route, 0u8, 0u8, 0u8]
-                    },
-                _ -> RouteChoice {
-                        winning_route: ROUTE_ORDINARY,
-                        attempts: 2u64,
-                        attempted_routes: [primary_route, ROUTE_ORDINARY, 0u8, 0u8]
+    match !cert.valid || mode > MODE_PREDICT {
+        true -> RouteChoice {
+                winning_route: ROUTE_ORDINARY,
+                attempts: 1u64,
+                attempted_routes: [ROUTE_ORDINARY, 0u8, 0u8, 0u8]
+            },
+        false -> {
+            let same_plan: bool = plans_identical(cert);
+            match mode != MODE_RETAIN {
+                true -> {
+                    let primary_route: u8 = match mode == MODE_OBSTRUCTION || (mode == MODE_PREDICT && same_plan) {
+                        true -> ROUTE_OBSTRUCTION,
+                        _ -> ROUTE_REMATERIALIZE
+                    };
+                    let primary_score: RouteScore = match primary_route == ROUTE_OBSTRUCTION {
+                        true -> obstruction_score,
+                        _ -> rematerialize_score
+                    };
+                    match primary_score.completed {
+                        true -> RouteChoice {
+                                winning_route: primary_route,
+                                attempts: 1u64,
+                                attempted_routes: [primary_route, 0u8, 0u8, 0u8]
+                            },
+                        _ -> RouteChoice {
+                                winning_route: ROUTE_ORDINARY,
+                                attempts: 2u64,
+                                attempted_routes: [primary_route, ROUTE_ORDINARY, 0u8, 0u8]
+                            }
                     }
+                },
+                _ -> {
+                    let tags: [u8; 2] = [
+                        |catalog|::OPT_ADVANCED_SPILL_RECOVERY,
+                        |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
+                    ];
+                    choose_selected_frontier(
+                        |selections|::opt_selections_from_tags(@tags[..]).selections,
+                        cert,
+                        ordinary_score,
+                        obstruction_score,
+                        rematerialize_score,
+                        ordinary_score
+                    )
+                }
             }
-        },
-        _ -> {
-            let tags: [u8; 2] = [
-                |catalog|::OPT_ADVANCED_SPILL_RECOVERY,
-                |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
-            ];
-            choose_selected_frontier(
-                |selections|::opt_selections_from_tags(@tags[..]).selections,
-                cert,
-                ordinary_score,
-                obstruction_score,
-                rematerialize_score,
-                ordinary_score
-            )
         }
     }
 }

@@ -780,3 +780,151 @@ public machine test_traffic_dp_writeback_and_block_measurement()
     require_true(totals2.unresolved == 1u64 && totals2.spill_bytes == 32u64 && totals2.spill_reloads == 1u64 && totals2.windows == 0u64);
     require_true(!|tr|::candidate_spill_bytes(totals2).valid);
 }
+
+machine fill_establishing_rows_loop(
+    rows: @mutable [|u|::MemoryAccessRow],
+    idx: u64
+)
+    requires idx <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = |u|::MemoryAccessRow {
+                instruction_id: 10u32,
+                has_operation_origin: true,
+                operation_id: idx as u32,
+                place_id: idx as u32,
+                role: |u|::ROLE_ADDRESS_LOCAL
+            };
+            fill_establishing_rows_loop(rows, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_frontier()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 1. Exceeding the 32 establishing (operation_id, place_id) pair limit fails closed (some == false).
+    mutable overflow_rows: [|u|::MemoryAccessRow; 33];
+    fill_establishing_rows_loop(@mutable overflow_rows[..], 0u64);
+    mutable overflow_stores: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let ok_32: |cb|::OptU64 = |u|::collect_established_stores(@overflow_rows[0u64..32u64], 32u64, 10u32, @mutable overflow_stores[..]);
+    require_true(ok_32.some && ok_32.value == 0u64);
+    let fail_33: |cb|::OptU64 = |u|::collect_established_stores(@overflow_rows[..], 33u64, 10u32, @mutable overflow_stores[..]);
+    require_true(!fail_33.some);
+
+    // 2. Unknown candidate origin is rejected even when is_entry_register is true; valid entry parameter still passes.
+    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_ENTRY_PARAMETER, |cand|::SCALAR_INTEGER, 64u16, false, false, false, true));
+    require_true(!|cand|::is_recovery_candidate(99u8, |cand|::SCALAR_INTEGER, 64u16, false, false, false, true));
+
+    // 3. Self-edges are ignored and repeated interference pairs are deduplicated when collecting neighbors.
+    let dup_pairs: [|cand|::InterferencePair; 4] = [
+        |cand|::InterferencePair { lower: 1u32, higher: 1u32 },
+        |cand|::InterferencePair { lower: 1u32, higher: 4u32 },
+        |cand|::InterferencePair { lower: 4u32, higher: 1u32 },
+        |cand|::InterferencePair { lower: 1u32, higher: 4u32 }
+    ];
+    mutable dedup_neighbors: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let dn_res: |cb|::OptU64 = |cand|::collect_sorted_neighbors(@dup_pairs[..], 4u64, 1u32, @mutable dedup_neighbors[..]);
+    require_true(dn_res.some && dn_res.value == 1u64 && dedup_neighbors[0u64] == 4u32);
+
+    // 4. Non-reflexive dom_masks or OOB latch_mask leave loop_depths untouched instead of discounting.
+    let bad_dom_masks: [u64; 4] = [1u64, 3u64, 0u64, 11u64];
+    let has_call_mask: u64 = (1u64 << 1u64) | (1u64 << 2u64);
+    mutable depths_bad_dom: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    |cand|::discount_conditional_cold_call_depths(4u64, has_call_mask, 1u64 << 3u64, @bad_dom_masks[..], @mutable depths_bad_dom[..]);
+    require_true(depths_bad_dom[2u64] == 1u32);
+
+    let good_dom_masks: [u64; 4] = [1u64, 3u64, 7u64, 11u64];
+    mutable depths_oob_latch: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    |cand|::discount_conditional_cold_call_depths(4u64, has_call_mask, 1u64 << 4u64, @good_dom_masks[..], @mutable depths_oob_latch[..]);
+    require_true(depths_oob_latch[2u64] == 1u32);
+
+    // 5. Frontier certification rejects unsorted or out-of-bounds view spans, and invalid certificates or unknown modes fail closed to ordinary.
+    let unsorted_views: [u32; 2] = [11u32, 10u32];
+    let rows_unsorted: [|fr|::FrontierDomainRow; 3] = [
+        |fr|::FrontierDomainRow {
+            register_id: 0u32,
+            views_start: 0u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: false
+        },
+        |fr|::FrontierDomainRow {
+            register_id: 1u32,
+            views_start: 0u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: false
+        },
+        |fr|::FrontierDomainRow {
+            register_id: 2u32,
+            views_start: 0u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: false
+        }
+    ];
+    let rows_oob: [|fr|::FrontierDomainRow; 3] = [
+        |fr|::FrontierDomainRow {
+            register_id: 0u32,
+            views_start: 1u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: false
+        },
+        rows_unsorted[1u64],
+        rows_unsorted[2u64]
+    ];
+    let f_edges: [|fr|::FrontierEdge; 3] = [
+        |fr|::FrontierEdge { lower: 0u32, higher: 1u32 },
+        |fr|::FrontierEdge { lower: 0u32, higher: 2u32 },
+        |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
+    ];
+    let f_failures: [u32; 1] = [0u32];
+    let cert_unsorted: |fr|::ShortageCertificate = |fr|::certify_shortage(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @rows_unsorted[..],
+        @unsorted_views[..],
+        @f_edges[..],
+        @f_failures[..],
+        false
+    );
+    require_true(!cert_unsorted.valid);
+    let cert_oob: |fr|::ShortageCertificate = |fr|::certify_shortage(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @rows_oob[..],
+        @unsorted_views[..],
+        @f_edges[..],
+        @f_failures[..],
+        false
+    );
+    require_true(!cert_oob.valid);
+
+    let sc_ok: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 1u64 };
+    let route_invalid_cert: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_OBSTRUCTION, cert_unsorted, sc_ok, sc_ok, sc_ok);
+    require_true(route_invalid_cert.winning_route == |fr|::ROUTE_ORDINARY && route_invalid_cert.attempts == 1u64);
+
+    let sorted_views: [u32; 2] = [10u32, 11u32];
+    let valid_cert: |fr|::ShortageCertificate = |fr|::certify_shortage(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @rows_unsorted[..],
+        @sorted_views[..],
+        @f_edges[..],
+        @f_failures[..],
+        false
+    );
+    require_true(valid_cert.valid);
+    let route_unknown_mode: |fr|::RouteChoice = |fr|::choose_frontier_route(99u8, valid_cert, sc_ok, sc_ok, sc_ok);
+    require_true(route_unknown_mode.winning_route == |fr|::ROUTE_ORDINARY && route_unknown_mode.attempts == 1u64);
+}

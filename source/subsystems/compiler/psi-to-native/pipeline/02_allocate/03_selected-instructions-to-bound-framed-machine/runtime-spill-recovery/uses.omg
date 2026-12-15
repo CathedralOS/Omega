@@ -85,28 +85,32 @@ public machine collect_established_stores(
     requires access_count <= accesses.length
 {
     mutable establishing: [OpPlace; 32];
-    let est_count: u64 = collect_establishing(accesses, 0u64, access_count, definition_inst, @mutable establishing, 0u64);
-    match est_count == 0u64 {
-        true -> |cb|::OptU64 { some: true, value: 0u64 },
-        _ -> collect_writes(accesses, 0u64, access_count, @establishing, est_count, out_stores, 0u64)
+    let est_res: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, @mutable establishing, 0u64);
+    match !est_res.some {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        false ->
+            match est_res.value == 0u64 {
+                true -> |cb|::OptU64 { some: true, value: 0u64 },
+                _ -> collect_writes(accesses, 0u64, access_count, @establishing, est_res.value, out_stores, 0u64)
+            }
     }
 
     machine insert_op_place(
         buf: @mutable [OpPlace; 32],
         len: u64,
         val: OpPlace
-    ) -> u64
+    ) -> |cb|::OptU64
         requires len <= 32u64
-        ensures result <= 32u64
+        ensures result.value <= 32u64
     {
         match contains_op_place(buf, 0u64, len, len, val) {
-            true -> len,
+            true -> |cb|::OptU64 { some: true, value: len },
             _ ->
                 match len >= 32u64 {
-                    true -> len,
+                    true -> |cb|::OptU64 { some: false, value: len },
                     _ -> {
                         insert_sorted_op(buf, len, val);
-                        len + 1u64
+                        |cb|::OptU64 { some: true, value: len + 1u64 }
                     }
                 }
         }
@@ -173,21 +177,26 @@ public machine collect_established_stores(
         definition_inst: u32,
         establishing: @mutable [OpPlace; 32],
         len: u64
-    ) -> u64
+    ) -> |cb|::OptU64
         requires n <= accesses.length && i <= n && len <= 32u64
-        ensures result <= 32u64
+        ensures result.value <= 32u64
         terminates by n - i
     {
         transition i < n {
             true -> {
                 let row: MemoryAccessRow = accesses[i];
-                let next_len: u64 = match row.has_operation_origin && row.role == ROLE_ADDRESS_LOCAL && row.instruction_id == definition_inst {
-                    true -> insert_op_place(establishing, len, OpPlace { operation_id: row.operation_id, place_id: row.place_id }),
-                    _ -> len
-                };
-                collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, next_len)
+                match row.has_operation_origin && row.role == ROLE_ADDRESS_LOCAL && row.instruction_id == definition_inst {
+                    true -> {
+                        let ins: |cb|::OptU64 = insert_op_place(establishing, len, OpPlace { operation_id: row.operation_id, place_id: row.place_id });
+                        match ins.some {
+                            false -> ins,
+                            true -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, ins.value)
+                        }
+                    },
+                    _ -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, len)
+                }
             },
-            _ -> len
+            _ -> |cb|::OptU64 { some: true, value: len }
         }
     }
 
