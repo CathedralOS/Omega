@@ -14,6 +14,10 @@ use {psi_artifact_codec}/envelope.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
+use entry_candidates.omg as installed;
+use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as candidates;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 
 public data SourceToNativeTestBuffers {
     workspace: |pipeline|::SourceToNativeWorkspace;
@@ -194,8 +198,8 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     require_ok(bad_target.image_byte_length == 0u64);
 }
 
-// Supply only the installed interface rows from the codec fixture. The
-// machine, its identity and its body must come from the checked source.
+// Only the service surface and calling policy are fixtures. The checked
+// machine and both physical targets must come from their source owners.
 public machine test_checked_saved_application_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
@@ -212,11 +216,46 @@ public machine test_checked_saved_application_targets(
         @mutable buffers.retained.bytes[..]
     );
     require_ok(checked.ok && checked.entry_machine_id == 1);
-    |entry_fixture|::add_contracts(
-        @mutable buffers.application_workspace.publication.publication.input,
-        |entry_fixture|::sample_digest(7),
-        |entry_fixture|::sample_digest(9)
-    );
+    mutable selected: |selection|::EntryContractSelection;
+    mutable suppliers: [u8; 12];
+    mutable sources: |seed|::EntryContractSeeds;
+    mutable source_bytes: [u8; 204800];
+    mutable candidates: |candidates|::Workspace;
+    let primary: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
+    require_ok(|selection|::select_entry_slot(@mutable selected, windows, false) == |selection|::SEED_OK);
+    require_ok(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable source_bytes[..], 1, @mutable sources) == |selection|::SEED_OK);
+    |entry_fixture|::add_schema(@mutable buffers.application_workspace.publication.publication.input);
+    require_ok(|installed|::append_installed_target(
+        primary,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable candidates,
+        0,
+        @mutable buffers.application_workspace.publication.publication.input
+    ));
+    require_ok(|installed|::append_installed_target(
+        windows,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable candidates,
+        0,
+        @mutable buffers.application_workspace.publication.publication.input
+    ));
+    let name_length: u64 = buffers.application_workspace.publication.publication.input.name_len;
+    require_ok(!|installed|::append_installed_target(
+        primary,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable candidates,
+        0,
+        @mutable buffers.application_workspace.publication.publication.input
+    ));
+    require_ok(buffers.application_workspace.publication.publication.input.name_len == name_length && buffers.application_workspace.publication.publication.input.interfaces.entry_count == 2);
     |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
     let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
         @buffers.application_workspace.publication.publication.input,

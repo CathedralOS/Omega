@@ -6,6 +6,7 @@
 
 use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -159,6 +160,7 @@ public data RankingViewSelection [copy] {
 // shape here so an application never reads the caller's generic page.
 public data GenericBinders [copy] {
     plain_types: bool;
+    bounded: bool;
     lifetimes: u32;
 }
 
@@ -206,6 +208,9 @@ public data ResolvedSyntaxSideTable {
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
     // Lifetime binders are separate from type and constant parameters.
     data_lifetime_count: [u32; MAX_SYMBOLS];
+    // The caller can be on another page. Retain each named type's
+    // property and each type binder's requirement under its own symbol.
+    multiplicity: [u8; MAX_SYMBOLS];
     static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; MAX_TYPE_SYMS];
     // Local declarations belong to the active statement page. Their
@@ -731,6 +736,7 @@ public machine insert_symbol_raw(
             resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
             resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
+            resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
             resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;
             (slot + 1u64) as u32

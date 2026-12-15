@@ -575,6 +575,99 @@ public machine add_signed_magnitudes(
     }
 }
 
+// Schoolbook multiplication of canonical little-endian magnitudes.
+// A nonzero product has either left.length + right.length limbs or
+// one fewer. Reject a missing operand before applying the zero rule.
+public machine multiply_signed_magnitudes(
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    transition {
+        left.length == 0u64 || right.length == 0u64 || destination.length == 0u64 -> unavailable(),
+        (left.length == 1u64 && left[0u64] == 0u64) || (right.length == 1u64 && right[0u64] == 0u64) -> {
+            destination[0u64] = 0u64;
+            MagnitudeResult { negative: false, length: 1u64 }
+        },
+        right.length > destination.length || left.length - 1u64 > destination.length - right.length -> unavailable(),
+        _ -> multiply_rows(left, right, left_negative != right_negative, destination, 0u64)
+    }
+
+    machine unavailable(
+    ) -> MagnitudeResult {
+        MagnitudeResult { negative: false, length: 0u64 }
+    }
+
+    machine multiply_rows(
+        left: @[u64],
+        right: @[u64],
+        negative: bool,
+        destination: @mutable [u64],
+        row: u64
+    ) -> MagnitudeResult
+        requires row < left.length
+        terminates by left.length - row
+    {
+        transition {
+            row > destination.length || right.length > destination.length - row -> unavailable(),
+            _ -> {
+                let end: u64 = row + right.length;
+                let carry: u64 = accumulate_row(left[row], right, @mutable destination[row..end], row != 0u64, 0u64, 0u64);
+                match end < destination.length {
+                    true -> {
+                        destination[end] = carry;
+                    },
+                    false -> {}
+                };
+                transition {
+                    row + 1u64 < left.length -> multiply_rows(left, right, negative, destination, row + 1u64),
+                    carry == 0u64 -> MagnitudeResult { negative: negative, length: end },
+                    end < destination.length -> MagnitudeResult { negative: negative, length: end + 1u64 },
+                    _ -> unavailable()
+                }
+            }
+        }
+    }
+
+    // Each step adds a 64-bit product, the previous row's word and
+    // the incoming carry. Each half-word sum fits in a word because
+    // (2^32 - 1)^2 + 2 * (2^32 - 1) = 2^64 - 1.
+    machine accumulate_row(
+        factor: u64,
+        right: @[u64],
+        destination: @mutable [u64],
+        has_previous: bool,
+        column: u64,
+        carry: u64
+    ) -> u64
+        requires column <= right.length && right.length <= destination.length
+        terminates by right.length - column
+    {
+        transition {
+            column == right.length -> carry,
+            _ -> {
+                let previous: u64 = match has_previous {
+                    true -> destination[column],
+                    false -> 0u64
+                };
+                let mask: u64 = 0xffffffffu64;
+                let left_low: u64 = factor & mask;
+                let left_high: u64 = factor >> 32u64;
+                let right_low: u64 = right[column] & mask;
+                let right_high: u64 = right[column] >> 32u64;
+                let low: u64 = (left_low *% right_low) +% (previous & mask) +% (carry & mask);
+                let first_cross: u64 = (left_low *% right_high) +% (previous >> 32u64) +% (low >> 32u64);
+                let second_cross: u64 = (left_high *% right_low) +% (carry >> 32u64) +% (first_cross & mask);
+                let high: u64 = (left_high *% right_high) +% (first_cross >> 32u64) +% (second_cross >> 32u64);
+                destination[column] = (low & mask) | ((second_cross & mask) << 32u64);
+                accumulate_row(factor, right, destination, has_previous, column + 1u64, high)
+            }
+        }
+    }
+}
+
 public machine compact_from_magnitude(
     carrier: IntegerType,
     negative: bool,

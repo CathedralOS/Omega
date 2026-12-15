@@ -28,6 +28,15 @@ manifests. For the CLI, keep application/host_cpu/build.omg intact. Its
 HostCpu::capture implementation needs Build::select_provider even when
 every imported file is present.
 
+Before launching native comparisons for a changed shared implementation,
+run `omega --check <build.omg>` on the affected package and scoped consumer
+in one batch. Inspect the exit codes and first errors before paying for both
+native builds. A timeout before a test plan can mask a source refusal. The
+codec check found non-tail recursion in a Boolean chain at this step. Use
+a final transition arm for recursion, keep its decreasing measure and all
+refusal branches, then rerun the same checks. A passing check still needs
+execution through both Psi and native.
+
 If compilation grows before the first test, measure cache writes and resident
 memory independently. Trace the root test imports through package names and
 package-relative paths, including imports in nested files. Compare this set
@@ -35,6 +44,13 @@ with dependencies pulled in by Build declarations. In a temporary snapshot
 keep the root tests, real implementations and provider grants unchanged.
 Omit unrelated test registrations and probes only after checking all callers.
 Check the compiler and bundled library match before starting a large run.
+
+After rebasing, rebuild the temporary dependency list from the new imports.
+Filtering the test group alone still loads packages declared in transitive
+Build files. For SourceToNativeTests, check the source-to-psi manifest as
+well as the application manifest. Preserve system provider selection and
+compare the focused test body byte for byte with the rebased source. Report
+the file count from the compiler and which registrations were omitted.
 
 ## Work one layer at a time
 

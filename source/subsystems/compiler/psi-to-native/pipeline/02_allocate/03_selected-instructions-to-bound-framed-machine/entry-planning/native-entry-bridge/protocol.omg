@@ -429,50 +429,66 @@ public machine validate_fatal_entry_protocol(
     }
 }
 
+machine is_power_of_two_u16(
+    align: u16
+) -> bool {
+    align != 0u16 && (align & (align - 1u16)) == 0u16
+}
+
 public machine validate_value_transport(
     src: ValuePlacementSpec,
     dst: ValuePlacementSpec,
     scalar_codec: u64
 ) -> TransportValidationResult {
-    match dst.class_kind == CLASS_BORROWED {
-        true -> {
-            match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec == 0u64 {
-                true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
-                false -> TransportValidationResult {
-                        status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
-                        byte_size: 0u32,
-                        alignment: 0u16
-                    }
-            }
-        },
-        false -> {
-            match dst.class_kind == CLASS_BORROWED_SCALAR {
+    let valid_specs: bool = src.class_kind <= CLASS_BORROWED_SCALAR && dst.class_kind <= CLASS_BORROWED_SCALAR && is_power_of_two_u16(src.alignment)
+        && is_power_of_two_u16(dst.alignment);
+    match valid_specs {
+        false -> TransportValidationResult {
+                status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
+                byte_size: 0u32,
+                alignment: 0u16
+            },
+        true ->
+            match dst.class_kind == CLASS_BORROWED {
                 true -> {
-                    match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec != 0u64 {
+                    match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec == 0u64 {
                         true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
-                        false -> TransportValidationResult {
-                                status: NEB_MISSING_SCALAR_CODEC,
-                                byte_size: 0u32,
-                                alignment: 0u16
-                            }
-                    }
-                },
-                false -> {
-                    match !is_borrowed_class(src.class_kind) && src.byte_size == dst.byte_size && src.alignment == dst.alignment && scalar_codec == 0u64 {
-                        true -> TransportValidationResult {
-                                status: NEB_OK,
-                                byte_size: src.byte_size,
-                                alignment: dst.alignment
-                            },
                         false -> TransportValidationResult {
                                 status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
                                 byte_size: 0u32,
                                 alignment: 0u16
                             }
                     }
+                },
+                false -> {
+                    match dst.class_kind == CLASS_BORROWED_SCALAR {
+                        true -> {
+                            match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec != 0u64 {
+                                true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
+                                false -> TransportValidationResult {
+                                        status: NEB_MISSING_SCALAR_CODEC,
+                                        byte_size: 0u32,
+                                        alignment: 0u16
+                                    }
+                            }
+                        },
+                        false -> {
+                            match !is_borrowed_class(src.class_kind) && src.byte_size == dst.byte_size && src.alignment == dst.alignment && scalar_codec == 0u64 {
+                                true -> TransportValidationResult {
+                                        status: NEB_OK,
+                                        byte_size: src.byte_size,
+                                        alignment: dst.alignment
+                                    },
+                                false -> TransportValidationResult {
+                                        status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
+                                        byte_size: 0u32,
+                                        alignment: 0u16
+                                    }
+                            }
+                        }
+                    }
                 }
             }
-        }
     }
 }
 

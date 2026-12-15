@@ -546,3 +546,121 @@ public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
     );
     assert_eq_u8(fixup_over.status, |fa|::FRAME_ERR_OFFSET_OVERFLOW);
 }
+
+public machine test_fail_closed_unknown_controls_negative_fixups_and_foreign_states()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+{
+    let blocks: [|fa|::BlockRange; 1] = [|fa|::BlockRange { block_id: 1u32, start_row: 0u64, row_count: 2u64 }];
+    let ret_row: |fa|::InstructionRow = |fa|::InstructionRow {
+        control_kind: |fa|::CONTROL_RETURN,
+        source_offset: 4u64,
+        short_width: 1u64,
+        wide_width: 1u64,
+        is_cond_branch: false,
+        target_block: 0u32,
+        short_max_abs_disp: 0u64,
+        has_fixup: false,
+        fixup_patch_offset: 0u64
+    };
+    mutable widths: [u64; 2] = [0u64, 0u64];
+    mutable block_offsets: [|fa|::BlockOffsetEntry; 1] = [|fa|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 }];
+    mutable row_offsets: [u64; 2] = [0u64, 0u64];
+    mutable epilogues: [|fa|::AppliedEpilogue; 1] = [|fa|::AppliedEpilogue { block_id: 0u32, row_index: 0u64, function_offset: 0u64, byte_count: 0u64 }];
+
+    // 1. Unknown control_kind fails closed with FRAME_ERR_UNSUPPORTED_CONTROL.
+    let bad_ctrl_rows: [|fa|::InstructionRow; 2] = [
+        |fa|::InstructionRow {
+            control_kind: 99u8,
+            source_offset: 0u64,
+            short_width: 4u64,
+            wide_width: 4u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        },
+        ret_row
+    ];
+    let bad_ctrl: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        1u64,
+        @bad_ctrl_rows[..],
+        2u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(bad_ctrl.status, |fa|::FRAME_ERR_UNSUPPORTED_CONTROL);
+
+    // 2. Negative fixup shift (row_off < source_offset) fails closed with FRAME_ERR_OFFSET_OVERFLOW.
+    let neg_fixup_rows: [|fa|::InstructionRow; 2] = [
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 100u64,
+            short_width: 4u64,
+            wide_width: 4u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: true,
+            fixup_patch_offset: 8u64
+        },
+        ret_row
+    ];
+    let neg_fixup: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        1u64,
+        @neg_fixup_rows[..],
+        2u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(neg_fixup.status, |fa|::FRAME_ERR_OFFSET_OVERFLOW);
+
+    // 3. Block row span exceeding active row_count (while still < rows.length) fails closed.
+    let good_rows: [|fa|::InstructionRow; 2] = [
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 0u64,
+            short_width: 4u64,
+            wide_width: 4u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        },
+        ret_row
+    ];
+    let oob_active_row: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        1u64,
+        @good_rows[..],
+        1u64,
+        4u64,
+        8u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(oob_active_row.status, |fa|::FRAME_ERR_OFFSET_OVERFLOW);
+
+    // 4. Unknown foreign call site state fails closed; valid fixed-activation site succeeds.
+    let bad_sites: [|fa|::ForeignCallSite; 1] = [|fa|::ForeignCallSite { boundary: 1u32, ordinal: 0u32, state: 99u8 }];
+    let good_sites: [|fa|::ForeignCallSite; 1] = [|fa|::ForeignCallSite { boundary: 1u32, ordinal: 0u32, state: |fa|::FOREIGN_STATE_FIXED_ACTIVATION }];
+    mutable imports: [|fa|::ImportKey; 1] = [|fa|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 }];
+    mutable bound: [u64; 1] = [0u64];
+    assert_true(!|fa|::build_sorted_import_symbols(@bad_sites[..], 1u64, 0u64, @mutable imports[..], @mutable bound[..]).ok);
+    let ok_sites: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@good_sites[..], 1u64, 0u64, @mutable imports[..], @mutable bound[..]);
+    assert_true(ok_sites.ok && ok_sites.fixed_activation_count == 1u64);
+}

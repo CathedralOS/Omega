@@ -406,6 +406,7 @@ machine index_generic_parameters(
         true -> {
             resolved.generic_binders[(owner_symbol - 1) as u64] = |rside|::GenericBinders {
                 plain_types: true,
+                bounded: false,
                 lifetimes: generics.lifetime_parameters.count
             };
         },
@@ -447,9 +448,24 @@ machine index_generic_parameters(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let param: |decl|::TypeParameter = tables.generics.types[start_slot + offset];
-                match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS && (!(param.kind in |decl|::TypeParameterKind::Type) || param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE) {
+                match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS {
                     true -> {
-                        resolved.generic_binders[(owner_symbol - 1) as u64].plain_types = false;
+                        let owner: u64 = (owner_symbol - 1) as u64;
+                        match {
+                            !(param.kind in |decl|::TypeParameterKind::Type) -> {
+                                resolved.generic_binders[owner].plain_types = false;
+                            },
+                            param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE -> {
+                                resolved.generic_binders[owner].bounded = true;
+                                match resolved.symbol_kind[owner] != |rside|::KIND_MACHINE {
+                                    true -> {
+                                        resolved.generic_binders[owner].plain_types = false;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
                     },
                     false -> {}
                 };
@@ -467,7 +483,7 @@ machine index_generic_parameters(
                             true -> |rside|::KIND_PROPOSITION_MACHINE_PARAMETER,
                             false -> KIND_GENERIC_PARAM
                         };
-                        _ = insert_unique_symbol(
+                        let binder: u32 = insert_unique_symbol(
                             resolved,
                             kind,
                             owner_symbol,
@@ -478,6 +494,12 @@ machine index_generic_parameters(
                             param.name.source_span.span.start,
                             param.name.source_span.span.end
                         );
+                        match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
+                            true -> {
+                                resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
+                            },
+                            false -> {}
+                        };
                         walk_type_params(source, tables, start_slot, offset + 1u64, count, owner_symbol, resolved)
                     },
                     false -> {}
@@ -586,6 +608,7 @@ public machine index_data_definition(
                     match (data_sym as u64) <= resolved.data_lifetime_count.length {
                         true -> {
                             resolved.data_lifetime_count[(data_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
+                            resolved.multiplicity[(data_sym - 1) as u64] = definition.properties.multiplicity;
                         },
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
                     };

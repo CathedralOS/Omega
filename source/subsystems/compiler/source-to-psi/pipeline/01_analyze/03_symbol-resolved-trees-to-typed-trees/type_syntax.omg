@@ -2,6 +2,7 @@
 // the signatures in the module's shared typed side table.
 
 use type_declarations.omg;
+use policy_casts.omg;
 use field_types.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
@@ -261,6 +262,8 @@ machine comparison_result(
     let accepted: bool = match {
         // Ordinary equality must not turn a shared proof type into a runtime carrier.
         lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
+        // Comparisons on a policy domain require its selected operator.
+        lhs == |tside|::TY_KIND_POLICY_INTEGER || rhs == |tside|::TY_KIND_POLICY_INTEGER -> false,
         !compatible && lhs == |tside|::TY_KIND_INT && rhs == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, left) != 0 && |tside|::type_data_b(@typed.pool, right) != 0 ->
             |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
                 policy_is_exact: expression.policy == |numeric|::ARITH_EXACT,
@@ -2853,13 +2856,18 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> {
                             let src_ty: u32 = get_expr_type(typed, expression.value);
-                            let dst_ty: u32 = |type_declarations|::lower_type_reference(tables, resolved, expression.target_type, typed);
-                            match src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE {
-                                true -> {
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
-                                    |tside|::TYPE_NONE
-                                },
-                                false -> dst_ty
+                            match |semantics|::cast_form_has_entry(expression.form) {
+                                true -> |policy_casts|::account(tables, expression, src_ty, slot, span_start, span_end, typed),
+                                false -> {
+                                    let dst_ty: u32 = |type_declarations|::lower_type_reference(tables, resolved, expression.target_type, typed);
+                                    match src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, src_ty) == |tside|::TY_KIND_POLICY_INTEGER {
+                                        true -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
+                                            |tside|::TYPE_NONE
+                                        },
+                                        false -> dst_ty
+                                    }
+                                }
                             }
                         },
                         |exprs|::ExpressionNode::Call { value } -> {

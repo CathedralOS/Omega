@@ -923,7 +923,7 @@ machine supported_integer_operation(
         expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
             expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
-            expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_EXACT,
+            expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
             expression.policy == |numeric|::ARITH_EXACT,
         _ -> false

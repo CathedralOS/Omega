@@ -1239,6 +1239,24 @@ machine plan_sorted_runs_loop(
     }
 }
 
+machine ordered_indices_in_bounds(
+    ordered_indices: @[u64],
+    boundary_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= ordered_indices.length
+    terminates by ordered_indices.length - idx
+{
+    transition idx < ordered_indices.length {
+        true ->
+            match ordered_indices[idx] < boundary_count {
+                true -> ordered_indices_in_bounds(ordered_indices, boundary_count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
 public machine plan_copy_emissions_from_sorted_indices(
     boundaries: @[AuthenticatedBoundary],
     ordered_indices: @[u64],
@@ -1246,7 +1264,10 @@ public machine plan_copy_emissions_from_sorted_indices(
 ) -> u64
     ensures result <= out.length
 {
-    plan_sorted_runs_loop(boundaries, ordered_indices, 0u64, ordered_indices.length, out, 0u64)
+    match ordered_indices_in_bounds(ordered_indices, boundaries.length, 0u64) {
+        true -> plan_sorted_runs_loop(boundaries, ordered_indices, 0u64, ordered_indices.length, out, 0u64),
+        false -> 0u64
+    }
 }
 
 // =========================================================================
@@ -1671,7 +1692,7 @@ machine closing_home_probe_find(
                 false -> CLOSING_HOME_ABSENT,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= CLOSING_HOME_MAX_ENTRIES {
+                    match entry_index >= table.entry_count || entry_index >= CLOSING_HOME_MAX_ENTRIES {
                         true -> CLOSING_HOME_ABSENT,
                         false ->
                             match table.entries[entry_index].block_id == block_id {
@@ -1711,7 +1732,7 @@ public machine block_closing_home_table_get(
     reaches none
 {
     let entry_index: u64 = closing_home_find_entry(table, block_id);
-    match entry_index == CLOSING_HOME_ABSENT || entry_index >= CLOSING_HOME_MAX_ENTRIES {
+    match entry_index == CLOSING_HOME_ABSENT || entry_index >= table.entry_count || entry_index >= CLOSING_HOME_MAX_ENTRIES {
         true -> ClosingHomeLookup { found: false, allocation_domain: 0u32, view_id: 0u16 },
         false -> {
             let entry: ClosingHomeEntry = table.entries[entry_index];
@@ -1780,7 +1801,7 @@ public machine block_closing_home_table_upsert(
     reaches none
 {
     let existing_index: u64 = closing_home_find_entry(table, block_id);
-    match existing_index != CLOSING_HOME_ABSENT && existing_index < CLOSING_HOME_MAX_ENTRIES {
+    match existing_index != CLOSING_HOME_ABSENT && existing_index < table.entry_count && existing_index < CLOSING_HOME_MAX_ENTRIES {
         true -> {
             table.entries[existing_index].allocation_domain = allocation_domain;
             table.entries[existing_index].view_id = view_id;
@@ -1797,19 +1818,34 @@ public machine block_closing_home_table_upsert(
                         allocation_domain: allocation_domain,
                         view_id: view_id
                     };
-                    table.entry_count = next_count;
                     match table.use_slots {
                         true -> {
                             let start_slot: u64 = closing_home_hash(block_id) & CLOSING_HOME_SLOT_MASK;
-                            closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT)
+                            match closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT) {
+                                true -> {
+                                    table.entry_count = next_count;
+                                    true
+                                },
+                                false -> false
+                            }
                         },
                         false ->
                             match next_count > CLOSING_HOME_INLINE_LIMIT {
                                 true -> {
-                                    table.use_slots = true;
-                                    closing_home_rehash_loop(table, 0u64, next_count)
+                                    closing_home_clear_slots_loop(table, 0u64, CLOSING_HOME_SLOT_COUNT);
+                                    match closing_home_rehash_loop(table, 0u64, next_count) {
+                                        true -> {
+                                            table.use_slots = true;
+                                            table.entry_count = next_count;
+                                            true
+                                        },
+                                        false -> false
+                                    }
                                 },
-                                false -> true
+                                false -> {
+                                    table.entry_count = next_count;
+                                    true
+                                }
                             }
                     }
                 }

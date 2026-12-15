@@ -103,6 +103,57 @@ public machine test_explicit_call_types_use_the_selected_machine_and_caller_scop
     ) in Result::MissingType);
 }
 
+public machine test_imported_machine_type_arguments_obey_declared_multiplicity()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(true) }public machine take<T [copy]>(v: T) -> T { v }", 76, true) in Result::Typed);
+    check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(4u64) }public machine take<T [copy]>(v: T) -> T { v }", 76, true) in Result::Mismatch);
+    check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(true) }public machine take<T [linear]>(v: T) -> T { v }", 76, true) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        122,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        115,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        124,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        115,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        124,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        122,
+        true
+    ) in Result::Mismatch);
+    check(call("use other.omg as src; machine relay<U [copy]>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }", 80, true) in Result::Typed);
+    check(call("use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }", 73, true) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box { item: bool; } machine direct() -> bool { |src|::first::<bool, Box>(true) }public machine first<U, T [copy]>(v: U) -> U { v }",
+        107,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T>(v: T) -> T { v }",
+        115,
+        true
+    ) in Result::Typed);
+}
+
 public machine test_imported_constant_uses_the_selected_file()
     satisfies ImportedCallsTests::run
     crashes? Trap

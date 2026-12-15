@@ -1734,6 +1734,11 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     check("machine main() { let x: u8 = 255u8; let y: u8 = x >> 7i64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u8 = 2u8; let y: u8 = x << 7u64; }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u8 = 1u8; let y: u8 = x >> 8u64; }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 255u8; let y: u8 = x <<| 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: i8 = 64i8; let y: i8 = x <<| 1u8; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 255u8; let y: u8 = x >>| 7i64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 1u8; let y: u8 = x <<| 8u64; }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 1u8; let y: u8 = x >>| 8u64; }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
     let overflow: @[u8] = "machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }";
     require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 
@@ -2101,6 +2106,51 @@ public machine test_match_argument_bounds_include_every_arrival()
         require_ok(ws.verdict.value_has_bounds[slot] == proved);
         require_ok(!proved || (ws.verdict.value_min[slot] == 12 && ws.verdict.value_max[slot] == maximum));
     }
+}
+
+public machine test_boolean_decisions_retain_the_selected_path()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let and_guard: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 && ok { true -> x - 1u64, false -> 0u64 } }";
+    check(and_guard, 4, 1, @mutable workspace);
+    let or_guard: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x == 0u64 || ok { false -> x - 1u64, true -> 0u64 } }";
+    check(or_guard, 4, 1, @mutable workspace);
+    let match_and: @[u8] = "machine down(x: u64, ok: bool) -> u64 { match x > 0u64 && ok { true -> x - 1u64, _ -> 0u64 } }";
+    check(match_and, 5, 1, @mutable workspace);
+    let match_or: @[u8] = "machine down(x: u64, ok: bool) -> u64 { match x == 0u64 || ok { false -> x - 1u64, _ -> 0u64 } }";
+    check(match_or, 5, 1, @mutable workspace);
+    let nested: @[u8] = "machine trim(x: u8, ok: bool) -> u8 { transition x > 0u8 && x < 255u8 && ok { true -> (x + 1u8) - 2u8, _ -> 0u8 } }";
+    check(nested, 5, 2, @mutable workspace);
+
+    machine check(
+        source: @[u8],
+        blocks: u32,
+        proofs: u32,
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        require_ok(ws.lowered.block_count == blocks);
+        require_ok(ws.verdict.discharged_obligations == proofs);
+    }
+}
+
+public machine test_boolean_decisions_preserve_captures_and_opposite_edges()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let wrong: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 && ok { true -> 0u64, false -> x - 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let bad_or: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 || ok { true -> x - 1u64, false -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(bad_or, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let binding: @[u8] = "machine test(x: bool, ok: bool) -> bool { match x && ok { true -> true, other -> other } }";
+    require_ok(|envelope|::parse_through_check_text(binding, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let guarded: @[u8] = "machine test(x: bool, ok: bool) -> bool { match x && ok { true if ok -> false, _ -> true } }";
+    require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 }
 
 public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()

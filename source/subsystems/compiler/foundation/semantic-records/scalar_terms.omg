@@ -2077,8 +2077,8 @@ public machine eval_full_scalar_arena(
                 };
             },
             kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
-            (kind == SCALAR_KIND_EXACT_ADD || kind == SCALAR_KIND_EXACT_SUBTRACT) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
-                eval_wide_add_or_sub(arena, output, node_index),
+            (kind == SCALAR_KIND_EXACT_ADD || kind == SCALAR_KIND_EXACT_SUBTRACT || kind == SCALAR_KIND_EXACT_MULTIPLY) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
+                eval_wide_arithmetic(arena, output, node_index),
             _ -> {}
         }
     }
@@ -2133,7 +2133,7 @@ public machine eval_full_scalar_arena(
         };
     }
 
-    machine eval_wide_add_or_sub(
+    machine eval_wide_arithmetic(
         arena: @FullScalarArena,
         output: @mutable FullScalarEvalTable,
         node_index: u64
@@ -2145,24 +2145,32 @@ public machine eval_full_scalar_arena(
         match left < node_index && right < node_index {
             false -> {},
             true -> {
-                let subtract: bool = arena.nodes[node_index].kind == SCALAR_KIND_EXACT_SUBTRACT;
+                let kind: u8 = arena.nodes[node_index].kind;
+                let left_negative: bool = output.magnitudes[left].negative;
+                let right_negative: bool = output.magnitudes[right].negative;
+                let left_limbs: @[u64] = evaluated_limbs(output, left);
+                let right_limbs: @[u64] = evaluated_limbs(output, right);
                 mutable limbs: [u64; 128];
-                let result: |integer_types|::MagnitudeResult = |integer_types|::add_signed_magnitudes(
-                    output.magnitudes[left].negative,
-                    evaluated_limbs(output, left),
-                    output.magnitudes[right].negative != subtract,
-                    evaluated_limbs(output, right),
-                    @mutable limbs[..]
-                );
+                let result: |integer_types|::MagnitudeResult = match kind == SCALAR_KIND_EXACT_MULTIPLY {
+                    true -> |integer_types|::multiply_signed_magnitudes(left_negative, left_limbs, right_negative, right_limbs, @mutable limbs[..]),
+                    false ->
+                        |integer_types|::add_signed_magnitudes(
+                            left_negative,
+                            left_limbs,
+                            right_negative != (kind == SCALAR_KIND_EXACT_SUBTRACT),
+                            right_limbs,
+                            @mutable limbs[..]
+                        )
+                };
                 match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
                     false -> {},
-                    true -> record_sum(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
+                    true -> record_arithmetic_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
                 }
             }
         }
     }
 
-    machine record_sum(
+    machine record_arithmetic_result(
         output: @mutable FullScalarEvalTable,
         node_index: u64,
         carrier: |integer_types|::IntegerType,

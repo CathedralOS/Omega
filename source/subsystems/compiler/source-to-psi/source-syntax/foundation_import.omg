@@ -3,10 +3,26 @@
 use {bundled_declarations}/bundled_declarations.omg as bundled;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {source_admission}/custody.omg;
+use {wire}/digest_encoder.omg as dde;
 
 public machine is_foundation(
     bytes: @[u8],
     file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_FOUNDATION)
+}
+
+public machine is_numeric_policy(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_NUMERIC_POLICY)
+}
+
+machine is_core(
+    bytes: @[u8],
+    file: |custody|::SourceFile,
+    expected: u8
 ) -> bool {
     let path: |custody|::TextSpan = file.path;
     let root: |custody|::TextSpan = file.package_root;
@@ -15,12 +31,19 @@ public machine is_foundation(
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.has_package_identity -> false,
         path.start > bytes.length || path.len > bytes.length - path.start || root.start > bytes.length || root.len > bytes.length - root.start || source.start > bytes.length || source.len > bytes.length - source.start ->
             false,
-        _ -> relative(@bytes[path.start..path.start + path.len], @bytes[root.start..root.start + root.len], @bytes[source.start..source.start + source.len])
+        _ ->
+            relative(
+                @bytes[path.start..path.start + path.len],
+                @bytes[root.start..root.start + root.len],
+                @bytes[source.start..source.start + source.len],
+                expected
+            )
     }
     machine relative(
         path: @[u8],
         root: @[u8],
-        source: @[u8]
+        source: @[u8],
+        expected: u8
     ) -> bool {
         // The installed Build prelude stores {omega}-relative paths with an empty package root.
         let stripped: |custody|::StripResult = match root.length == 0 {
@@ -28,16 +51,58 @@ public machine is_foundation(
             false -> |custody|::strip_path_prefix(path, root)
         };
         transition {
-            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source),
-            root.length == 0 -> exact(path, source),
+            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source, expected),
+            root.length == 0 -> exact(path, source, expected),
             _ -> false
         }
     }
     machine exact(
         relative: @[u8],
-        source: @[u8]
+        source: @[u8],
+        expected: u8
     ) -> bool {
-        let file: |core_files|::BundledFileResult = |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes());
-        file.found && file.file == |core_files|::BF_CORE_FOUNDATION
+        let file: |core_files|::BundledFileResult = match expected {
+            |core_files|::BF_CORE_NUMERIC_POLICY -> {
+                // source_content_digest of source/library/core/numeric/numeric_policy.omg.
+                let digest: [u8; 32] = [
+                    127u8,
+                    184u8,
+                    37u8,
+                    191u8,
+                    11u8,
+                    157u8,
+                    147u8,
+                    233u8,
+                    25u8,
+                    46u8,
+                    208u8,
+                    49u8,
+                    58u8,
+                    100u8,
+                    172u8,
+                    1u8,
+                    142u8,
+                    40u8,
+                    200u8,
+                    148u8,
+                    9u8,
+                    135u8,
+                    133u8,
+                    68u8,
+                    55u8,
+                    137u8,
+                    251u8,
+                    27u8,
+                    114u8,
+                    3u8,
+                    238u8,
+                    87u8
+                ];
+                mutable enc: |dde|::DomainDigestEncoder;
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 70937, digest)
+            },
+            _ -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes())
+        };
+        file.found && file.file == expected
     }
 }

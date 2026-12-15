@@ -1,3 +1,4 @@
+use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -113,6 +114,78 @@ machine lower_pair(
         @mutable pair.prepared,
         program
     )
+}
+
+public machine test_closed_calls_share_one_body_per_argument_list()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool { identity::<bool>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool { identity::<bool>(false) }";
+    mutable work: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.specs.count == 5 && work.lowered.machine_count == 5 && work.verdict.checked_machine_count == 5);
+    check(work.lowered.inst_count == 10 && work.lowered.local_count == 2);
+    let boolean: |ir|::LoweredMachine = work.lowered.machines[0];
+    let unsigned: |ir|::LoweredMachine = work.lowered.machines[1];
+    check(boolean.sym_id != 0 && boolean.sym_id == unsigned.sym_id && boolean.spec_id != unsigned.spec_id);
+    check(boolean.return_type == |types|::TYPE_BOOL && unsigned.return_type == |types|::TYPE_U64);
+    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == |types|::TYPE_U64);
+    check(work.lowered.insts[0].op == |ir|::OP_PARAM && work.lowered.insts[0].type_id == |types|::TYPE_BOOL);
+    check(work.lowered.insts[1].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[1].type_id == |types|::TYPE_BOOL && work.lowered.insts[1].arg_a == 1);
+    check(work.lowered.insts[2].op == |ir|::OP_PARAM && work.lowered.insts[2].type_id == |types|::TYPE_U64);
+    check(work.lowered.insts[3].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[3].type_id == |types|::TYPE_U64 && work.lowered.insts[3].arg_a == 2);
+    check(work.lowered.insts[5].op == |ir|::OP_CALL && work.lowered.insts[5].arg_a == boolean.spec_id);
+    check(work.lowered.insts[7].op == |ir|::OP_CALL && work.lowered.insts[7].arg_a == unsigned.spec_id);
+    check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == boolean.spec_id);
+
+    // The ordered span must stay inside the live argument prefix.
+    work.prepared.specs.type_args_count = 1;
+    |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
+    check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+    work.prepared.specs.type_args_count = 2;
+    work.prepared.specs.type_args[0] = boolean.sym_id;
+    |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
+    check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+    check(|envelope|::parse_through_check_text(
+        "machine identity<T>(value: T) -> T { value } machine run() -> bool { identity::<bool>(7u64) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool { identity::<bool>(false) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_specialization_follows_parameter_order_into_locals()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<bool, u64>(true, 7u64) }";
+    mutable work: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 2 && work.lowered.local_count == 3);
+    check(work.lowered.locals[0].type_id == |types|::TYPE_BOOL && work.lowered.locals[1].type_id == |types|::TYPE_U64);
+    check(!work.lowered.locals[2].is_param && work.lowered.locals[2].type_id == |types|::TYPE_U64);
+    check(work.lowered.machines[0].return_type == |types|::TYPE_U64);
+    check(|envelope|::parse_through_check_text(
+        "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<u64, bool>(true, 7u64) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_closed_call_into_another_page()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine run() -> bool { identity::<bool>(true) }machine identity<T>(value: T) -> T { value }";
+    let split: u64 = 48;
+    check(split <= source.length);
+    mutable pair: PreparedPair;
+    prepare_pair(source, split, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.machine_count == 2 && program.local_count == 1 && program.inst_count == 4);
+    check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == program.machines[1].spec_id);
+    check(program.locals[0].type_id == |types|::TYPE_BOOL && program.machines[1].return_type == |types|::TYPE_BOOL);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 2);
 }
 
 public machine test_lower_calls_across_pages()
