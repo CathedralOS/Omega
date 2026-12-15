@@ -1,0 +1,99 @@
+// Emit the integer operations from policy.rs::saturating_shift_left. The
+// reverse exact shift consumes the original count and keeps its proof.
+use {stage05_lowering_core}/policy.omg;
+use {compiler_foundation}/semantic-records/bit_ranges.omg as bits;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public machine emit_left(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    value: u32,
+    count: u32
+) -> u32 {
+    let width: u64 = |types|::type_data_b(@typed.pool, carrier) as u64;
+    transition {
+        !|ir|::is_ok(program) -> |ir|::VALUE_NONE,
+        |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || width == 0 || width > 64 -> refused(program, carrier),
+        _ -> {
+            let signed: bool = |types|::type_data_a(@typed.pool, carrier) == 1;
+            mutable nodes: [|policy|::ShiftDagNode; 16];
+            let plan: |policy|::SaturatingShiftPlan = |policy|::build_saturating_shift_left_dag(signed, @mutable nodes[..]);
+            mutable values: [u32; 18];
+            values[0] = value;
+            values[1] = count;
+            emit_nodes(program, block, carrier, signed, width, @nodes, plan, @mutable values, 0)
+        }
+    }
+}
+
+machine refused(
+    program: @mutable |ir|::LoweredProgram,
+    carrier: u32
+) -> u32 {
+    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_POLICY, 0, 0, carrier);
+    |ir|::VALUE_NONE
+}
+
+machine emit_nodes(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    signed: bool,
+    width: u64,
+    nodes: @[|policy|::ShiftDagNode; 16],
+    plan: |policy|::SaturatingShiftPlan,
+    values: @mutable [u32; 18],
+    index: u64
+) -> u32
+    requires width > 0 && width <= 64
+    requires index <= 16
+    terminates by 16 - index
+{
+    let slot: u64 = index + 2;
+    let result: u64 = plan.result_slot as u64;
+    transition {
+        !|ir|::is_ok(program) -> |ir|::VALUE_NONE,
+        index == (plan.node_count as u64) && result >= 2 && result < slot && result < values.length -> values[result],
+        index >= 16 || index >= (plan.node_count as u64) || slot >= values.length -> refused(program, carrier),
+        _ -> {
+            let node: |policy|::ShiftDagNode = nodes[index];
+            let a: u64 = node.left as u64;
+            let b: u64 = node.right as u64;
+            transition a < slot && b < slot && a < values.length && b < values.length {
+                false -> refused(program, carrier),
+                true -> {
+                    let left: u32 = values[a];
+                    let right: u32 = values[b];
+                    let literal: u8 = match signed {
+                        true -> |ir|::OP_CONST_INT,
+                        false -> |ir|::OP_CONST_UINT
+                    };
+                    let id: u32 = match {
+                        node.op == |policy|::DAG_OP_CONST_ZERO -> |ir|::append_inst(program, block, literal, carrier, 0, 0, 0),
+                        node.op == |policy|::DAG_OP_CONST_HIGHEST -> |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, width - 1),
+                        node.op == |policy|::DAG_OP_CONST_MAXIMUM -> {
+                            let mask: u64 = |bits|::bit_width_mask_u64(width);
+                            let maximum: u64 = match signed {
+                                true -> mask / 2,
+                                false -> mask
+                            };
+                            |ir|::append_inst(program, block, literal, carrier, 0, 0, maximum)
+                        },
+                        node.op == |policy|::DAG_OP_WRAPPING_SHL -> |ir|::append_inst(program, block, |ir|::OP_SHL, carrier, left, right, 1),
+                        node.op == |policy|::DAG_OP_EXACT_SHR -> |ir|::append_inst(program, block, |ir|::OP_SHR, carrier, left, right, 0),
+                        node.op == |policy|::DAG_OP_WRAPPING_SUB -> |ir|::append_inst(program, block, |ir|::OP_SUB, carrier, left, right, 1),
+                        node.op == |policy|::DAG_OP_XOR -> |ir|::append_inst(program, block, |ir|::OP_BIT_XOR, carrier, left, right, 0),
+                        node.op == |policy|::DAG_OP_OR -> |ir|::append_inst(program, block, |ir|::OP_BIT_OR, carrier, left, right, 0),
+                        node.op == |policy|::DAG_OP_AND -> |ir|::append_inst(program, block, |ir|::OP_BIT_AND, carrier, left, right, 0),
+                        _ -> refused(program, carrier)
+                    };
+                    values[slot] = id;
+                    emit_nodes(program, block, carrier, signed, width, nodes, plan, values, index + 1)
+                }
+            }
+        }
+    }
+}

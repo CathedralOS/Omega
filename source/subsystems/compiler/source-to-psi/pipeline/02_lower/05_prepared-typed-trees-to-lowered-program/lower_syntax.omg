@@ -1,3 +1,4 @@
+use saturating_shifts.omg;
 use match_rows.omg as rows;
 use parameter_bounds.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -980,7 +981,13 @@ machine finish_lower_expr(
                                                 },
                                                 false -> {}
                                             };
-                                            |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, suffix)
+                                            match {
+                                                suffix == 2 && op == |lpir|::OP_SHL ->
+                                                    |saturating_shifts|::emit_left(typed, program, block_id, expr_ty, lhs_val, rhs_val),
+                                                // Saturation never changes the right shift result. Its count still needs an exact proof.
+                                                suffix == 2 && op == |lpir|::OP_SHR -> |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, 0),
+                                                _ -> |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, suffix)
+                                            }
                                         }
                                     }
                                 },
