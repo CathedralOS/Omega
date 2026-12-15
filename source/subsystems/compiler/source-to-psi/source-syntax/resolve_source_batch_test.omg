@@ -496,7 +496,9 @@ public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
     let second: u32 = |side|::lookup_lexical(@symbols, bindings[1].root_syms[0], name, |side|::NS_VALUE);
     check(first != 0 && second != 0 && first != second);
     check(bindings[0].expr_syms[0] == first && bindings[0].expr_syms[2] == first);
-    check(bindings[0].expr_syms[3] == bindings[1].root_syms[0] && bindings[1].root_syms[0] != 0);
+    // A unique call resolves on its callee name. Only an overload group
+    // needs a separate binding on the call expression.
+    check(bindings[0].expr_syms[1] == bindings[1].root_syms[0] && bindings[1].root_syms[0] != 0);
     check(bindings[1].expr_syms[0] == second && bindings[1].expr_syms[1] == second);
 }
 
