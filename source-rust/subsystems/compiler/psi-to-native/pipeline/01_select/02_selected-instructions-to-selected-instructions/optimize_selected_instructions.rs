@@ -20,7 +20,7 @@ mod pressure_order;
 mod selected_rewrites;
 
 #[cfg(feature = "dag-trial")]
-pub use aegraph::trial::begin_graph_trial;
+pub use aegraph::trial::{GraphComparison, begin_graph_trial};
 pub use optimization_output::SelectedInstructionOptimizationError;
 pub use selected_rewrites::StructuralRewriteError;
 

@@ -6,6 +6,9 @@ opt-in trial records a graph proposal and lets a fresh compilation keep its
 input or try the other complete sequence. Allocation, encoding, branch patching
 and placement run on that choice. No trial feature is enabled by default.
 
+See [bounded alternative comparison](frontier.md) for automatic selection
+among the original and rewritten forms at named sites.
+
 ## Findings on 12f89d5baba
 
 A Dungeon x86-64 rewrite saved 14 predicted bytes but added 32 bytes to
