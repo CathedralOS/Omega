@@ -128,6 +128,13 @@ public machine test_slot_consistency_diamond_rejoin_and_reach_binding()
     let rec_bad: |cset|::RecordResult = |cset|::record_emitted_product(@mutable products[..], 1u64, p_conflict);
     assert_true(rec_bad.code == |cset|::ERR_INCONSISTENT_SHARED_EXPORT);
 
+    // Conflict after an earlier agreeing entry for the same slot_commitment must still be detected.
+    mutable mixed_products: [|cset|::ComponentProductRow; 3];
+    mixed_products[0] = p0;
+    mixed_products[1] = p_conflict;
+    let rec_mixed: |cset|::RecordResult = |cset|::record_emitted_product(@mutable mixed_products[..], 2u64, p0);
+    assert_true(rec_mixed.code == |cset|::ERR_INCONSISTENT_SHARED_EXPORT);
+
     // Diamond rejoin succeeds when exclusion_mask covers required_mask (0x05 covers 0x01),
     // and misses when stricter exclusion_mask (0x07) is required.
     let rej_ok: |cset|::RejoinLookup = |cset|::find_rejoinable_product(@products[..], 1u64, 1u64, 2u64, 3u64, 0x01u64);

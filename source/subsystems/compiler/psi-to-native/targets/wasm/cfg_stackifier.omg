@@ -255,7 +255,7 @@ public machine is_any_scc_irreducible(
     first_entry_scratch: @mutable [u64]
 ) -> bool {
     match (node_count > reachable.length) || (node_count > scc_of.length) || (scc_count > scc_sizes.length) || (scc_count > first_entry_scratch.length) {
-        true -> false,
+        true -> true,
         _ ->
             match has_nontrivial_scc(scc_sizes, scc_count, 0u64) {
                 false -> false,
@@ -332,10 +332,10 @@ public machine is_any_scc_irreducible(
                             _ -> {
                                 let src_scc: u64 = node_scc[edge.src_node];
                                 let dst_scc: u64 = node_scc[edge.dst_node];
-                                match (dst_scc < sizes.length) && (dst_scc < first_entry.length) {
-                                    false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
+                                match (dst_scc < n_sccs) && (dst_scc < sizes.length) && (dst_scc < first_entry.length) {
+                                    false -> true,
                                     _ ->
-                                        match (dst_scc < n_sccs) && (src_scc != dst_scc) {
+                                        match src_scc != dst_scc {
                                             false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
                                             _ ->
                                                 match sizes[dst_scc] > 1u64 {
@@ -612,7 +612,13 @@ machine count_rpo_preds_loop(
             let edge: CfgEdgePair = edge_list[edge_index];
             match edge.dst_node < node_count && edge.dst_node + 1u64 < pred_offsets.length {
                 true -> {
-                    pred_offsets[edge.dst_node + 1u64] = pred_offsets[edge.dst_node + 1u64] +% 1u64;
+                    let cur: u64 = pred_offsets[edge.dst_node + 1u64];
+                    match cur < 18446744073709551615u64 {
+                        true -> {
+                            pred_offsets[edge.dst_node + 1u64] = cur + 1u64;
+                        },
+                        false -> {}
+                    }
                 },
                 false -> {}
             };
@@ -636,7 +642,11 @@ machine prefix_sum_rpo_preds_loop(
         false -> {
             let next_slot: u64 = node_index + 1u64;
             write_cursors[node_index] = running_total;
-            let next_total: u64 = running_total +% pred_offsets[next_slot];
+            let count: u64 = pred_offsets[next_slot];
+            let next_total: u64 = match running_total <= 18446744073709551615u64 - count {
+                true -> running_total + count,
+                false -> 18446744073709551615u64
+            };
             pred_offsets[next_slot] = next_total;
             prefix_sum_rpo_preds_loop(node_count, pred_offsets, write_cursors, next_slot, next_total)
         }
@@ -664,7 +674,7 @@ machine scatter_rpo_preds_loop(
                     match write_index < pred_nodes.length {
                         true -> {
                             pred_nodes[write_index] = edge.src_node;
-                            write_cursors[edge.dst_node] = write_index +% 1u64;
+                            write_cursors[edge.dst_node] = write_index + 1u64;
                         },
                         false -> {}
                     }
