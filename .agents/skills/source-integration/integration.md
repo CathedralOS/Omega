@@ -26,9 +26,10 @@ handoff has no result here, and unknown needs investigation.
 | Interpreted direct file | Tested | application/commands/run.omg sends the checked artifact to execute_compilation. Saved Psi uses execute_artifact separately. |
 | Checked Psi | Partial | C/source-to-psi/source_to_psi_envelope.omg supplies check_parsed_text and publish_checked_application to the direct build route. The scalar sample exercises parsing, resolution, typing, preparation, lowering and checking. General multi-file support is unknown. |
 | Default entry | Tested | application/build_manifest_extraction counts free main declarations. C/build/manifest-planner selects default_main_slot for the named file. |
-| Authored run | Partial | commands/run.omg checks the Build file as application source before select_stage_roots. Even a successful check would refuse an explicit Build. |
+| Authored run | Partial | [Shared planning](https://github.com/CathedralOS/Omega/pull/16958) runs before application checking. Both commands reject malformed bindings. Valid plans still need Build execution. |
 | Authored build | Missing | commands/build.omg skips application checking for Build roots. plan_target has only default_main_slot for emission. The extractor records a profile mask without the selected machine. |
 | Activation and evaluation | Disconnected | C/build/project-build/driver/driver.omg exposes execute_project_build_pipeline. It consumes prepared requests including source selection and admission evidence. The CLI supplies no such requests. |
+| Root resolution | Disconnected | C/source-to-psi/driver/root_bindings_and_authored_defaults/root_bindings.omg accepts selected candidate rows. The driver envelope passes empty requests and candidates. Supply real admitted identities scoped per binding before relying on the result. |
 | Dependency closure | Partial | The planner normalizes locators. Trace C/build/inputs/package_entries_and_bindings and subsystems/package-manager/driver before joining selected sources to the product. |
 | Providers | Disconnected | The project driver exposes admit_and_settle_providers. The hosted cases stop before reaching it. Provider behavior remains unknown. |
 | Registered tests | Partial | commands/build.omg refuses test modes. The driver's plan_project_build_and_tests still needs real groups and an execution consumer. |
@@ -68,6 +69,8 @@ timeout and closed stdin. Capture exit status, both streams and outputs.
 | programs/basics/standalone/main.omg | 0, empty | 0, empty | 0, native 0, empty |
 | programs/basics/standalone/build.omg | 0, empty | 200, source check | 1 after planning, no image |
 | spec/language/process_exit_binding/build.omg | 35, before plus newline | 200, source check | 1 after planning, no image |
+
+These historical run diagnostics changed in [the shared planning batch](https://github.com/CathedralOS/Omega/pull/16958). At `1a8f629dd92` both authored runs exit 200 after planning with an explicit Build execution refusal. Direct execution still matches. The next shared gap is Build activation.
 
 One of three inputs matched on both routes. Four native programs ran
 (three Rust, one hosted). Two distinct stopping points. Six sample builds,
