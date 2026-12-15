@@ -23,8 +23,8 @@ public data Frame [copy] {
     arm_start_token: u64;
     input_end: u64;
     subjects: |rel|::PageHandleSpan;
-    // One-based first pattern slot. Zero for a whole-row wildcard.
-    tuple_start: u32;
+    // First reserved pattern slot for a tuple or positional record, including ().
+    row_start: u32;
     pattern: |rel|::PageHandle;
     decomposition: |values|::TableDestructurePattern;
     binding_base: u64;
@@ -273,10 +273,10 @@ public machine push(
         next >= pending.arms.length -> false,
         has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
         _ -> {
-            mutable patterns: |rel|::PageHandleSpan = match frame.tuple_start > 0 {
+            mutable patterns: |rel|::PageHandleSpan = match frame.row_start > 0 {
                 true ->
                     |rel|::PageHandleSpan {
-                        start: |rel|::PageHandle { arena_index: frame.tuple_start, generation: value.generation },
+                        start: |rel|::PageHandle { arena_index: frame.row_start, generation: value.generation },
                         count: frame.subjects.count
                     },
                 false -> |rel|::PageHandleSpan { .. }

@@ -60,45 +60,39 @@ public machine positional(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Result {
-    let first: u64 = table.match_field_count as u64;
-    transition first <= table.match_fields.length && stream.finished && opening.pos <= opening.end && opening.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
-        false -> Result::Incomplete,
-        true -> {
-            let parsed: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
-                stream,
-                source,
-                opening.pos,
-                opening.end,
-                opening.source_id,
-                generation,
-                @mutable table.match_fields[first..]
-            );
-            mutable site: |input|::ParserCursor = opening;
-            site.pos = parsed.next_pos;
-            transition parsed.status {
-                |pos|::POS_OK -> {
-                    transition parsed.row_len <= table.match_fields.length - first && parsed.row_len <= 4294967295u64 - first {
-                        false -> Result::Incomplete,
-                        true -> {
-                            table.match_field_count = (first + parsed.row_len) as u32;
-                            Result::Parsed { rest: site }
-                        }
-                    }
-                },
-                |pos|::POS_ERR_TOO_MANY_COMPONENTS -> Result::Incomplete,
-                _ -> {
-                    let issue: Issue = match parsed.status {
-                        |pos|::POS_ERR_REST_NOT_LAST -> Issue::PositionRest,
-                        |pos|::POS_ERR_SINGLE_NAME_NO_COMMA -> Issue::Single,
-                        |pos|::POS_ERR_DUPLICATE_BINDING -> Issue::Duplicate { name: |tokens|::stream_span(stream, site.pos) },
-                        |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE -> Issue::ComponentSeparator,
-                        |pos|::POS_ERR_EXPECTED_CLOSE -> Issue::MissingComponent,
-                        _ -> Issue::InvalidComponent
-                    };
-                    Result::Refused { issue: issue, site: site }
-                }
+    let parsed: |pos|::PositionalPatternResult = |pos|::append_positional_pattern(
+        stream,
+        source,
+        opening.pos,
+        opening.end,
+        opening.source_id,
+        generation,
+        table
+    );
+    mutable site: |input|::ParserCursor = opening;
+    site.pos = parsed.next_pos;
+    transition parsed.status {
+        |pos|::POS_OK -> Result::Parsed { rest: site },
+        |pos|::POS_ERR_TOO_MANY_COMPONENTS -> Result::Incomplete,
+        _ -> Result::Refused {
+                issue: positional_issue(stream, site, parsed.status),
+                site: site
             }
-        }
+    }
+}
+
+public machine positional_issue(
+    stream: @|tokens|::CompactTokenStream,
+    site: |input|::ParserCursor,
+    status: u8
+) -> Issue {
+    match status {
+        |pos|::POS_ERR_REST_NOT_LAST -> Issue::PositionRest,
+        |pos|::POS_ERR_SINGLE_NAME_NO_COMMA -> Issue::Single,
+        |pos|::POS_ERR_DUPLICATE_BINDING -> Issue::Duplicate { name: |tokens|::stream_span(stream, site.pos) },
+        |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE -> Issue::ComponentSeparator,
+        |pos|::POS_ERR_EXPECTED_CLOSE -> Issue::MissingComponent,
+        _ -> Issue::InvalidComponent
     }
 }
 

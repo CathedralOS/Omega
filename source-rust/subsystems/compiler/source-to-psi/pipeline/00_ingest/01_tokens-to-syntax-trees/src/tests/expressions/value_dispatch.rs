@@ -1123,9 +1123,61 @@ fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct(
 }
 
 #[test]
+fn positional_match_projections_keep_their_subject_and_position() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { match (left, right) { ((_, payload, ..), (ready,)) if ready -> payload, _ -> payload } }",
+    );
+    let table = &trees.expressions;
+    let dispatch = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(*dispatch),
+            _ => None,
+        })
+        .expect("tuple match");
+    let [first, second] = table.match_captures(dispatch) else {
+        panic!("expected two subjects");
+    };
+    let [records, fallback] = table.match_arms(dispatch.arms) else {
+        panic!("expected a record row and a fallback");
+    };
+    let [
+        MatchPattern::Destructure(left),
+        MatchPattern::Destructure(right),
+    ] = table.match_patterns(records.patterns)
+    else {
+        panic!("expected two positional records");
+    };
+    assert!(left.has_rest && !right.has_rest);
+    assert_eq!(left.fields.len(), 3);
+    assert_eq!(right.fields.len(), 1);
+    assert_eq!(
+        table.match_fields(left.fields)[2].selector,
+        language_core::PatternSelector::Rest
+    );
+    for (read, capture, position) in [(records.guard, second, 0), (records.value, first, 1)] {
+        let ExpressionNode::Member(member) = table.expression(read) else {
+            panic!("expected a positional projection");
+        };
+        assert_eq!(member.position, Some(position));
+        assert_eq!(member.member.as_str(&trees), "");
+        let ExpressionNode::SavedSubject(saved) = table.expression(member.receiver) else {
+            panic!("expected a saved subject");
+        };
+        assert_eq!(saved.capture, *capture);
+        assert!(!saved.pattern_head.is_valid());
+    }
+    assert!(matches!(
+        table.expression(fallback.value),
+        ExpressionNode::Name { .. }
+    ));
+}
+
+#[test]
 fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
-    let trees =
-        crate::tests::parse_source("machine choose() { match input { () -> 1, (item, _) -> 2 } }");
+    let trees = crate::tests::parse_source(
+        "machine choose() { match input { () -> 1, (item, _) -> item, (..) -> 2, (limit) -> 3, _ -> 4 } }",
+    );
     let table = &trees.expressions;
     let dispatch = table
         .iter_expressions()
@@ -1134,15 +1186,23 @@ fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
             _ => None,
         })
         .unwrap();
-    let [empty, pair] = table.match_arms(dispatch.arms) else {
-        panic!("expected two positional arms")
+    let [empty, pair, rest, grouped, fallback] = table.match_arms(dispatch.arms) else {
+        panic!("expected three positional arms, a grouped value and a wildcard")
     };
-    for (arm, count) in [(empty, 0), (pair, 2)] {
+    for (arm, count) in [(empty, 0), (pair, 2), (rest, 1)] {
         let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
             panic!("expected a positional pattern")
         };
         assert_eq!(pattern.fields.len(), count);
     }
+    assert!(
+        matches!(table.expression(pair.value), ExpressionNode::Member(member) if member.position == Some(0))
+    );
+    assert!(matches!(
+        table.match_patterns(grouped.patterns),
+        [MatchPattern::Value(_)]
+    ));
+    assert!(fallback.patterns.is_empty());
     let error = crate::tests::parse_error("machine choose() { match input { (1,) -> 1 } }");
     crate::tests::expect_error(&error, "positional patterns only allow bindings");
 }
@@ -1153,6 +1213,22 @@ fn a_value_row_must_pair_each_pattern_with_one_subject() {
         ("1", "pattern arity 1 does not match subject arity 2"),
         ("(1)", "pattern arity 1 does not match subject arity 2"),
         ("(1, 2, 3)", "more than the 2 components"),
+        (
+            "((item, item), _)",
+            "pattern binding `item` is introduced more than once in this pattern",
+        ),
+        (
+            "((item,), (item,))",
+            "tuple destructure binding `item` is introduced by more than one subject; rename one binding with `as`",
+        ),
+        (
+            "((.., item), _)",
+            "`..` waives the remaining components, so it is the last thing in a positional pattern",
+        ),
+        (
+            "((1,), _)",
+            "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value",
+        ),
         (
             "(Pair { value, other as value }, _)",
             "pattern binding `value` is introduced more than once in this arm",
@@ -1182,7 +1258,7 @@ fn a_value_row_must_pair_each_pattern_with_one_subject() {
             "introduced by more than one subject",
         ),
     ] {
-        let source = format!("match (a, b) {{ {row} -> 1, _ -> 0 }}");
+        let source = format!("match (left, right) {{ {row} -> 1, _ -> 0 }}");
         let source_id = SourceId::default();
         let tokens = Lexer::new(&source).tokenize().expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);

@@ -293,6 +293,8 @@ public machine expression_error(
     issue: |expressions|::ExpressionError
 ) -> ParseError {
     transition issue {
+        |expressions|::ExpressionError::PositionalPattern { status } ->
+            here(stream, cursor, Reason::Pattern { issue: |fields|::positional_issue(stream, cursor, status) }),
         |expressions|::ExpressionError::TupleArity { expected, actual } ->
             here(stream, cursor, Reason::Dispatch { error: |blocks|::Issue::Arity { expected: expected as u64, actual: actual as u64 } }),
         |expressions|::ExpressionError::ExcessComponent { expected } ->

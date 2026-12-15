@@ -5,6 +5,7 @@ use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
 use match_fields.omg as named_fields;
+use {source_parser_patterns}/positional.omg;
 use outcome_proof_selectors.omg as selectors;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
@@ -68,6 +69,7 @@ public data ExpressionError [copy] {
     case PatternTail;
     case TupleArity(expected: u32, actual: u32);
     case ExcessComponent(expected: u32);
+    case PositionalPattern(status: u8);
     case DuplicateTupleBinding(name: |tokens|::TokenSpan);
     case DuplicateArmBinding(name: |tokens|::TokenSpan);
     case DuplicateProofSelector(name: |tokens|::TokenSpan);
@@ -122,6 +124,7 @@ public machine error_message(
         ExpressionError::PatternTail -> "expected `if` or `->` after this pattern",
         ExpressionError::TupleArity { .. } -> "pattern arity ",
         ExpressionError::ExcessComponent { .. } -> "pattern has more than the ",
+        ExpressionError::PositionalPattern { .. } -> "expected a positional pattern component or `)`",
         ExpressionError::DuplicateTupleBinding { .. } -> "tuple destructure binding `",
         ExpressionError::GuardTail -> "expected the end of the row guard",
         ExpressionError::EmptyEvidence -> "the `;` call-lane separator must be followed by an evidence term",
@@ -1977,16 +1980,19 @@ machine match_arms(
                     let after_name: |input|::ParserCursor = |input|::cursor_advance(stream, row);
                     transition {
                         |keywords|::lexeme_equals(word, "_") -> match_after_pattern(stream, stack, depth, next, after_name),
-                        frame.subjects.count > 1 && code == |input|::PUNCT_LEFT_PAREN -> {
+                        code == |input|::PUNCT_LEFT_PAREN && (frame.subjects.count > 1 || (frame.subjects.count == 1 && starts_positional_arm(stream, row))) -> {
                             let base: u64 = table.pattern_count as u64;
                             let count: u64 = frame.subjects.count as u64;
                             // Reserve one row before a component descends into a nested match.
                             transition base < 4294967295 && base + count <= table.patterns.length && base + count <= 4294967295 {
                                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                                 true -> {
-                                    next.tuple_start = (base + 1) as u32;
+                                    next.row_start = (base + 1) as u32;
                                     table.pattern_count = (base + count) as u32;
-                                    tuple_components(source, stream, table, stack, depth, next, after_name, 0u32)
+                                    transition count == 1 {
+                                        true -> positional_pattern(source, stream, table, stack, depth, next, row, 0u32),
+                                        false -> tuple_components(source, stream, table, stack, depth, next, after_name, 0u32)
+                                    }
                                 }
                             }
                         },
@@ -2007,6 +2013,62 @@ machine match_arms(
     }
 }
 
+machine starts_positional_arm(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    cursor.pos < cursor.end && cursor.end <= stream.kinds.length && |positional|::starts_positional_arm(@stream.kinds[cursor.pos..cursor.end])
+}
+
+// A positional pattern has no head. Keep its reserved slot even for (),
+// whose field span is empty just like a whole-row wildcard's.
+machine positional_pattern(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: |arms|::Frame,
+    opening: |input|::ParserCursor,
+    offset: u32
+) -> Step {
+    let slot: u64 = (frame.row_start as u64) + (offset as u64);
+    let first: u32 = table.match_field_count;
+    let generation: u32 = frame.subjects.start.generation;
+    let parsed: |positional|::PositionalPatternResult = |positional|::append_positional_pattern(
+        stream,
+        source,
+        opening.pos,
+        opening.end,
+        opening.source_id,
+        generation,
+        table
+    );
+    mutable rest: |input|::ParserCursor = opening;
+    rest.pos = parsed.next_pos;
+    transition {
+        parsed.status == |positional|::POS_ERR_TOO_MANY_COMPONENTS -> Step::Stop { result: ExpressionResult::Incomplete },
+        parsed.status != |positional|::POS_OK -> refuse(ExpressionError::PositionalPattern { status: parsed.status }, rest),
+        slot == 0 || slot - 1 >= table.patterns.length || offset >= frame.subjects.count || parsed.row_len > 4294967295u64 - (first as u64) ->
+            Step::Stop { result: ExpressionResult::Incomplete },
+        _ -> {
+            table.patterns[slot - 1] = |values|::MatchPattern::Destructure {
+                pattern: |values|::TableDestructurePattern {
+                    fields: |values|::appended_span(first, generation, parsed.row_len),
+                    has_rest: parsed.has_rest,
+                    ..
+                }
+            };
+            mutable next: |arms|::Frame = frame;
+            transition {
+                frame.subjects.count > 1 -> tuple_components(source, stream, table, stack, depth, frame, rest, offset + 1u32),
+                !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) -> Step::Stop { result: ExpressionResult::Incomplete },
+                _ -> match_after_pattern(stream, stack, depth, next, rest)
+            }
+        }
+    }
+}
+
 // patterns/rows.rs::parse_tuple_pattern_arm. Wildcards and bare names
 // finish here. Values resume through match_value at their reserved slot.
 machine tuple_components(
@@ -2022,7 +2084,7 @@ machine tuple_components(
     terminates by 4294967295u64 - (offset as u64)
 {
     let count: u32 = frame.subjects.count;
-    let first: u64 = frame.tuple_start as u64;
+    let first: u64 = frame.row_start as u64;
     let slot: u64 = first + (offset as u64);
     let separator: u8 = |input|::cursor_code(stream, rest);
     let cursor: |input|::ParserCursor = match offset == 0u32 {
@@ -2043,15 +2105,14 @@ machine tuple_components(
             site.pos = frame.arm_start_token;
             transition {
                 offset != count -> refuse(ExpressionError::TupleArity { expected: count, actual: offset }, site),
-                !|named_fields|::bind_tuple(source, table, @mutable stack.matches, @mutable next, 0) -> Step::Stop { result: ExpressionResult::Incomplete },
+                !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) -> Step::Stop { result: ExpressionResult::Incomplete },
                 next.duplicate.end > next.duplicate.start -> refuse(ExpressionError::DuplicateTupleBinding { name: next.duplicate }, site),
                 _ -> match_after_pattern(stream, stack, depth, next, after)
             }
         },
         offset >= count -> refuse(ExpressionError::ExcessComponent { expected: count }, cursor),
-        // Positional record patterns need field decomposition, not a grouped value.
-        code == |input|::PUNCT_LEFT_PAREN && (|input|::leading_paren_group_has_top_level_comma(stream, cursor) || |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_PAREN || |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT) ->
-            Step::Stop { result: ExpressionResult::Incomplete },
+        code == |input|::PUNCT_LEFT_PAREN && starts_positional_arm(stream, cursor) ->
+            positional_pattern(source, stream, table, stack, depth, frame, cursor, offset),
         slot == 0 || slot - 1 >= table.patterns.length || cursor.pos >= cursor.end || cursor.end > stream.kinds.length || cursor.pos > 4294967295 ->
             Step::Stop { result: ExpressionResult::Incomplete },
         _ -> {
@@ -2133,7 +2194,7 @@ machine finish_named_pattern(
     mutable next: |arms|::Frame = frame;
     transition frame.phase {
         |arms|::Phase::TuplePattern { offset, start_token } -> {
-            let slot: u64 = (frame.tuple_start as u64) + (offset as u64);
+            let slot: u64 = (frame.row_start as u64) + (offset as u64);
             mutable site: |input|::ParserCursor = rest;
             site.pos = start_token as u64;
             // Sibling tests must see only the enclosing bindings.
@@ -2294,7 +2355,7 @@ machine match_value(
             }
         },
         |arms|::Phase::TuplePattern { offset,.. } -> {
-            let slot: u64 = (frame.tuple_start as u64) + (offset as u64);
+            let slot: u64 = (frame.row_start as u64) + (offset as u64);
             transition slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> {
