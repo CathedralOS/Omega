@@ -632,8 +632,8 @@ machine check_call(
     |type_batch|::load_page(@output[0], @mutable typed);
     |preparation|::load_page(@states[0], @mutable prepared);
     let id: u64 = typed.fact_values[0].arena_index as u64;
-    match id > 0 && id <= prepared.call_spec_ids.length {
-        true -> check(prepared.call_spec_ids[id - 1] == |pside|::SPEC_NONE),
+    match id > 0 && id <= prepared.calls.length {
+        true -> check(prepared.calls[id - 1].target in |pside|::CallTarget::Missing),
         false -> {
             crash Trap;
         }

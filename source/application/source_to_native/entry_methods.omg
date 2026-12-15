@@ -19,6 +19,9 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {backend_target}/target_profile.omg as targets;
 
 public data Method {
+    closed: bool;
+    terminates: bool;
+    same_stack_bytes: u64;
     owner: |text|::Text;
     name: |text|::Text;
     requirement: |text|::Text;
@@ -143,6 +146,9 @@ machine encode(
     let argument: u64 = |typed|::type_data_a(pool, machine_type) as u64;
     let start: u64 = signature.parameters.start.arena_index as u64;
     let result: u32 = |typed|::type_data_c(pool, machine_type);
+    method.terminates = signature.terminates_guarantee;
+    method.same_stack_bytes = signature.admitted_same_stack_bytes;
+    method.closed = closed_entry(signature, generation, @roots.clauses);
     mutable declared: |text|::Text;
     mutable params: |text|::Text;
     mutable spans: [|commitment|::TextSpan; 2];
@@ -409,6 +415,47 @@ machine storage_type(
                     |text|::atom(declared, "name", |text|::text(@identity));
                     |text|::append(declared, "))");
                     owner.writer.ok && path.writer.ok && identity.writer.ok
+                }
+            }
+        }
+    }
+}
+
+// Only the selected non-linear scalar, borrowed CLI and Product storage
+// signatures can reach this check. Empty method lists require authored
+// reaches none and no other contract than crash routes. No external
+// completion applies to enter (boundary_completions.rs).
+machine closed_entry(
+    signature: |machines|::Machine,
+    generation: u32,
+    clauses: @|machines|::ClausePage
+) -> bool {
+    let start: u64 = signature.clauses.start.arena_index as u64;
+    let count: u64 = signature.clauses.count as u64;
+    transition {
+        signature.invokes.count != 0 || signature.service_reaches.count != 0 || signature.service_reach_is_installation_bound -> false,
+        signature.suspend_modality != 0 || signature.block_modality != 0 || signature.ranking_subjects.count != 0 -> false,
+        start == 0 || count == 0 || signature.clauses.start.generation != generation -> false,
+        _ -> check(clauses, start - 1, count, false)
+    }
+
+    machine check(
+        clauses: @|machines|::ClausePage,
+        at: u64,
+        remaining: u64,
+        reaches_none: bool
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> reaches_none,
+            at >= clauses.used as u64 || at >= clauses.items.length -> false,
+            _ -> {
+                let clause: |machines|::OperationalClause = clauses.items[at];
+                match clause.kind {
+                    |machines|::ClauseKind::ReachesNone -> check(clauses, at + 1, remaining - 1, true),
+                    |machines|::ClauseKind::Crashes { .. } -> check(clauses, at + 1, remaining - 1, reaches_none),
+                    _ -> false
                 }
             }
         }

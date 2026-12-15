@@ -833,6 +833,40 @@ fn exact_mul_rejects_products_outside_the_declared_carrier() {
 }
 
 #[test]
+fn exact_wide_division_truncates_and_rejects_undefined_quotients() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::new(IntegerSign::Signed, 256).unwrap();
+    let one = BigInt::from_u64(1);
+    let whole = one.shl_bits(132).add(&one.shl_bits(64));
+    let divisor = one.shl_bits(69).add(&one);
+    let residual = one.shl_bits(64).add(&BigInt::from_u64(7));
+    let numerator = whole.mul(&divisor).add(&residual).negate();
+    let dividend = ScalarTerm::integer_literal(signed, numerator).unwrap();
+    for (factor, expected) in [(divisor.clone(), whole.negate()), (divisor.negate(), whole)] {
+        let operand = ScalarTerm::integer_literal(signed, factor).unwrap();
+        let quotient =
+            ScalarTerm::exact_integer_divide(signed, dividend.clone(), operand.clone()).unwrap();
+        let remainder =
+            ScalarTerm::exact_integer_remainder(signed, dividend.clone(), operand).unwrap();
+        assert_eq!(quotient.integer_big(), Some((signed, expected)));
+        assert_eq!(remainder.integer_big(), Some((signed, residual.negate())));
+    }
+
+    let narrow = IntegerType::new(IntegerSign::Signed, 201).unwrap();
+    let minimum = ScalarTerm::integer_literal(narrow, one.shl_bits(200).negate()).unwrap();
+    for value in [-1, 0] {
+        let operand = ScalarTerm::integer(narrow, IntegerValue::Signed(value)).unwrap();
+        let quotient =
+            ScalarTerm::exact_integer_divide(narrow, minimum.clone(), operand.clone()).unwrap();
+        let remainder =
+            ScalarTerm::exact_integer_remainder(narrow, minimum.clone(), operand).unwrap();
+        assert_eq!(quotient.integer_big(), None);
+        assert_eq!(remainder.integer_big(), None);
+    }
+}
+
+#[test]
 fn exact_div_rejects_zero_and_signed_overflow() {
     let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     assert_eq!(
@@ -874,6 +908,36 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
         i8_type.exact_rem(IntegerValue::Signed(-128), IntegerValue::Signed(-1)),
         None
     );
+}
+
+#[test]
+fn wide_division_policies_distinguish_the_signed_endpoints() {
+    use bignum::BigInt;
+
+    type Operation =
+        fn(IntegerType, ScalarTerm, ScalarTerm) -> Result<ScalarTerm, PropositionError>;
+    let signed = IntegerType::new(IntegerSign::Signed, 129).unwrap();
+    let minimum = BigInt::from_u64(1).shl_bits(128).negate();
+    let dividend = ScalarTerm::integer_literal(signed, minimum.clone()).unwrap();
+    let minus_one = ScalarTerm::integer(signed, IntegerValue::Signed(-1)).unwrap();
+    let zero = ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap();
+    for (operation, expected) in [
+        (ScalarTerm::wrapping_integer_divide as Operation, minimum),
+        (
+            ScalarTerm::saturating_integer_divide,
+            BigInt::from_u128(u128::MAX),
+        ),
+        (ScalarTerm::wrapping_integer_remainder, BigInt::from_u64(0)),
+        (
+            ScalarTerm::saturating_integer_remainder,
+            BigInt::from_u64(0),
+        ),
+    ] {
+        let defined = operation(signed, dividend.clone(), minus_one.clone()).unwrap();
+        assert_eq!(defined.integer_big(), Some((signed, expected)));
+        let undefined = operation(signed, dividend.clone(), zero.clone()).unwrap();
+        assert_eq!(undefined.integer_big(), None);
+    }
 }
 
 #[test]

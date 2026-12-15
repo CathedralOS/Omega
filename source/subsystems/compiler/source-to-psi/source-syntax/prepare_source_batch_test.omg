@@ -115,7 +115,7 @@ public machine test_prepare_calls_across_pages()
         transition index < |prep|::MAX_PREPARED_EXPRS {
             false -> false,
             true ->
-                match page.call_spec_ids[index] == spec {
+                match |prep|::machine_spec(page.calls[index]) == spec {
                     true -> true,
                     false -> calls(page, spec, index + 1)
                 }
@@ -166,6 +166,71 @@ public machine test_prepare_machine_preconditions_on_their_own_pages()
     check(facts[0].expr_const[3].kind == |prep|::CONST_UINT && facts[0].expr_const[3].u64_val == 11);
     check(facts[1].expr_const[3].kind == |prep|::CONST_UINT && facts[1].expr_const[3].u64_val == 22);
     check(typed.fact_indices[1].count == 0 && prepared.expr_const[3].kind == |prep|::CONST_NONE);
+}
+
+public machine test_default_domain_fields_and_subject_are_local_to_the_declaration()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    // Each predicate needs fields declared later in the file.
+    let source: @[u8] = "data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } data Middle [copy] requires cell.value <= 60 { cell: Cell; } data Cell [copy] { value: i32; }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(typed.fact_values[0].arena_index != 0 && typed.fact_values[1].arena_index != 0);
+
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+
+    let impossible: @[u8] = "data Never requires false {}";
+    check(|syntax|::parse_text(impossible, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(impossible, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(impossible, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    check(prepared.expr_const[0].kind == |prep|::CONST_BOOL && !prepared.expr_const[0].bool_val);
+
+    let non_bool: @[u8] = "data Limit requires self.value { value: u64; }";
+    check(|syntax|::parse_text(non_bool, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(non_bool, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(non_bool, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+    check(typed.refusal.found_type == |types|::TYPE_U64);
+
+    let missing: @[u8] = "data Limit requires ready { ready: bool; } data Other requires ready { value: u64; }";
+    check(|syntax|::parse_text(missing, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(missing, @parsed.roots, @mutable resolved);
+    check(resolved.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
+public machine test_default_domain_subject_retains_generic_arguments()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Item<T> requires self.ready { value: T; ready: bool; }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let owner: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_DATA);
+    let receiver: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, 0, |side|::KIND_PARAMETER);
+    check(receiver > 0 && (receiver as u64) <= typed.sym_types.length);
+    let subject: u32 = typed.sym_types[(receiver - 1) as u64];
+    check(|types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@typed.pool, subject) == owner && |types|::type_data_c(@typed.pool, subject) == 1);
 }
 
 public machine test_requires_facts_bind_before_machine_locals()
@@ -536,4 +601,78 @@ public machine test_specialization_uses_checked_termination_and_closed_names()
     symbols.static_syms[0] = identity;
     |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
+
+public machine test_boundary_call_does_not_invent_a_machine_specialization()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public boundary trait Reader { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; } machine fetch(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
+    mutable page: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @page.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let owner: u32 = |side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Reader"), |side|::KIND_TRAIT);
+    let member: u32 = |side|::find_child_by_decl_and_kind(@symbols, owner, 1, |side|::KIND_STATE);
+    check(owner != 0 && member != 0 && |types|::boundary_signature(@typed, member) != |types|::TYPE_NONE);
+    |prepare|::prepare_typed_file(@page.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    let count: u64 = page.roots.tables.expressions.count;
+    check(count > 0 && count <= prepared.calls.length);
+    let call: |prep|::PreparedCall = prepared.calls[count - 1];
+    check(|prep|::machine_spec(call) == |prep|::SPEC_NONE && |prep|::find_monomorphic_spec(@prepared.specs, member) == |prep|::SPEC_NONE);
+    transition call.target {
+        |prep|::CallTarget::Boundary { symbol } -> check(symbol == member),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_forwarded_type_arguments_close_per_copy()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool { relay::<bool>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    check(prepared.open_count == 1 && prepared.closed_count == 2 && prepared.specs.type_args_count == 4);
+    let app: |prep|::OpenCall = prepared.open_calls[0];
+    let slot: u64 = app.site as u64;
+    check(slot < prepared.calls.length && prepared.calls[slot].target in |prep|::CallTarget::Missing);
+    let first: |prep|::ClosedCall = prepared.closed_calls[0];
+    let second: |prep|::ClosedCall = prepared.closed_calls[1];
+    check(first.site == app.site && second.site == app.site && first.caller_spec != second.caller_spec);
+    check(first.target_spec != second.target_spec && first.target_spec > 0 && second.target_spec > 0);
+    check(|prep|::closed_call_spec(@prepared, first.caller_spec, slot) == first.target_spec);
+    check(|prep|::closed_call_spec(@prepared, second.caller_spec, slot) == second.target_spec);
+    check(|prep|::closed_call_spec(@prepared, |prep|::SPEC_NONE, slot) == |prep|::SPEC_NONE);
+    check(prepared.specs.type_args[0] != prepared.specs.type_args[1]);
+    check(prepared.specs.type_args[2] == prepared.specs.type_args[0] && prepared.specs.type_args[3] == prepared.specs.type_args[1]);
+
+    let reordered: @[u8] = "machine first<T, U>(v: T, w: U) -> T { v } machine relay<X, Y>(v: X, w: Y) -> Y { first::<Y, X>(w, v) } machine run() -> bool { relay::<u64, bool>(4u64, true) }";
+    check(|syntax|::parse_text(reordered, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(reordered, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(reordered, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    check(prepared.open_count == 1 && prepared.closed_count == 1 && prepared.specs.type_args_count == 4);
+    check(prepared.specs.type_args[0] != prepared.specs.type_args[1]);
+    check(prepared.specs.type_args[2] == prepared.specs.type_args[1] && prepared.specs.type_args[3] == prepared.specs.type_args[0]);
 }

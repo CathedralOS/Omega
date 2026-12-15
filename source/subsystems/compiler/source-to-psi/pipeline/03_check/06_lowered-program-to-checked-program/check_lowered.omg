@@ -1189,38 +1189,64 @@ machine valid_case_init(
         !|tside|::is_variant(typed, variant as u32) || inst.arg_b != typed.variant_arity[variant - 1] -> false,
         inst.type_id != typed.sym_types[variant - 1] || |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_DATA -> false,
         typed.variant_owner[variant - 1] != |tside|::type_data_a(@typed.pool, inst.type_id) -> false,
-        _ -> fields_match(program, typed, base, variant, 0, count)
+        _ -> arguments_match(program, typed, base, @typed.sym_types[variant..variant + count], false, 0)
     }
+}
 
-    machine fields_match(
-        program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
-        arg: u64,
-        field: u64,
-        offset: u64,
-        count: u64
-    ) -> bool
-        requires offset <= count
-        requires arg <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - arg
-        requires field <= |tside|::MAX_TYPED_SYMBOLS && count <= |tside|::MAX_TYPED_SYMBOLS - field
-        terminates by count - offset
-    {
-        transition offset == count {
-            true -> true,
-            false -> {
-                let id: u64 = program.args[arg + offset] as u64;
-                transition id > 0 && id <= (program.inst_count as u64) {
-                    false -> false,
-                    true -> {
-                        let slot: u64 = id - 1;
-                        transition slot < program.insts.length && |tside|::types_compatible(
-                                @typed.pool,
-                                typed.sym_types[field + offset],
-                                program.insts[slot].type_id
-                            ) {
-                            false -> false,
-                            true -> fields_match(program, typed, arg, field, offset + 1, count)
-                        }
+machine valid_boundary_call(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let signature: u32 = |tside|::boundary_signature(typed, inst.arg_a);
+    let base: u64 = inst.arg_b as u64;
+    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+    let count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
+    let end: u64 = first + count;
+    let limit: u64 = program.arg_count as u64;
+    transition {
+        signature == |tside|::TYPE_NONE || inst.type_id != |tside|::type_data_c(@typed.pool, signature) || count != inst.imm_u64 -> false,
+        limit > program.args.length || base > limit || count > limit - base -> false,
+        first > end || end > typed.pool.args.length || end >(typed.pool.args_count as u64) -> false,
+        _ -> arguments_match(program, typed, base, @typed.pool.args[first..end], true, 0)
+    }
+}
+
+// Constructor fields and boundary parameters both have a fixed, ordered
+// sequence of types. Dominance is checked separately by check_arg_list.
+machine arguments_match(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    base: u64,
+    expected: @[u32],
+    call: bool,
+    offset: u64
+) -> bool
+    requires offset <= expected.length
+    terminates by expected.length - offset
+{
+    transition {
+        offset == expected.length -> true,
+        base >= program.args.length || offset >= program.args.length - base -> false,
+        _ -> {
+            let id: u64 = program.args[base + offset] as u64;
+            let slot: u64 = match id > 0 {
+                true -> id - 1,
+                false -> program.insts.length
+            };
+            transition {
+                slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
+                _ -> {
+                    let actual: u32 = program.insts[slot].type_id;
+                    // Only a parameter can borrow the argument for the duration
+                    // of a call. A constructor stores the supplied field.
+                    let accepted: bool = match call {
+                        true -> |tside|::accepts_call_argument(@typed.pool, expected[offset], actual),
+                        false -> |tside|::types_compatible(@typed.pool, expected[offset], actual)
+                    };
+                    transition accepted {
+                        true -> arguments_match(program, typed, base, expected, call, offset + 1),
+                        false -> false
                     }
                 }
             }
@@ -1866,11 +1892,37 @@ machine check_instruction(
                                         inst.arg_b
                                     ),
                                 false -> {
-                                    match inst.imm_u64 == 0u64 {
+                                    match inst.imm_u64 == 0u64 || inst.imm_u64 == 3u64 {
                                         true -> {
                                             let rhs_ok: bool = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
                                                 && verdict.value_has_bounds[(inst.arg_b - 1u32) as u64] && verdict.value_max[(inst.arg_b - 1u32) as u64] < (bit_width as u64);
+                                            let defined: bool = rhs_ok && (inst.op == |lpir|::OP_SHR || exact_left_fits(
+                                                inst.arg_a,
+                                                verdict.value_max[(inst.arg_b - 1u32) as u64],
+                                                bit_width,
+                                                is_signed,
+                                                get_value_kb(workspace, inst.arg_a, bit_width),
+                                                verdict
+                                            ));
                                             match {
+                                                // A trapping shift owns a Trap site. Definedness discharges its coverage
+                                                // obligation without changing the operation into an exact shift.
+                                                inst.imm_u64 == 3u64 -> {
+                                                    let routes: CrashContract = contract_for(workspace, machine_idx);
+                                                    match {
+                                                        !workspace.normal_path -> {},
+                                                        defined || routes.trap.unconditional -> record_discharged_obligation(verdict),
+                                                        _ ->
+                                                            |cverdict|::record_refusal(
+                                                                verdict,
+                                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                                machine_idx,
+                                                                block_idx,
+                                                                inst_id,
+                                                                |lpir|::CRASH_TRAP
+                                                            )
+                                                    };
+                                                },
                                                 !rhs_ok ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
@@ -1880,7 +1932,7 @@ machine check_instruction(
                                                         inst_id,
                                                         inst.arg_b
                                                     ),
-                                                inst.op == |lpir|::OP_SHL && !exact_left_fits(inst.arg_a, verdict.value_max[(inst.arg_b - 1u32) as u64], bit_width, is_signed, get_value_kb(workspace, inst.arg_a, bit_width), verdict) ->
+                                                !defined ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
                                                         |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
@@ -2009,6 +2061,12 @@ machine check_instruction(
         op == |lpir|::OP_ARRAY_INIT -> {
             check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             workspace.array_bounds[inst_slot] = ArrayBound::Known { value: inst.arg_b as u64 };
+        },
+        op == |lpir|::OP_BOUNDARY_CALL -> {
+            match inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && valid_boundary_call(program, typed, inst) {
+                true -> check_arg_list(program, inst.arg_b, inst.imm_u64 as u32, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
+            };
         },
         op == |lpir|::OP_CALL -> {
             let callee_id: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);

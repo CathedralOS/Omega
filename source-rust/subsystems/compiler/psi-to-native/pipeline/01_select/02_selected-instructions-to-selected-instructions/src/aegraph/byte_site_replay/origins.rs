@@ -1,6 +1,7 @@
 //! Match a visit to the call contract that existed before inlining.
 //! Instruction IDs and register numbers change. A root site followed by
 //! a sequence of (callee, operation) pairs identifies the source contract.
+mod bodies;
 use super::{Function, Plan, Visit, visits};
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -322,6 +323,7 @@ impl Audit {
         plans: &[Plan],
         functions: &[Function],
         passes: &[(usize, Visit)],
+        sealed: &super::sealed::Audit,
     ) {
         self.reconcile(functions);
         // The enclosing coverage check has already ruled out overlapping
@@ -348,6 +350,21 @@ impl Audit {
         let (pairs, extra) = plans.as_chunks::<2>();
         assert!(extra.is_empty());
         for [input, output] in pairs {
+            let roster = |serial| {
+                let start = functions.partition_point(|row| row.serial < serial);
+                let end = functions.partition_point(|row| row.serial <= serial);
+                &functions[start..end]
+            };
+            let original = roster(input.serial);
+            let published_bodies = roster(output.serial);
+            if original
+                .iter()
+                .map(|row| row.machine)
+                .ne(published_bodies.iter().map(|row| row.machine))
+                && let Some(protections) = sealed.body_protections(input.serial)
+            {
+                bodies::check(original, published_bodies, &inputs, &outputs, protections);
+            }
             let mut group = passes
                 .iter()
                 .filter_map(|(target, visit)| {
@@ -485,7 +502,7 @@ mod tests {
             argument_owner: None,
             claims: Vec::new(),
         };
-        audit.finish(&plans, &functions, &[(1, visit)]);
+        audit.finish(&plans, &functions, &[(1, visit)], &Default::default());
     }
 
     #[test]

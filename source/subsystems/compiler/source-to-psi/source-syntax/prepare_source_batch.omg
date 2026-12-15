@@ -48,7 +48,7 @@ machine prepare_roots(
                                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
                                     |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared);
                                 },
-                                false -> {}
+                                false -> |stage04_prepare|::prepare_predicates(@roots.tables, resolved, typed, definition.requires_facts, false, prepared)
                             },
                         _ -> {}
                     },
@@ -80,7 +80,15 @@ machine prepare_roots(
                 |parser|::Root::Domain { declaration } ->
                     match declarations {
                         true -> {},
-                        false -> |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration, prepared)
+                        false ->
+                            |stage04_prepare|::prepare_predicates(
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                declaration.requires_facts,
+                                declaration.index_arguments.count > 0,
+                                prepared
+                            )
                     },
                 _ -> {}
             };
@@ -118,6 +126,7 @@ public machine prepare_typed_file(
         true -> {
             prepare_roots(roots, resolved, typed, @single[..], Pass::Declarations, 0, prepared);
             prepare_roots(roots, resolved, typed, @single[..], Pass::Bodies, 0, prepared);
+            |stage04_prepare|::close_applications(resolved, prepared);
         }
     }
 }
@@ -129,8 +138,7 @@ public data PreparedPage {
     generation: u32;
     module_scope: u32;
     expr_const: [|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS];
-    call_spec_ids: [u32; |pside|::MAX_PREPARED_EXPRS];
-    call_route_kinds: [u8; |pside|::MAX_PREPARED_EXPRS];
+    calls: [|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS];
 }
 
 public data ModuleResult [copy] {
@@ -147,8 +155,7 @@ public machine save_page(
     page: @mutable PreparedPage
 ) {
     page.expr_const = prepared.expr_const;
-    page.call_spec_ids = prepared.call_spec_ids;
-    page.call_route_kinds = prepared.call_route_kinds;
+    page.calls = prepared.calls;
 }
 
 public machine load_page(
@@ -156,8 +163,7 @@ public machine load_page(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     prepared.expr_const = page.expr_const;
-    prepared.call_spec_ids = page.call_spec_ids;
-    prepared.call_route_kinds = page.call_route_kinds;
+    prepared.calls = page.calls;
 }
 
 machine visit(
@@ -182,8 +188,7 @@ machine visit(
                     page.module_scope = binding.module_scope;
                     let empty: PreparedPage = PreparedPage { .. };
                     page.expr_const = empty.expr_const;
-                    page.call_spec_ids = empty.call_spec_ids;
-                    page.call_route_kinds = empty.call_route_kinds;
+                    page.calls = empty.calls;
                 },
                 Pass::Bodies -> {}
             };
@@ -235,7 +240,19 @@ public machine prepare_with_entry(
             |typing|::load_page(@prior, typed);
             let empty: PreparedPage = PreparedPage { .. };
             load_page(@empty, prepared);
-            result
+            transition result in ModuleResult::Complete {
+                false -> result,
+                true -> {
+                    |stage04_prepare|::close_applications(resolved, prepared);
+                    match |pside|::is_ok(prepared) {
+                        true -> ModuleResult::Complete,
+                        false -> ModuleResult::Refused {
+                                source_id: entry.source_id,
+                                start: prepared.refusal.span_start
+                            }
+                    }
+                }
+            }
         }
     }
 

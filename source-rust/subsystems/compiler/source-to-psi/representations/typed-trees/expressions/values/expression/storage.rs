@@ -375,6 +375,50 @@ impl ExpressionTable {
             })
     }
 
+    /// Consume the selected operands once. An explicit application records
+    /// its lifetime declaration even when it supplies only type arguments.
+    /// A mismatched lifetime list publishes neither operands nor a new row.
+    pub fn retain_cleanup_application(
+        &mut self,
+        owner: SymbolHandle,
+        selected: StaticMachineArgument,
+        lifetime_parameters: impl ExactSizeIterator<Item = Identifier>,
+    ) -> StaticMachineApplicationHandle {
+        let supplied = selected
+            .application
+            .as_ref()
+            .map_or(0, |authored| authored.lifetime_arguments.len());
+        if supplied != lifetime_parameters.len() {
+            return StaticMachineApplicationHandle::invalid();
+        }
+        let mut application = StaticMachineApplication {
+            registration_operation: selected.symbol,
+            target: selected.path.into_vec().pop().unwrap_or_default(),
+            lexical_owner: owner,
+            binding_declaration: selected.symbol,
+            ..Default::default()
+        };
+        if let Some(authored) = selected.application {
+            application.lifetime_binding_declaration = selected.symbol;
+            if !authored.arguments.is_empty() {
+                application.arguments = self
+                    .static_machine_arguments
+                    .insert_many(authored.arguments);
+            }
+            if !authored.lifetime_arguments.is_empty() {
+                let bindings = lifetime_parameters.zip(authored.lifetime_arguments).map(
+                    |(parameter, argument)| StaticMachineLifetimeBinding {
+                        parameter,
+                        argument,
+                    },
+                );
+                application.lifetime_bindings =
+                    self.static_machine_lifetime_bindings.insert_many(bindings);
+            }
+        }
+        self.static_machine_applications.insert(application)
+    }
+
     /// Retain the substituted arguments and the original declaration selections.
     /// Lifetime bindings can be overwritten in place, so each application
     /// needs its own span even when no lifetime was substituted.
@@ -648,6 +692,42 @@ impl ExpressionTable {
     ) {
         if self.metadata(expression).pattern_component != component {
             self.metadata_mut(expression).pattern_component = component;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn cleanup_arity_refusal_keeps_all_operand_arenas_empty() {
+        let mut symbols = SymbolTableBuilder::default();
+        let owner = symbols.insert_root(SymbolKind::Data, SymbolNameRef::Static("Lease"));
+        let release = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("release"));
+        let mut table = ExpressionTable::default();
+        let applied = StaticSymbolApplication {
+            member: Handle::invalid(),
+            arguments: Box::from([StaticMachineArgument::default()]),
+            lifetime_arguments: Box::from([Identifier::from("storage"), Identifier::from("view")]),
+        };
+        for application in [None, Some(Box::new(applied))] {
+            let selection = StaticMachineArgument {
+                symbol: release,
+                application,
+                ..Default::default()
+            };
+            let handle = table.retain_cleanup_application(
+                owner,
+                selection,
+                std::iter::once(Identifier::from("source")),
+            );
+            assert!(!handle.is_valid());
+            assert!(table.static_machine_applications.is_empty());
+            assert!(table.static_machine_arguments.is_empty());
+            assert!(table.static_machine_lifetime_bindings.is_empty());
         }
     }
 }

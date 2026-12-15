@@ -660,14 +660,10 @@ machine read({name}: u8) -> u8 requires {name} < 255 ensures result <= {name} {{
     cases.extend((246 if row[0] == "wrong-view" else 247, row)
                  for row in fixture_rows(directory / "natural_rank_cycles") if row[0] in direct_ranks)
     for refusal, (name, packet, outcome, expected) in cases:
-        for compiler in (binary, gen2):
-            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
-            assert not result.stderr, (name, compiler, result.stderr)
-            if outcome == "refuse":
-                assert (result.returncode, result.stdout) == (refusal, b""), (name, compiler)
-            else:
-                assert result.returncode == 0 and result.stdout, (name, compiler)
-                assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+        if outcome == "refuse":
+            check_resolution(binary, gen2, packet, refusal, None, name, timeout=30)
+        else:
+            check_resolution(binary, gen2, packet, 0, expected, name, timeout=30)
 
     # A write invalidates the step value before capture. A new binding
     # in a later arm must also forget the previous occupant of its slot.
@@ -941,6 +937,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
         verify_linear_layouts(binary, gen2_exe)
         verify_file_records(binary, gen2_exe)
         verify_file_constants(binary, gen2_exe)
+        verify_word_returns(binary, gen2_exe)
         verify_byte_guarantees(binary, gen2_exe)
         verify_expression_types(binary, gen2_exe)
 
@@ -1025,7 +1022,7 @@ machine classify(x: u64) -> u64 {
         _ -> step(3)
     }
 
-    machine step(v: u64) -> u64 {
+    machine step(v: u64) -> u64 requires v <= 20 {
         v + 1
     }
 }
@@ -1059,6 +1056,14 @@ public machine main() -> u8 {
         assert n_nat.returncode == 0 and n_gen2.returncode == 0 and n_nat.stdout == n_gen2.stdout
         nat_code, nat_out = run_alpha_native(n_gen2.stdout, b"")
         assert nat_code == 46 and nat_out == b""
+
+        # The three call sites supply small values. The nested declaration
+        # must still prove that adding one is safe for every admitted input.
+        unbounded = nested_src.replace(b" requires v <= 20", b"")
+        unbounded_pkt = encode_packet(
+            [("nested", 0)], [], [(0, "main.omg", unbounded)], 0, "main"
+        )
+        check_resolution(binary, gen2_exe, unbounded_pkt, 247, None, "unbounded nested addition")
 
         # Negative twin: calling a nested machine from outside its enclosing machine
         # must fail resolution (exit 248) with zero stdout bytes.
@@ -1210,13 +1215,23 @@ machine entry_start()
     installed = units + [(1, "console.omg", console.read_bytes()), (2, "process/process_exit.omg", core.read_bytes())]
     packages = app + [("vendor", 2), ("omega_language_core", 1)]
     edges = [(0, 1, "system")]
-    for packet in (
-        encode_packet(app, [], units, 0, "entry_start"),
-        encode_packet(packages, edges, installed, 0, "entry_start"),
-        encode_packet(packages, [(0, 1, "tools")], [
-            (0, "main.omg", source.replace(b"{system}", b"{tools}")), *installed[1:]
-        ], 0, "entry_start"),
-    ):
+    # Only the standalone bootstrap adapter supplies services without a
+    # Build. Resolving the same aliases in a graph does not grant them.
+    authorized = [encode_packet(app, [], units, 0, "entry_start")]
+    build = (ROOT / "source/application/construction/build.omg").read_bytes()
+    for alias in ("system", "tools"):
+        graph = [(0, 1, alias)]
+        files = [(0, "main.omg", source.replace(b"{system}", b"{" + alias.encode() + b"}")), *installed[1:]]
+        packet = encode_packet(packages, graph, files, 0, "entry_start")
+        check_resolution(native, rebuilt, packet, 247, None, f"ungranted {alias}")
+        authorized.append(
+            encode_packet(
+                packages, graph, files, 0, "entry_start",
+                build_sources=[(0, "build.omg", build), (1, "build.omg", b""), (2, "build.omg", b"")],
+                build_entries=[(0, 0), (1, 1), (2, 2)],
+            )
+        )
+    for packet in authorized:
         tapes = []
         for compiler in (native, rebuilt):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
@@ -1252,21 +1267,97 @@ machine entry_start()
         packet = encode_packet(packages, links, files, 0, "entry_start")
         check_resolution(native, rebuilt, packet, 248, None, label)
 
+    # All subject declarations count, along with the helpers they call.
+    pure = b"machine main() -> u8 { 42 }"
+    reach = (
+        b"use {omega}/language/core/authority/process_authority.omg as cap; "
+        b"public machine send() reaches |cap|::StandardOutput "
+    )
+    halt = (
+        b"use {omega}/language/core/process/process_exit.omg as ender; "
+        b"machine halt() { |ender|::ProcessExit::exit_process(9); }"
+    )
+    read = (
+        b"use {system}/console.omg as io; "
+        b"machine read() blocks? { let b: |io|::ByteRead = blocks? |io|::Console::read_byte(); }"
+    )
+    write = b"use {system}/console.omg as io; " + reach + b"{ |io|::Console::write_byte(65); }"
+    tools = b"use {tools}/helper.omg; "
+    indirect = tools + b"machine other() { |helper|::send(); } " + pure
+    indirect_entry = tools + b"machine main() -> u8 { |helper|::send(); 42 }"
+    forwarded = write.replace(b"public machine send()", b"public machine send() { forward(); } machine forward()")
+    controls = packages + [("tools", 0)]
+    links = edges + [(0, 3, "tools"), (3, 1, "system")]
+    for label, entry, supplier, helper, status in (
+        ("unused subject", pure, 0, write, 247),
+        ("unused dependency", pure, 3, write, 0),
+        ("indirect subject", indirect, 3, write, 247),
+        ("indirect entry", indirect_entry, 3, write, 247),
+        ("forwarded service", indirect, 3, forwarded, 247),
+        ("unused forwarder", pure, 3, forwarded, 0),
+        ("ceiling alone", pure, 0, reach + b"{}", 0),
+        ("hidden input", pure, 0, read, 247),
+        ("hidden exit", pure, 0, halt, 247),
+    ):
+        files = [(supplier, "helper.omg", helper), (0, "main.omg", entry), *installed[1:]]
+        packet = encode_packet(controls if supplier else packages, links if supplier else edges, files, 1, "main")
+        check_resolution(native, rebuilt, packet, status, None if status else 42, label)
+
 
 def check_resolution(
-    native: Path, rebuilt: Path, packet: bytes, status: int, value: int | None, case: str
+    native: Path, rebuilt: Path, packet: bytes, status: int, value: int | None, case: str, *, timeout: int = 60
 ) -> None:
     tapes = []
     for compiler in (native, rebuilt):
-        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
-        assert not result.stderr and result.returncode == status, (case, compiler, result.returncode)
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=timeout)
+        assert not result.stderr and result.returncode == status, (case, compiler, result.returncode, result.stderr)
         if status:
             assert not result.stdout, (case, compiler)
         else:
-            assert run_alpha_native(result.stdout) == (value, b""), (case, compiler)
+            assert result.stdout, (case, compiler)
             tapes.append(result.stdout)
     if tapes:
+        # Both compilers must agree byte for byte. Stamp and execute their
+        # common program once for this input, including the host seed check.
         assert tapes[0] == tapes[1], case
+        assert run_alpha_native(tapes[0]) == (value, b""), case
+
+
+def verify_word_returns(native: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
+    for suite, names in (
+        ("exact_wide_arithmetic", {
+            "bounded-product", "bounded-left-scale", "bounded-right-scale",
+            "declared-upper-bound", "declared-lower-bound", "addition-ordinary",
+            "addition-eventual", "addition-unrelated", "subtraction-ordinary",
+            "subtraction-eventual", "subtraction-unrelated", "product-ordinary",
+            "product-eventual", "product-unrelated", "overflowing-word-product",
+            "unbounded-word-factor",
+        }),
+        ("unsigned_subtraction", {"ordered-u32", "ordered-u64", "unproved-u32", "unproved-u64"}),
+        ("word_bounds", {"inclusive-maximum", "different-variable", "larger-addend"}),
+    ):
+        seen = set()
+        for name, packet, outcome, value in fixture_rows(directory / suite):
+            if name in names:
+                accepted = outcome == "exit"
+                check_resolution(native, rebuilt, packet, 0 if accepted else 247, value if accepted else None, name)
+                seen.add(name)
+        assert seen == names, (suite, names - seen)
+
+    # At the exact threshold a product fits. Increasing one operand by
+    # one must fail even if the wrapped product would be small.
+    for bits in (32, 64):
+        limit = (1 << bits) - 1
+        for factor in (2, 3, 1 << (bits // 2), limit):
+            for excess in (0, 1):
+                bound = limit // factor + excess
+                source = (
+                    f"machine scale(x:u{bits})->u{bits} requires x <= {bound} {{x * {factor}}} "
+                    "machine main()->u8 {42}"
+                )
+                packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+                check_resolution(native, rebuilt, packet, 247 if excess else 0, None if excess else 42, source)
 
 
 def verify_byte_guarantees(binary: Path, gen2: Path) -> None:

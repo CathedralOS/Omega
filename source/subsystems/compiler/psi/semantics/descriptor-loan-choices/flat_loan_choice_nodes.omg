@@ -70,6 +70,36 @@ public machine compare_loan_choice_keys(
     }
 }
 
+machine nodes_strictly_sorted_step(
+    nodes: @[FlatLoanChoiceEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= len && len <= nodes.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true ->
+            match compare_loan_choice_keys(nodes[idx - 1u64].key, nodes[idx].key) < 0i8 {
+                true -> nodes_strictly_sorted_step(nodes, len, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine nodes_strictly_sorted(
+    nodes: @[FlatLoanChoiceEntry],
+    len: u64
+) -> bool
+    requires len <= nodes.length
+{
+    match len <= 1u64 {
+        true -> true,
+        false -> nodes_strictly_sorted_step(nodes, len, 1u64)
+    }
+}
+
 // Mirrors `DescriptorLoanChoice::get` via O(log N) binary search over flat sorted `nodes`.
 public machine lookup_loan_choice(
     nodes: @[FlatLoanChoiceEntry],
@@ -78,7 +108,10 @@ public machine lookup_loan_choice(
 ) -> FlatLookupResult
     requires len <= nodes.length
 {
-    search(nodes, target, 0u64, len)
+    match nodes_strictly_sorted(nodes, len) {
+        false -> FlatLookupResult { found: false, index: len },
+        true -> search(nodes, target, 0u64, len)
+    }
 
     machine search(
         xs: @[FlatLoanChoiceEntry],
@@ -138,6 +171,26 @@ machine shift_entries_right(
     }
 }
 
+machine shift_entries_left(
+    nodes: @mutable [FlatLoanChoiceEntry],
+    cursor: u64,
+    last: u64
+)
+    reaches none
+    requires cursor <= last
+    requires last < nodes.length
+    terminates by last - cursor
+{
+    transition cursor < last {
+        true -> {
+            let next: u64 = cursor + 1u64;
+            nodes[cursor] = nodes[next];
+            shift_entries_left(nodes, next, last)
+        },
+        false -> {}
+    }
+}
+
 // Insert a node in sorted key order into flat `nodes[0..len]` if absent.
 public machine insert_loan_choice(
     nodes: @mutable [FlatLoanChoiceEntry],
@@ -146,30 +199,35 @@ public machine insert_loan_choice(
 ) -> FlatInsertResult
     requires len <= nodes.length
 {
-    let lk: FlatLookupResult = lookup_loan_choice(nodes, len, entry.key);
-    match lk.found {
-        true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: len, index: lk.index },
-        false ->
-            match len >= nodes.length {
-                true -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: lk.index },
+    match nodes_strictly_sorted(nodes, len) {
+        false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: len },
+        true -> {
+            let lk: FlatLookupResult = lookup_loan_choice(nodes, len, entry.key);
+            match lk.found {
+                true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: len, index: lk.index },
                 false ->
-                    match lk.index <= len {
-                        true -> {
-                            shift_entries_right(nodes, lk.index, len);
-                            nodes[lk.index] = entry;
-                            FlatInsertResult {
-                                status: FLAT_NODE_INSERTED,
-                                new_len: len + 1u64,
-                                index: lk.index
+                    match len >= nodes.length {
+                        true -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: lk.index },
+                        false ->
+                            match lk.index <= len {
+                                true -> {
+                                    shift_entries_right(nodes, lk.index, len);
+                                    nodes[lk.index] = entry;
+                                    FlatInsertResult {
+                                        status: FLAT_NODE_INSERTED,
+                                        new_len: len + 1u64,
+                                        index: lk.index
+                                    }
+                                },
+                                false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: len }
                             }
-                        },
-                        false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: len }
                     }
             }
+        }
     }
 }
 
-// Mirrors `DescriptorLoanChoice::take_root` (binary search + swap_remove).
+// Mirrors `DescriptorLoanChoice::take_root` while preserving sorted key order.
 public machine take_root_loan_choice(
     nodes: @mutable [FlatLoanChoiceEntry],
     len: u64,
@@ -189,7 +247,7 @@ public machine take_root_loan_choice(
         true -> {
             let taken: FlatLoanChoiceEntry = nodes[lk.index];
             let last: u64 = len - 1u64;
-            nodes[lk.index] = nodes[last];
+            shift_entries_left(nodes, lk.index, last);
             FlatTakeRootResult { found: true, entry: taken, new_len: last }
         },
         false -> FlatTakeRootResult { found: false, entry: empty_entry, new_len: len }
@@ -236,9 +294,14 @@ public machine verify_flat_inductive_grounding(
     requires len <= nodes.length
     requires len <= grounded.length
 {
-    init_base(nodes, len, grounded, 0u64);
-    propagate(nodes, len, arrival_sources, grounded, len);
-    all_grounded(grounded, len, 0u64)
+    match nodes_strictly_sorted(nodes, len) {
+        false -> false,
+        true -> {
+            init_base(nodes, len, grounded, 0u64);
+            propagate(nodes, len, arrival_sources, grounded, len);
+            all_grounded(grounded, len, 0u64)
+        }
+    }
 
     machine init_base(
         xs: @[FlatLoanChoiceEntry],
@@ -517,6 +580,41 @@ machine scan_predecessor_target_end(
     }
 }
 
+machine edges_nondecreasing_step(
+    edges: @[FlowPredecessorEdge],
+    edge_count: u64,
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= edge_count && edge_count <= edges.length
+    terminates by edge_count - idx
+{
+    transition idx < edge_count {
+        true ->
+            match target_position_less_than(
+                    edges[idx].target_block_id,
+                    edges[idx].target_ordinal,
+                    edges[idx - 1u64].target_block_id,
+                    edges[idx - 1u64].target_ordinal
+                ) {
+                true -> false,
+                false -> edges_nondecreasing_step(edges, edge_count, idx + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine edges_nondecreasing_by_target(
+    edges: @[FlowPredecessorEdge],
+    edge_count: u64
+) -> bool
+    requires edge_count <= edges.length
+{
+    match edge_count <= 1u64 {
+        true -> true,
+        false -> edges_nondecreasing_step(edges, edge_count, 1u64)
+    }
+}
+
 public machine lookup_predecessor_edges_span(
     edges: @[FlowPredecessorEdge],
     edge_count: u64,
@@ -529,14 +627,18 @@ public machine lookup_predecessor_edges_span(
 {
     transition edge_count == 0u64 {
         true -> PredecessorEdgeSpan { start_index: 0u64, end_index: 0u64 },
-        false -> {
-            let start_index: u64 = lower_bound_predecessor_target(edges, target_block_id, target_ordinal, 0u64, edge_count, edge_count);
-            let end_index: u64 = scan_predecessor_target_end(edges, edge_count, target_block_id, target_ordinal, start_index);
-            transition start_index <= end_index {
-                true -> PredecessorEdgeSpan { start_index: start_index, end_index: end_index },
-                false -> PredecessorEdgeSpan { start_index: start_index, end_index: start_index }
+        false ->
+            match edges_nondecreasing_by_target(edges, edge_count) {
+                false -> PredecessorEdgeSpan { start_index: 0u64, end_index: 0u64 },
+                true -> {
+                    let start_index: u64 = lower_bound_predecessor_target(edges, target_block_id, target_ordinal, 0u64, edge_count, edge_count);
+                    let end_index: u64 = scan_predecessor_target_end(edges, edge_count, target_block_id, target_ordinal, start_index);
+                    transition start_index <= end_index {
+                        true -> PredecessorEdgeSpan { start_index: start_index, end_index: end_index },
+                        false -> PredecessorEdgeSpan { start_index: start_index, end_index: start_index }
+                    }
+                }
             }
-        }
     }
 }
 
@@ -599,9 +701,13 @@ public machine open_loan_choice_lookup(
                     true -> FlatLookupResult { found: false, index: limit },
                     false -> {
                         let node_index: u64 = (encoded - 1u16) as u64;
-                        match node_index < limit && compare_loan_choice_keys(rows[node_index].key, key) == 0i8 {
-                            true -> FlatLookupResult { found: true, index: node_index },
-                            false -> probe(rows, limit, table, key, (slot_index + 1u64) & OPEN_NODE_SLOT_MASK, remaining - 1u64)
+                        match node_index < limit {
+                            false -> FlatLookupResult { found: false, index: limit },
+                            true ->
+                                match compare_loan_choice_keys(rows[node_index].key, key) == 0i8 {
+                                    true -> FlatLookupResult { found: true, index: node_index },
+                                    false -> probe(rows, limit, table, key, (slot_index + 1u64) & OPEN_NODE_SLOT_MASK, remaining - 1u64)
+                                }
                         }
                     }
                 }
@@ -651,9 +757,13 @@ public machine open_loan_choice_insert(
                         },
                     false -> {
                         let node_index: u64 = (encoded - 1u16) as u64;
-                        match node_index < limit && compare_loan_choice_keys(rows[node_index].key, item.key) == 0i8 {
-                            true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: limit, index: node_index },
-                            false -> probe_and_insert(rows, limit, table, item, (slot_index + 1u64) & OPEN_NODE_SLOT_MASK, remaining - 1u64)
+                        match node_index < limit {
+                            false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: limit, index: limit },
+                            true ->
+                                match compare_loan_choice_keys(rows[node_index].key, item.key) == 0i8 {
+                                    true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: limit, index: node_index },
+                                    false -> probe_and_insert(rows, limit, table, item, (slot_index + 1u64) & OPEN_NODE_SLOT_MASK, remaining - 1u64)
+                                }
                         }
                     }
                 }
@@ -687,7 +797,7 @@ public machine finalize_sorted_loan_choices(
     {
         transition row_index < limit {
             true ->
-                match compare_loan_choice_keys(rows[row_index - 1u64].key, rows[row_index].key) <= 0i8 {
+                match compare_loan_choice_keys(rows[row_index - 1u64].key, rows[row_index].key) < 0i8 {
                     true -> is_sorted_nodes(rows, limit, row_index + 1u64),
                     false -> false
                 },

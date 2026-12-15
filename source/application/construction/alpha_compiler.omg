@@ -609,6 +609,7 @@ machine expr_qual_read(
 {
     |acor|::expect(st, |acor|::TK_RPAREN);
     st.used_stdin = 1;
+    |acor|::record_process_call(st);
     |acor|::emit_r1(st, |acor|::OP_READ, 0);
     st.last_expr_kind = |acor|::EXPR_READ_CALL;
     transition {
@@ -628,10 +629,12 @@ machine expr_qual_arg(
     match is_write {
         true -> {
             st.used_stdout = 1;
+            |acor|::record_process_call(st);
             |acor|::op_push(st, |acor|::OPK_BUILTIN, 1, 0, 0);
         },
         _ -> {
             st.used_exit = 1;
+            |acor|::record_process_call(st);
             |acor|::op_push(st, |acor|::OPK_BUILTIN, 2, 0, 0);
         }
     };
@@ -3175,7 +3178,9 @@ machine parse_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = fn_idx;
     let nparams: u64 = parse_signature(st, fn_idx);
+    let clauses: u64 = st.tok_start;
     skip_machine_clauses(st, true, EXPR_FUEL);
+    |acor|::check_word_return(st, clauses);
     |acor|::expect(st, |acor|::TK_LBRACE);
     let saved_pos: u64 = st.pos;
     let saved_kind: u64 = st.tok_kind;
@@ -3322,7 +3327,9 @@ machine parse_nested_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = parent_fn;
     let nparams: u64 = parse_signature(st, fn_idx);
+    let clauses: u64 = st.tok_start;
     skip_machine_clauses(st, true, EXPR_FUEL);
+    |acor|::check_word_return(st, clauses);
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
@@ -3504,7 +3511,7 @@ machine skip_clause_tok(
             let index: u64 = st.cur_fn;
             match |acor|::tok_is5(st, 102, 97, 108, 115, 101) {
                 true -> |acor|::require_nonblocking(st, index),
-                _ -> |acor|::mark_blocking(st, index)
+                _ -> |acor|::mark_effect(st, index)
             };
         },
         _ -> {}
@@ -3557,7 +3564,7 @@ machine finish_unit(
             let addr: u64 = st.entry_addr;
             |acor|::patch_entry(st, entry_patch, addr);
             apply_fixups(st, 0);
-            |acor|::check_blocking(st, 0);
+            |acor|::check_effects(st);
             match st.err == 0 {
                 true -> |acor|::check_cycles(st),
                 _ -> {}

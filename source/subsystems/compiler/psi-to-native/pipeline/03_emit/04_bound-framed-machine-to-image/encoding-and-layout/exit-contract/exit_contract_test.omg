@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -333,4 +332,79 @@ public machine test_duplicate_instruction_and_stack_write_rejected()
     require_ok(r_dup.status == |ec|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_dup.bad_instruction == 9u32 && r_sp.status == |ec|::EXIT_ERR_NON_RETURN_STACK_EFFECT
         && r_sp.bad_instruction == 12u32 && !|ec|::rows_strictly_increasing_inst_ids(@unsorted_ok[..], 3u64) && r_unsorted.status == |ec|::EXIT_OK
         && r_non_adj.status == |ec|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_non_adj.bad_instruction == 20u32);
+
+    // Unknown control_kind fails closed.
+    let unknown_ctrl: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 40u32, control_kind: 99u8, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: empty }];
+    let r_unknown_ctrl: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_X86_64,
+        false,
+        false,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @unknown_ctrl[..],
+        1u64
+    );
+    require_ok(r_unknown_ctrl.status == |ec|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT && r_unknown_ctrl.bad_instruction == 40u32);
+
+    // Ordinary row carrying EFF_CTRL_PRIV_STOP cannot bypass stack-write checking.
+    let forged_priv_sp: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 41u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_PRIV_STOP, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
+    let r_forged_priv: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_X86_64,
+        false,
+        false,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @forged_priv_sp[..],
+        1u64
+    );
+    require_ok(r_forged_priv.status == |ec|::EXIT_ERR_NON_RETURN_STACK_EFFECT && r_forged_priv.bad_instruction == 41u32);
+
+    // CTRL_PRIVILEGED_STOP requires exact_control_privileged_exit and EFF_CTRL_PRIV_STOP.
+    let priv_stop: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 42u32, control_kind: |ec|::CTRL_PRIVILEGED_STOP, eff_control: |ec|::EFF_CTRL_PRIV_STOP, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
+    let r_priv_denied: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_X86_64,
+        false,
+        false,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @priv_stop[..],
+        1u64
+    );
+    let r_priv_ok: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_X86_64,
+        false,
+        true,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @priv_stop[..],
+        1u64
+    );
+    require_ok(r_priv_denied.status == |ec|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT && r_priv_ok.status == |ec|::EXIT_OK);
+
+    // Unsupported architecture fails closed up front.
+    let r_bad_arch: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_WASM,
+        false,
+        false,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @unsorted_ok[..],
+        3u64
+    );
+    require_ok(r_bad_arch.status == |ec|::EXIT_ERR_RETURN_EFFECTS_MISMATCH);
 }

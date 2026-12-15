@@ -730,7 +730,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, good_caller, caller_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
-    require_ok(prepared.call_spec_ids[3] == target_spec && prepared.call_spec_ids[5] == target_spec);
+    require_ok(|pside|::machine_spec(prepared.calls[3]) == target_spec && |pside|::machine_spec(prepared.calls[5]) == target_spec);
     require_ok(prepared.metrics.call_sites_bound_count == 2u32);
 
     // Positive: runtime-entered static value prefix merge via `call_sites::build_runtime_entered_arguments`.
@@ -1249,26 +1249,26 @@ public machine test_domain_predicate_prepares_the_selected_membership()
 
             mutable prepared: |pside|::PreparedSyntaxSideTable;
             |prep|::init_prepared_side_table(@mutable prepared);
-            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            |prep|::prepare_predicates(@tables, @resolved, @typed, definition.requires_facts, definition.index_arguments.count > 0, @mutable prepared);
             require_ok(|prep|::is_ok(@prepared) && prepared.metrics.domain_checks_count == 1);
             require_ok(prepared.expr_const[0].kind == |pside|::CONST_UINT && prepared.expr_const[0].u64_val == 4);
             require_ok(prepared.expr_const[1].kind == |pside|::CONST_UINT && prepared.expr_const[1].u64_val == 7);
 
             tables.expressions.nodes[1] = make_uint_node(256);
             |prep|::init_prepared_side_table(@mutable prepared);
-            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            |prep|::prepare_predicates(@tables, @resolved, @typed, definition.requires_facts, definition.index_arguments.count > 0, @mutable prepared);
             require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW && prepared.refusal.related_symbol == binder);
 
             tables.expressions.nodes[1] = make_uint_node(7);
             typed.domain_predicates[domain_slot].indices.count = 0;
             |prep|::init_prepared_side_table(@mutable prepared);
-            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            |prep|::prepare_predicates(@tables, @resolved, @typed, definition.requires_facts, definition.index_arguments.count > 0, @mutable prepared);
             require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 
             typed.domain_predicates[domain_slot].indices.count = 1;
             tables.type_references.argument_count = 1;
             |prep|::init_prepared_side_table(@mutable prepared);
-            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            |prep|::prepare_predicates(@tables, @resolved, @typed, definition.requires_facts, definition.index_arguments.count > 0, @mutable prepared);
             require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
         }
     };

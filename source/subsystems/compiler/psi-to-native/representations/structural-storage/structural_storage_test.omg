@@ -60,8 +60,7 @@ machine fill32(
                 d[i] = v;
                 go(d, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -114,6 +113,16 @@ public machine test_unique_lookup_and_layout_facts(
     require_true(b1.found && b1.bound == 64u64);
     let b2: |stc|::OwnedSequenceBoundResult = |stc|::owned_sequence_bound(@bufs.catalog.layout_facts, 2u64);
     require_true(!b2.found);
+
+    // Duplicate owned sequence bound for the same structural_type fails closed.
+    require_true(|stc|::catalog_push_owned_sequence_bound(@mutable bufs.catalog, |stc|::OwnedSequenceBound { structural_type: 1u64, bound: 128u64 }));
+    let b1_dup: |stc|::OwnedSequenceBoundResult = |stc|::owned_sequence_bound(@bufs.catalog.layout_facts, 1u64);
+    require_true(!b1_dup.found && b1_dup.bound == 0u64);
+
+    // Unsorted package_witnesses fail closed for both lookup and insert.
+    bufs.catalog.layout_facts.package_witnesses[0u64] = 50u64;
+    require_true(!|stc|::is_package_witness(@bufs.catalog.layout_facts, 50u64));
+    require_true(!|stc|::catalog_insert_package_witness(@mutable bufs.catalog, 15u64));
 }
 
 public machine test_access_parameter_demand_fail_closed(
@@ -158,6 +167,12 @@ public machine test_access_parameter_demand_fail_closed(
     // Owned access fails closed immediately.
     let p_owned: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 7u64, access: |stc|::ACCESS_OWNED };
     require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_owned).found);
+
+    // Unknown access mode fails closed even if input carries the same invalid tag.
+    bufs.catalog.access_view_inputs[0u64].access = 9u8;
+    let p_unknown: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 7u64, access: 9u8 };
+    require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_unknown).found);
+    bufs.catalog.access_view_inputs[0u64].access = |stc|::ACCESS_SHARED_BORROW;
 
     // Mismatched access mode fails closed.
     let p_mut: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 7u64, access: |stc|::ACCESS_MUTABLE_BORROW };

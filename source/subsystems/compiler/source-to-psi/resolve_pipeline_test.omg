@@ -1411,7 +1411,7 @@ public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    let source: @[u8] = "public machine helper(x: u64) -> u64 { x + 23u64 } public machine main() -> u64 { helper(19u64) }";
+    let source: @[u8] = "public machine helper(x: u64) -> u64 { transition x < 100u64 { true -> x + 23u64, false -> x } } public machine main() -> u64 { helper(19u64) }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable pub_ws: |envelope|::CanonicalPsiartWorkspace;
     mutable out_bytes: [u8; 16384];
@@ -1426,6 +1426,37 @@ public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
     require_ok(res.machine_count == 2u64 && res.entry_machine_id == 2u64);
     // Decode the published canonical PSIART v4 bytes through `{psi_artifact_codec}/scalar_inspection.omg`!
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@out_bytes[0u64..res.written]) == 2u64);
+}
+
+public machine test_canonical_publication_requires_exact_arithmetic_proofs()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    // A safe argument at one call site does not constrain a public helper.
+    let add: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        "public machine helper(x: u64) -> u64 { x + 23u64 } public machine main() -> u64 { helper(19u64) }",
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(workspace.verdict.admitted && !add.ok && add.written == 0);
+    let subtract: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        "public machine helper(x: u64) -> u64 { x - 1u64 } public machine main() -> u64 { helper(19u64) }",
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(workspace.verdict.admitted && !subtract.ok && subtract.written == 0);
+    let multiply: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        "public machine helper(x: u64) -> u64 { x * 2u64 } public machine main() -> u64 { helper(19u64) }",
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(workspace.verdict.admitted && !multiply.ok && multiply.written == 0);
 }
 
 // Reuse workspace across a successful core binding and refusal twins.

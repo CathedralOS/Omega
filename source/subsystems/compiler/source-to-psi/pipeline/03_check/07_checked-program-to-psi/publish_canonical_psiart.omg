@@ -576,8 +576,9 @@ machine matches_entry(
     }
 }
 
-// Admission alone cannot justify replacing an exact shift with a scalar leaf.
-machine proved_shifts(
+// Exact operations share wrapping scalar leaves only after Stage 06 proved
+// this instruction safe. Explicit policies are selected by map_scalar_op_kind.
+machine proved_arithmetic(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     slot: u64
@@ -590,10 +591,13 @@ machine proved_shifts(
         slot >= |lowered_ir|::MAX_LOWERED_INSTS -> false,
         _ -> {
             let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
-            let shift: bool = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
+            let op: u8 = instruction.op;
+            let arithmetic: bool = op == |lowered_ir|::OP_ADD || op == |lowered_ir|::OP_SUB || op == |lowered_ir|::OP_MUL;
+            let shift: bool = op == |lowered_ir|::OP_SHL || op == |lowered_ir|::OP_SHR;
             transition {
-                shift && instruction.imm_u64 == 0 && (slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot]) -> false,
-                _ -> proved_shifts(program, verdict, slot + 1)
+                (arithmetic || shift) && instruction.imm_u64 == 0 && (slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot]) ->
+                    false,
+                _ -> proved_arithmetic(program, verdict, slot + 1)
             }
         }
     }
@@ -823,7 +827,7 @@ public machine publish_for_entry(
                                             let translate_error: u8 = match entry_id == 0 {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
                                                 false ->
-                                                    match proved_shifts(program, verdict, 0) {
+                                                    match proved_arithmetic(program, verdict, 0) {
                                                         true -> translate_machines(resolved, typed, program, custody, 0u64, machine_count, workspace),
                                                         false -> CANONICAL_PUB_UNSUPPORTED_OP
                                                     }

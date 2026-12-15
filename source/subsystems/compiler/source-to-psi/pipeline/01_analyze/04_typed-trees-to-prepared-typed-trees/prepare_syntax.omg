@@ -1611,10 +1611,12 @@ machine extract_call_static_type_args(
 // Prepares and binds a direct or generic call site using `call_sites`,
 // `specialization_applications`, `specialization_index`, and `template_copy_validation`.
 machine prepare_call_expression(
+    caller: u32,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     expr_slot: u64,
     call_value: |exprs|::TableCallExpression,
+    typed: @|tside|::TypedSyntaxSideTable,
     selected: u32,
     span_start: u64,
     span_end: u64,
@@ -1634,9 +1636,22 @@ machine prepare_call_expression(
         _ -> resolved.expr_syms[expr_slot]
     };
 
-    transition callee_sym == |rside|::SYMBOL_NONE {
-        true -> {},
-        false -> {
+    let boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
+    transition {
+        callee_sym == |rside|::SYMBOL_NONE -> {},
+        boundary != |tside|::TYPE_NONE -> {
+            transition {
+                !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
+                call_value.arguments.count != |tside|::type_data_b(@typed.pool, boundary) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
+                _ -> {
+                    prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { symbol: callee_sym };
+                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                }
+            }
+        },
+        _ -> {
             let entered: |call_sites|::EnteredMachineResult = resolve_entered_machine(resolved, callee_sym);
             let target_sym: u32 = match entered.found && entered.machine_symbol <= MAX_U32_U64 {
                 true -> entered.machine_symbol as u32,
@@ -1701,9 +1716,11 @@ machine prepare_call_expression(
                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
                         false -> {
                             let template_copyable: bool = |pside|::has_sym_flag_bits(prepared, target_sym, |pside|::SYM_FLAG_COPYABLE);
-                            match !template_copyable {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, span_start, span_end, target_sym),
-                                false -> {
+                            match {
+                                !template_copyable ->
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, span_start, span_end, target_sym),
+                                defer_open_call(tables, resolved, caller, target_sym, expr_slot, call_value.machine_arguments, prepared) -> {},
+                                _ -> {
                                     mutable static_type_args: [u32; MAX_SPEC_TYPE_ARGS];
                                     let extracted_count: u64 = extract_call_static_type_args(
                                         tables,
@@ -1731,7 +1748,7 @@ machine prepare_call_expression(
                                             );
                                             match spec_id != |pside|::SPEC_NONE {
                                                 true -> {
-                                                    prepared.call_spec_ids[expr_slot] = spec_id;
+                                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                                                     prepared.metrics.generic_specs_count = increment_u32_saturating(prepared.metrics.generic_specs_count);
                                                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                                 },
@@ -1751,7 +1768,7 @@ machine prepare_call_expression(
                     let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, body_sym);
                     match spec_id != |pside|::SPEC_NONE {
                         true -> {
-                            prepared.call_spec_ids[expr_slot] = spec_id;
+                            prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                         },
                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, body_sym)
@@ -1778,6 +1795,7 @@ machine needs_totality_proof(
 }
 
 machine finish_prep_expr(
+    caller: u32,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1944,7 +1962,18 @@ machine finish_prep_expr(
                             match require_const {
                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
                                 false ->
-                                    prepare_call_expression(tables, resolved, expr_slot, value, typed.call_targets[expr_slot], span_start, span_end, prepared)
+                                    prepare_call_expression(
+                                        caller,
+                                        tables,
+                                        resolved,
+                                        expr_slot,
+                                        value,
+                                        typed,
+                                        typed.call_targets[expr_slot],
+                                        span_start,
+                                        span_end,
+                                        prepared
+                                    )
                             };
                             |pside|::const_none()
                         },
@@ -2107,6 +2136,7 @@ machine push_patterns(
 }
 
 machine drain_prep_worklist(
+    caller: u32,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2207,7 +2237,7 @@ machine drain_prep_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work, indexed_predicate, prepared),
+                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(caller, tables, resolved, typed, work, indexed_predicate, prepared),
                         work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
@@ -2245,7 +2275,7 @@ machine drain_prep_worklist(
                     };
                 }
             };
-            drain_prep_worklist(tables, resolved, typed, indexed_predicate, stack, prepared, fuel - 1u64)
+            drain_prep_worklist(caller, tables, resolved, typed, indexed_predicate, stack, prepared, fuel - 1u64)
         }
     }
 }
@@ -2276,7 +2306,7 @@ public machine prepare_const_declaration(
                             mutable stack: PrepWorkStack;
                             stack.length = 0u64;
                             push_constant(@mutable stack, declaration.initializer, const_sym, prepared);
-                            drain_prep_worklist(tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+                            drain_prep_worklist(0, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
                             match |pside|::is_ok(prepared) {
                                 true -> {
                                     let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
@@ -3107,18 +3137,6 @@ public machine prepare_requirement_application(
     }
 }
 
-// Domain predicates are runtime expressions. Prepare each written expression
-// after machine registration, even when the domain has no membership sites.
-public machine prepare_domain_predicates(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    definition: |decl|::DomainDefinition,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
-    prepare_predicates(tables, resolved, typed, definition.requires_facts, definition.index_arguments.count > 0, prepared);
-}
-
 // Match the typed fixed declaration only at a fact root. Identity has
 // no executable specialization. Its subjects are still expressions and
 // can contain calls that need their own preparation.
@@ -3199,7 +3217,9 @@ machine prepare_identity_subjects(
     }
 }
 
-machine prepare_predicates(
+// Visit each fact after machine registration, including predicates on
+// default and named domains with no membership sites.
+public machine prepare_predicates(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3251,7 +3271,7 @@ machine prepare_predicates(
                     prepare_identity_subjects(tables, resolved, typed, value, stack, prepared) -> {},
                     _ -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared)
                 };
-                drain_prep_worklist(tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);
+                drain_prep_worklist(0, tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);
                 prepare_facts(tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, stack, prepared)
             }
         }
@@ -3271,7 +3291,7 @@ public machine prepare_machine_body(
     transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
-            prep_body(tables, resolved, typed, clauses, declaration, prepared);
+            prep_body(machine_sym, tables, resolved, typed, clauses, declaration, prepared);
             mutable body_stack: MachinePrepStack;
             body_stack.length = 0u64;
             enqueue_nested_specs(
@@ -3313,6 +3333,7 @@ public machine prepare_machine_body(
     }
 
     machine prep_body(
+        caller: u32,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -3324,7 +3345,7 @@ public machine prepare_machine_body(
         mutable stack: PrepWorkStack;
         stack.length = 0u64;
         push_stmt_handles_rev(@tables.statements.handles[..], declaration.statements, @mutable stack, prepared);
-        drain_prep_worklist(tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+        drain_prep_worklist(caller, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
     }
 
     machine drain_nested_bodies(
@@ -3355,7 +3376,7 @@ public machine prepare_machine_body(
                         match machine_slot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[machine_slot];
-                                prep_body(tables, resolved, typed, clauses, nested_decl, prepared);
+                                prep_body(item.machine_sym, tables, resolved, typed, clauses, nested_decl, prepared);
                                 enqueue_nested_specs(
                                     tables,
                                     resolved,
@@ -3372,6 +3393,286 @@ public machine prepare_machine_body(
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
                 drain_nested_bodies(tables, resolved, typed, clauses, body_stack, prepared, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine caller_binder(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    caller: u32,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
+        true -> resolved.symbol_kind[id - 1] == |rside|::KIND_GENERIC_PARAM && resolved.symbol_parent[id - 1] == caller,
+        false -> false
+    }
+}
+
+// Rust applications/application.rs binds operands before deciding whether
+// the call is closed. Keep the source binder symbols until a copy exists.
+machine defer_open_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    caller: u32,
+    target: u32,
+    site: u64,
+    arguments: |rel|::PageHandleSpan,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool {
+    let first: u64 = arguments.start.arena_index as u64;
+    let count: u64 = arguments.count as u64;
+    transition {
+        caller == 0 || (caller as u64) > |rside|::MAX_SYMBOLS || site >= |pside|::MAX_PREPARED_EXPRS -> false,
+        !resolved.generic_binders[(caller - 1) as u64].plain_types || resolved.type_parameters[(caller - 1) as u64].count == 0 -> false,
+        first == 0 || count == 0 || count > MAX_SPEC_TYPE_ARGS -> false,
+        _ -> {
+            mutable symbols: [u32; MAX_SPEC_TYPE_ARGS];
+            let open: bool = collect(tables, resolved, caller, first - 1, 0, count, false, @mutable symbols);
+            let row: u64 = prepared.open_count as u64;
+            let base: u64 = prepared.open_argument_count as u64;
+            transition {
+                !open -> false,
+                row >= prepared.open_calls.length || base > prepared.open_arguments.length || count > prepared.open_arguments.length - base -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
+                    true
+                },
+                _ -> {
+                    store(@symbols[..count], @mutable prepared.open_arguments[base..base + count], 0);
+                    prepared.open_calls[row] = |pside|::OpenCall {
+                        caller: caller,
+                        site: site as u32,
+                        target: target,
+                        first: base as u32,
+                        count: arguments.count
+                    };
+                    prepared.open_count = (row + 1) as u32;
+                    prepared.open_argument_count = (base + count) as u32;
+                    true
+                }
+            }
+        }
+    }
+
+    machine collect(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        caller: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        open: bool,
+        symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS]
+    ) -> bool
+        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && base < MAX_U32_U64
+        terminates by count - offset
+    {
+        let index: u64 = base + offset;
+        transition {
+            offset == count -> open,
+            index >= tables.expressions.static_arguments.length || index >= resolved.static_syms.length || index >= (tables.expressions.static_count as u64) ->
+                false,
+            _ -> {
+                let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[index];
+                let plain: bool = match argument {
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        path.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
+                    _ -> false
+                };
+                let symbol: u32 = resolved.static_syms[index];
+                let id: u64 = symbol as u64;
+                transition {
+                    !plain || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> false,
+                    _ -> {
+                        let parameter: bool = caller_binder(resolved, caller, symbol);
+                        transition !parameter && concrete_type_symbol(resolved, symbol) == 0 {
+                            true -> false,
+                            false -> {
+                                symbols[offset] = symbol;
+                                collect(tables, resolved, caller, base, offset + 1, count, open || parameter, symbols)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine store(
+        symbols: @[u32],
+        output: @mutable [u32],
+        index: u64
+    )
+        requires symbols.length == output.length && index <= symbols.length
+        terminates by symbols.length - index
+    {
+        transition index < symbols.length {
+            false -> {},
+            true -> {
+                output[index] = symbols[index];
+                store(symbols, output, index + 1)
+            }
+        }
+    }
+}
+
+// Finish after all source pages have contributed their open applications.
+// Registration interns equal keys, so the growing specialization table
+// itself is the worklist, including recursive and transitive calls.
+public machine close_applications(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition prepared.open_count == 0 {
+        true -> {},
+        false -> drain(resolved, prepared, 0)
+    }
+
+    machine drain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        cursor: u64
+    )
+        requires cursor <= |pside|::MAX_SPECS
+        terminates by |pside|::MAX_SPECS - cursor
+    {
+        transition {
+            !|pside|::is_ok(prepared) || cursor >= (prepared.specs.count as u64) -> {},
+            cursor >= |pside|::MAX_SPECS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
+            _ -> {
+                match prepared.specs.arg_count[cursor] > 0 {
+                    true -> sites(resolved, cursor, 0, prepared),
+                    false -> {}
+                };
+                drain(resolved, prepared, cursor + 1)
+            }
+        }
+    }
+
+    machine sites(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        cursor: u64,
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
+        terminates by |pside|::MAX_SPEC_ARGS - index
+    {
+        transition {
+            !|pside|::is_ok(prepared) || index >= (prepared.open_count as u64) -> {},
+            index >= |pside|::MAX_SPEC_ARGS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
+            _ -> {
+                let row: |pside|::OpenCall = prepared.open_calls[index];
+                match row.caller == prepared.specs.template_sym[cursor] {
+                    true -> close_one(resolved, cursor, row, prepared),
+                    false -> {}
+                };
+                sites(resolved, cursor, index + 1, prepared)
+            }
+        }
+    }
+}
+
+machine close_one(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    cursor: u64,
+    row: |pside|::OpenCall,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires cursor < |pside|::MAX_SPECS
+{
+    let count: u64 = row.count as u64;
+    let target: u64 = row.target as u64;
+    let output: u64 = prepared.closed_count as u64;
+    transition {
+        count == 0 || count > MAX_SPEC_TYPE_ARGS || target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, row.target),
+        output >= prepared.closed_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.target),
+        _ -> {
+            mutable closed: [u32; MAX_SPEC_TYPE_ARGS];
+            let decl_index: u32 = resolved.symbol_decl_index[target -1];
+            let ok: bool = replace(resolved, prepared, row, cursor, 0, @mutable closed[..count]);
+            transition ok {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.target),
+                true -> {
+                    let key: u64 = compute_specialization_key_hash(row.target, @closed[..count]);
+                    let spec: u32 = |pside|::register_parameterized_spec(prepared, row.target, decl_index, false, key, @closed[..count]);
+                    match spec != |pside|::SPEC_NONE {
+                        true -> {
+                            prepared.closed_calls[output] = |pside|::ClosedCall {
+                                caller_spec: (cursor + 1) as u32,
+                                site: row.site,
+                                target_spec: spec
+                            };
+                            prepared.closed_count = (output + 1) as u32;
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+
+    machine replace(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        row: |pside|::OpenCall,
+        cursor: u64,
+        index: u64,
+        closed: @mutable [u32]
+    ) -> bool
+        requires cursor < |pside|::MAX_SPECS && index <= closed.length && closed.length <= MAX_SPEC_TYPE_ARGS
+        terminates by closed.length - index
+    {
+        let at: u64 = (row.first as u64) + index;
+        transition {
+            index == closed.length -> true,
+            at >= prepared.open_arguments.length || at >= (prepared.open_argument_count as u64) -> false,
+            _ -> {
+                let symbol: u32 = prepared.open_arguments[at];
+                let actual: u32 = close_type(resolved, @prepared.specs, cursor, row.caller, symbol);
+                transition actual == |rside|::SYMBOL_NONE {
+                    true -> false,
+                    false -> {
+                        closed[index] = actual;
+                        replace(resolved, prepared, row, cursor, index + 1, closed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine close_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    cursor: u64,
+    caller: u32,
+    symbol: u32
+) -> u32
+    requires cursor < |pside|::MAX_SPECS
+{
+    let owner: u64 = caller as u64;
+    let id: u64 = symbol as u64;
+    transition {
+        owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
+        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> concrete_type_symbol(resolved, symbol),
+        resolved.symbol_parent[id - 1] != caller -> |rside|::SYMBOL_NONE,
+        _ -> {
+            let formals: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let start: u64 = formals.start.arena_index as u64;
+            let slot: u64 = (resolved.symbol_decl_index[id - 1] as u64) + 1;
+            transition start > 0 && slot >= start && formals.count == specs.arg_count[cursor] {
+                false -> |rside|::SYMBOL_NONE,
+                true -> {
+                    let position: u64 = slot - start;
+                    let actual: u64 = (specs.arg_start[cursor] as u64) + position;
+                    transition position < (formals.count as u64) && actual < specs.type_args.length && actual < (specs.type_args_count as u64) {
+                        true -> concrete_type_symbol(resolved, specs.type_args[actual]),
+                        false -> |rside|::SYMBOL_NONE
+                    }
+                }
             }
         }
     }

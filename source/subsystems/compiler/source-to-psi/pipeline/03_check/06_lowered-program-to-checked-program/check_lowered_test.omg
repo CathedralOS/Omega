@@ -348,6 +348,16 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
     // 3 discharged obligations: OP_DIV + OP_SHL + OP_INDEX_READ.
     require_ok(verdict.discharged_obligations == 3u32);
 
+    // A bounded parameter expression discharges the trapping shift. Removing
+    // the count mask brings back the operation's own Trap obligation.
+    require_ok(shifted == 10);
+    prog_kb.insts[9].imm_u64 = 3;
+    |checker|::check_lowered_program(@prog_kb, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.discharged_obligations == 3 && !verdict.exact_arithmetic_proved[9]);
+    prog_kb.insts[9].arg_b = raw_val;
+    |checker|::check_lowered_program(@prog_kb, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == shifted);
+
     // 3. Positive: Disjoint field-path mutable borrows (`point.x` @ 0, `point.y` @ 8)
     //    plus a disjoint field write (`point.z` @ 16) are admitted via `competing_borrows`.
     mutable prog_loans: |lpir|::LoweredProgram;
@@ -456,6 +466,39 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_shift.insts[2].op = |lpir|::OP_SHR;
     |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && verdict.exact_arithmetic_proved[2]);
+
+    // Trapping shifts owe coverage of their own Trap site, even when no
+    // explicit crash terminator appears. An in-range right shift is defined.
+    prog_shift.insts[2].imm_u64 = 3;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.discharged_obligations == 1 && !verdict.exact_arithmetic_proved[2]);
+    prog_shift.insts[2].op = |lpir|::OP_SHL;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == s_bad && verdict.refusal.related_id == |lpir|::CRASH_TRAP);
+    prog_shift.insts[0].imm_u64 = 1;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && !verdict.exact_arithmetic_proved[2]);
+    prog_shift.insts[1].imm_u64 = 64;
+    prog_shift.insts[2].op = |lpir|::OP_SHR;
+    prog_shift.crash_route_count = 1;
+    prog_shift.crash_routes[0] = |lpir|::LoweredCrashRoute {
+        machine_id: 1,
+        cause: |lpir|::CRASH_ABORT,
+        unconditional: true,
+        guaranteed: false
+    };
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    prog_shift.crash_routes[0].cause = |lpir|::CRASH_TRAP;
+    prog_shift.crash_routes[0].unconditional = false;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    prog_shift.crash_routes[0].unconditional = true;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.discharged_obligations == 1 && !verdict.exact_arithmetic_proved[2]);
+    prog_shift.insts[2].imm_u64 = 0;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
 
     // 3. Negative twin: Out-of-bounds array index (`arr[4]` on `[u64; 4]`).
     mutable prog_idx: |lpir|::LoweredProgram;
@@ -955,6 +998,59 @@ public machine test_fail_closed_opcodes_terminators_cross_machine_locals_and_cal
     |checker|::check_lowered_program(@prog_call, @typed, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
+public machine test_boundary_target_keeps_its_exact_signature()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let at: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, at, 1, |tside|::TYPE_U64);
+    typed.sym_types[1] = signature;
+    typed.sym_types[2] = signature;
+    typed.boundary_owner[1] = 1;
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let value: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 7);
+    let flag: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
+    require_ok(|lpir|::append_arg(@mutable program, value));
+    let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BOUNDARY_CALL, |tside|::TYPE_U64, 2, 0, 1);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 4,
+        spec_id: 1,
+        return_type: |tside|::TYPE_U64,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    // An ordinary declaration with an identical type cannot stand in for the requirement.
+    program.insts[2].arg_a = 3;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    program.insts[2].arg_a = 2;
+    program.args[0] = flag;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    program.args[0] = result;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.args[0] = value;
+    program.insts[2].imm_u64 = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    program.insts[2].imm_u64 = 1;
+    program.insts[2].type_id = |tside|::TYPE_BOOL;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+}
+
 public machine test_signed_exact_arithmetic_boundaries()
     satisfies CheckLoweredTests::run
     crashes? Trap

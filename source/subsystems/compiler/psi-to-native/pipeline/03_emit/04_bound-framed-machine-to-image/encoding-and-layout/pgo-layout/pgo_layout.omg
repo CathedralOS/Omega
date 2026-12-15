@@ -835,7 +835,7 @@ machine seed_cond_fallthrough_loop(
                 true -> seed_cond_fallthrough_loop(blocks, block_count, idx + 1u64, following, preceding),
                 false -> {
                     let fall: u64 = b.fallthrough;
-                    match fall == 0u64 || fall == idx || fall >= block_count || preceding[fall] != NONE_IDX {
+                    match fall == 0u64 || fall == idx || fall >= block_count || preceding[fall] != NONE_IDX || chain_head_loop(preceding, idx, block_count) == fall {
                         true -> false,
                         false -> {
                             following[idx] = fall;
@@ -1020,7 +1020,7 @@ machine emit_chain_loop(
     ensures result >= order_len && result <= order.length
     terminates by order.length - order_len
 {
-    transition (cur == NONE_IDX || cur >= following.length || cur >= placed.length || order_len >= order.length) {
+    transition (cur == NONE_IDX || cur >= following.length || cur >= placed.length || order_len >= order.length || placed[cur]) {
         true -> order_len,
         false -> {
             order[order_len] = cur;
@@ -1353,6 +1353,39 @@ machine count_true_loop(
     }
 }
 
+machine blocks_terminators_valid(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires block_count <=
+    blocks.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> true,
+        true -> {
+            let b: BlockSummary = blocks[idx];
+            let ok: bool = match b.term_kind == TERM_NONE {
+                true -> true,
+                false ->
+                    match b.term_kind == TERM_JUMP {
+                        true -> b.taken_or_jump < block_count,
+                        false ->
+                            match b.term_kind == TERM_COND {
+                                true -> b.taken_or_jump < block_count && b.fallthrough < block_count,
+                                false -> false
+                            }
+                    }
+            };
+            match ok {
+                true -> blocks_terminators_valid(blocks, block_count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine compute_pgo_block_layout(
     blocks: @[BlockSummary],
     block_count: u64,
@@ -1392,128 +1425,148 @@ public machine compute_pgo_block_layout(
         && block_count <= placed_scratch.length
         && block_count <= order_out.length
 {
-    match block_count == 1u64 {
-        true -> {
-            let entry_block: BlockSummary = blocks[0];
-            let entry_self_loop: bool = (entry_block.term_kind == TERM_JUMP && entry_block.taken_or_jump == 0u64) || (entry_block.term_kind == TERM_COND
-                && (entry_block.taken_or_jump == 0u64 || entry_block.fallthrough == 0u64));
-            is_cold[0] = false;
-            in_loop[0] = entry_self_loop;
-            dfs_state[0] = 2u8;
-            following[0] = NONE_IDX;
-            preceding[0] = NONE_IDX;
-            flipped_out[0] = false;
-            placed_scratch[0] = true;
-            order_out[0] = 0u64;
-            let loop_count: u64 = match entry_self_loop {
-                true -> 1u64,
-                false -> 0u64
-            };
-            LayoutResult {
-                order_len: 1u64,
+    match !blocks_terminators_valid(blocks, block_count, 0u64) {
+        true -> LayoutResult {
+                order_len: 0u64,
                 flipped_count: 0u64,
                 cold_count: 0u64,
-                loop_block_count: loop_count
-            }
-        },
-        false -> {
-            let any_cold: bool = seed_cold_loop(blocks, block_count, 0u64, is_cold, in_loop, dfs_state, false);
-            match any_cold {
+                loop_block_count: 0u64
+            },
+        false ->
+            match block_count == 1u64 {
                 true -> {
-                    cold_fixpoint_loop(blocks, block_count, is_cold, block_count);
-                },
-                false -> {}
-            };
-            dfs_state[0] = 1u8;
-            dfs_node[0] = 0u64;
-            dfs_edge[0] = 0u8;
-            let dfs_budget: u64 = match block_count <= 4611686018427387903u64 {
-                true -> block_count * 4u64,
-                false -> 18446744073709551615u64
-            };
-            let back_count: u64 = dfs_back_edges_loop(blocks, block_count, dfs_state, dfs_node, dfs_edge, 1u64, back_tails, back_headers, 0u64, dfs_budget);
-            match back_count > 0u64 {
-                true -> {
-                    mark_all_loops_loop(blocks, block_count, back_tails, back_headers, back_count, 0u64, in_loop, loop_queue);
-                },
-                false -> {}
-            };
-            match profile_count > 0u64 {
-                true -> {
-                    apply_empirical_cold_loop(blocks, block_count, profile, profile_count, 1u64, is_cold);
-                },
-                false -> {}
-            };
-
-            init_chains_loop(blocks, block_count, 0u64, following, preceding, flipped_out, placed_scratch);
-            let seeded_ok: bool = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
-            match !seeded_ok {
-                true ->
+                    let entry_block: BlockSummary = blocks[0];
+                    let entry_self_loop: bool = (entry_block.term_kind == TERM_JUMP && entry_block.taken_or_jump == 0u64) || (entry_block.term_kind == TERM_COND
+                        && (entry_block.taken_or_jump == 0u64 || entry_block.fallthrough == 0u64));
+                    is_cold[0] = false;
+                    in_loop[0] = entry_self_loop;
+                    dfs_state[0] = 2u8;
+                    following[0] = NONE_IDX;
+                    preceding[0] = NONE_IDX;
+                    flipped_out[0] = false;
+                    placed_scratch[0] = true;
+                    order_out[0] = 0u64;
+                    let loop_count: u64 = match entry_self_loop {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
                     LayoutResult {
-                        order_len: 0u64,
+                        order_len: 1u64,
                         flipped_count: 0u64,
-                        cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
-                        loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
-                    },
+                        cold_count: 0u64,
+                        loop_block_count: loop_count
+                    }
+                },
                 false -> {
-                    let f_len: u64 = collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, flip_cands, 0u64);
-                    match f_len > 1u64 {
+                    let any_cold: bool = seed_cold_loop(blocks, block_count, 0u64, is_cold, in_loop, dfs_state, false);
+                    match any_cold {
                         true -> {
-                            sort_flip_cands_heapsort(flip_cands, f_len);
+                            cold_fixpoint_loop(blocks, block_count, is_cold, block_count);
                         },
                         false -> {}
                     };
-                    let flips: u64 = match f_len == 0u64 {
-                        true -> 0u64,
-                        false -> apply_flips_loop(flip_cands, f_len, 0u64, block_count, following, preceding, flipped_out, 0u64)
+                    dfs_state[0] = 1u8;
+                    dfs_node[0] = 0u64;
+                    dfs_edge[0] = 0u8;
+                    let dfs_budget: u64 = match block_count <= 4611686018427387903u64 {
+                        true -> block_count * 4u64,
+                        false -> 18446744073709551615u64
+                    };
+                    let back_count: u64 = dfs_back_edges_loop(
+                        blocks,
+                        block_count,
+                        dfs_state,
+                        dfs_node,
+                        dfs_edge,
+                        1u64,
+                        back_tails,
+                        back_headers,
+                        0u64,
+                        dfs_budget
+                    );
+                    match back_count > 0u64 {
+                        true -> {
+                            mark_all_loops_loop(blocks, block_count, back_tails, back_headers, back_count, 0u64, in_loop, loop_queue);
+                        },
+                        false -> {}
+                    };
+                    match profile_count > 0u64 {
+                        true -> {
+                            apply_empirical_cold_loop(blocks, block_count, profile, profile_count, 1u64, is_cold);
+                        },
+                        false -> {}
                     };
 
-                    let j_len: u64 = collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, jump_cands, 0u64);
-                    match j_len > 1u64 {
-                        true -> {
-                            sort_jump_cands_heapsort(jump_cands, j_len);
-                        },
-                        false -> {}
-                    };
-                    match j_len > 0u64 {
-                        true -> {
-                            apply_jumps_loop(jump_cands, j_len, 0u64, block_count, is_cold, following, preceding);
-                        },
-                        false -> {}
-                    };
+                    init_chains_loop(blocks, block_count, 0u64, following, preceding, flipped_out, placed_scratch);
+                    let seeded_ok: bool = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
+                    match !seeded_ok {
+                        true ->
+                            LayoutResult {
+                                order_len: 0u64,
+                                flipped_count: 0u64,
+                                cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
+                                loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+                            },
+                        false -> {
+                            let f_len: u64 = collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, flip_cands, 0u64);
+                            match f_len > 1u64 {
+                                true -> {
+                                    sort_flip_cands_heapsort(flip_cands, f_len);
+                                },
+                                false -> {}
+                            };
+                            let flips: u64 = match f_len == 0u64 {
+                                true -> 0u64,
+                                false -> apply_flips_loop(flip_cands, f_len, 0u64, block_count, following, preceding, flipped_out, 0u64)
+                            };
 
-                    let after_entry: u64 = emit_chain_loop(following, 0u64, order_out, 0u64, placed_scratch);
-                    let after_warm: u64 = match after_entry >= block_count {
-                        true -> after_entry,
-                        false ->
-                            emit_warm_chains_loop(
-                                blocks,
-                                block_count,
-                                profile,
-                                profile_count,
-                                is_cold,
-                                in_loop,
-                                following,
-                                preceding,
-                                order_out,
-                                after_entry,
-                                block_count - after_entry,
-                                placed_scratch
-                            )
-                    };
-                    let final_len: u64 = match after_warm >= block_count {
-                        true -> after_warm,
-                        false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, 1u64, order_out, after_warm, placed_scratch)
-                    };
-                    LayoutResult {
-                        order_len: final_len,
-                        flipped_count: flips,
-                        cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
-                        loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+                            let j_len: u64 = collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, jump_cands, 0u64);
+                            match j_len > 1u64 {
+                                true -> {
+                                    sort_jump_cands_heapsort(jump_cands, j_len);
+                                },
+                                false -> {}
+                            };
+                            match j_len > 0u64 {
+                                true -> {
+                                    apply_jumps_loop(jump_cands, j_len, 0u64, block_count, is_cold, following, preceding);
+                                },
+                                false -> {}
+                            };
+
+                            let after_entry: u64 = emit_chain_loop(following, 0u64, order_out, 0u64, placed_scratch);
+                            let after_warm: u64 = match after_entry >= block_count {
+                                true -> after_entry,
+                                false ->
+                                    emit_warm_chains_loop(
+                                        blocks,
+                                        block_count,
+                                        profile,
+                                        profile_count,
+                                        is_cold,
+                                        in_loop,
+                                        following,
+                                        preceding,
+                                        order_out,
+                                        after_entry,
+                                        block_count - after_entry,
+                                        placed_scratch
+                                    )
+                            };
+                            let final_len: u64 = match after_warm >= block_count {
+                                true -> after_warm,
+                                false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, 1u64, order_out, after_warm, placed_scratch)
+                            };
+                            LayoutResult {
+                                order_len: final_len,
+                                flipped_count: flips,
+                                cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
+                                loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -1582,17 +1635,11 @@ public machine propagate_cold_blocks_kahn_worklist(
                         },
                     false ->
                         match summary.term_kind == TERM_COND {
-                            true -> {
-                                let t_ok: u64 = match summary.taken_or_jump < n {
-                                    true -> 1u64,
+                            true ->
+                                match summary.taken_or_jump < n && summary.fallthrough < n {
+                                    true -> 2u64,
                                     false -> 0u64
-                                };
-                                let f_ok: u64 = match summary.fallthrough < n {
-                                    true -> 1u64,
-                                    false -> 0u64
-                                };
-                                t_ok + f_ok
-                            },
+                                },
                             false -> 0u64
                         }
                 };
@@ -1646,7 +1693,7 @@ public machine propagate_cold_blocks_kahn_worklist(
                         bump_count(p_counts, n, summary.taken_or_jump);
                     },
                     false ->
-                        match summary.term_kind == TERM_COND {
+                        match summary.term_kind == TERM_COND && summary.taken_or_jump < n && summary.fallthrough < n {
                             true -> {
                                 bump_count(p_counts, n, summary.taken_or_jump);
                                 bump_count(p_counts, n, summary.fallthrough);
@@ -1749,7 +1796,7 @@ public machine propagate_cold_blocks_kahn_worklist(
                         write_pred_edge(cursors, p_targets, n, blk, summary.taken_or_jump);
                     },
                     false ->
-                        match summary.term_kind == TERM_COND {
+                        match summary.term_kind == TERM_COND && summary.taken_or_jump < n && summary.fallthrough < n {
                             true -> {
                                 write_pred_edge(cursors, p_targets, n, blk, summary.taken_or_jump);
                                 write_pred_edge(cursors, p_targets, n, blk, summary.fallthrough);

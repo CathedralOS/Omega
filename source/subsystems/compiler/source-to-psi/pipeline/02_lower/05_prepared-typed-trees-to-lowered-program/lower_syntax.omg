@@ -1030,13 +1030,22 @@ machine finish_lower_expr(
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
                                 },
                                 |exprs|::ExpressionNode::Call { value } -> {
-                                    let spec_id: u32 = prepared.call_spec_ids[slot];
-                                    match spec_id == |pside|::SPEC_NONE {
+                                    let target: |pside|::CallTarget = prepared.calls[slot].target;
+                                    let id: u32 = match target {
+                                        |pside|::CallTarget::Machine { spec } -> spec,
+                                        |pside|::CallTarget::Boundary { symbol } -> symbol,
+                                        |pside|::CallTarget::Missing -> |pside|::closed_call_spec(prepared, val_map.owner_spec, slot)
+                                    };
+                                    match id == 0 {
                                         true -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0u32);
                                             |lpir|::VALUE_NONE
                                         },
                                         false -> {
+                                            let opcode: u8 = match target in |pside|::CallTarget::Boundary {
+                                                true -> |lpir|::OP_BOUNDARY_CALL,
+                                                false -> |lpir|::OP_CALL
+                                            };
                                             let signature: u32 = match value.callee.arena_index != 0 {
                                                 true -> get_expr_type(typed, value.callee),
                                                 false -> get_sym_type(typed, resolved.expr_syms[slot])
@@ -1050,7 +1059,7 @@ machine finish_lower_expr(
                                                 val_map,
                                                 program
                                             );
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CALL, expr_ty, spec_id, args_start, value.arguments.count as u64)
+                                            |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
                                         }
                                     }
                                 },
