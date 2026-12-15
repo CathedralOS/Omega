@@ -6644,4 +6644,23 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     mutable bad_regs: [|ba|::BindingRegister; 2] = regs_ok;
     bad_regs[1u64].definition_count = 2u32;
     require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @bad_regs[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
+
+    // The register summary and the instruction must describe the same copy.
+    mutable changed_copy: [|ba|::BindingRegister; 2] = regs_ok;
+    changed_copy[1u64].copy_source = 1u32;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_copy[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+    changed_copy[1u64].copy_source = 0u32;
+    changed_copy[1u64].has_copy = false;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_copy[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+
+    mutable changed_call: [|ba|::BindingRegister; 2] = regs_ok;
+    changed_call[0u64].has_copy = true;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_call[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+    changed_call[0u64].has_copy = false;
+    changed_call[0u64].has_literal = true;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_call[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
+
+    mutable changed_class: [|ba|::RegisterOriginMeta; 2] = origins_ok;
+    changed_class[1u64].class_id = 1u16;
+    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @changed_class[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
 }
