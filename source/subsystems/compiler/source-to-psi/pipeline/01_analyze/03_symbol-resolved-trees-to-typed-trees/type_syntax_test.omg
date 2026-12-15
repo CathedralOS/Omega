@@ -822,19 +822,47 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
 
-    // `contracts_and_signatures` membership carrier conflict negative twin.
-    let empty_m_params: [|run_call|::MachineFamilyParamRow; 0] = [];
-    let empty_f_params: [|run_call|::FamilySignatureParamRow; 0] = [];
+    // An ordinary callable must close its type parameter before construction.
+    let machine_parameters: [|run_call|::MachineFamilyParamRow; 1] = [|run_call|::MachineFamilyParamRow { param_kind: |run_call|::TRAIT_PARAM_TYPE, carrier_id: 0u32 }];
+    let empty_family: [|run_call|::FamilySignatureParamRow; 0] = [];
+    let empty_holders: [|mem_doms|::HolderCarrierRow; 0] = [];
+    let empty_lookups: [|mem_doms|::CarrierDomainLookupRow; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(|call_item|::validate_callable_family_and_membership(
+        1u64,
+        @machine_parameters[..],
+        @empty_family[..],
+        @empty_holders[..],
+        @empty_lookups[..],
+        0u32,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(!|call_item|::validate_callable_family_and_membership(
+        0u64,
+        @machine_parameters[..],
+        @empty_family[..],
+        @empty_holders[..],
+        @empty_lookups[..],
+        0u32,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    require_ok(typed.refusal.expected_type == |run_call|::FAMILY_CHECK_ARITY_MISMATCH);
+
+    // Membership carrier conflict with a fully closed selection.
     let bad_holders: [|mem_doms|::HolderCarrierRow; 2] = [
         |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 1u64 },
         |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 2u64 }
     ];
-    let empty_lookups: [|mem_doms|::CarrierDomainLookupRow; 0] = [];
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(!|call_item|::validate_callable_family_and_membership(
-        0u64,
-        @empty_m_params[..],
-        @empty_f_params[..],
+        1u64,
+        @machine_parameters[..],
+        @empty_family[..],
         @bad_holders[..],
         @empty_lookups[..],
         0u32,

@@ -697,33 +697,21 @@ pub(crate) fn prepare_named_value(
             .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(program.expression_table.source_span(value)));
     }
-    let (static_arguments, lifetime_arguments) = if path.static_application.is_valid() {
-        let applied = program
+    let authored = if path.static_application.is_valid() {
+        program
             .expression_table
             .static_member(path.static_application)
             .ok_or_else(|| {
                 Diagnostic::error("applied named machine value lost its static application")
                     .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                     .with_source_span(program.expression_table.source_span(value))
-            })?;
-        match applied.application.as_deref() {
-            Some(app) => (
-                if app.arguments.is_empty() {
-                    Vec::new()
-                } else {
-                    app.arguments.to_vec()
-                },
-                if app.lifetime_arguments.is_empty() {
-                    Vec::new()
-                } else {
-                    app.lifetime_arguments.to_vec()
-                },
-            ),
-            None => (Vec::new(), Vec::new()),
-        }
+            })?
+            .application
+            .as_deref()
     } else {
-        (Vec::new(), Vec::new())
+        None
     };
+    let static_argument_count = authored.map_or(0, |application| application.arguments.len());
     let family = if program
         .runtime_callable_contract(contract)
         .signature
@@ -738,26 +726,30 @@ pub(crate) fn prepare_named_value(
                 .with_source_span(program.expression_table.source_span(value))
         })?
     };
-    let family_params = family.as_ref().map_or(0, |family| family.parameters.len());
-    let machine_params_owned = (!machine.conformance_bounds.is_empty())
-        .then(|| program.machine_callable_parameters(machine));
-    let machine_param_count = machine_params_owned
+    let family_parameters = family
         .as_ref()
-        .map_or_else(|| program.machine_type_parameters(machine).len(), Vec::len);
-    if machine_param_count != static_arguments.len() + family_params {
+        .map_or(&[][..], |family| family.parameters.as_slice());
+    let parameter_count = program.machine_callable_parameter_count(machine);
+    if parameter_count.checked_sub(static_argument_count) != Some(family_parameters.len()) {
         return Err(Diagnostic::error(
             "runtime machine value requires every static argument closed before construction",
         )
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
-    if let Some(family) = &family {
-        let check_param = |machine_param: &typed::data::TypeParameter,
-                           family_param: &typed::finite_family::FiniteFamilyParameter|
-         -> Result<(), Diagnostic> {
-            let (machine_is_const, machine_ty) = match machine_param.kind {
-                typed::data::TypeParameterKind::Const { type_reference } => (true, type_reference),
-                typed::data::TypeParameterKind::Value { type_reference } => (false, type_reference),
+    if !family_parameters.is_empty() {
+        let declared = program.machine_type_parameters(machine);
+        for (family_index, family_parameter) in family_parameters.iter().enumerate() {
+            // Remaining slots beyond the declared rows are implementation evidence.
+            let parameter = declared.get(static_argument_count + family_index);
+            let (machine_is_const, machine_type) = match parameter.map(|parameter| &parameter.kind)
+            {
+                Some(typed::data::TypeParameterKind::Const { type_reference }) => {
+                    (true, *type_reference)
+                }
+                Some(typed::data::TypeParameterKind::Value { type_reference }) => {
+                    (false, *type_reference)
+                }
                 _ => {
                     return Err(Diagnostic::error(
                         "finite-family machine value requires matching value or `const` parameters",
@@ -766,37 +758,19 @@ pub(crate) fn prepare_named_value(
                     .with_source_span(program.expression_table.source_span(value)));
                 }
             };
-            if machine_is_const && !family_param.is_const {
+            if machine_is_const && !family_parameter.is_const {
                 return Err(Diagnostic::error(
                     "a `const`-only machine cannot satisfy a runtime-capable finite value family",
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
             }
-            if program.finite_family_carrier(machine_ty) != Some(family_param.carrier) {
+            if program.finite_family_carrier(machine_type) != Some(family_parameter.carrier) {
                 return Err(Diagnostic::error(
                     "machine value parameter type does not match the callable signature",
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
-            }
-            Ok(())
-        };
-        if let Some(machine_params) = &machine_params_owned {
-            for (machine_param, family_param) in machine_params[static_arguments.len()..]
-                .iter()
-                .zip(&family.parameters)
-            {
-                check_param(machine_param, family_param)?;
-            }
-        } else {
-            for (machine_param, family_param) in program
-                .machine_type_parameters(machine)
-                .iter()
-                .skip(static_arguments.len())
-                .zip(&family.parameters)
-            {
-                check_param(machine_param, family_param)?;
             }
         }
     }
@@ -842,51 +816,39 @@ pub(crate) fn prepare_named_value(
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
-    let names = if path.members.is_empty() {
-        Vec::new()
-    } else {
-        program
+    let selected = StaticMachineArgument {
+        path: program
             .expression_table
             .name_path_members(path.members)
-            .to_vec()
-    };
-    let selected = StaticMachineArgument {
-        path: names.into_boxed_slice(),
+            .into(),
         symbol: entry.symbol,
         requirement_binding: requirement_binding.clone(),
         ..Default::default()
     };
     let target = machine.symbol;
     let target_name = machine.name.clone();
-    let lifetime_bindings =
-        (!lifetime_arguments.is_empty() && !machine.lifetime_parameters.is_empty()).then(|| {
-            machine
-                .lifetime_parameters
-                .iter()
-                .zip(lifetime_arguments.iter())
-                .map(|(parameter, argument)| {
-                    typed::static_applications::StaticMachineLifetimeBinding {
-                        parameter: parameter.clone(),
-                        argument: argument.clone(),
-                    }
-                })
-                .collect::<Vec<_>>()
-        });
-    let application = program.expression_table.retain_static_machine_application(
+    // The names borrow both the declaration and the source expression. Own
+    // only the paired bindings before appending to the expression table.
+    let lifetime_arguments =
+        authored.map_or(&[][..], |application| &application.lifetime_arguments);
+    let lifetime_bindings = machine
+        .lifetime_parameters
+        .iter()
+        .zip(lifetime_arguments)
+        .map(
+            |(parameter, argument)| typed::static_applications::StaticMachineLifetimeBinding {
+                parameter: parameter.clone(),
+                argument: argument.clone(),
+            },
+        )
+        .collect::<Vec<_>>();
+    let application = program.expression_table.retain_named_machine_application(
+        path.static_application,
+        lexical_owner,
         target,
         target_name,
-        &static_arguments,
+        lifetime_bindings.into_iter(),
     );
-    if let Some(bindings) = lifetime_bindings {
-        program
-            .expression_table
-            .set_static_machine_application_lifetimes(application, target, &bindings);
-    }
-    let row = program
-        .expression_table
-        .static_machine_application_mut(application);
-    row.lexical_owner = lexical_owner;
-    row.binding_declaration = target;
     let mut first_late_segment = None;
     let mut extra_late_segments = Vec::new();
     for occurrence in program

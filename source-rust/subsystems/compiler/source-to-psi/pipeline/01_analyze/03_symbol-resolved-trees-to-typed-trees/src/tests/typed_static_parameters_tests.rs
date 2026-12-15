@@ -6,6 +6,94 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::{RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
 
 #[test]
+fn named_callable_requires_all_static_arguments_without_a_finite_family() {
+    let source = "data Reader = machine() -> u32 reaches none;
+         machine read<Storage, Element>() -> u32 { 1u32 }
+         machine select_reader() -> Reader { read::<u64, u32> }";
+    let resolved = crate::resolve_fixture(source);
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let declaration = typed.realized_machine_named("read").unwrap().symbol;
+    let owner = typed
+        .realized_machine_named("select_reader")
+        .unwrap()
+        .symbol;
+    let table = &typed.expression_table;
+    let (application, _) = table
+        .static_machine_applications()
+        .find(|(_, row)| row.binding_declaration == declaration && row.lexical_owner == owner)
+        .expect("closed reader selection");
+    let arguments = table.static_machine_application_arguments(application);
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments[0].path[0].as_str(), "u64");
+    assert_eq!(arguments[1].path[0].as_str(), "u32");
+
+    let open = crate::resolve_fixture(&source.replace("read::<u64, u32>", "read::<u64>"));
+    let error = crate::lower_symbol_resolved_trees(&open).expect_err("missing Element");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::RuntimeCallableInvalid
+        ))
+    );
+    assert!(error.message.contains("every static argument closed"));
+}
+
+#[test]
+fn named_callable_checks_the_family_after_the_closed_prefix() {
+    let source = "data Reader = machine<Width: u32>() -> u32
+             requires Width == 16 || Width == 32 reaches none;
+         machine read<Storage, Width: u32>() -> u32 { Width }
+         machine select_reader() -> Reader { read::<u64> }";
+    let resolved = crate::resolve_fixture(source);
+    crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let restricted =
+        crate::resolve_fixture(&source.replace("Storage, Width", "Storage, const Width"));
+    let error =
+        crate::lower_symbol_resolved_trees(&restricted).expect_err("runtime-capable family");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::RuntimeCallableInvalid
+        ))
+    );
+    assert!(error.message.contains("`const`-only machine"));
+}
+
+#[test]
+fn named_callable_counts_only_distinct_additional_evidence_binders() {
+    use crate::source_state::{data::TypeParameterKind, machine::GenericConformanceBound};
+    let resolved =
+        crate::resolve_fixture("machine read<Storage>() {} machine provide<Policy>() {}");
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let mut reader = typed.realized_machine_named("read").unwrap().clone();
+    let provider = typed.realized_machine_named("provide").unwrap();
+    let bound = |machine| {
+        let parameter = typed.machine_type_parameters(machine).first().unwrap();
+        GenericConformanceBound {
+            binder: parameter.symbol,
+            binder_name: parameter.name.clone(),
+            trait_symbol: symbols::SymbolHandle::invalid(),
+            trait_name: Default::default(),
+            lifetime_arguments: Vec::new(),
+            arguments: Vec::new(),
+        }
+    };
+    reader.conformance_bounds = vec![bound(&reader), bound(provider), bound(provider)];
+    let parameters = typed.machine_callable_parameters(&reader);
+    assert_eq!(parameters.len(), 2);
+    assert_eq!(
+        typed.machine_callable_parameter_count(&reader),
+        parameters.len()
+    );
+    assert_eq!(parameters[0].name.as_str(), "Storage");
+    assert_eq!(parameters[1].name.as_str(), "Policy");
+    assert!(matches!(
+        parameters[1].kind,
+        TypeParameterKind::Implementation
+    ));
+}
+
+#[test]
 fn pinned_call_lifetimes_keep_statement_and_expression_operands_in_order() {
     let resolved = crate::resolve_fixture(
         "machine consume<'storage, 'view, Value>() {}
