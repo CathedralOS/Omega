@@ -54,7 +54,7 @@ pub(crate) mod egraph;
 mod encoded_cost_tests;
 mod entry_ranges;
 #[cfg(feature = "dag-trial")]
-mod trial;
+pub(crate) mod trial;
 pub(crate) use entry_ranges::EntryRanges;
 #[cfg(test)]
 mod entry_tests;
@@ -495,10 +495,15 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 gpr64_class,
             );
             #[cfg(feature = "dag-trial")]
-            let decision =
-                trial::Decision::begin(function.machine.get(), block_idx, start, region_slice);
+            {
+                scratch.decision =
+                    trial::Decision::begin(function.machine.get(), block_idx, start, region_slice);
+            }
             #[cfg(feature = "dag-trial")]
-            let trial_model = decision.as_ref().map(|control| control.model(*model));
+            let trial_model = scratch
+                .decision
+                .as_ref()
+                .map(|control| control.model(*model));
             #[cfg(feature = "dag-trial")]
             let model = trial_model.as_ref().unwrap_or(model);
             let mut solve =
@@ -526,8 +531,6 @@ pub(crate) fn optimize_function_aegraph_with_model(
                         trace.then_some(&mut profile),
                         #[cfg(feature = "dag-bytes")]
                         trace.then_some(&mut capture),
-                        #[cfg(feature = "dag-trial")]
-                        decision.as_ref(),
                     )
                 };
             // Charge the fallback after local optimization. A fold must save
@@ -607,7 +610,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 }
             }
             #[cfg(feature = "dag-trial")]
-            if let Some(control) = decision.as_ref() {
+            if let Some(control) = scratch.decision.as_ref() {
                 control.outcome(selected.as_ref().map(|(rows, _)| rows.as_slice()));
             }
             previous_end = end;
@@ -660,8 +663,6 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut RegionScratch::new(vreg_cap),
                 Some(&mut profile),
                 #[cfg(feature = "dag-bytes")]
-                None,
-                #[cfg(feature = "dag-trial")]
                 None,
             );
         }
@@ -1582,6 +1583,8 @@ fn is_pure_aegraph_inst(
 /// Hoisted per-function scratch buffers reused across all pure regions, resetting
 /// only the `touched_vregs` indices in O(|region|) instead of O(vreg_cap) per region.
 struct RegionScratch {
+    #[cfg(feature = "dag-trial")]
+    decision: Option<trial::Decision>,
     internal_uses: Vec<u32>,
     defined_in_region: Vec<bool>,
     vreg_to_class: Vec<Option<EClassId>>,
@@ -1599,6 +1602,8 @@ struct RegionScratch {
 impl RegionScratch {
     fn new(vreg_cap: usize) -> Self {
         Self {
+            #[cfg(feature = "dag-trial")]
+            decision: None,
             internal_uses: vec![0u32; vreg_cap],
             defined_in_region: vec![false; vreg_cap],
             vreg_to_class: vec![None; vreg_cap],
@@ -1648,7 +1653,6 @@ fn optimize_pure_region(
     scratch: &mut RegionScratch,
     #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
     #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
-    #[cfg(feature = "dag-trial")] decision: Option<&trial::Decision>,
 ) -> Option<(Vec<SelectedInstruction>, i64)> {
     scratch.reset_touched();
 
@@ -1691,7 +1695,11 @@ fn optimize_pure_region(
                 capture.empty();
             }
             #[cfg(feature = "dag-trial")]
-            if decision.is_some_and(|control| !control.inspect(model.arch, region, &[], true)) {
+            if scratch
+                .decision
+                .as_ref()
+                .is_some_and(|control| !control.inspect(model.arch, region, &[], true))
+            {
                 return None;
             }
             return Some((Vec::new(), 0));
@@ -2840,7 +2848,7 @@ fn optimize_pure_region(
         _ => wins_tie(),
     };
     #[cfg(feature = "dag-trial")]
-    let improved = decision.map_or(improved, |control| {
+    let improved = scratch.decision.as_ref().map_or(improved, |control| {
         control.inspect(model.arch, region, &emitted, improved)
     });
     if !improved {

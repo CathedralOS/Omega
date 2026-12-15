@@ -1,5 +1,5 @@
 //! Diagnostic-only control of individual graph decisions. Each compiler
-//! process uses one immutable treatment, independent of worker order.
+//! probe uses one immutable treatment, independent of worker order.
 use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
 use std::sync::OnceLock;
 
@@ -47,9 +47,14 @@ impl Trial {
     }
 }
 
+/// Install a single comparison in the current compiler worker pool.
+pub fn begin_graph_trial(value: &str) -> Option<worker_budget::Experiment> {
+    worker_budget::begin_experiment(std::sync::Arc::new(Trial::parse(value)?))
+}
+
 pub(super) struct Decision {
     key: String,
-    mode: &'static str,
+    mode: String,
     width: usize,
 }
 
@@ -61,13 +66,16 @@ impl Decision {
         region: &[SelectedInstruction],
     ) -> Option<Self> {
         static TRIAL: OnceLock<Option<Trial>> = OnceLock::new();
-        let trial = TRIAL
-            .get_or_init(|| {
-                std::env::var_os("OMEGA_DAG_TRIAL").map(|value| {
-                    Trial::parse(&value.to_string_lossy()).expect("invalid OMEGA_DAG_TRIAL")
+        let scoped = worker_budget::experiment::<Trial>();
+        let trial = scoped.as_deref().or_else(|| {
+            TRIAL
+                .get_or_init(|| {
+                    std::env::var_os("OMEGA_DAG_TRIAL").map(|value| {
+                        Trial::parse(&value.to_string_lossy()).expect("invalid OMEGA_DAG_TRIAL")
+                    })
                 })
-            })
-            .as_ref()?;
+                .as_ref()
+        })?;
         // The digest guards against changes to the input at the same offset.
         // Compare the full rows too when pairing separate compiler runs.
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -85,14 +93,14 @@ impl Decision {
         };
         Some(Self {
             key,
-            mode,
+            mode: mode.to_owned(),
             width: region.len(),
         })
     }
 
     pub(super) fn model(&self, mut model: TargetCostModel) -> TargetCostModel {
         let search = &mut model.search;
-        match self.mode {
+        match self.mode.as_str() {
             "heuristic" | "exact" | "revisit" => {
                 search.exact = self.mode == "exact";
                 search.revisit = self.mode == "revisit";
@@ -157,14 +165,14 @@ mod tests {
         let arch = Architecture::X86_64;
         let alternative = Decision {
             key: "1.2.3.4.5".into(),
-            mode: "alternative",
+            mode: "alternative".into(),
             width: 0,
         };
         assert!(alternative.inspect(arch, &[], &[], false));
         for mode in ["observe", "keep", "heuristic", "extended"] {
             let control = Decision {
                 key: "1.2.3.4.5".into(),
-                mode,
+                mode: mode.into(),
                 width: 0,
             };
             assert!(!control.inspect(arch, &[], &[], false));

@@ -14,6 +14,8 @@ Two consumers can also drop the same intermediate together. For example, `2 * in
 
 ## Encoded size and latency
 
+[Production F](production_f.md) follows specific decisions through spills, encoding and alignment on Dungeon and Squalr.
+
 Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
 
 ## Comparing Omega and NOLTIS on the same tiles

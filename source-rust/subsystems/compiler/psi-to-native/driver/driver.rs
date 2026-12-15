@@ -135,31 +135,61 @@ pub(crate) fn compile(
                     | Optimization::SimultaneousObstructionCoverage
             )
         });
+    let probe = || {
+        let mut receipts = Vec::new();
+        let trial = NativeCompileRequest {
+            policy_source: request.policy_source,
+            suppliers: request.suppliers,
+            private_entry_ram: request.private_entry_ram,
+            installation_assumptions: request.installation_assumptions,
+            isolated_execution_grant: request.isolated_execution_grant,
+            terminal_authority_policy: request.terminal_authority_policy.clone(),
+            accepted_package_terminal_authority_permission_policy: request
+                .accepted_package_terminal_authority_permission_policy
+                .clone(),
+            terminal_authority_permission_policy: request
+                .terminal_authority_permission_policy
+                .clone(),
+            image_request: request.image_request.clone(),
+            retain_native_stage_inputs: false,
+            scalar_receipts: &mut receipts,
+        };
+        compile_once(retained, trial, &Default::default())
+    };
+    #[cfg(feature = "graph-probes")]
+    if let Some(modes) = std::env::var_os("OMEGA_GRAPH_PROBES") {
+        use native_artifact::RequestedNativeArtifact;
+        if enabled {
+            return Err(vec![Diagnostic::error(
+                "graph probes cannot share the spill comparison",
+            )]);
+        }
+        for mode in modes.to_string_lossy().split_whitespace() {
+            let _scope = selected_rewrites::begin_graph_trial(mode).ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "invalid graph trial or unavailable worker pool",
+                )]
+            })?;
+            eprintln!("probe begin {mode}");
+            let (image, _) = probe()?;
+            let bytes = match image.parts().0 {
+                RequestedNativeArtifact::Direct(artifact) => &artifact.image().output().bytes[..],
+                RequestedNativeArtifact::DynamicElf(artifact) => {
+                    &artifact.image().output().bytes[..]
+                }
+                RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes(),
+            };
+            eprintln!(
+                "probe end {mode} {} {}",
+                bytes.len(),
+                wire::crypto::blake3::hash(bytes)
+            );
+        }
+    }
     if enabled {
         let state = std::sync::Arc::new(optimization_core::emission::Comparison::default());
         if let Some(guard) = worker_budget::begin_experiment(state.clone()) {
-            let probe = || {
-                let mut receipts = Vec::new();
-                let trial = NativeCompileRequest {
-                    policy_source: request.policy_source,
-                    suppliers: request.suppliers,
-                    private_entry_ram: request.private_entry_ram,
-                    installation_assumptions: request.installation_assumptions,
-                    isolated_execution_grant: request.isolated_execution_grant,
-                    terminal_authority_policy: request.terminal_authority_policy.clone(),
-                    accepted_package_terminal_authority_permission_policy: request
-                        .accepted_package_terminal_authority_permission_policy
-                        .clone(),
-                    terminal_authority_permission_policy: request
-                        .terminal_authority_permission_policy
-                        .clone(),
-                    image_request: request.image_request.clone(),
-                    retain_native_stage_inputs: false,
-                    scalar_receipts: &mut receipts,
-                };
-                compile_once(retained, trial, &Default::default()).is_ok()
-            };
-            if probe() && state.baseline() && probe() {
+            if probe().is_ok() && state.baseline() && probe().is_ok() {
                 let results = state.finish();
                 guard.publish();
                 for (id, c, o) in results {
