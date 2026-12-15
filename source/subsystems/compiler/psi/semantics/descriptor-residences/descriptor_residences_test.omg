@@ -283,4 +283,40 @@ machine compact_reachable_flow_subgraph_test()
         @mutable local_targets[..]
     );
     assert_true(!broken_res.ok);
+
+    // Negative twin: 1-slot stack overflows when expanding node 2 -> [3, 1] and must fail closed.
+    let stack_ovf: |residences|::CompactSubgraphResult = |residences|::compact_reachable_flow_subgraph(
+        4u64,
+        2u64,
+        @global_offsets[..],
+        @global_targets[..],
+        @mutable seen[..],
+        @mutable stack[0u64..1u64],
+        @mutable reachable_nodes[..],
+        @mutable remap[..],
+        @mutable local_offsets[..],
+        @mutable local_targets[..]
+    );
+    assert_true(!stack_ovf.ok);
+
+    // Negative twin: undersized local_targets must fail closed instead of silently dropping edges.
+    let targets_ovf: |residences|::CompactSubgraphResult = |residences|::compact_reachable_flow_subgraph(
+        4u64,
+        2u64,
+        @global_offsets[..],
+        @global_targets[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        @mutable reachable_nodes[..],
+        @mutable remap[..],
+        @mutable local_offsets[..],
+        @mutable local_targets[0u64..1u64]
+    );
+    assert_true(!targets_ovf.ok);
+
+    // Negative twin: malformed step edges span in compute_residence_live_mask widens to all 8 positions (255).
+    let bad_steps: [|residences|::ResidenceStepRow; 1] = [|residences|::ResidenceStepRow { observed_loc_mask: 0u64, defined_loc_mask: 0u64, may_escape: false, derivs_start: 0u64, derivs_len: 0u64, edges_start: 5u64, edges_len: 2u64 }];
+    let empty_derivs: [|residences|::ResidenceDerivRow; 0] = [];
+    let empty_edges: [|residences|::ResidenceEdgeRow; 0] = [];
+    assert_true(|residences|::compute_residence_live_mask(@bad_steps[..], @empty_derivs[..], @empty_edges[..], 0u64, 0u64, true) == 255u64);
 }

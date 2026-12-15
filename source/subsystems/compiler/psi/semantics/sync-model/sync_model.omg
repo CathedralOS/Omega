@@ -439,10 +439,10 @@ machine nodes_conflict(
         true -> true,
         false ->
             match a < node_count && b < node_count {
-                false -> false,
+                false -> true,
                 true ->
                     match node_count <= 256u64 {
-                        false -> false,
+                        false -> true,
                         true -> {
                             let forward: u64 = a * node_count + b;
                             let reverse: u64 = b * node_count + a;
@@ -621,9 +621,9 @@ machine lock_dfs_loop(
                                                 operation_id: step.operation_id
                                             },
                                         false ->
-                                            match cv == 0u64 && stack_len < stack_node.length {
+                                            match cv == 0u64 {
                                                 true ->
-                                                    match white_count > 0u64 && stack_rem + 256u64 * edges.length <= 66000000000u64 {
+                                                    match stack_len < stack_node.length && white_count > 0u64 && stack_rem + 256u64 * edges.length <= 66000000000u64 {
                                                         false -> unproved(),
                                                         true -> {
                                                             let next_w: u64 = white_count - 1u64;
@@ -1763,8 +1763,12 @@ public machine check_protocol_composition(
         false -> {
             let stuck: SyncFailure = classify_stuck_loop(participants, steps, @pc[..], 0, failure_ok());
             match stuck.cause == CAUSE_OK {
-                true -> result,
-                false -> stuck
+                false -> stuck,
+                true ->
+                    match result.cause != CAUSE_OK {
+                        true -> result,
+                        false -> unproved()
+                    }
             }
         }
     }
@@ -1800,19 +1804,27 @@ machine lock_csr_dfs_loop(
             let current_node: u64 = stack_node[top_slot];
             let edge_cursor: u64 = stack_cursor[top_slot];
             match current_node < node_count {
-                false -> lock_csr_dfs_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, top_slot, remaining_steps - 1u64),
+                false -> unproved(),
                 true -> {
                     let end_cursor: u64 = target_offsets[current_node + 1u64];
                     match edge_cursor < end_cursor && edge_cursor < target_rows.length {
-                        false -> {
+                        false ->
                             match current_node < color.length {
+                                false -> unproved(),
                                 true -> {
                                     color[current_node] = 2u64;
-                                },
-                                false -> {}
-                            };
-                            lock_csr_dfs_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, top_slot, remaining_steps - 1u64)
-                        },
+                                    lock_csr_dfs_loop(
+                                        node_count,
+                                        target_offsets,
+                                        target_rows,
+                                        color,
+                                        stack_node,
+                                        stack_cursor,
+                                        top_slot,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            },
                         true -> {
                             stack_cursor[top_slot] = edge_cursor + 1u64;
                             let target_row: CsrLockTargetRow = target_rows[edge_cursor];
@@ -1829,22 +1841,26 @@ machine lock_csr_dfs_loop(
                                                 operation_id: target_row.operation_id
                                             },
                                         false ->
-                                            match next_color == 0u64 && stack_len < stack_node.length {
-                                                true -> {
-                                                    color[next_node] = 1u64;
-                                                    stack_node[stack_len] = next_node;
-                                                    stack_cursor[stack_len] = target_offsets[next_node];
-                                                    lock_csr_dfs_loop(
-                                                        node_count,
-                                                        target_offsets,
-                                                        target_rows,
-                                                        color,
-                                                        stack_node,
-                                                        stack_cursor,
-                                                        stack_len + 1u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                },
+                                            match next_color == 0u64 {
+                                                true ->
+                                                    match stack_len < stack_node.length {
+                                                        false -> unproved(),
+                                                        true -> {
+                                                            color[next_node] = 1u64;
+                                                            stack_node[stack_len] = next_node;
+                                                            stack_cursor[stack_len] = target_offsets[next_node];
+                                                            lock_csr_dfs_loop(
+                                                                node_count,
+                                                                target_offsets,
+                                                                target_rows,
+                                                                color,
+                                                                stack_node,
+                                                                stack_cursor,
+                                                                stack_len + 1u64,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    },
                                                 false ->
                                                     lock_csr_dfs_loop(
                                                         node_count,
