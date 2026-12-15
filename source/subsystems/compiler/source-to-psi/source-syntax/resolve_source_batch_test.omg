@@ -638,9 +638,11 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
-    selected_declaration(@symbols, first.root_syms[0], bindings[0].root_syms[0]);
-    selected_declaration(@symbols, first.root_syms[1], bindings[0].root_syms[1]);
-    check(ranking_of(@symbols, first.root_syms[2]) in |side|::RankingViewSelection::Unresolved);
+    // The import occupies the first root and has no declaration symbol.
+    check(first.root_syms[0] == |side|::SYMBOL_NONE);
+    selected_declaration(@symbols, first.root_syms[1], bindings[0].root_syms[0]);
+    selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
+    check(ranking_of(@symbols, first.root_syms[3]) in |side|::RankingViewSelection::Unresolved);
     pages[1].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..225],
@@ -654,6 +656,6 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
-    check(ranking_of(@symbols, first.root_syms[0]) in |side|::RankingViewSelection::Unresolved);
-    selected_declaration(@symbols, first.root_syms[1], bindings[0].root_syms[1]);
+    check(ranking_of(@symbols, first.root_syms[1]) in |side|::RankingViewSelection::Unresolved);
+    selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
 }
