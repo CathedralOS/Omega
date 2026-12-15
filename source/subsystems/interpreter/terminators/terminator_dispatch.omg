@@ -170,3 +170,134 @@ machine check_bound_loop(
         }
     }
 }
+
+// ============================================================================
+// External Completion & Process-Exit Grant Admission (#17686)
+// Mirrors `TerminalExecution::admits_external_completion`,
+// `TerminalInstance::missing_external_demands`, and process-exit readiness.
+// ============================================================================
+
+public const EXTERNAL_COMPLETION_PROCESS_EXIT: u8 = 1u8;
+
+public data ExternalCompletionDemand [copy] {
+    boundary_id: u64;
+    completion_kind: u8;
+}
+
+public data ExternalCompletionGrant [copy] {
+    active: bool;
+    boundary_id: u64;
+    program_semantic_hash: u64;
+    has_process_domain: bool;
+    process_domain_id: u64;
+    completion_kind: u8;
+}
+
+// A slot locates a grant, but only its owner can authorize this exact
+// program, live simulated process domain, public requirement, and outcome.
+public machine grant_answers_demand(
+    grant: ExternalCompletionGrant,
+    program_semantic_hash: u64,
+    has_process_domain: bool,
+    process_domain_id: u64,
+    demand: ExternalCompletionDemand
+) -> bool {
+    grant.active && grant.boundary_id == demand.boundary_id && grant.completion_kind == demand.completion_kind && grant.program_semantic_hash == program_semantic_hash
+        && has_process_domain && grant.has_process_domain && grant.process_domain_id == process_domain_id
+}
+
+public machine admits_external_completion(
+    grants: @[ExternalCompletionGrant],
+    program_semantic_hash: u64,
+    has_process_domain: bool,
+    process_domain_id: u64,
+    demand: ExternalCompletionDemand
+) -> bool {
+    scan(grants, 0u64, program_semantic_hash, has_process_domain, process_domain_id, demand)
+
+    machine scan(
+        grants: @[ExternalCompletionGrant],
+        grant_index: u64,
+        program_semantic_hash: u64,
+        has_process_domain: bool,
+        process_domain_id: u64,
+        demand: ExternalCompletionDemand
+    ) -> bool
+        requires grant_index <= grants.length
+        terminates by grants.length - grant_index
+    {
+        transition grant_index < grants.length {
+            true ->
+                match grant_answers_demand(grants[grant_index], program_semantic_hash, has_process_domain, process_domain_id, demand) {
+                    true -> true,
+                    false -> scan(grants, grant_index + 1u64, program_semantic_hash, has_process_domain, process_domain_id, demand)
+                },
+            false -> false
+        }
+    }
+}
+
+public machine count_unmet_external_demands(
+    demands: @[ExternalCompletionDemand],
+    grants: @[ExternalCompletionGrant],
+    program_semantic_hash: u64,
+    has_process_domain: bool,
+    process_domain_id: u64
+) -> u64 {
+    walk(demands, 0u64, grants, program_semantic_hash, has_process_domain, process_domain_id, 0u64)
+
+    machine walk(
+        demands: @[ExternalCompletionDemand],
+        demand_index: u64,
+        grants: @[ExternalCompletionGrant],
+        program_semantic_hash: u64,
+        has_process_domain: bool,
+        process_domain_id: u64,
+        missing_count: u64
+    ) -> u64
+        requires demand_index <= demands.length
+        requires missing_count <= demand_index
+        ensures result <= demands.length
+        terminates by demands.length - demand_index
+    {
+        transition demand_index < demands.length {
+            true -> {
+                let admitted: bool = admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demands[demand_index]);
+                let next_missing: u64 = match admitted {
+                    true -> missing_count,
+                    false -> missing_count + 1u64
+                };
+                walk(demands, demand_index + 1u64, grants, program_semantic_hash, has_process_domain, process_domain_id, next_missing)
+            },
+            false -> missing_count
+        }
+    }
+}
+
+// Mirrors `instance.rs` process-exit readiness: requires an unbound callee slot,
+// a declared public exit requirement on the row, and a live grant authorizing
+// `EXTERNAL_COMPLETION_PROCESS_EXIT` for this exact program and process domain.
+public machine process_exit_dispatch_ready(
+    callee_bound: bool,
+    has_exit_requirement: bool,
+    exit_requirement_boundary: u64,
+    grants: @[ExternalCompletionGrant],
+    program_semantic_hash: u64,
+    has_process_domain: bool,
+    process_domain_id: u64
+) -> bool {
+    match callee_bound || !has_exit_requirement {
+        true -> false,
+        false ->
+            admits_external_completion(
+                grants,
+                program_semantic_hash,
+                has_process_domain,
+                process_domain_id,
+                ExternalCompletionDemand {
+                    boundary_id: exit_requirement_boundary,
+                    completion_kind: EXTERNAL_COMPLETION_PROCESS_EXIT
+                }
+            )
+    }
+}

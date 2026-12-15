@@ -272,3 +272,251 @@ machine test_processor_state_and_descriptors()
     };
     assert_true(|vm|::execute_fast_edge_binding(f0, oob_edge, false).flow == |vm|::FLOW_FALLBACK);
 }
+
+machine test_lazy_vm_control_validation()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+{
+    let header_ok: |vm|::VmControlMachineHeader = |vm|::VmControlMachineHeader {
+        source_id: 10u64,
+        source_entry_block_id: 1u64,
+        code_id: 10u64,
+        code_entry_block_id: 1u64,
+        block_entry_claims_empty: true
+    };
+    let callees: [|vm|::VmControlCalleeSummary; 1] = [|vm|::VmControlCalleeSummary { machine_id: 20u64, entry_claims_empty: true, content_entry_claims_empty: true, block_entry_claims_empty: true, struct_params_start: 0u64, struct_params_len: 1u64 }];
+    let struct_params: [|vm|::VmControlStructParam; 1] = [|vm|::VmControlStructParam { access: 1u8, structural_type: 500u64 }];
+    let struct_args: [|vm|::VmControlStructArg; 1] = [|vm|::VmControlStructArg { path_empty: true, access: 1u8, place: 7u64 }];
+    let fast_pairs: [|vm|::VmControlFastStructPair; 1] = [|vm|::VmControlFastStructPair { place: 7u64, structural_type: 500u64 }];
+    let value_ids: [u64; 2] = [1u64, 2u64];
+    let arg_slots: [u64; 2] = [0u64, 1u64];
+
+    let src_ops: [|vm|::VmControlSourceOp; 2] = [
+        |vm|::VmControlSourceOp {
+            op_id: 100u64,
+            kind: |vm|::PSI_OP_CALL,
+            has_suspension_crossing: false,
+            has_loan_completion: false,
+            callee_id: 20u64,
+            crash_continuations_empty: true,
+            claim_transfers_empty: true,
+            result_is_scalar: true,
+            result_value_id: 3u64,
+            args_start: 0u64,
+            args_len: 2u64,
+            struct_args_start: 0u64,
+            struct_args_len: 0u64
+        },
+        |vm|::VmControlSourceOp {
+            op_id: 101u64,
+            kind: |vm|::PSI_OP_CALL_UNIT,
+            has_suspension_crossing: false,
+            has_loan_completion: false,
+            callee_id: 20u64,
+            crash_continuations_empty: true,
+            claim_transfers_empty: true,
+            result_is_scalar: false,
+            result_value_id: 0u64,
+            args_start: 0u64,
+            args_len: 1u64,
+            struct_args_start: 0u64,
+            struct_args_len: 1u64
+        }
+    ];
+    let fast_ops: [|vm|::VmControlFastOp; 2] = [
+        |vm|::VmControlFastOp {
+            kind: |vm|::FAST_OP_PURE_SCALAR_CALL,
+            callee_idx: 0u64,
+            has_dst: true,
+            dst_slot: 2u64,
+            dst_value_id: 3u64,
+            arg_slots_start: 0u64,
+            arg_slots_len: 2u64,
+            struct_pairs_start: 0u64,
+            struct_pairs_len: 0u64
+        },
+        |vm|::VmControlFastOp {
+            kind: |vm|::FAST_OP_BORROWED_UNIT_CALL,
+            callee_idx: 0u64,
+            has_dst: false,
+            dst_slot: 0u64,
+            dst_value_id: 0u64,
+            arg_slots_start: 0u64,
+            arg_slots_len: 1u64,
+            struct_pairs_start: 0u64,
+            struct_pairs_len: 1u64
+        }
+    ];
+    let empty_edge: |vm|::VmControlEdgeRef = |vm|::VmControlEdgeRef {
+        edge_id: 0u64,
+        target_block_id: 0u64,
+        cleanup_actions_empty: true,
+        args_start: 0u64,
+        args_len: 0u64
+    };
+    let empty_fast_edge: |vm|::VmControlFastEdgeRef = |vm|::VmControlFastEdgeRef {
+        edge_id: 0u64,
+        target_block_id: 0u64,
+        target_block_idx: 0u64,
+        arg_slots_start: 0u64,
+        arg_slots_len: 0u64
+    };
+    let true_edge: |vm|::VmControlEdgeRef = |vm|::VmControlEdgeRef {
+        edge_id: 11u64,
+        target_block_id: 2u64,
+        cleanup_actions_empty: true,
+        args_start: 0u64,
+        args_len: 1u64
+    };
+    let false_edge: |vm|::VmControlEdgeRef = |vm|::VmControlEdgeRef {
+        edge_id: 12u64,
+        target_block_id: 2u64,
+        cleanup_actions_empty: true,
+        args_start: 1u64,
+        args_len: 1u64
+    };
+    let fast_true_edge: |vm|::VmControlFastEdgeRef = |vm|::VmControlFastEdgeRef {
+        edge_id: 11u64,
+        target_block_id: 2u64,
+        target_block_idx: 1u64,
+        arg_slots_start: 0u64,
+        arg_slots_len: 1u64
+    };
+    let fast_false_edge: |vm|::VmControlFastEdgeRef = |vm|::VmControlFastEdgeRef {
+        edge_id: 12u64,
+        target_block_id: 2u64,
+        target_block_idx: 1u64,
+        arg_slots_start: 1u64,
+        arg_slots_len: 1u64
+    };
+    let src_blocks: [|vm|::VmControlSourceBlock; 2] = [
+        |vm|::VmControlSourceBlock {
+            block_id: 1u64,
+            has_assembly_exit: false,
+            ops_start: 0u64,
+            ops_len: 2u64,
+            term_kind: |vm|::PSI_TERM_CONDITIONAL,
+            term_value_id: 3u64,
+            term_cleanup_empty: true,
+            true_edge: true_edge,
+            false_edge: false_edge
+        },
+        |vm|::VmControlSourceBlock {
+            block_id: 2u64,
+            has_assembly_exit: false,
+            ops_start: 2u64,
+            ops_len: 0u64,
+            term_kind: |vm|::PSI_TERM_RETURN_SCALAR,
+            term_value_id: 3u64,
+            term_cleanup_empty: true,
+            true_edge: empty_edge,
+            false_edge: empty_edge
+        }
+    ];
+    let fast_blocks: [|vm|::VmControlFastBlock; 2] = [
+        |vm|::VmControlFastBlock {
+            ops_start: 0u64,
+            ops_len: 2u64,
+            term_kind: |vm|::FAST_TERM_CONDITIONAL,
+            term_slot: 2u64,
+            true_edge: fast_true_edge,
+            false_edge: fast_false_edge
+        },
+        |vm|::VmControlFastBlock {
+            ops_start: 2u64,
+            ops_len: 0u64,
+            term_kind: |vm|::FAST_TERM_RETURN_SCALAR,
+            term_slot: 2u64,
+            true_edge: empty_fast_edge,
+            false_edge: empty_fast_edge
+        }
+    ];
+
+    // Valid lazy VM control translation passes.
+    assert_true(|vm|::validate_compiled_machine_control(
+        header_ok,
+        @src_blocks[..],
+        @fast_blocks[..],
+        @src_ops[..],
+        @fast_ops[..],
+        @callees[..],
+        @struct_params[..],
+        @value_ids[..],
+        @arg_slots[..],
+        @struct_args[..],
+        @fast_pairs[..],
+        8u64
+    ));
+
+    // Suspension crossing on a fast op is rejected.
+    mutable susp_ops: [|vm|::VmControlSourceOp; 2] = src_ops;
+    susp_ops[0u64].has_suspension_crossing = true;
+    assert_true(!|vm|::validate_compiled_machine_control(
+        header_ok,
+        @src_blocks[..],
+        @fast_blocks[..],
+        @susp_ops[..],
+        @fast_ops[..],
+        @callees[..],
+        @struct_params[..],
+        @value_ids[..],
+        @arg_slots[..],
+        @struct_args[..],
+        @fast_pairs[..],
+        8u64
+    ));
+
+    // Assembly exit requires FAST_TERM_GENERIC (rejects FAST_TERM_RETURN_SCALAR).
+    mutable asm_blocks: [|vm|::VmControlSourceBlock; 2] = src_blocks;
+    asm_blocks[1u64].has_assembly_exit = true;
+    assert_true(!|vm|::validate_compiled_machine_control(
+        header_ok,
+        @asm_blocks[..],
+        @fast_blocks[..],
+        @src_ops[..],
+        @fast_ops[..],
+        @callees[..],
+        @struct_params[..],
+        @value_ids[..],
+        @arg_slots[..],
+        @struct_args[..],
+        @fast_pairs[..],
+        8u64
+    ));
+
+    // Corrupted false-arm edge target is rejected.
+    mutable bad_edge_blocks: [|vm|::VmControlFastBlock; 2] = fast_blocks;
+    bad_edge_blocks[0u64].false_edge.target_block_idx = 0u64;
+    assert_true(!|vm|::validate_compiled_machine_control(
+        header_ok,
+        @src_blocks[..],
+        @bad_edge_blocks[..],
+        @src_ops[..],
+        @fast_ops[..],
+        @callees[..],
+        @struct_params[..],
+        @value_ids[..],
+        @arg_slots[..],
+        @struct_args[..],
+        @fast_pairs[..],
+        8u64
+    ));
+
+    // Borrowed-unit call with non-empty structural path is rejected.
+    mutable bad_struct_args: [|vm|::VmControlStructArg; 1] = struct_args;
+    bad_struct_args[0u64].path_empty = false;
+    assert_true(!|vm|::validate_compiled_machine_control(
+        header_ok,
+        @src_blocks[..],
+        @fast_blocks[..],
+        @src_ops[..],
+        @fast_ops[..],
+        @callees[..],
+        @struct_params[..],
+        @value_ids[..],
+        @arg_slots[..],
+        @bad_struct_args[..],
+        @fast_pairs[..],
+        8u64
+    ));
+}
