@@ -31,7 +31,10 @@ use toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floa
 #[derive(Default)]
 pub struct ProjectCore {
     capture: Option<crate::CapturedLocalSource>,
+    pub(crate) snapshot_identity: CoreSnapshotIdentity,
 }
+
+pub(crate) type CoreSnapshotIdentity = Arc<std::sync::OnceLock<Result<[u8; 32], String>>>;
 
 impl ProjectCore {
     pub(crate) fn capture(

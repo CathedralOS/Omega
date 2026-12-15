@@ -8,6 +8,7 @@ use source_provenance::DependencyScope;
 use source_provenance::PackageKeyIdentity;
 use source_text::{SourceId, SourceSpan};
 use std::borrow::Borrow;
+use std::hash::BuildHasher;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -193,6 +194,8 @@ pub trait InvocationSourceConsent: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AdmittedSource {
     file: SourceFile,
+    // A lookup hint only. Always compare the full root on a collision.
+    root_hash: u64,
     bundled: Option<AdmittedBundledFile>,
     logical_filename: Result<String, String>,
     digest: Result<[u8; 32], String>,
@@ -208,6 +211,7 @@ impl AdmittedSource {
             ))
         };
         Self {
+            root_hash: arena::BuildIndexHasher.hash_one(&file.package_root),
             bundled: recognize_bundled_file(&file),
             logical_filename: file.logical_filename(),
             file,
@@ -1057,6 +1061,7 @@ impl SourceMap {
                 let previous = &self.files[index];
                 AdmittedSource {
                     file,
+                    root_hash: previous.root_hash,
                     bundled: previous.bundled,
                     digest: previous.digest.clone(),
                     logical_filename: previous.logical_filename.clone(),
@@ -1328,7 +1333,7 @@ impl SourceMap {
 
         // The wire ordinal follows first encounter, independently of path order.
         // Catalogue prefixes can contain thousands of distinct package roots.
-        let mut distinct_roots = SortedKeyMap::<&std::path::Path, u64>::new();
+        let mut distinct_roots = SortedKeyMap::<(u64, &std::path::Path), u64>::new();
         let mut files = Vec::with_capacity(self.files.len());
         for row in &self.files {
             let file = &row.file;
@@ -1338,11 +1343,12 @@ impl SourceMap {
                     package_root: file.package_root.to_string_lossy().into_owned(),
                 }
             } else {
-                let root_ordinal = match distinct_roots.get(file.package_root.as_path()) {
+                let root = (row.root_hash, file.package_root.as_path());
+                let root_ordinal = match distinct_roots.get(&root) {
                     Some(&ordinal) => ordinal,
                     None => {
                         let ordinal = distinct_roots.entries.len() as u64;
-                        distinct_roots.insert(&file.package_root, ordinal);
+                        distinct_roots.insert(root, ordinal);
                         ordinal
                     }
                 };
@@ -1372,10 +1378,13 @@ impl SourceMap {
         }
 
         let encode_root = |root: &std::path::Path| -> CanonicalRoot {
-            distinct_roots.get(root).copied().map_or_else(
-                || CanonicalRoot::Raw(root.to_string_lossy().into_owned()),
-                CanonicalRoot::Ordinal,
-            )
+            distinct_roots
+                .get(&(arena::BuildIndexHasher.hash_one(root), root))
+                .copied()
+                .map_or_else(
+                    || CanonicalRoot::Raw(root.to_string_lossy().into_owned()),
+                    CanonicalRoot::Ordinal,
+                )
         };
         let query_dependencies = self
             .query_dependencies
@@ -2474,7 +2483,7 @@ mod identity_tests {
 
     #[test]
     fn canonical_root_numbers_follow_first_use_across_relocation() {
-        let encode = |roots: [&str; 3]| {
+        let encode = |roots: [&str; 3], collide: bool| {
             let mut sources = SourceMap::default();
             for (n, root) in roots.into_iter().enumerate() {
                 sources.add_with_metadata(
@@ -2485,13 +2494,20 @@ mod identity_tests {
                     SourceOrigin::User,
                 );
             }
+            if collide {
+                for row in &mut sources.files {
+                    std::sync::Arc::make_mut(row).root_hash = 0;
+                }
+            }
             sources
                 .canonical_core_inputs_bytes(record_storage::RecordLimits::default())
                 .unwrap()
         };
-        let original = encode(["z", "a", "z"]);
-        assert_eq!(original, encode(["first", "second", "first"]));
-        assert_ne!(original, encode(["first", "second", "second"]));
+        let original = encode(["z", "a", "z"], false);
+        assert_eq!(original, encode(["z", "a", "z"], true));
+        assert_eq!(original, encode(["first", "second", "first"], false));
+        assert_eq!(original, encode(["first", "second", "first/./"], false));
+        assert_ne!(original, encode(["first", "second", "second"], true));
     }
 
     #[test]

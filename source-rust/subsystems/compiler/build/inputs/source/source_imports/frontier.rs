@@ -34,6 +34,10 @@ pub(crate) struct SourceStorage {
         Option<std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>, // Original root capture retained through named and completed source joins.
     pub(crate) unbound_acquisition: Option<crate::CapturedLocalSource>,
     core_capture: Option<crate::CapturedLocalSource>, // Exact core input shared by Build imports, Product typing and owner derivation.
+    // Derived solely from the admitted immutable capture. Decoding a source
+    // always starts with a fresh slot, never an identity supplied by the record.
+    #[record(skip)]
+    core_identity: crate::source_assembly::CoreSnapshotIdentity,
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     core_root: Option<PathBuf>, // Installed core package used by both standalone and package builds.
     pub installed_roots: InstalledSourceRoots, // Installed import-only sources, disjoint from authored packages.
@@ -522,7 +526,11 @@ impl SourceStorage {
         // that exact immutable input here for package and anonymous sources.
         let core = match &storage.core_capture {
             Some(capture) => capture.clone(),
-            None => project_core.capture(&core_root)?.clone(),
+            None => {
+                let capture = project_core.capture(&core_root)?.clone();
+                storage.core_identity = std::sync::Arc::clone(&project_core.snapshot_identity);
+                capture
+            }
         };
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)
@@ -756,7 +764,10 @@ impl SourceStorage {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        let core_identity = crate::source::anonymous_owner::core_snapshot_identity(core.tree())
+        let core_identity = self
+            .core_identity
+            .get_or_init(|| crate::source::anonymous_owner::core_snapshot_identity(core.tree()))
+            .clone()
             .map_err(|message| {
                 vec![
                     Diagnostic::error(message)

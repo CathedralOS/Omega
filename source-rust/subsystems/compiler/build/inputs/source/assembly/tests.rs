@@ -16,7 +16,7 @@ fn project_members_share_only_the_invocation_core_capture() {
         .canonicalize()
         .unwrap();
     let prepare = |project: &mut super::ProjectCore| {
-        let checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
+        let mut checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
             super::CapturedBuildEntry::Initial(&root),
             None,
             None,
@@ -25,7 +25,16 @@ fn project_members_share_only_the_invocation_core_capture() {
             &mut source_compiler::CompilationSources::default(),
         )
         .unwrap();
-        Arc::clone(checkpoint.source_storage.core_capture().unwrap().tree())
+        let capture = checkpoint
+            .source_storage
+            .retain_anonymous_owner(&[])
+            .unwrap()
+            .unwrap();
+        let tree = checkpoint.source_storage.core_capture().unwrap().tree();
+        let identity = crate::source::anonymous_owner::core_snapshot_identity(tree).unwrap();
+        assert_eq!(capture.semantic_dependencies.first(), Some(&identity));
+        assert_eq!(project.snapshot_identity.get(), Some(&Ok(identity)));
+        Arc::clone(tree)
     };
     let mut project = super::ProjectCore::default();
     let first = prepare(&mut project);
