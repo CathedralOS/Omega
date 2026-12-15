@@ -483,7 +483,18 @@ public machine all_required_outputs_produced(
     requires req_len <= required.length
     requires comp_len <= completed_sorted.length
 {
-    check_at(pool, required, req_len, completed_sorted, comp_len, 0u64)
+    let comp_sorted_ok: bool = match comp_len == 0u64 {
+        true -> true,
+        false ->
+            match comp_len == 1u64 {
+                true -> completed_sorted[0u64].start <= pool.length && completed_sorted[0u64].len <= pool.length - completed_sorted[0u64].start,
+                false -> is_non_decreasing(pool, completed_sorted, comp_len, 0u64)
+            }
+    };
+    match comp_sorted_ok {
+        true -> check_at(pool, required, req_len, completed_sorted, comp_len, 0u64),
+        false -> false
+    }
 
     machine contains(
         p: @[u8],

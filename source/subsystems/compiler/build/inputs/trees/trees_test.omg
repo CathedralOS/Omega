@@ -225,7 +225,7 @@ public machine test_tree_commitment_and_lookup()
     );
     require_true(!mp_res.ok && mp_res.status == |sot|::TREE_MISSING_DIRECTORY_PARENT);
 
-    // Reject unsorted entries
+    // Reject unsorted entries in commitment and fail closed in lookup_entry
     let unsorted_entries: [|sot|::TreeEntryRef; 2] = [entries[4], entries[0]];
     let us_res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(
         @unsorted_entries[..],
@@ -235,6 +235,7 @@ public machine test_tree_commitment_and_lookup()
         @mutable s_lens[..]
     );
     require_true(!us_res.ok && us_res.status == |sot|::TREE_NOT_STRICTLY_ORDERED);
+    require_true(!|sot|::lookup_entry(@unsorted_entries[..], @paths[..], @q_tail[..]).found);
 }
 
 public machine test_captured_source_snapshot_and_subset()
@@ -361,6 +362,20 @@ public machine test_captured_source_snapshot_and_subset()
     let alt_payloads: [u8; 21] = "abdeepOTHER BYTES0dir";
     require_true(!|cs|::captured_source_is_subset_of(@sub_entries[..], @paths[..], @alt_payloads[..], @entries[..], @paths[..], @payloads[..]));
     require_true(!|cs|::captured_source_is_subset_of(@entries[..], @paths[..], @payloads[..], @sub_entries[..], @paths[..], @payloads[..]));
+
+    // Negative twins: unknown kind rejected by read and subset, unsorted entries rejected by list and subset,
+    // and list capacity overflow leaves out_indices untouched.
+    let bad_kind_entries: [|sot|::TreeEntryRef; 1] = [|sot|::TreeEntryRef { path_start: 29u64, path_len: 7u64, kind: 99u8, executable: false, payload_start: 6u64, payload_len: 11u64 }];
+    require_true(|cs|::captured_source_read(@bad_kind_entries[..], @paths[..], @q_top[..], 0u64, 4u64).status == |cs|::SNAP_ERR_NOT_FILE);
+    require_true(!|cs|::captured_source_is_subset_of(@bad_kind_entries[..], @paths[..], @payloads[..], @bad_kind_entries[..], @paths[..], @payloads[..]));
+
+    let unsorted_sub: [|sot|::TreeEntryRef; 2] = [entries[5u64], entries[0u64]];
+    require_true(!|cs|::captured_source_is_subset_of(@unsorted_sub[..], @paths[..], @payloads[..], @entries[..], @paths[..], @payloads[..]));
+    mutable small_out: [u64; 1] = [777u64];
+    let l_unsorted: |cs|::SnapshotListResult = |cs|::captured_source_list(@unsorted_sub[..], @paths[..], @q_dir[0..0], @mutable small_out[..]);
+    require_true(l_unsorted.status == |cs|::SNAP_ERR_INVALID_PATH && l_unsorted.count == 0u64 && small_out[0u64] == 777u64);
+    let l_small: |cs|::SnapshotListResult = |cs|::captured_source_list(@entries[..], @paths[..], @q_dir[..], @mutable small_out[..]);
+    require_true(l_small.status == |cs|::SNAP_ERR_BUFFER_TOO_SMALL && l_small.count == 0u64 && small_out[0u64] == 777u64);
 }
 
 public machine test_namespace_digest_and_memory_tree()
@@ -563,6 +578,8 @@ public machine test_required_outputs_roster()
     require_true(|ror|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_full[..], 5u64));
     let completed_missing: [|nmt|::PathSpan; 4] = [p_dir_a, p_dir_b, p_child_a, p_dir0];
     require_true(!|ror|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_missing[..], 4u64));
+    let completed_unsorted: [|nmt|::PathSpan; 5] = [p_dir0, p_dir_b, p_child_a, p_child_z, p_dir_a];
+    require_true(!|ror|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_unsorted[..], 5u64));
 
     // 2. Negative twin: ancestor "dir" collides with "dir/a.bin" even across intervening "dir-a" and "dir.b"!
     mutable col_roster: [|nmt|::PathSpan; 4] = [p_child_a, p_dir_a, p_dir_b, p_dir];

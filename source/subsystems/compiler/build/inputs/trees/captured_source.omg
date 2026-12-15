@@ -270,6 +270,73 @@ public machine captured_source_metadata(
     }
 }
 
+machine is_known_entry_kind(
+    kind: u8
+) -> bool {
+    kind == |sot|::ENTRY_DIRECTORY || kind == |sot|::ENTRY_FILE || kind == |sot|::ENTRY_SYMLINK
+}
+
+machine entries_strictly_sorted(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8]
+) -> bool {
+    transition entries.length == 0u64 {
+        true -> true,
+        _ -> {
+            let e0: |sot|::TreeEntryRef = entries[0u64];
+            transition e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
+                false -> false,
+                true -> scan(entries, paths, 1u64)
+            }
+        }
+    }
+
+    machine scan(
+        es: @[|sot|::TreeEntryRef],
+        ps: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= es.length
+        terminates by es.length - idx
+    {
+        transition idx < es.length {
+            false -> true,
+            true -> {
+                let a: |sot|::TreeEntryRef = es[idx - 1u64];
+                let b: |sot|::TreeEntryRef = es[idx];
+                let aps: u64 = a.path_start;
+                let apl: u64 = a.path_len;
+                let bps: u64 = b.path_start;
+                let bpl: u64 = b.path_len;
+                transition aps <= ps.length {
+                    false -> false,
+                    true -> {
+                        transition apl <= ps.length - aps {
+                            false -> false,
+                            true -> {
+                                transition bps <= ps.length {
+                                    false -> false,
+                                    true -> {
+                                        transition bpl <= ps.length - bps {
+                                            false -> false,
+                                            true ->
+                                                match |sot|::cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
+                                                    true -> scan(es, ps, idx + 1u64),
+                                                    _ -> false
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `CapturedBuildSourceInput::read` (overflow-checked offset + count, clamped to file length).
 public machine captured_source_read(
     entries: @[|sot|::TreeEntryRef],
@@ -282,11 +349,11 @@ public machine captured_source_read(
     transition lk.status != SNAP_OK {
         true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
         _ -> {
-            transition lk.kind == |sot|::ENTRY_DIRECTORY {
-                true -> SnapshotReadResult { status: SNAP_ERR_NOT_FILE, start: 0u64, len: 0u64 },
+            transition lk.kind == |sot|::ENTRY_SYMLINK {
+                true -> SnapshotReadResult { status: SNAP_ERR_SYMLINK_TRAVERSAL, start: 0u64, len: 0u64 },
                 _ -> {
-                    transition lk.kind == |sot|::ENTRY_SYMLINK {
-                        true -> SnapshotReadResult { status: SNAP_ERR_SYMLINK_TRAVERSAL, start: 0u64, len: 0u64 },
+                    transition lk.kind != |sot|::ENTRY_FILE {
+                        true -> SnapshotReadResult { status: SNAP_ERR_NOT_FILE, start: 0u64, len: 0u64 },
                         _ -> {
                             transition count > U64_MAX - offset || offset > lk.payload_len {
                                 true -> SnapshotReadResult { status: SNAP_ERR_INVALID_RANGE, start: 0u64, len: 0u64 },
@@ -517,22 +584,117 @@ public machine captured_source_list(
     path: @[u8],
     out_indices: @mutable [u64]
 ) -> SnapshotListResult {
-    let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
-    transition lk.status != SNAP_OK {
-        true -> SnapshotListResult { status: lk.status, count: 0u64 },
+    transition !entries_strictly_sorted(entries, paths) {
+        true -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 },
         _ -> {
-            transition lk.kind != |sot|::ENTRY_DIRECTORY {
-                true -> SnapshotListResult { status: SNAP_ERR_NOT_DIRECTORY, count: 0u64 },
+            let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
+            transition lk.status != SNAP_OK {
+                true -> SnapshotListResult { status: lk.status, count: 0u64 },
                 _ -> {
-                    transition path.length == 0u64 {
-                        true -> scan_root(entries, paths, out_indices, 0u64, 0u64),
+                    transition lk.kind != |sot|::ENTRY_DIRECTORY {
+                        true -> SnapshotListResult { status: SNAP_ERR_NOT_DIRECTORY, count: 0u64 },
                         _ -> {
-                            let start: u64 = lower_bound_subtree_entry(entries, paths, path);
-                            scan_subtree(entries, paths, path, out_indices, start, 0u64)
+                            transition path.length == 0u64 {
+                                true -> {
+                                    let chk: SnapshotListResult = check_root(entries, paths, out_indices.length, 0u64, 0u64);
+                                    transition chk.status != SNAP_OK {
+                                        true -> SnapshotListResult { status: chk.status, count: 0u64 },
+                                        _ -> scan_root(entries, paths, out_indices, 0u64, 0u64)
+                                    }
+                                },
+                                _ -> {
+                                    let start: u64 = lower_bound_subtree_entry(entries, paths, path);
+                                    let chk: SnapshotListResult = check_subtree(entries, paths, path, out_indices.length, start, 0u64);
+                                    transition chk.status != SNAP_OK {
+                                        true -> SnapshotListResult { status: chk.status, count: 0u64 },
+                                        _ -> scan_subtree(entries, paths, path, out_indices, start, 0u64)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine check_root(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        capacity: u64,
+        entry_index: u64,
+        needed: u64
+    ) -> SnapshotListResult
+        requires entry_index <= ents.length
+        requires needed <= capacity
+        terminates by ents.length - entry_index
+    {
+        transition entry_index < ents.length {
+            true -> {
+                let e: |sot|::TreeEntryRef = ents[entry_index];
+                let ps: u64 = e.path_start;
+                let pl: u64 = e.path_len;
+                transition ps <= pbuf.length && pl <= pbuf.length - ps {
+                    true -> {
+                        let mp: @[u8] = pbuf[ps..ps + pl];
+                        transition mp.length > 0u64 && !slice_contains_slash(mp, 0u64) {
+                            true -> {
+                                transition needed < capacity {
+                                    true -> check_root(ents, pbuf, capacity, entry_index + 1u64, needed + 1u64),
+                                    _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: 0u64 }
+                                }
+                            },
+                            _ -> check_root(ents, pbuf, capacity, entry_index + 1u64, needed)
+                        }
+                    },
+                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 }
+                }
+            },
+            _ -> SnapshotListResult { status: SNAP_OK, count: needed }
+        }
+    }
+
+    machine check_subtree(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        prefix: @[u8],
+        capacity: u64,
+        entry_index: u64,
+        needed: u64
+    ) -> SnapshotListResult
+        requires entry_index <= ents.length
+        requires needed <= capacity
+        terminates by ents.length - entry_index
+    {
+        transition entry_index < ents.length {
+            true -> {
+                let e: |sot|::TreeEntryRef = ents[entry_index];
+                let ps: u64 = e.path_start;
+                let pl: u64 = e.path_len;
+                transition ps <= pbuf.length && pl <= pbuf.length - ps {
+                    true -> {
+                        let mp: @[u8] = pbuf[ps..ps + pl];
+                        transition !slice_starts_with(mp, prefix) || mp.length <= prefix.length || mp[prefix.length] != 47u8 {
+                            true -> SnapshotListResult { status: SNAP_OK, count: needed },
+                            _ -> {
+                                let suffix_start: u64 = prefix.length + 1u64;
+                                let suffix: @[u8] = mp[suffix_start..mp.length];
+                                transition suffix.length > 0u64 && !slice_contains_slash(suffix, 0u64) {
+                                    true -> {
+                                        transition needed < capacity {
+                                            true -> check_subtree(ents, pbuf, prefix, capacity, entry_index + 1u64, needed + 1u64),
+                                            _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: 0u64 }
+                                        }
+                                    },
+                                    _ -> check_subtree(ents, pbuf, prefix, capacity, entry_index + 1u64, needed)
+                                }
+                            }
+                        }
+                    },
+                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 }
+                }
+            },
+            _ -> SnapshotListResult { status: SNAP_OK, count: needed }
         }
     }
 
@@ -563,16 +725,16 @@ public machine captured_source_list(
                                                 out[written] = entry_index;
                                                 scan_root(ents, pbuf, out, entry_index + 1u64, written + 1u64)
                                             },
-                                            _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: written }
+                                            _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: 0u64 }
                                         }
                                     },
                                     _ -> scan_root(ents, pbuf, out, entry_index + 1u64, written)
                                 }
                             },
-                            _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                            _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 }
                         }
                     },
-                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 }
                 }
             },
             _ -> SnapshotListResult { status: SNAP_OK, count: written }
@@ -612,7 +774,7 @@ public machine captured_source_list(
                                                         out[written] = entry_index;
                                                         scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written + 1u64)
                                                     },
-                                                    _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: written }
+                                                    _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: 0u64 }
                                                 }
                                             },
                                             _ -> scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written)
@@ -620,10 +782,10 @@ public machine captured_source_list(
                                     }
                                 }
                             },
-                            _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                            _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 }
                         }
                     },
-                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 }
                 }
             },
             _ -> SnapshotListResult { status: SNAP_OK, count: written }
@@ -641,7 +803,10 @@ public machine captured_source_is_subset_of(
     full_paths: @[u8],
     full_payloads: @[u8]
 ) -> bool {
-    transition sub_entries.length > full_entries.length {
+    transition sub_entries.length > full_entries.length || !entries_strictly_sorted(sub_entries, sub_paths) || !entries_strictly_sorted(
+            full_entries,
+            full_paths
+        ) {
         true -> false,
         _ -> merge_check(sub_entries, sub_paths, sub_payloads, full_entries, full_paths, full_payloads, 0u64, 0u64)
     }
@@ -715,7 +880,8 @@ public machine captured_source_is_subset_of(
                                                         let cmp: i8 = |sot|::cmp_bytes(sp[aps..aps + apl], fp[bps..bps + bpl]);
                                                         transition cmp == 0i8 {
                                                             true -> {
-                                                                let kind_ok: bool = a.kind == b.kind && (a.kind != |sot|::ENTRY_FILE || a.executable == b.executable);
+                                                                let kind_ok: bool = is_known_entry_kind(a.kind) && a.kind == b.kind && (a.kind != |sot|::ENTRY_FILE
+                                                                    || a.executable == b.executable);
                                                                 let bytes_ok: bool = a.kind == |sot|::ENTRY_DIRECTORY || payload_matches(
                                                                     sb,
                                                                     a.payload_start,
