@@ -561,19 +561,39 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     require_true(|authored|::request(source, 0, 1, root, @original[..], 1, @mutable mixed));
     require_true(|authored|::request(local_source, 0, 1, local, @local_path[..], 2, @mutable mixed));
     require_true(mixed.local_count == 1 && mixed.used == 20 && mixed.count == 3);
-    require_true(mixed.targets[0] in |authored|::Target::Local && mixed.targets[1] in |authored|::Target::Installed && mixed.targets[2] in |authored|::Target::Local);
     require_true(!|authored|::request(local_source, 0, 2, local, @local_path[..], 3, @mutable mixed));
-
+    // The new page has its own ordinal zero. A cycle back to the same path
+    // retains its edge without adding another source. Installed targets
+    // reached from either importer share the same catalog entry.
+    let again: [|ids|::Identifier; 2] = [child(4, 9), child(10, 20)];
+    let installed: [|ids|::Identifier; 2] = [child(12, 17), child(18, 28)];
+    require_true(|authored|::request(local_source, 25, 26, local, @again[..], 0, @mutable mixed));
+    require_true(|authored|::request(source, 25, 26, child(5, 10), @installed[..], 1, @mutable mixed));
+    require_true(mixed.local_count == 1 && mixed.count == 5);
     mutable captured: [|custody|::SourceFile; 1];
     captured[0] = files[25];
-    mutable assembled: |prelude|::PreparedSources = prepared;
-    require_true(!|prelude|::bind_local_imports(@mixed, @captured[..], @mutable files[..], @mutable selection, @mutable assembled));
+    require_true(!|prelude|::install_locals(@captured[..], @mutable files[..], 0));
     captured[0].origin = |custody|::SOURCE_ORIGIN_USER;
-    require_true(|prelude|::bind_local_imports(@mixed, @captured[..], @mutable files[..], @mutable selection, @mutable assembled));
-    require_true(assembled.file_count == 30 && assembled.import_count == 42 && selection.flags[29]);
-    require_true(files[29].source_id.index == 29 && files[29].origin == |custody|::SOURCE_ORIGIN_USER);
-    require_true(assembled.imports[40].import_ordinal == 0 && assembled.imports[40].declaration_source_id == 29);
-    require_true(assembled.imports[41].import_ordinal == 2 && assembled.imports[41].declaration_source_id == 29);
+    let used: u64 = |prelude|::seed_prelude(@mutable files[..], @mutable pool[..], 0);
+    require_true(used > 0 && used == captured[0].path.start && |prelude|::install_locals(@captured[..], @mutable files[..], 0));
+    selection.flag_len = 26;
+    let assembled: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @mixed,
+        decision,
+        0,
+        @mutable files[..],
+        26,
+        @mutable pool[..],
+        prepared.byte_count,
+        @mutable selection
+    );
+    require_true(assembled.units.status == |prelude|::PRELUDE_OK && assembled.file_count == 27 && assembled.import_count == 39);
+    require_true(files[25].source_id.index == 25 && files[25].origin == |custody|::SOURCE_ORIGIN_USER && selection.flags[25] && selection.flags[26]);
+    require_true(assembled.imports[0].import_ordinal == 0 && assembled.imports[0].declaration_source_id == 25);
+    require_true(assembled.imports[1].import_ordinal == 1 && assembled.imports[1].declaration_source_id == 26);
+    require_true(assembled.imports[2].import_ordinal == 2 && assembled.imports[2].declaration_source_id == 25);
+    require_true(assembled.imports[37].importer_source_id == 25 && assembled.imports[37].import_ordinal == 0 && assembled.imports[37].declaration_source_id == 25);
+    require_true(assembled.imports[38].importer_source_id == 25 && assembled.imports[38].import_ordinal == 1 && assembled.imports[38].declaration_source_id == 26);
 
     let scheduler: @[u8] = "use {omega}/language/core/concurrency/task_scheduler.omg;";
     let exit_service: @[u8] = "use {omega}/language/core/process/process_exit.omg;";
@@ -586,15 +606,40 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     mutable closure: |authored|::Selection;
     require_true(|authored|::select(@services, @mutable closure));
     require_true(closure.additional == 6 && closure.count == 51);
-    let selected: |authored|::Target = services.targets[0];
-    match selected {
-        |authored|::Target::Installed { slot } -> require_true(closure.edges[2].importer_slot == slot && closure.edges[2].ordinal == 0),
+    match services.edges[0].target {
+        |authored|::Target::Installed { slot } ->
+            match closure.edges[2].importer {
+                |authored|::Importer::Installed { slot as owner } -> require_true(owner == slot && closure.edges[2].ordinal == 0),
+                _ -> {
+                    crash Trap;
+                }
+            },
         _ -> {
             crash Trap;
         }
     };
-    require_true(closure.edges[3].target_slot == closure.edges[7].target_slot);
-    require_true(closure.edges[4].target_slot < |authored|::PRELUDE_COUNT);
+    require_true(installed_slot(closure.edges[3].target) == installed_slot(closure.edges[7].target));
+    require_true(installed_slot(closure.edges[4].target) < |authored|::PRELUDE_COUNT);
+
+    machine child(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+
+    machine installed_slot(
+        target: |authored|::Target
+    ) -> u64
+        crashes? Trap
+    {
+        match target {
+            |authored|::Target::Installed { slot } -> slot,
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
 
     machine name(
         start: u64,

@@ -28,6 +28,7 @@ public data Workspace {
     requests: |authored|::EntryImports;
     captured: |local|::Captured;
     source_length: u64;
+    retained: u64;
     files: [|custody|::SourceFile; FILE_CAPACITY];
     selection: |sources|::SourceSelection;
     prepared: |prelude|::PreparedSources;
@@ -62,7 +63,7 @@ public machine retain(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace
-) -> bool
+) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -70,28 +71,105 @@ public machine retain(
     crashes? Abort
 {
     workspace.source_length = 0;
+    workspace.retained = 0;
     workspace.requests = |authored|::EntryImports { .. };
     workspace.prepared = |prelude|::PreparedSources { .. };
-    transition source.length == 0 || source.length > workspace.pool.length {
-        true -> false,
-        false -> {
+    workspace.files[0] = |custody|::SourceFile { .. };
+    transition {
+        source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
+        !page_imports(source, roots, 0, 1, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
+        _ -> {
             copy_into(@mutable workspace.pool[..], source, 0);
-            workspace.captured.used = source.length;
-            transition {
-                !entry_imports(source, roots, @mutable workspace.requests, 0) -> false,
-                !blocks? |local|::read(@workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, 0) -> false,
-                _ -> {
-                    workspace.source_length = source.length;
-                    true
-                }
+            workspace.source_length = source.length;
+            workspace.captured.used = match workspace.requests.local_count == 0 {
+                true -> source.length,
+                false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
+            };
+            let result: |batch|::BatchResult = blocks? discover(prefix, inventory, workspace, 0);
+            match result {
+                |batch|::BatchResult::Complete { count } -> {
+                    workspace.retained = count;
+                },
+                _ -> {}
+            };
+            result
+        }
+    }
+}
+
+// The path table is also the work queue. Each pass captures only its new
+// suffix. Aliases and cycles append occurrences without enqueueing a page.
+machine discover(
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable Workspace,
+    cursor: u64
+) -> |batch|::BatchResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let limit: u64 = workspace.requests.local_count;
+    let first: u64 = match cursor == 0 {
+        true -> 1,
+        false -> |prelude|::LOCAL_BASE +| cursor
+    };
+    let end: u64 = |prelude|::LOCAL_BASE +| limit;
+    transition {
+        workspace.captured.used == 0 || cursor > limit -> |batch|::BatchResult::InvalidSource,
+        cursor == limit -> |batch|::BatchResult::Complete { count: first },
+        end > workspace.files.length || limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
+        !blocks? |local|::read(@workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
+            |batch|::BatchResult::InvalidSource,
+        !|prelude|::install_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) -> |batch|::BatchResult::InvalidSource,
+        _ -> {
+            let used: u64 = workspace.captured.used;
+            let parsed: |batch|::BatchResult = parse_range(workspace, first, end, used);
+            transition parsed {
+                |batch|::BatchResult::Complete { .. } -> {
+                    let start: u64 = |prelude|::LOCAL_BASE +| cursor;
+                    transition start <= end && scan_pages(workspace, start, end) {
+                        false -> |batch|::BatchResult::InvalidSource,
+                        true -> blocks? discover(prefix, inventory, workspace, limit)
+                    }
+                },
+                _ -> parsed
             }
         }
     }
 }
 
-machine entry_imports(
+machine scan_pages(
+    workspace: @mutable Workspace,
+    index: u64,
+    end: u64
+) -> bool
+    requires index <= end
+    terminates by end - index
+{
+    transition {
+        index == end -> true,
+        index == 0 || index >= end || index >= workspace.files.length || index > workspace.additional.length -> false,
+        _ -> {
+            let body: |custody|::TextSpan = workspace.files[index].source;
+            let start: u64 = body.start;
+            transition {
+                start > workspace.pool.length || body.len > workspace.pool.length - start -> false,
+                !page_imports(@workspace.pool[start..start + body.len], @workspace.additional[index - 1].parsed.roots, index, (index + 1) as u32, @mutable workspace.requests, 0) ->
+                    false,
+                _ -> scan_pages(workspace, index + 1, end)
+            }
+        }
+    }
+}
+
+machine page_imports(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
+    source_id: u64,
+    generation: u32,
     imports: @mutable |authored|::EntryImports,
     i: u64
 ) -> bool
@@ -105,17 +183,72 @@ machine entry_imports(
             let first: u64 = roots.imports[i].components.start.arena_index as u64;
             let count: u64 = roots.imports[i].components.count as u64;
             transition {
-                roots.imports[i].span.source_id != 0 || roots.imports[i].components.start.generation != 1 -> false,
+                roots.imports[i].span.source_id != source_id || roots.imports[i].components.start.generation != generation -> false,
                 first == 0 || count == 0 -> false,
                 _ -> {
                     let begin: u64 = first - 1;
                     let end: u64 = begin +| count;
                     transition {
                         begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
-                        !|authored|::request(source, 0, 1, roots.imports[i].root, @roots.members[begin..end], i, imports) -> false,
-                        _ -> entry_imports(source, roots, imports, i + 1)
+                        !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) -> false,
+                        _ -> page_imports(source, roots, source_id, generation, imports, i + 1)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine select_range(
+    selection: @mutable |sources|::SourceSelection,
+    first: u64,
+    end: u64,
+    index: u64
+)
+    requires index <= end && end <= selection.flags.length
+    terminates by end - index
+{
+    transition index < end {
+        true -> {
+            selection.flags[index] = index >= first;
+            select_range(selection, first, end, index + 1)
+        },
+        false -> {}
+    }
+}
+
+// Generation n + 1 belongs to source n, regardless of which pass found it.
+machine parse_range(
+    workspace: @mutable Workspace,
+    first: u64,
+    end: u64,
+    used: u64
+) -> |batch|::BatchResult
+    crashes? Trap
+{
+    mutable pending: |sources|::SourceSelection;
+    transition {
+        first == 0 || first > end || first > workspace.additional.length + 1 || end > workspace.files.length || used > workspace.pool.length || end > pending.flags.length ->
+            |batch|::BatchResult::InvalidSource,
+        first == end -> |batch|::BatchResult::Complete { count: 0 },
+        _ -> {
+            pending.kind = |sources|::SEL_EXPLICIT;
+            pending.flag_len = end;
+            select_range(@mutable pending, first, end, 0);
+            let result: |batch|::BatchResult = |batch|::parse_selected(
+                @workspace.files[..end],
+                @workspace.pool[..used],
+                @pending,
+                (first + 1) as u32,
+                @mutable workspace.additional[first - 1..]
+            );
+            transition result {
+                |batch|::BatchResult::Complete { count } ->
+                    match count == end - first {
+                        true -> result,
+                        false -> |batch|::BatchResult::InvalidSource
+                    },
+                _ -> result
             }
         }
     }
@@ -130,12 +263,13 @@ public machine prepare(
     crashes? Trap
 {
     workspace.prepared = |prelude|::PreparedSources { .. };
+    let first: u64 = workspace.retained;
     let length: u64 = workspace.source_length;
     let offset: u64 = workspace.captured.used;
     transition {
         plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 -> |batch|::BatchResult::InvalidSource,
         length == 0 || length > workspace.pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
-        offset < length || offset > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
+        first == 0 || first > workspace.selection.flags.length || offset < length || offset > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
         logical_path.length > workspace.pool.length - offset -> |batch|::BatchResult::PageCapacity,
         _ -> {
             let used: u64 = offset + logical_path.length;
@@ -149,53 +283,29 @@ public machine prepare(
                 ..
             };
             workspace.selection.kind = |sources|::SEL_EXPLICIT;
-            workspace.selection.flag_len = 1;
-            workspace.selection.flags[0] = true;
-            mutable prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
+            workspace.selection.flag_len = first;
+            select_range(@mutable workspace.selection, 0, first, 0);
+            let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
                 @workspace.requests,
                 plan,
                 @mutable workspace.files[..],
-                1,
+                first,
                 @mutable workspace.pool[..],
                 used,
                 @mutable workspace.selection
             );
-            let complete: bool = prepared.units.status == |prelude|::PRELUDE_OK && |prelude|::bind_local_imports(
-                @workspace.requests,
-                @workspace.captured.files[..],
-                @mutable workspace.files[..],
-                @mutable workspace.selection,
-                @mutable prepared
-            );
             let count: u64 = prepared.file_count;
             let byte_count: u64 = prepared.byte_count;
             transition {
-                prepared.units.status == |prelude|::PRELUDE_CAPACITY || (prepared.units.status == |prelude|::PRELUDE_OK && !complete) ->
-                    |batch|::BatchResult::PageCapacity,
+                prepared.units.status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
                 prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > workspace.pool.length ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
-                    mutable pending: |sources|::SourceSelection;
-                    pending.kind = |sources|::SEL_EXPLICIT;
-                    pending.flag_len = count;
-                    pending.flags = workspace.selection.flags;
-                    pending.flags[0] = false;
-                    let parsed: |batch|::BatchResult = |batch|::parse_selected(
-                        @workspace.files[..count],
-                        @workspace.pool[..byte_count],
-                        @pending,
-                        2u32,
-                        @mutable workspace.additional[..]
-                    );
+                    let parsed: |batch|::BatchResult = parse_range(workspace, first, count, byte_count);
                     transition parsed {
-                        |batch|::BatchResult::Complete { count as added } -> {
-                            transition added == count - 1 {
-                                false -> |batch|::BatchResult::InvalidSource,
-                                true -> {
-                                    workspace.prepared = prepared;
-                                    |batch|::BatchResult::Complete { count: count }
-                                }
-                            }
+                        |batch|::BatchResult::Complete { .. } -> {
+                            workspace.prepared = prepared;
+                            |batch|::BatchResult::Complete { count: count }
                         },
                         _ -> parsed
                     }

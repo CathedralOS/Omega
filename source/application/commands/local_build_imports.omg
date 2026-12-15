@@ -1,6 +1,4 @@
-// Capture local entry imports once, before target planning. The prelude
-// owns the initial source IDs. Assign local IDs only when that prefix is
-// known, keeping every alias bound to its original use ordinal.
+// Capture only newly discovered project paths, relative to the same Build root.
 use arguments/build_inputs.omg as capture;
 use commands/build_inputs.omg as inventory;
 use commands/read_file.omg as input;
