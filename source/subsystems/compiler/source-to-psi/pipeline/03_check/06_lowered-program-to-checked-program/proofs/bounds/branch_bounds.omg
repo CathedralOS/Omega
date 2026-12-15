@@ -76,14 +76,27 @@ public machine stable_local(
     program: @|ir|::LoweredProgram,
     id: u32
 ) -> u32 {
+    let local: u32 = loaded_local(program, id);
+    let slot: u64 = local as u64;
+    match slot > 0 && slot <= program.locals.length && !program.locals[slot - 1].is_mutable {
+        true -> local,
+        false -> 0
+    }
+}
+
+// Identifies the storage read by one load. Reusing a mutable local also
+// requires a proof that its observed path was unchanged between loads.
+public machine loaded_local(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
     let index: u64 = id as u64;
     transition index > 0 && index <= (program.inst_count as u64) && index <= program.insts.length {
         false -> 0,
         true -> {
             let inst: |ir|::LoweredInst = program.insts[index - 1];
             let local: u64 = inst.arg_a as u64;
-            match inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length && !program.locals[local - 1].is_mutable
-                    && program.locals[local - 1].type_id == inst.type_id {
+            match inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length && program.locals[local - 1].type_id == inst.type_id {
                 true -> inst.arg_a,
                 false -> 0
             }

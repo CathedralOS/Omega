@@ -1741,6 +1741,26 @@ machine expect_projected_length(
     };
 }
 
+public machine test_guarded_shared_field()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @R) -> bool { transition b.x.length > 0 { true -> b.x[0].length == 0, false -> false } }",
+        true
+    );
+}
+
+public machine test_guard_before_mutating_call()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine replace(b: @mutable R) { b.x = b.y; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { replace(b); b.x[0].length == 0 }, false -> false } }",
+        false
+    );
+}
+
 public machine test_length_guard_applies_to_the_same_field()
     satisfies ProjectedLengthTests::run
     crashes? Trap
