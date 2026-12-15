@@ -1540,6 +1540,9 @@ machine try_fold_constant_or_self_cancel(
                             ConstantFoldOutcome { kind: 1u8, value: rhs_val ^ ALL_ONES_U64, copy_src: 0u64 },
                         inst.shift_amount == |selected_ir|::SEL_CSEL_NEG && rhs_known ->
                             ConstantFoldOutcome { kind: 1u8, value: 0u64 -% rhs_val, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ZERO -> ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ONE -> ConstantFoldOutcome { kind: 1u8, value: 1u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ALL_ONES -> ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
                         _ -> ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
                     }
             }
@@ -1893,13 +1896,19 @@ machine compute_result_clean_bits(
                 false -> rhs_cb
             },
         |selected_ir|::SEL_OP_CSEL ->
-            match inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN {
-                true ->
+            match inst.shift_amount {
+                |selected_ir|::SEL_CSEL_PLAIN ->
                     match lhs_cb > rhs_cb {
                         true -> lhs_cb,
                         false -> rhs_cb
                     },
-                false -> 64u8
+                |selected_ir|::SEL_CSEL_ZERO -> lhs_cb,
+                |selected_ir|::SEL_CSEL_ONE ->
+                    match lhs_cb > 1u8 {
+                        true -> lhs_cb,
+                        false -> 1u8
+                    },
+                _ -> 64u8
             },
         _ -> 64u8
     }
@@ -2021,6 +2030,68 @@ machine classify_csel_arm_variant(
             }
         }
     }
+}
+
+machine classify_csel_const_variant(
+    arm_vreg: u64,
+    constants: @ConstantTrackTable
+) -> u8 {
+    match arm_vreg < MAX_REWRITE_VREGS && constants.known[arm_vreg] {
+        false -> |selected_ir|::SEL_CSEL_PLAIN,
+        true ->
+            match constants.values[arm_vreg] {
+                0u64 -> |selected_ir|::SEL_CSEL_ZERO,
+                1u64 -> |selected_ir|::SEL_CSEL_ONE,
+                18446744073709551615u64 -> |selected_ir|::SEL_CSEL_ALL_ONES,
+                _ -> |selected_ir|::SEL_CSEL_PLAIN
+            }
+    }
+}
+
+machine fuse_aarch64_csel_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let csel_lhs: u64 = program.instructions[cursor].source_left_vreg;
+    let csel_rhs: u64 = program.instructions[cursor].source_right_vreg;
+    let rhs_const_var: u8 = classify_csel_const_variant(csel_rhs, constants);
+    let lhs_const_var: u8 = classify_csel_const_variant(csel_lhs, constants);
+    match {
+        rhs_const_var != |selected_ir|::SEL_CSEL_PLAIN -> {
+            program.instructions[cursor].source_right_vreg = csel_lhs;
+            program.instructions[cursor].shift_amount = rhs_const_var;
+            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+        },
+        lhs_const_var != |selected_ir|::SEL_CSEL_PLAIN -> {
+            program.instructions[cursor].source_left_vreg = csel_rhs;
+            program.instructions[cursor].source_right_vreg = csel_rhs;
+            program.instructions[cursor].auxiliary_kind = invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
+            program.instructions[cursor].shift_amount = lhs_const_var;
+            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+        },
+        _ -> {
+            let rhs_variant: u8 = classify_csel_arm_variant(csel_rhs, constants);
+            let lhs_variant: u8 = classify_csel_arm_variant(csel_lhs, constants);
+            match {
+                rhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_rhs < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_rhs];
+                    program.instructions[cursor].shift_amount = rhs_variant;
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                lhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_lhs < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].source_left_vreg = csel_rhs;
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_lhs];
+                    program.instructions[cursor].auxiliary_kind = invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
+                    program.instructions[cursor].shift_amount = lhs_variant;
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                _ -> {}
+            };
+        }
+    };
 }
 
 machine rewrite_block_instructions_loop(
@@ -2590,28 +2661,10 @@ machine rewrite_block_instructions_loop(
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
                                 false -> {
-                                    // On AArch64, fuse `CSEL(lhs, unary(r), cond)` (or symmetric left-arm with
-                                    // inverted condition) into single 4-byte `CSINC`/`CSINV`/`CSNEG`.
+                                    // On AArch64, fuse constant {0, 1, !0} or unary {NEG, NOT, ADD #1} arms into
+                                    // single 4-byte `CSEL`/`CSINC`/`CSINV`/`CSNEG` (with `XZR` for constant arms).
                                     match addr_arch == |addr_mode|::ARCH_AARCH64 {
-                                        true -> {
-                                            let rhs_variant: u8 = classify_csel_arm_variant(csel_rhs, constants);
-                                            let lhs_variant: u8 = classify_csel_arm_variant(csel_lhs, constants);
-                                            match {
-                                                rhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_rhs < MAX_REWRITE_VREGS -> {
-                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_rhs];
-                                                    program.instructions[cursor].shift_amount = rhs_variant;
-                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
-                                                },
-                                                lhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_lhs < MAX_REWRITE_VREGS -> {
-                                                    program.instructions[cursor].source_left_vreg = csel_rhs;
-                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_lhs];
-                                                    program.instructions[cursor].auxiliary_kind = invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
-                                                    program.instructions[cursor].shift_amount = lhs_variant;
-                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
-                                                },
-                                                _ -> {}
-                                            };
-                                        },
+                                        true -> fuse_aarch64_csel_at(program, cursor, constants),
                                         false -> {}
                                     };
                                 }

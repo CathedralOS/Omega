@@ -4368,7 +4368,7 @@ machine encode_aarch64_instruction(
             }
         },
         op == |selected_ir|::SEL_OP_CSEL -> {
-            transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount > |selected_ir|::SEL_CSEL_NEG {
+            transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount > |selected_ir|::SEL_CSEL_ALL_ONES {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -4379,11 +4379,17 @@ machine encode_aarch64_instruction(
                     let cond_bits: u32 = arm64_bcond_code(inst.auxiliary_kind as u64) as u32;
                     let base_opc: u32 = match inst.shift_amount {
                         |selected_ir|::SEL_CSEL_INC -> ARM64_OPC_CSINC_X,
+                        |selected_ir|::SEL_CSEL_ONE -> ARM64_OPC_CSINC_X,
                         |selected_ir|::SEL_CSEL_INV -> ARM64_OPC_CSINV_X,
+                        |selected_ir|::SEL_CSEL_ALL_ONES -> ARM64_OPC_CSINV_X,
                         |selected_ir|::SEL_CSEL_NEG -> ARM64_OPC_CSNEG_X,
                         _ -> ARM64_OPC_CSEL_X
                     };
-                    let word: u32 = base_opc | ((rhs as u32) << 16u32) | (cond_bits << 12u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                    let rm_bits: u32 = match inst.shift_amount >= |selected_ir|::SEL_CSEL_ZERO {
+                        true -> 31u32,
+                        false -> rhs as u32
+                    };
+                    let word: u32 = base_opc | (rm_bits << 16u32) | (cond_bits << 12u32) | ((lhs as u32) << 5u32) | (dst as u32);
                     let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                     match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {

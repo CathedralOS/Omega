@@ -73,6 +73,9 @@ public const SEL_CSEL_PLAIN: u8 = 0u8;
 public const SEL_CSEL_INC: u8 = 1u8;
 public const SEL_CSEL_INV: u8 = 2u8;
 public const SEL_CSEL_NEG: u8 = 3u8;
+public const SEL_CSEL_ZERO: u8 = 4u8; // cond ? lhs : 0  (CSEL Xd, Xn, XZR, cond)
+public const SEL_CSEL_ONE: u8 = 5u8; // cond ? lhs : 1  (CSINC Xd, Xn, XZR, cond)
+public const SEL_CSEL_ALL_ONES: u8 = 6u8; // cond ? lhs : !0 (CSINV Xd, Xn, XZR, cond)
 
 // Selected terminator kinds.
 public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
