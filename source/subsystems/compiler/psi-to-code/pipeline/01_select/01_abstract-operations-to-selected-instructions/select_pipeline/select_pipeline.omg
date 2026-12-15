@@ -18,26 +18,26 @@ use {selected_slp_vectorize}/slp_vectorize.omg as slp_vec;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as shifted_alu;
 use {target_lowering_control_flow_and_calls}/terminator.omg as tl_term;
 
-const MAX_TRACKED_VREGS: u64 = 64u64;
+const MAX_TRACKED_VREGS: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
 data BlockSelectionState {
-    defined: [bool; 64];
-    is_constant: [bool; 64];
-    constant_negative: [bool; 64];
-    constant_magnitude: [u64; 64];
-    use_counts: [u64; 64];
-    use_summaries: [|branch_plan|::ValueUseSummary; 64];
+    defined: [bool; MAX_TRACKED_VREGS];
+    is_constant: [bool; MAX_TRACKED_VREGS];
+    constant_negative: [bool; MAX_TRACKED_VREGS];
+    constant_magnitude: [u64; MAX_TRACKED_VREGS];
+    use_counts: [u64; MAX_TRACKED_VREGS];
+    use_summaries: [|branch_plan|::ValueUseSummary; MAX_TRACKED_VREGS];
     highest_vreg: u64;
 }
 
 data BlockFusionScratch {
     shift_rows: [|shifted_alu|::SelectedInstRow; 64];
-    shift_defs: [u64; 64];
-    shift_uses: [u64; 64];
-    shift_pinned: [bool; 64];
-    shift_eligible_pos: [u64; 64];
-    shift_last_write: [u64; 64];
+    shift_defs: [u64; MAX_TRACKED_VREGS];
+    shift_uses: [u64; MAX_TRACKED_VREGS];
+    shift_pinned: [bool; MAX_TRACKED_VREGS];
+    shift_eligible_pos: [u64; MAX_TRACKED_VREGS];
+    shift_last_write: [u64; MAX_TRACKED_VREGS];
     shift_deleted: [bool; 64];
     shift_prefix: [u64; 65];
     branch_nodes: [|branch_fuse|::InstNode; 64];

@@ -19,7 +19,7 @@ public data LocalField [copy] {
 
 public data LocalFields {
     layout: |body|::FieldLayout;
-    known_zero_ext: [u8; 64];
+    known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
     count: u64;
     fields: [LocalField; 64];
     array_extents: [u64; 64];
@@ -162,7 +162,7 @@ machine store_field(
     // A signed narrow store needs exact-load provenance to forward without
     // changing its upper carrier bits. Only Boolean is known zero-extended.
     let boolean: bool = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
-    transition source_id == 0u64 || source_id >= 64u64 || count > 64u64 || (!boolean && field.byte_size != 8) {
+    transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 || (!boolean && field.byte_size != 8) {
         true -> false,
         false -> {
             let kept: u64 = |forwarding|::invalidate_tracked_range(@mutable locals.tracked[..], count, field.slot, field.byte_offset, field.byte_size);
@@ -263,7 +263,7 @@ machine load_element(
     let width: u64 = byte_width(op.result.scalar_type);
     transition {
         op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
-        op.result.id == 0 || op.result.id >= 64 || width == 0 || width > 8 -> rejected,
+        op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 -> rejected,
         _ -> {
             let offset: u64 = op.constant * width;
             let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_ARRAY_SCALAR, base_offset: offset, width_bytes: width,.. }];
@@ -364,7 +364,7 @@ public machine lower(
                         ok: unit && store_field(locals, index, op.right),
                         next_dest: dest
                     },
-                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < 64u64 && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < |ir|::MAX_ABSTRACT_VREGS && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
                     load_field(locals, locals.fields[index], op.result.id, result_type, dest, out_input),
                 _ -> rejected
             }

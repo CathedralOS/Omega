@@ -713,9 +713,8 @@ machine prefer_return_register(
     }
 }
 
-// A selected function contains at most 64 instructions plus eight register
-// parameters. Solve each word independently. Edge moves have already been
-// materialized by selection, so no parameter substitutions remain.
+// Solve the two words of the function-local interference graph independently.
+// Selection has already materialized the edge moves.
 data ControlFlow {
     edges: [|flow|::LivenessEdge; MAX_FLOW_EDGES];
     edge_count: u64;
