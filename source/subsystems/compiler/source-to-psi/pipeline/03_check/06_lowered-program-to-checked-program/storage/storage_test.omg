@@ -417,7 +417,7 @@ public machine test_propagate_exposed_regions_csr()
     let zemit: |lt|::TargetRegionEmission = |lt|::TargetRegionEmission { target_slot: 0u64, region_id: 0u64 };
     mutable emissions: [|lt|::TargetRegionEmission; 8] = [zemit, zemit, zemit, zemit, zemit, zemit, zemit, zemit];
 
-    let emitted: u64 = |lt|::propagate_exposed_regions_csr(
+    let prop: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
         5u64,
         @mutable seeds[..],
         3u64,
@@ -430,7 +430,7 @@ public machine test_propagate_exposed_regions_csr()
         @mutable emissions[..]
     );
     // Region 10 hits target slots 0 and 1 (2 emissions); Region 20 hits target slot 0 (1 emission) -> 3 total.
-    fail_if(emitted != 3u64);
+    fail_if(prop.overflow || prop.emitted != 3u64);
     fail_if(emissions[0u64].region_id != 10u64 || emissions[1u64].region_id != 10u64);
     fail_if(emissions[0u64].target_slot == emissions[1u64].target_slot);
     fail_if(emissions[2u64].region_id != 20u64 || emissions[2u64].target_slot != 0u64);
@@ -465,7 +465,7 @@ public machine test_block_write_two_level_csr()
         @mutable root_write_offsets[..],
         @mutable writes[..]
     );
-    fail_if(meta.root_count != 4u64 || meta.write_count != 6u64);
+    fail_if(meta.overflow || meta.root_count != 4u64 || meta.write_count != 6u64);
 
     let r0_5: |lt|::SliceRange = |lt|::lookup_block_write_range(0u64, 3u64, 5u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
     fail_if(r0_5.start != 1u64 || r0_5.end != 3u64);
@@ -628,8 +628,8 @@ machine insert_arrival_lineages_loop(
                 segment_count: segment_count,
                 segment_digest: segment_count * 100u64 + remaining
             };
-            fail_if(!|lt|::seen_lineage_table_insert(table, overflow_slots, key));
-            fail_if(|lt|::seen_lineage_table_insert(table, overflow_slots, key));
+            fail_if(|lt|::seen_lineage_table_insert(table, overflow_slots, key) != |lt|::LINEAGE_INSERT_NEW);
+            fail_if(|lt|::seen_lineage_table_insert(table, overflow_slots, key) != |lt|::LINEAGE_INSERT_DUPLICATE);
             insert_arrival_lineages_loop(table, overflow_slots, segment_count, remaining - 1u64)
         }
     }
@@ -722,12 +722,12 @@ public machine test_arrivals_seen_lineage_inline_and_spill()
         segment_count: 0u64,
         segment_digest: 17u64
     };
-    fail_if(!|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key));
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) != |lt|::LINEAGE_INSERT_NEW);
     fail_if(!seen.spilled || seen.occupied_count != 17u64);
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key));
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], spill_key) != |lt|::LINEAGE_INSERT_DUPLICATE);
 
     let earlier_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey { root_place: 5u64, segment_count: 0u64, segment_digest: 5u64 };
-    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], earlier_key));
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], earlier_key) != |lt|::LINEAGE_INSERT_DUPLICATE);
 
     // Same root_place with non-empty segments is distinct.
     let segmented_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey {
@@ -735,6 +735,137 @@ public machine test_arrivals_seen_lineage_inline_and_spill()
         segment_count: 1u64,
         segment_digest: 105u64
     };
-    fail_if(!|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], segmented_key));
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen, @mutable overflow_slots[..], segmented_key) != |lt|::LINEAGE_INSERT_NEW);
     fail_if(seen.occupied_count != 18u64);
+}
+
+public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    // 1. propagate_exposed_regions_csr: stack overflow, output overflow, OOB successor, malformed CSR.
+    let relevant: [bool; 3] = [true, true, true];
+    let target_slot: [u64; 3] = [0u64, 1u64, 2u64];
+    let good_offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
+    let good_targets: [u64; 2] = [1u64, 2u64];
+    mutable seeds: [|lt|::ExposedRegionSeed; 1] = [|lt|::ExposedRegionSeed { region_id: 7u64, position_index: 0u64 }];
+    mutable visited: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable empty_stack: [u64; 0] = [];
+    mutable ok_stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let zemit: |lt|::TargetRegionEmission = |lt|::TargetRegionEmission { target_slot: 0u64, region_id: 0u64 };
+    mutable small_emissions: [|lt|::TargetRegionEmission; 2] = [zemit, zemit];
+    mutable ok_emissions: [|lt|::TargetRegionEmission; 4] = [zemit, zemit, zemit, zemit];
+
+    // Stack too small for initial seed.
+    let r_stack: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+        3u64,
+        @mutable seeds[..],
+        1u64,
+        @relevant[..],
+        @target_slot[..],
+        @good_offsets[..],
+        @good_targets[..],
+        @mutable visited[..],
+        @mutable empty_stack[..],
+        @mutable ok_emissions[..]
+    );
+    fail_if(!r_stack.overflow);
+
+    // Output buffer too small for 3 emissions.
+    let r_out: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+        3u64,
+        @mutable seeds[..],
+        1u64,
+        @relevant[..],
+        @target_slot[..],
+        @good_offsets[..],
+        @good_targets[..],
+        @mutable visited[..],
+        @mutable ok_stack[..],
+        @mutable small_emissions[..]
+    );
+    fail_if(!r_out.overflow);
+
+    // Out-of-range successor target (99 >= flow_count).
+    let oob_targets: [u64; 2] = [99u64, 2u64];
+    let r_oob: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+        3u64,
+        @mutable seeds[..],
+        1u64,
+        @relevant[..],
+        @target_slot[..],
+        @good_offsets[..],
+        @oob_targets[..],
+        @mutable visited[..],
+        @mutable ok_stack[..],
+        @mutable ok_emissions[..]
+    );
+    fail_if(!r_oob.overflow);
+
+    // Malformed CSR offsets (end > succ_targets.length).
+    let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
+    let r_csr: |lt|::ExposedRegionPropagationResult = |lt|::propagate_exposed_regions_csr(
+        3u64,
+        @mutable seeds[..],
+        1u64,
+        @relevant[..],
+        @target_slot[..],
+        @bad_offsets[..],
+        @good_targets[..],
+        @mutable visited[..],
+        @mutable ok_stack[..],
+        @mutable ok_emissions[..]
+    );
+    fail_if(!r_csr.overflow);
+
+    // 2. build_block_write_csr: writes overflow, roots overflow, OOB block_slot.
+    mutable rows: [|lt|::BlockWriteRow; 2] = [
+        |lt|::BlockWriteRow { block_slot: 0u64, root_place: 1u64, log_index: 10u64 },
+        |lt|::BlockWriteRow { block_slot: 0u64, root_place: 1u64, log_index: 20u64 }
+    ];
+    mutable bro: [u64; 2] = [0u64, 0u64];
+    mutable roots1: [u64; 1] = [0u64];
+    mutable rwo2: [u64; 2] = [0u64, 0u64];
+    mutable writes1: [u64; 1] = [0u64];
+    let bw_writes: |lt|::BlockWriteMeta = |lt|::build_block_write_csr(
+        1u64,
+        @mutable rows[..],
+        2u64,
+        @mutable bro[..],
+        @mutable roots1[..],
+        @mutable rwo2[..],
+        @mutable writes1[..]
+    );
+    fail_if(!bw_writes.overflow);
+
+    mutable oob_rows: [|lt|::BlockWriteRow; 1] = [|lt|::BlockWriteRow { block_slot: 5u64, root_place: 1u64, log_index: 10u64 }];
+    mutable writes2: [u64; 2] = [0u64, 0u64];
+    let bw_oob: |lt|::BlockWriteMeta = |lt|::build_block_write_csr(
+        1u64,
+        @mutable oob_rows[..],
+        1u64,
+        @mutable bro[..],
+        @mutable roots1[..],
+        @mutable rwo2[..],
+        @mutable writes2[..]
+    );
+    fail_if(!bw_oob.overflow);
+
+    // 3. seen_lineage_table_insert: overflow_slots too small to spill must return LINEAGE_INSERT_FULL,
+    //    not LINEAGE_INSERT_DUPLICATE.
+    mutable seen_small: |lt|::SeenLineageTable = |lt|::seen_lineage_table_new();
+    let empty_slot: |lt|::ArrivalLineageSlot = |lt|::ArrivalLineageSlot {
+        occupied: false,
+        key_hash: 0u64,
+        key: |lt|::ArrivalLineageKey { root_place: 0u64, segment_count: 0u64, segment_digest: 0u64 }
+    };
+    mutable tiny_overflow: [|lt|::ArrivalLineageSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+    insert_arrival_lineages_loop(@mutable seen_small, @mutable tiny_overflow[..], 0u64, 16u64);
+    let spill_key: |lt|::ArrivalLineageKey = |lt|::ArrivalLineageKey {
+        root_place: 99u64,
+        segment_count: 0u64,
+        segment_digest: 99u64
+    };
+    fail_if(|lt|::seen_lineage_table_insert(@mutable seen_small, @mutable tiny_overflow[..], spill_key) != |lt|::LINEAGE_INSERT_FULL);
+    fail_if(seen_small.spilled);
 }
