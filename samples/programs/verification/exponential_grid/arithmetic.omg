@@ -45,8 +45,10 @@ public machine accepts(
     let lower: u64 = lower0 + lower1 + lower2 + lower3 + lower4 + lower5 + lower6 + lower7 + lower8 + lower9 + lower10 + lower11 + lower12 + lower13 + lower14 + lower15 + lower16;
     // The extra upper16 bounds every finite tail by exponential_series.bounded.
     let upper: u64 = upper0 + upper1 + upper2 + upper3 + upper4 + upper5 + upper6 + upper7 + upper8 + upper9 + upper10 + upper11 + upper12 + upper13 + upper14 + upper15 + upper16 + upper16;
+    let wide_lower: u128 = lower as u128;
+    let wide_upper: u128 = upper as u128;
     transition {
-        !audit_terms -> inside(square_down(lower), square_down(upper) + 1, answer),
+        !audit_terms -> check_range(wide_lower, wide_upper, answer as u128),
         !encloses(lower0 * index, upper0 * index, 512, lower1, upper1) -> false,
         !encloses(lower1 * index, upper1 * index, 1024, lower2, upper2) -> false,
         !encloses(lower2 * index, upper2 * index, 1536, lower3, upper3) -> false,
@@ -63,40 +65,7 @@ public machine accepts(
         !encloses(lower13 * index, upper13 * index, 7168, lower14, upper14) -> false,
         !encloses(lower14 * index, upper14 * index, 7680, lower15, upper15) -> false,
         !encloses(lower15 * index, upper15 * index, 8192, lower16, upper16) -> false,
-        _ -> inside(square_down(lower), square_down(upper) + 1, answer)
-    }
-}
-
-// Independently square at scale 10^15 in base 10^8. Adding one to
-// the upper endpoint accounts for the discarded fractional part.
-machine square_down(
-    value: u64
-) -> u64
-    requires value <= 100000000000000000
-    ensures result <= 11000000000000000000
-{
-    let whole: u64 = value / 100000000;
-    let fraction: u64 = value % 100000000;
-    let rest: u64 = 2 * whole * fraction + fraction * fraction / 100000000;
-    transition {
-        _ -> (whole * whole * 10 + rest / 10000000)
-    }
-}
-
-// A passing enclosure lies strictly between the two rounding midpoints.
-machine inside(
-    lower: u64,
-    upper: u64,
-    answer: u64
-) -> bool
-    requires answer <= 9000000000, lower <= 11000000000000000000
-    ensures !result || lower <= upper, !result || answer * 1000000 < lower + 500000, !result || upper < answer * 1000000 + 500000
-{
-    transition {
-        lower > upper -> false,
-        answer * 1000000 >= lower + 500000 -> false,
-        upper >= answer * 1000000 + 500000 -> false,
-        _ -> true
+        _ -> check_range(wide_lower, wide_upper, answer as u128)
     }
 }
 
@@ -142,5 +111,41 @@ machine encloses(
         low * divisor > low_product -> false,
         high_product > high * divisor -> false,
         _ -> true
+    }
+}
+
+// Endpoints are in 10^15 units. Compare squares in 10^30 units,
+// where one billionth spans 10^21 and the half step spans 5 * 10^20.
+machine inside(
+    lower: u128,
+    upper: u128,
+    answer: u128
+) -> bool
+    requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000
+    ensures !result
+        || lower <= upper, !result
+        || answer * 1000000000000000000000 < lower * lower + 500000000000000000000, !result
+        || upper * upper < answer * 1000000000000000000000 + 500000000000000000000
+{
+    let center: u128 = answer * 1000000000000000000000;
+    let half: u128 = 500000000000000000000;
+    transition {
+        lower > upper -> false,
+        center >= lower * lower + half -> false,
+        upper * upper >= center + half -> false,
+        _ -> true
+    }
+}
+
+machine check_range(
+    lower: u128,
+    upper: u128,
+    answer: u128
+) -> bool {
+    transition {
+        lower > 100000000000000000 -> false,
+        upper > 100000000000000000 -> false,
+        answer > 9000000000 -> false,
+        _ -> inside(lower, upper, answer)
     }
 }
