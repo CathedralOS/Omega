@@ -102,11 +102,22 @@ public machine intervals_disjoint(
     b_off: u32,
     b_len: u32
 ) -> bool {
-    let a_lo: u64 = a_off as u64;
-    let a_hi: u64 = a_lo + (a_len as u64);
-    let b_lo: u64 = b_off as u64;
-    let b_hi: u64 = b_lo + (b_len as u64);
-    a_hi <= b_lo || b_hi <= a_lo
+    match a_len == 0u32 || b_len == 0u32 {
+        true -> false,
+        false -> {
+            let a_lo: u64 = a_off as u64;
+            let a_hi: u64 = a_lo + (a_len as u64);
+            let b_lo: u64 = b_off as u64;
+            let b_hi: u64 = b_lo + (b_len as u64);
+            a_hi <= b_lo || b_hi <= a_lo
+        }
+    }
+}
+
+machine is_barrier_or_unknown_kind(
+    kind: u8
+) -> bool {
+    kind == 0u8 || kind >= 10u8
 }
 
 machine is_disjoint_from_ptr_access(
@@ -180,7 +191,7 @@ machine check_window_safe(
                     true -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load),
                     false -> {
                         let mid: PairInst = insts[k];
-                        let base_broken: bool = mid.kind == 10u8 || inst_writes_vreg(mid, c1.base);
+                        let base_broken: bool = is_barrier_or_unknown_kind(mid.kind) || inst_writes_vreg(mid, c1.base);
                         match base_broken {
                             true -> false,
                             false ->
@@ -295,7 +306,7 @@ machine find_pair_partner(
                                     first_is_low: asc
                                 },
                             false -> {
-                                let stop_base: bool = c2.kind == 10u8 || inst_writes_vreg(c2, c1.base);
+                                let stop_base: bool = is_barrier_or_unknown_kind(c2.kind) || inst_writes_vreg(c2, c1.base);
                                 let stop_val: bool = !is_load && inst_writes_vreg(c2, c1.val_or_dst);
                                 let stop_mem: bool = !is_load && (c2.reads_mem || c2.writes_mem) && !is_disjoint_from_ptr_access(
                                     c2,
@@ -359,7 +370,8 @@ public machine pair_adjacent_block_instructions(
                                             false -> c1.id
                                         };
                                         let del_idx: u64 = deleted_id as u64;
-                                        match del_idx < origin_remaps.length && del_idx < mem_remaps.length {
+                                        match c1.id != c2.id && del_idx < origin_remaps.length && del_idx < mem_remaps.length && !origin_remaps[del_idx].active
+                                                && !mem_remaps[del_idx].active {
                                             false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
                                             true -> {
                                                 let new_kind: u8 = paired_result_kind(c1.kind);

@@ -166,8 +166,12 @@ machine plan_le(
                         false -> none
                     }
             },
-        false ->
-            match cmp_kind == 8u8 && cmp_imm < max_scalar_imm {
+        false -> {
+            let effective_max: u64 = match plan_kind == 3u8 && max_scalar_imm > 9223372036854775807u64 {
+                true -> 9223372036854775807u64,
+                false -> max_scalar_imm
+            };
+            match cmp_kind == 8u8 && cmp_imm < effective_max {
                 false -> none,
                 true -> {
                     let bumped: u64 = cmp_imm + 1u64;
@@ -194,6 +198,7 @@ machine plan_le(
                     }
                 }
             }
+        }
     }
 }
 
@@ -253,7 +258,11 @@ public machine mark_dead_booleans_and_compares(
     removed: @mutable [bool]
 ) -> u64 {
     match removed.length < insts.length {
-        true -> 0u64,
+        true -> {
+            let removed_len: u64 = removed.length;
+            clear_removed(removed, removed_len, 0u64);
+            0u64
+        },
         false -> {
             clear_removed(removed, insts.length, 0u64);
             walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, term_reads_flags, 0u64)
