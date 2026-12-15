@@ -72,6 +72,30 @@ fn check_reports(log: &str) -> Result<(), String> {
             return Err(format!("incomplete evidence for {prefix}"));
         }
     }
+    for (prefix, expected) in [
+        (
+            "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2",
+            1,
+        ),
+        (
+            "DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0",
+            2,
+        ),
+        ("DAG retained stage=0 calls=37", 2),
+        ("DAG final operands functions=32", 2),
+    ] {
+        if log
+            .lines()
+            .filter(|line| {
+                line.strip_prefix(prefix)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
+            })
+            .count()
+            != expected
+        {
+            return Err(format!("incomplete optimizer evidence: {prefix}"));
+        }
+    }
     for isa in ["x86_64", "arm64"] {
         let completed = format!("DAG matrix {isa} replayed=64 ");
         if !log.lines().any(|line| line.starts_with(&completed)) {
@@ -128,6 +152,8 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
         command.env("OMEGA_DAG_CASES", "64");
         let required = if strict {
             command
+                .env("OMEGA_DAG_REQUIRE_LINEAGE", "1")
+                .env("OMEGA_DAG_REQUIRE_CALLS", "1")
                 .env("OMEGA_DAG_REQUIRE_EXACT", "1")
                 .env("OMEGA_DAG_REQUIRE_MINIMA", "1")
                 .arg("--exact")
@@ -191,6 +217,12 @@ mod tests {
         let mut log = String::from(
             "DAG proof_coverage observed=8 checked=8\nDAG correspondence checked=186 scalar=186\n",
         );
+        log.push_str(
+            "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2\n",
+        );
+        for _ in 0..2 {
+            log.push_str("DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\nDAG retained stage=0 calls=37 boundary_resolved=3\nDAG final operands functions=32 scalar_registers=29\n");
+        }
         for isa in ["x86_64", "arm64"] {
             log.push_str(&format!("DAG matrix {isa} replayed=64 elapsed=1s\n"));
             for kind in ["proposal", "region"] {
@@ -202,6 +234,12 @@ mod tests {
         assert!(check_reports(&log).is_ok());
         for change in [
             log.replace("observed=8", "observed=0"),
+            log.replace("legacy_regions=0", "legacy_regions=1"),
+            log.replace("checked_transports=2", "checked_transports=0"),
+            log.replace("checked_transports=2", "checked_transports=20"),
+            log.replacen("calls=37", "calls=36", 1),
+            log.replacen("functions=32", "functions=31", 1),
+            log.replacen("visits=32", "visits=31", 1),
             log.replace("checked=186", "checked=185"),
             log.replace("arm64", "x86_64"),
             log.replace("proposal", "region"),
