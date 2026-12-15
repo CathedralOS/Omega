@@ -8,18 +8,21 @@ authored completion retention from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const SCOPE_BUILD: u8 = 0u8;
-public const SCOPE_PRODUCT: u8 = 1u8;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
 
-public const ORIGIN_USER: u8 = 0u8;
-public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+public const SCOPE_BUILD: u8 = |provenance|::DEP_SCOPE_BUILD;
+public const SCOPE_PRODUCT: u8 = |provenance|::DEP_SCOPE_PRODUCT;
+public const ORIGIN_USER: u8 = |custody|::SOURCE_ORIGIN_USER;
+public const ORIGIN_TOOLCHAIN: u8 = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
 
 public const COMPLETION_OK: u8 = 0u8;
 public const COMPLETION_NOT_FOUND: u8 = 1u8;
 public const COMPLETION_CHARGES_INVALID: u8 = 2u8;
 public const COMPLETION_SKIPPED_INCOMPLETE: u8 = 3u8;
 
-public const MAX_DEMAND_FILES: u64 = 16u64;
+public const MAX_DEMAND_FILES: u64 = |sources|::SRC_MAX_FILES;
 public const MAX_COMPLETIONS: u64 = 8u64;
 
 public data SelectedSourceFileDescriptor [copy] {
@@ -34,7 +37,8 @@ public data SelectedSourceFileDescriptor [copy] {
 
 public data SourceIdSet [copy] {
     count: u64;
-    source_ids: [u64; 16];
+    source_ids: [u64; MAX_DEMAND_FILES];
+    overflowed: bool;
 }
 
 public data CompletionEntry [copy] {
@@ -81,17 +85,18 @@ machine push_unique_source_id(
 )
     reaches none
 {
-    let bounded_count: u64 = match set.count <= MAX_DEMAND_FILES {
-        true -> set.count,
-        false -> MAX_DEMAND_FILES
-    };
-    match !source_id_set_contains(set, bounded_count, source_id) && set.count < MAX_DEMAND_FILES {
-        true -> {
-            let write_index: u64 = set.count;
-            set.source_ids[write_index] = source_id;
-            set.count = write_index + 1u64;
+    transition {
+        set.overflowed -> {},
+        set.count <= MAX_DEMAND_FILES && source_id_set_contains(set, set.count, source_id) -> {},
+        set.count >= MAX_DEMAND_FILES -> {
+            // Never report a prefix as the complete demand set.
+            set.count = 0;
+            set.overflowed = true;
         },
-        false -> {
+        _ -> {
+            let index: u64 = set.count;
+            set.source_ids[index] = source_id;
+            set.count = index + 1;
         }
     }
 }
@@ -107,6 +112,7 @@ public machine collect_product_subject_files(
     reaches none
 {
     output.count = 0u64;
+    output.overflowed = false;
     seed_roots(initial_roots, 0u64, output);
     scan_selected(selected_files, 0u64, has_product_subject, product_subject_id, output)
 
@@ -119,9 +125,8 @@ public machine collect_product_subject_files(
         requires root_index <= initial_roots.length
         terminates by initial_roots.length - root_index
     {
-        match root_index == initial_roots.length {
-            true -> {
-            },
+        match output.overflowed || root_index == initial_roots.length {
+            true -> {},
             false -> {
                 push_unique_source_id(output, initial_roots[root_index]);
                 seed_roots(initial_roots, root_index + 1u64, output)
@@ -140,9 +145,8 @@ public machine collect_product_subject_files(
         requires file_index <= selected_files.length
         terminates by selected_files.length - file_index
     {
-        match file_index == selected_files.length {
-            true -> {
-            },
+        match output.overflowed || file_index == selected_files.length {
+            true -> {},
             false -> {
                 let file: SelectedSourceFileDescriptor = selected_files[file_index];
                 let package_matches: bool = match has_product_subject {
@@ -153,8 +157,7 @@ public machine collect_product_subject_files(
                     true -> {
                         push_unique_source_id(output, file.source_id);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scan_selected(selected_files, file_index + 1u64, has_product_subject, product_subject_id, output)
             }
@@ -174,13 +177,13 @@ public machine collect_product_extra_files(
     reaches none
 {
     output.count = 0u64;
+    output.overflowed = false;
     match has_policy_activity {
         true -> {
             add_ids(policy_source_ids, 0u64, output);
             add_build_prelude(selected_files, 0u64, output);
         },
-        false -> {
-        }
+        false -> {}
     };
     add_entry_contract_files(selected_files, 0u64, output);
     add_ids(described_binding_source_ids, 0u64, output)
@@ -194,9 +197,8 @@ public machine collect_product_extra_files(
         requires id_index <= ids.length
         terminates by ids.length - id_index
     {
-        match id_index == ids.length {
-            true -> {
-            },
+        match output.overflowed || id_index == ids.length {
+            true -> {},
             false -> {
                 push_unique_source_id(output, ids[id_index]);
                 add_ids(ids, id_index + 1u64, output)
@@ -213,17 +215,15 @@ public machine collect_product_extra_files(
         requires file_index <= selected_files.length
         terminates by selected_files.length - file_index
     {
-        match file_index == selected_files.length {
-            true -> {
-            },
+        match output.overflowed || file_index == selected_files.length {
+            true -> {},
             false -> {
                 let file: SelectedSourceFileDescriptor = selected_files[file_index];
                 match file.dependency_scope == SCOPE_BUILD && file.origin == ORIGIN_TOOLCHAIN && file.is_build_prelude {
                     true -> {
                         push_unique_source_id(output, file.source_id);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 add_build_prelude(selected_files, file_index + 1u64, output)
             }
@@ -239,17 +239,15 @@ public machine collect_product_extra_files(
         requires file_index <= selected_files.length
         terminates by selected_files.length - file_index
     {
-        match file_index == selected_files.length {
-            true -> {
-            },
+        match output.overflowed || file_index == selected_files.length {
+            true -> {},
             false -> {
                 let file: SelectedSourceFileDescriptor = selected_files[file_index];
                 match file.owned_by_entry_contract {
                     true -> {
                         push_unique_source_id(output, file.source_id);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 add_entry_contract_files(selected_files, file_index + 1u64, output)
             }
