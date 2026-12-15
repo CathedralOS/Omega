@@ -1,7 +1,7 @@
 // expressions/postfix.rs::parse_member_suffix
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
-use {syntax_trees_text}/identifiers.omg as ids;
+use paths.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
@@ -12,70 +12,35 @@ public data MemberResult [copy] {
 }
 
 public machine parse_member_suffix(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     dot: |input|::ParserCursor,
     receiver: |rel|::PageHandle,
     table: @mutable |values|::ExpressionTable
 ) -> MemberResult {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, dot);
-    let access: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-        source_id: dot.source_id as u64,
-        span: |rel|::SyntaxSpan {
-            start: |tokens|::stream_span(stream, dot.pos).start as u64,
-            end: 0
-        }
-    };
-    mutable node: |values|::TableMemberExpression = |values|::TableMemberExpression { receiver: receiver, access_source_span: access, .. };
-    transition |input|::take_optional_file_qualifier(stream, start, receiver.generation) {
-        |input|::FileQualifierResult::Expected { .. } -> MemberResult::ExpectedIdentifier { site: start },
-        |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
-            node.file_qualifier = qualifier;
-            transition |values|::record_qualifier(table, qualifier, offset) {
-                true -> member_head(stream, start, rest, node),
-                false -> MemberResult::Full
-            }
-        }
-    }
-}
-
-machine member_head(
-    stream: @|tokens|::CompactTokenStream,
-    start: |input|::ParserCursor,
-    cursor: |input|::ParserCursor,
-    base: |values|::TableMemberExpression
-) -> MemberResult {
-    transition |input|::take_identifier(stream, cursor, base.receiver.generation) {
-        |input|::IdentifierResult::Refused { .. } -> MemberResult::ExpectedIdentifier { site: start },
-        |input|::IdentifierResult::Taken { member, rest } -> {
-            mutable node: |values|::TableMemberExpression = base;
-            transition {
-                |input|::at_path_member(stream, rest) -> {
-                    node.qualifier = member;
-                    qualified_member(stream, |input|::cursor_advance(stream, rest), node)
-                },
-                base.file_qualifier.kind != |ids|::IDENT_KIND_MISSING -> MemberResult::ExpectedIdentifier { site: start },
-                _ -> {
-                    node.member = member;
-                    node.access_source_span.span.end = member.source_span.span.end;
-                    MemberResult::Parsed { value: node, after: rest }
+    transition |paths|::field_name(source, stream, start, receiver.generation, |paths|::FieldSite::Member, table) {
+        |paths|::FieldName::Full -> MemberResult::Full,
+        |paths|::FieldName::ExpectedIdentifier { site } -> MemberResult::ExpectedIdentifier { site: site },
+        |paths|::FieldName::Parsed { alias, qualifier, name, rest } -> {
+            let access: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: dot.source_id as u64,
+                span: |rel|::SyntaxSpan {
+                    start: |tokens|::stream_span(stream, dot.pos).start as u64,
+                    end: name.source_span.span.end
                 }
+            };
+            MemberResult::Parsed {
+                value: |values|::TableMemberExpression {
+                    receiver: receiver,
+                    access_source_span: access,
+                    file_qualifier: alias,
+                    qualifier: qualifier.source_span.span,
+                    member: name,
+                    ..
+                },
+                after: rest
             }
-        }
-    }
-}
-
-machine qualified_member(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    base: |values|::TableMemberExpression
-) -> MemberResult {
-    transition |input|::take_identifier(stream, cursor, base.receiver.generation) {
-        |input|::IdentifierResult::Refused { .. } -> MemberResult::ExpectedIdentifier { site: cursor },
-        |input|::IdentifierResult::Taken { member, rest } -> {
-            mutable node: |values|::TableMemberExpression = base;
-            node.member = member;
-            node.access_source_span.span.end = member.source_span.span.end;
-            MemberResult::Parsed { value: node, after: rest }
         }
     }
 }

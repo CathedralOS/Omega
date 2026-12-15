@@ -2767,9 +2767,9 @@ machine expand_expression_work(
                             resolve_name_path_reference(source, handle, ctor_bytes, value.constructor_name.source_span.span, scope, true, resolved);
                         },
                         |syntax_expr|::ExpressionNode::Member { value } -> {
-                            match value.file_qualifier.kind != |syntax_ids|::IDENT_KIND_MISSING {
+                            match value.file_qualifier.start < value.file_qualifier.end {
                                 true -> {
-                                    let qualifier_span: |syntax_spans|::SyntaxSpan = value.file_qualifier.source_span.span;
+                                    let qualifier_span: |syntax_spans|::SyntaxSpan = value.file_qualifier;
                                     let qualifier_bytes: @[u8] = |unit|::span_bytes(source, qualifier_span);
                                     let alias_symbol: |sym_storage|::SymbolHandle = |unit|::lookup_import_alias(source, resolved, qualifier_bytes);
                                     match !|sym_storage|::sym_handle_is_valid_shape(alias_symbol) {

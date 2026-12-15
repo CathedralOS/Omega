@@ -38,7 +38,7 @@ public machine parse_path_handle_span(
     transition head_start(stream, start, generation, table) {
         Head::Full -> PathResult::Full,
         Head::Expected { expected, site } -> PathResult::Expected { expected: expected, site: site },
-        Head::Found { cursor, head_tokens } -> {
+        Head::Found { cursor, head_tokens,.. } -> {
             transition head_tokens <= 5 {
                 true -> append_members(source, stream, start, cursor, generation, table, base, head_tokens, requested, |tokens|::COMPACT_MAX_TOKENS),
                 false -> PathResult::Full
@@ -49,7 +49,7 @@ public machine parse_path_handle_span(
 
 data Head [copy] {
     case Full;
-    case Found(cursor: |input|::ParserCursor, head_tokens: u64);
+    case Found(cursor: |input|::ParserCursor, head_tokens: u64, alias: |rel|::SyntaxSpan);
     case Expected(expected: u8, site: |input|::ParserCursor);
 }
 
@@ -63,8 +63,16 @@ machine head_start(
         |input|::FileQualifierResult::Expected { site, code } -> Head::Expected { expected: code, site: site },
         |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
             transition {
-                qualifier.kind == |ids|::IDENT_KIND_MISSING -> Head::Found { cursor: rest, head_tokens: 1 },
-                |values|::record_qualifier(table, qualifier, offset) -> Head::Found { cursor: rest, head_tokens: 5 },
+                qualifier.kind == |ids|::IDENT_KIND_MISSING -> Head::Found {
+                        cursor: rest,
+                        head_tokens: 1,
+                        alias: qualifier.source_span.span
+                    },
+                |values|::record_qualifier(table, qualifier, offset) -> Head::Found {
+                        cursor: rest,
+                        head_tokens: 5,
+                        alias: qualifier.source_span.span
+                    },
                 _ -> Head::Full
             }
         }
@@ -72,37 +80,50 @@ machine head_start(
 }
 
 public data FieldName [copy] {
-    case Parsed(qualifier: |ids|::Identifier, name: |ids|::Identifier, rest: |input|::ParserCursor);
+    case Parsed(alias: |rel|::SyntaxSpan, qualifier: |ids|::Identifier, name: |ids|::Identifier, rest: |input|::ParserCursor);
     case ExpectedIdentifier(site: |input|::ParserCursor);
     case Full;
 }
 
-// A field allows one qualifier. A leading file selector belongs to that
-// qualifier and is only consumed when the field separator follows it.
+// A field and a member suffix both allow one path head as a qualifier.
+// Only a suffix can leave ::<...> for a subsequent static call.
+public data FieldSite [copy] {
+    case Literal;
+    case Member;
+}
+
 public machine field_name(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     generation: u32,
+    site: FieldSite,
     table: @mutable |values|::ExpressionTable
 ) -> FieldName {
     transition head_start(stream, start, generation, table) {
         Head::Full -> FieldName::Full,
         Head::Expected { .. } -> FieldName::ExpectedIdentifier { site: start },
-        Head::Found { cursor, head_tokens } -> {
+        Head::Found { cursor, head_tokens, alias } -> {
             transition |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { .. } -> FieldName::ExpectedIdentifier { site: start },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     transition {
-                        |input|::cursor_code(stream, rest) == SEPARATOR -> {
-                            let qualifier: |ids|::Identifier = match head_tokens == 5 {
+                        |input|::cursor_code(stream, rest) == SEPARATOR && (site in FieldSite::Literal || |input|::at_path_member(stream, rest)) -> {
+                            // A struct field needs a joined name. A member keeps
+                            // the alias and type spans separately on the access.
+                            let qualifier: |ids|::Identifier = match head_tokens == 5 && site in FieldSite::Literal {
                                 true -> spelling(source, stream, start, cursor, generation, head_tokens, @mutable table.path_text),
                                 false -> member
                             };
-                            qualified_field(stream, |input|::cursor_advance(stream, rest), generation, qualifier)
+                            qualified_field(stream, |input|::cursor_advance(stream, rest), generation, alias, qualifier)
                         },
                         head_tokens == 5 -> FieldName::ExpectedIdentifier { site: start },
-                        _ -> FieldName::Parsed { qualifier: |ids|::ident_missing(), name: member, rest: rest }
+                        _ -> FieldName::Parsed {
+                                alias: alias,
+                                qualifier: |ids|::ident_missing(),
+                                name: member,
+                                rest: rest
+                            }
                     }
                 }
             }
@@ -114,6 +135,7 @@ machine qualified_field(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    alias: |rel|::SyntaxSpan,
     qualifier: |ids|::Identifier
 ) -> FieldName {
     transition |input|::take_identifier(stream, cursor, generation) {
@@ -121,7 +143,7 @@ machine qualified_field(
         |input|::IdentifierResult::Taken { member, rest } -> {
             transition qualifier.kind == |ids|::IDENT_KIND_MISSING {
                 true -> FieldName::Full,
-                false -> FieldName::Parsed { qualifier: qualifier, name: member, rest: rest }
+                false -> FieldName::Parsed { alias: alias, qualifier: qualifier, name: member, rest: rest }
             }
         }
     }

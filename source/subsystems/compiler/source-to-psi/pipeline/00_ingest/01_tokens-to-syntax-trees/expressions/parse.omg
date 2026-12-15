@@ -387,7 +387,11 @@ public machine advance(
                                 rest
                             ),
                         code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
-                        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT -> Step::Value { result: member(stream, table, handle, rest), depth: depth },
+                        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT ->
+                            Step::Value {
+                                result: member(source, stream, table, handle, rest),
+                                depth: depth
+                            },
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS && prefixes_complete(stack, depth) ->
                             Step::Cast { value: handle, cursor: rest, depth: depth },
                         _ -> chain_operand(source, stream, generation, table, stack, depth, handle, rest)
@@ -461,12 +465,13 @@ machine descend(
 }
 
 machine member(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     handle: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> ExpressionResult {
-    transition |postfix|::parse_member_suffix(stream, rest, handle, table) {
+    transition |postfix|::parse_member_suffix(source, stream, rest, handle, table) {
         |postfix|::MemberResult::Full -> ExpressionResult::Incomplete,
         |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
         |postfix|::MemberResult::Parsed { value, after } -> {
@@ -1957,13 +1962,13 @@ machine constructor_fields(
                         result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor }
                     },
                 StructLiteralStep::Field -> {
-                    transition |paths|::field_name(source, stream, cursor, generation, table) {
+                    transition |paths|::field_name(source, stream, cursor, generation, |paths|::FieldSite::Literal, table) {
                         |paths|::FieldName::ExpectedIdentifier { site } ->
                             Step::Stop {
                                 result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site }
                             },
                         |paths|::FieldName::Full -> Step::Stop { result: ExpressionResult::Incomplete },
-                        |paths|::FieldName::Parsed { qualifier, name, rest } -> {
+                        |paths|::FieldName::Parsed { qualifier, name, rest,.. } -> {
                             let colon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
                             transition {
                                 |input|::cursor_code(stream, rest) != colon -> Step::Stop {
