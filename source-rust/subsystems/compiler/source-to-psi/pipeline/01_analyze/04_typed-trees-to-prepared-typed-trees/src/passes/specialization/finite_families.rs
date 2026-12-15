@@ -259,51 +259,52 @@ struct IdentityRecordIndex {
 }
 
 impl IdentityRecordIndex {
-    fn lookup(&self, key: &str) -> Result<usize, u64> {
+    /// Reserve the next record on a miss. Records without a canonical key
+    /// always get their own descriptor and consume no probe slots.
+    fn record_index(&mut self, key: Option<String>, next_record: usize) -> usize {
+        let Some(key) = key else {
+            return next_record;
+        };
         let hash = identity_key_hash(key.as_bytes());
         if self.slots.is_empty() {
-            return Err(hash);
+            self.slots = vec![0; 8].into_boxed_slice();
         }
         let mask = self.slots.len() - 1;
         let mut slot = (hash as usize) & mask;
-        loop {
-            let handle = self.slots[slot];
-            if handle == 0 {
-                return Err(hash);
-            }
-            let entry = &self.entries[(handle - 1) as usize];
+        while self.slots[slot] != 0 {
+            let entry = &self.entries[(self.slots[slot] - 1) as usize];
             if entry.hash == hash && entry.key == key {
-                return Ok(entry.record_index);
+                return entry.record_index;
             }
             slot = (slot + 1) & mask;
         }
-    }
 
-    fn insert_with_hash(&mut self, hash: u64, key: String, record_index: usize) {
-        // Keep the probe table at most half full, including the new entry.
-        if self.entries.len() == self.slots.len() / 2 {
-            let slot_count = (self.slots.len() * 2).max(8);
-            self.slots = vec![0; slot_count].into_boxed_slice();
-            for (position, entry) in self.entries.iter().enumerate() {
-                Self::place_entry(&mut self.slots, entry.hash, position);
-            }
-        }
-        Self::place_entry(&mut self.slots, hash, self.entries.len());
         self.entries.push(IdentityRecordEntry {
             hash,
             key,
-            record_index,
+            record_index: next_record,
         });
+        if self.entries.len() <= self.slots.len() / 2 {
+            // The probe already found the vacant slot for this key.
+            self.slots[slot] =
+                u32::try_from(self.entries.len()).expect("finite family identity handle overflow");
+        } else {
+            self.grow();
+        }
+        next_record
     }
 
-    fn place_entry(slots: &mut [u32], hash: u64, position: usize) {
-        let mask = slots.len() - 1;
-        let mut slot = (hash as usize) & mask;
-        while slots[slot] != 0 {
-            slot = (slot + 1) & mask;
+    fn grow(&mut self) {
+        self.slots = vec![0; self.slots.len() * 2].into_boxed_slice();
+        let mask = self.slots.len() - 1;
+        for (position, entry) in self.entries.iter().enumerate() {
+            let mut slot = (entry.hash as usize) & mask;
+            while self.slots[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.slots[slot] =
+                u32::try_from(position + 1).expect("finite family identity handle overflow");
         }
-        // At most one identity entry per arena-backed callable contract.
-        slots[slot] = u32::try_from(position + 1).expect("finite family identity handle overflow");
     }
 }
 
@@ -322,7 +323,6 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     let mut records: Vec<LoweredRecord> = Vec::new();
     let mut by_identity = IdentityRecordIndex::default();
     let mut lowered: ContractTable<LoweredFamily> = ContractTable::default();
-    let mut family_counter = 0usize;
     let mut visited = 0usize;
 
     loop {
@@ -367,13 +367,13 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 )> = free_lifetimes
                     .iter()
                     .enumerate()
-                    .filter_map(|(ordinal, (lt, retained_region))| {
+                    .filter_map(|(ordinal, (lifetime, retained_region))| {
                         retained_region
                             .or_else(|| {
                                 typed_trees::source_state::type_identity::lifetime_parameter_identity(
                                     program,
                                     lexical_owner,
-                                    lt.as_str(),
+                                    lifetime.as_str(),
                                 )
                             })
                             .map(|region| (region, ordinal))
@@ -393,108 +393,102 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         .ok()
                 }
             };
-            let identity_lookup = identity_key.as_deref().map(|key| by_identity.lookup(key));
-            let record_index =
-                if let Some(Ok(existing_record_index)) = identity_lookup {
-                    existing_record_index
+            let record_index = by_identity.record_index(identity_key, records.len());
+            if record_index == records.len() {
+                let row_contracts = if free_lifetimes.is_empty() {
+                    ensure_contract_rows(program, contract, &family)?
                 } else {
-                    let row_contracts =
-                        if free_lifetimes.is_empty() {
-                            ensure_contract_rows(program, contract, &family)?
-                        } else {
-                            let lifetime_remapping: Vec<(
+                    let lifetime_remapping: Vec<(
                         Identifier,
                         Option<typed_trees::source_state::type_identity::LifetimeParameterIdentity>,
                         Identifier,
                     )> = free_lifetimes
                         .iter()
                         .enumerate()
-                        .map(|(idx, (lt, src))| {
-                            (lt.clone(), *src, Identifier::generated(format!("'$lt{idx}")))
+                        .map(|(ordinal, (lifetime, source))| {
+                            (
+                                lifetime.clone(),
+                                *source,
+                                Identifier::generated(format!("'$lt{ordinal}")),
+                            )
                         })
                         .collect();
-                            let mut rows = Vec::with_capacity(family.rows.len());
-                            for row in &family.rows {
-                                rows.push(
-                                    program
-                                        .instantiate_finite_family_row_contract_with_lifetimes(
-                                            contract,
-                                            &family,
-                                            row,
-                                            &lifetime_remapping,
-                                        )
-                                        .map_err(unserved)?,
-                                );
-                            }
-                            rows
-                        };
-                    let declared_symbol = program
-                        .runtime_callable_contracts
-                        .get(contract)
-                        .signature
-                        .symbol;
-                    let spelling = format!("$finite_family_{family_counter}");
-                    family_counter += 1;
-                    let record_symbol = program.symbols.insert_generated_root_from(
-                        declared_symbol,
-                        SymbolKind::Data,
-                        &spelling,
-                    );
-                    let record_name = Identifier::generated(&spelling);
-                    let mut field_names = Vec::with_capacity(row_contracts.len());
-                    for index in 0..row_contracts.len() {
-                        field_names.push(Identifier::generated(format!("row_{index}")));
-                    }
-                    let field_span = program.symbols.insert_generated_children_from(
-                        record_symbol,
-                        field_names
-                            .iter()
-                            .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
-                    );
-                    let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
-                    let mut members = Vec::with_capacity(row_contracts.len());
-                    for ((&field_symbol, field_name), &row_contract) in
-                        field_symbols.iter().zip(&field_names).zip(&row_contracts)
-                    {
-                        let field_type =
+                    let mut rows = Vec::with_capacity(family.rows.len());
+                    for row in &family.rows {
+                        rows.push(
                             program
-                                .type_reference_table
-                                .insert(TypeReferenceNode::Callable {
-                                    contract: row_contract,
-                                });
-                        members.push(DataMember::Field(DataField {
-                            symbol: field_symbol,
-                            name: field_name.clone(),
-                            type_reference: field_type,
-                            ..Default::default()
-                        }));
+                                .instantiate_finite_family_row_contract_with_lifetimes(
+                                    contract,
+                                    &family,
+                                    row,
+                                    &lifetime_remapping,
+                                )
+                                .map_err(unserved)?,
+                        );
                     }
-                    let members_span = program.data_members.insert_many(members);
-                    program.push_data_definition(DataDefinition {
-                        symbol: record_symbol,
-                        name: record_name.clone(),
-                        properties: DataProperties {
-                            multiplicity: language_core::Multiplicity::Unrestricted,
-                        },
-                        members: members_span,
-                        ..Default::default()
-                    });
-                    program
-                        .finite_family_tables
-                        .retain_record_fields(record_symbol, field_names.clone());
-                    let index = records.len();
-                    records.push(LoweredRecord {
-                        record_symbol,
-                        record_name,
-                        field_symbols,
-                        field_names,
-                        row_contracts,
-                    });
-                    if let (Some(key), Some(Err(key_hash))) = (identity_key, identity_lookup) {
-                        by_identity.insert_with_hash(key_hash, key, index);
-                    }
-                    index
+                    rows
                 };
+                let declared_symbol = program
+                    .runtime_callable_contracts
+                    .get(contract)
+                    .signature
+                    .symbol;
+                let spelling = format!("$finite_family_{record_index}");
+                let record_symbol = program.symbols.insert_generated_root_from(
+                    declared_symbol,
+                    SymbolKind::Data,
+                    &spelling,
+                );
+                let record_name = Identifier::generated(&spelling);
+                let mut field_names = Vec::with_capacity(row_contracts.len());
+                for index in 0..row_contracts.len() {
+                    field_names.push(Identifier::generated(format!("row_{index}")));
+                }
+                let field_span = program.symbols.insert_generated_children_from(
+                    record_symbol,
+                    field_names
+                        .iter()
+                        .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
+                );
+                let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
+                let mut members = Vec::with_capacity(row_contracts.len());
+                for ((&field_symbol, field_name), &row_contract) in
+                    field_symbols.iter().zip(&field_names).zip(&row_contracts)
+                {
+                    let field_type =
+                        program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::Callable {
+                                contract: row_contract,
+                            });
+                    members.push(DataMember::Field(DataField {
+                        symbol: field_symbol,
+                        name: field_name.clone(),
+                        type_reference: field_type,
+                        ..Default::default()
+                    }));
+                }
+                let members_span = program.data_members.insert_many(members);
+                program.push_data_definition(DataDefinition {
+                    symbol: record_symbol,
+                    name: record_name.clone(),
+                    properties: DataProperties {
+                        multiplicity: language_core::Multiplicity::Unrestricted,
+                    },
+                    members: members_span,
+                    ..Default::default()
+                });
+                program
+                    .finite_family_tables
+                    .retain_record_fields(record_symbol, field_names.clone());
+                records.push(LoweredRecord {
+                    record_symbol,
+                    record_name,
+                    field_symbols,
+                    field_names,
+                    row_contracts,
+                });
+            }
             lowered.insert(
                 contract,
                 LoweredFamily {
@@ -1808,28 +1802,47 @@ mod tests {
     #[test]
     fn identity_record_index_preserves_record_zero_and_gaps_across_growth() {
         let mut index = super::IdentityRecordIndex::default();
-        assert!(index.lookup("missing").is_err());
         assert!(index.slots.is_empty());
 
         for position in 0..65 {
             let key = format!("family_{position}");
-            let hash = index.lookup(&key).unwrap_err();
-            index.insert_with_hash(hash, key, position * 2);
+            assert_eq!(index.record_index(Some(key), position * 2), position * 2);
+            assert_eq!(index.record_index(None, position * 2 + 1), position * 2 + 1);
         }
         for position in 0..65 {
             let key = format!("family_{position}");
-            assert_eq!(index.lookup(&key), Ok(position * 2));
+            assert_eq!(index.record_index(Some(key), 130), position * 2);
         }
-        assert!(index.lookup("missing").is_err());
+        assert_eq!(index.entries.len(), 65);
+    }
+
+    #[test]
+    fn missing_identities_are_distinct_from_empty_keys() {
+        let mut index = super::IdentityRecordIndex::default();
+        assert_eq!(index.record_index(None, 0), 0);
+        assert!(index.slots.is_empty());
+        assert_eq!(index.record_index(Some(String::new()), 1), 1);
+        assert_eq!(index.record_index(None, 2), 2);
+        assert_eq!(index.record_index(Some(String::new()), 3), 1);
     }
 
     #[test]
     fn identity_record_index_checks_full_keys_when_hashes_collide() {
+        // Same two byte sequences as the Omega wraparound regression.
+        let first_key = "kfaaifaafaaaaaab";
+        let second_key = "acaaacaacaaaaaab";
+        assert_eq!(
+            super::identity_key_hash(first_key.as_bytes()),
+            16_502_894_973_319_248_347
+        );
+        assert_eq!(
+            super::identity_key_hash(first_key.as_bytes()),
+            super::identity_key_hash(second_key.as_bytes())
+        );
         let mut index = super::IdentityRecordIndex::default();
-        let hash = index.lookup("second_family").unwrap_err();
-        index.insert_with_hash(hash, "first_family".to_owned(), 0);
-        assert_eq!(index.lookup("second_family"), Err(hash));
-        index.insert_with_hash(hash, "second_family".to_owned(), 3);
-        assert_eq!(index.lookup("second_family"), Ok(3));
+        assert_eq!(index.record_index(Some(first_key.to_owned()), 0), 0);
+        assert_eq!(index.record_index(Some(second_key.to_owned()), 1), 1);
+        assert_eq!(index.record_index(Some(first_key.to_owned()), 2), 0);
+        assert_eq!(index.record_index(Some(second_key.to_owned()), 2), 1);
     }
 }

@@ -84,17 +84,6 @@ public machine test_contract_table_and_callable_peeling()
     assert_true(peeled.found && peeled.contract == 42u32);
     assert_true(!cyclic.found);
     assert_true(!non_call.found);
-
-    // 3. Sorted identity binary search hits and reports exact insertion slot on miss.
-    let entries: [|ff|::IdentityEntry; 3] = [
-        |ff|::IdentityEntry { identity_hash: 10u64, record_symbol: 1u32 },
-        |ff|::IdentityEntry { identity_hash: 30u64, record_symbol: 2u32 },
-        |ff|::IdentityEntry { identity_hash: 50u64, record_symbol: 3u32 }
-    ];
-    let hit_id: |ff|::IdentityLookupResult = |ff|::lookup_identity_slot(@entries[..], 3u64, 30u64);
-    let miss_id: |ff|::IdentityLookupResult = |ff|::lookup_identity_slot(@entries[..], 3u64, 40u64);
-    assert_true(hit_id.found && hit_id.slot == 1u64 && hit_id.record_symbol == 2u32);
-    assert_true(!miss_id.found && miss_id.slot == 2u64);
 }
 
 public machine test_first_invalid_argument_precedes_a_later_const_refusal()
@@ -587,17 +576,22 @@ public machine test_identity_record_pool_dedup_by_index()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let identities: [u64; 6] = [0u64, 200u64, 0u64, 300u64, 200u64, 0u64];
+    let pool: [u8; 5] = [0u8, 42u8, 0u8, 42u8, 17u8];
+    let first: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 2u32 };
+    let duplicate: |ff|::IdentityKey = |ff|::IdentityKey { start: 3u32, count: 2u32 };
+    let prefix: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+    let last: |ff|::IdentityKey = |ff|::IdentityKey { start: 5u32, count: 1u32 };
+    let identities: [|ff|::IdentityKey; 6] = [first, prefix, duplicate, last, prefix, first];
     mutable slots: [u32; 8];
     mutable record_indices: [u32; 6];
-    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..], @mutable record_indices[..]);
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
     assert_true(!summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 3u64);
     assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32);
     assert_true(record_indices[3] == 2u32 && record_indices[4] == 1u32 && record_indices[5] == 0u32);
 
     // A fresh batch can reuse the scratch, even with a different first record.
-    let reordered: [u64; 3] = [300u64, 0u64, 300u64];
-    let reused: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@reordered[..], @mutable slots[..], @mutable record_indices[..]);
+    let reordered: [|ff|::IdentityKey; 3] = [last, first, last];
+    let reused: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @reordered[..], @mutable slots[..], @mutable record_indices[..]);
     assert_true(!reused.overflow && reused.unique_records == 2u64 && reused.reused_hits == 1u64);
     assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32);
     assert_true(record_indices[3] == 2u32);
@@ -626,32 +620,108 @@ public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefi
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    // Both keys start at the final slot. The second wraps to slot zero.
-    let identities: [u64; 5] = [1u64, 3u64, 1u64, 3u64, 0u64];
+    // These distinct keys have the same full hash in Rust and Omega.
+    // Both probes start at the final slot, so the second wraps to zero.
+    let pool: [u8; 32] = [
+        107u8,
+        102u8,
+        97u8,
+        97u8,
+        105u8,
+        102u8,
+        97u8,
+        97u8,
+        102u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        98u8,
+        97u8,
+        99u8,
+        97u8,
+        97u8,
+        97u8,
+        99u8,
+        97u8,
+        97u8,
+        99u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        98u8
+    ];
+    let first_hash: u64 = |ff|::identity_key_hash(@pool[..16]);
+    assert_true(first_hash == 16502894973319248347u64 && first_hash == |ff|::identity_key_hash(@pool[16..]));
+    let first: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 16u32 };
+    let second: |ff|::IdentityKey = |ff|::IdentityKey { start: 17u32, count: 16u32 };
+    let prefix: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+    let identities: [|ff|::IdentityKey; 5] = [first, second, first, second, prefix];
     mutable slots: [u32; 2];
     mutable record_indices: [u32; 5];
     record_indices[4] = 91u32;
-    let full: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..], @mutable record_indices[..]);
+    let full: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
     assert_true(full.overflow && full.unique_records == 2u64 && full.reused_hits == 2u64);
     assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32 && record_indices[3] == 1u32);
     assert_true(record_indices[4] == 91u32);
 
-    let empty: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..0], @mutable slots[..0], @mutable record_indices[..0]);
+    let empty: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..0], @mutable slots[..0], @mutable record_indices[..0]);
     assert_true(!empty.overflow && empty.unique_records == 0u64 && empty.reused_hits == 0u64);
-    let no_slots: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..0], @mutable record_indices[..]);
+    let no_slots: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..0], @mutable record_indices[..]);
     assert_true(no_slots.overflow && no_slots.unique_records == 0u64 && no_slots.reused_hits == 0u64);
+}
+
+public machine test_missing_identities_are_distinct_from_empty_keys()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let pool: [u8; 0] = [];
+    let missing: |ff|::IdentityKey = |ff|::IdentityKey { .. };
+    let empty_key: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 0u32 };
+    let truncated: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+    let identities: [|ff|::IdentityKey; 5] = [missing, empty_key, missing, empty_key, truncated];
+    mutable slots: [u32; 1];
+    mutable record_indices: [u32; 5];
+    record_indices[4] = 91u32;
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 1u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 2u32 && record_indices[3] == 1u32);
+    assert_true(record_indices[4] == 91u32);
+}
+
+machine fill_repeated_keys(
+    keys: @mutable [|ff|::IdentityKey],
+    position: u64
+)
+    requires position <= keys.length
+    terminates by keys.length - position
+{
+    transition position < keys.length {
+        false -> {},
+        true -> {
+            keys[position] = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+            fill_repeated_keys(keys, position + 1u64)
+        }
+    }
 }
 
 public machine test_identity_record_pool_accepts_many_repeated_contracts()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    mutable identities: [u64; 4097];
-    identities[4095] = 33u64;
+    let pool: [u8; 2] = [0u8, 33u8];
+    mutable identities: [|ff|::IdentityKey; 4097];
+    fill_repeated_keys(@mutable identities[..], 0u64);
+    identities[4095] = |ff|::IdentityKey { start: 2u32, count: 1u32 };
     mutable slots: [u32; 2];
     mutable record_indices: [u32; 4097];
     record_indices[4096] = 91u32;
-    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..], @mutable record_indices[..]);
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
     assert_true(!summary.overflow && summary.unique_records == 2u64 && summary.reused_hits == 4095u64);
     assert_true(record_indices[4095] == 1u32 && record_indices[4096] == 0u32);
 }
