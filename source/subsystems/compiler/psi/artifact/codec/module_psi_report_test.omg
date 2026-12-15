@@ -405,12 +405,53 @@ machine put_call_op(
     put_u8(writer, target, 0u8); // suspension_crossing = None
 }
 
-machine put_machine_body_mode(
+machine put_crash_terminator(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    cause: u8
+)
+    crashes? Trap
+{
+    put_u8(writer, target, 4u8);
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, cause);
+    put_u32(writer, target, 2u32);
+    // Each proposition and each scalar operand has its own postorder table.
+    // LessOrEqual(Value(3, u32), Integer(1, u32)).
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 6u8);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 1u8);
+    put_id(writer, target, 3u64);
+    put_u8(writer, target, |places|::SCALAR_INTEGER);
+    put_u8(writer, target, 2u8);
+    put_u16(writer, target, 32u16);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 3u8);
+    put_u8(writer, target, 2u8);
+    put_u16(writer, target, 32u16);
+    put_u8(writer, target, 2u8);
+    put_u64(writer, target, 1u64);
+    put_u64(writer, target, 0u64);
+    // Equal(Boolean(false), Boolean(false)).
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 4u8);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 2u8);
+    put_bool(writer, target, false);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 2u8);
+    put_bool(writer, target, false);
+    // Frontier lower bound.
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 3u64);
+}
+
+machine put_machine_body(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     machine_id: u64,
-    with_safety_op: bool,
-    with_direct_call_callee: u64
+    fixture: ReportFixture
 )
     crashes? Trap
 {
@@ -422,29 +463,23 @@ machine put_machine_body_mode(
     );
     put_u32(writer, target, 2u32);
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
-    match {
-        with_safety_op -> put_safety_op(writer, target, 2u64, 4u64, 101u64),
-        with_direct_call_callee != 0u64 -> put_call_op(writer, target, 2u64, 4u64, with_direct_call_callee),
+    match fixture {
+        ReportFixture::Sealed -> put_safety_op(writer, target, 2u64, 4u64, 101u64),
+        ReportFixture::ContentAndCalls -> put_call_op(writer, target, 2u64, 4u64, 2u64),
         _ -> put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0")
     };
-    put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
-}
-
-machine put_machine_body(
-    writer: @mutable |wire|::WireWriter,
-    target: @mutable [u8],
-    machine_id: u64,
-    with_safety_op: bool
-)
-    crashes? Trap
-{
-    put_machine_body_mode(writer, target, machine_id, with_safety_op, 0u64);
+    match fixture {
+        ReportFixture::Crash { cause } -> put_crash_terminator(writer, target, cause),
+        _ -> put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0")
+    };
+    put_bool(writer, target, false);
 }
 
 data ReportFixture [copy] {
     case Machines;
     case Populated;
     case Sealed;
+    case Crash(cause: u8);
     case Boundary;
     case ContentAndCalls;
     case MachineBodies;
@@ -616,20 +651,12 @@ machine build_report_semantic(
             put_minimal_machine_contract(@mutable writer, target, 200u64, false);
         },
         _ -> {
-            let sealed: bool = match fixture {
-                ReportFixture::Sealed -> true,
-                _ -> false
-            };
-            let direct_callee: u64 = match fixture {
-                ReportFixture::ContentAndCalls -> 2u64,
-                _ -> 0u64
-            };
-            put_machine_body_mode(@mutable writer, target, 1u64, sealed, direct_callee);
+            put_machine_body(@mutable writer, target, 1u64, fixture);
             match fixture {
                 ReportFixture::Boundary -> put_rich_machine_contract(@mutable writer, target, 100u64, true),
                 _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true)
             };
-            put_machine_body(@mutable writer, target, 2u64, false);
+            put_machine_body(@mutable writer, target, 2u64, ReportFixture::Populated);
             put_minimal_machine_contract(@mutable writer, target, 200u64, false);
         }
     };
@@ -819,7 +846,7 @@ machine verify_populated_report_with_header(
     actual: @[u8],
     fingerprint: @[u8; 32],
     artifact: bool,
-    sealed: bool
+    fixture: ReportFixture
 )
     crashes? Trap
 {
@@ -843,21 +870,45 @@ machine verify_populated_report_with_header(
     expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
-    match sealed {
-        true ->
+    match fixture {
+        ReportFixture::Sealed ->
             expect_segment(
                 actual,
                 @mutable pos,
                 "operation machine=machine:1 block=block:1 id=operation:2 kind=ExactIntegerShiftRight { value: ValueId(1), count: ValueId(3), obligation: ObligationId(101) }\n"
             ),
-        false ->
+        _ ->
             expect_segment(
                 actual,
                 @mutable pos,
                 "operation machine=machine:1 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
             )
     };
-    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
+    match fixture {
+        ReportFixture::Crash { cause } -> {
+            expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Crash { edge: EdgeId(1), cause: ");
+            match cause {
+                |tags|::CRASH_CAUSE_TRAP -> expect_segment(actual, @mutable pos, "Trap"),
+                |tags|::CRASH_CAUSE_ABORT -> expect_segment(actual, @mutable pos, "Abort"),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            expect_segment(
+                actual,
+                @mutable pos,
+                ", site_guard: [CrashPredicateTerm(LessOrEqual(Value { id: ValueId(3), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }) }, "
+            );
+            expect_segment(actual, @mutable pos, "Integer { scalar_type: IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }, value: Unsigned(1) })), ");
+            expect_segment(actual, @mutable pos, "CrashPredicateTerm(Equal(Boolean(false), Boolean(false)))], frontier_lower_bound: [ClaimId(3)] }\n");
+        },
+        _ ->
+            expect_segment(
+                actual,
+                @mutable pos,
+                "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
+            )
+    };
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
@@ -884,7 +935,57 @@ machine verify_populated_report(
 )
     crashes? Trap
 {
-    verify_populated_report_with_header(actual, fingerprint, false, false);
+    verify_populated_report_with_header(actual, fingerprint, false, ReportFixture::Populated);
+}
+
+machine check_crash_report(
+    bufs: @mutable ModuleReportTestBufs,
+    cause: u8
+)
+    crashes? Trap
+{
+    let fixture: ReportFixture = ReportFixture::Crash { cause: cause };
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], fixture);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let artifact: @[u8] = @bufs.artifact[0..art_len];
+    let limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();
+    let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
+    let n: u64 = result.written;
+    match {
+        cause == 0u8 -> require_ok(!result.ok && n == 0),
+        result.ok && n <= bufs.report.length -> {
+            match |mi|::read(
+                    artifact,
+                    limits,
+                    @mutable bufs.identities[..],
+                    @mutable bufs.declaration_scratch[..],
+                    @mutable bufs.metadata,
+                    @mutable bufs.tables
+                ) {
+                |mi|::ModuleInspection::Module { summary } -> {
+                    let fp: [u8; 32] = summary.identity.program_fingerprint;
+                    verify_populated_report_with_header(@bufs.report[0..n], @fp, true, fixture);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_module_report_crash_terminators(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    check_crash_report(bufs, |tags|::CRASH_CAUSE_TRAP);
+    check_crash_report(bufs, |tags|::CRASH_CAUSE_ABORT);
+    check_crash_report(bufs, 0u8);
 }
 
 public machine test_module_report_refuses_machine_only_contracts(
@@ -1141,7 +1242,7 @@ public machine test_module_report_proof_sealed(
             );
             let again_len: u64 = again.written;
             match again.ok && again_len == admitted_len && again_len <= 4096u64 {
-                true -> verify_populated_report_with_header(@bufs.report[0u64..again_len], @fp, true, true),
+                true -> verify_populated_report_with_header(@bufs.report[0u64..again_len], @fp, true, ReportFixture::Sealed),
                 false -> {
                     crash Trap;
                 }
@@ -1168,7 +1269,7 @@ public machine test_module_report_proof_sealed(
                             crash Trap;
                         },
                         true -> {
-                            verify_populated_report_with_header(@bufs.report[0u64..written], @fp, false, true);
+                            verify_populated_report_with_header(@bufs.report[0u64..written], @fp, false, ReportFixture::Sealed);
 
                             let short_len: u64 = written - 1u64;
                             let trunc: |report|::ReportWriteResult = |report|::format_module_summary(
