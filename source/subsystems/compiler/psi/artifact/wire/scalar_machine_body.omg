@@ -966,6 +966,37 @@ machine read_operations(
 
 // Only the native path supplies record declarations. A place can never
 // stand in for a scalar value. Keep the original operation and field slot.
+// Stage 01 can use an immediate for a statically known tag. Establish
+// both case identities against the actual owner first. Payload evaluation
+// remains in the operation stream, including traps and calls.
+machine read_membership(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals
+) -> bool {
+    let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let id: u64 = place.value;
+    transition {
+        !place.ok || id == 0 || id > locals.slots.length || locals.root_count != 1 || locals.roots[0] != id || locals.selected_case == 0 -> false,
+        !is_boolean(op.result.scalar_type) || !count_is(bytes, pos, 0) -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[id - 1];
+            let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let item: |local_records|::CaseFields = |local_records|::case_fields(locals, home, key.value, home.case_count);
+            transition {
+                !home.live || !key.ok || key.value == 0 || item.case_id != key.value -> false,
+                _ -> {
+                    op.kind = BOOLEAN_CONSTANT;
+                    op.constant = (key.value == locals.selected_case) as u64;
+                    locals.ordered = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -980,6 +1011,8 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
+        locals.closed && (case_constructor(op.kind) || local_sum_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
+        op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             op.left = produced.prefix.slot_id;
@@ -1005,6 +1038,12 @@ machine read_operands(
                 row.place_start < home.first || base > arguments.length || row.count > arguments.length - base -> false,
                 _ -> {
                     op.left = produced.prefix.slot_id;
+                    match locals.root_count == 1 && locals.roots[0] == produced.prefix.slot_id {
+                        true -> {
+                            locals.selected_case = id.value;
+                        },
+                        false -> {}
+                    };
                     op.right = id.value;
                     op.constant = row.place_start - home.first;
                     op.argument_count = row.count;
@@ -1243,8 +1282,28 @@ machine read_cleanup(
     }
 }
 
+// A vacant store may keep the destination live for a later tag
+// observation. With no discard here, the next exit still owes it.
+machine jump_cleanup(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |local_records|::Locals
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !count.ok -> false,
+        locals.discard == 0 -> count.value == 0,
+        count.value == 1 -> |local_records|::discard_root(bytes, pos, locals.discard),
+        count.value != 0 || locals.root_count != 0 -> false,
+        _ -> {
+            locals.roots[0] = locals.discard;
+            locals.root_count = 1;
+            true
+        }
+    }
+}
+
 machine read_successor(
-    discard: u64,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -1253,8 +1312,7 @@ machine read_successor(
     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let start: u64 = body.argument_end;
     let target: DecodedTarget = read_target(bytes, pos, arguments, start);
-    transition edge.ok && edge.value != 0 && target.id != 0 && empty_lists(bytes, pos, 3) && read_cleanup(bytes, pos, discard) && start <= arguments.length
-            && target.count <= arguments.length - start {
+    transition edge.ok && edge.value != 0 && target.id != 0 && empty_lists(bytes, pos, 3) && start <= arguments.length && target.count <= arguments.length - start {
         true -> {
             body.argument_end = start + target.count;
             ScalarSuccessor {
@@ -1308,7 +1366,7 @@ machine constant_fits(
 }
 
 // Carry ownership across blocks only when wire order is execution
-// order. This excludes branches, joins, cycles and unreachable homes.
+// order. A branch ends this prefix and must discharge both edges.
 machine ordered_homes(
     table: @ScalarBlocks,
     slot: u64,
@@ -1326,6 +1384,9 @@ machine ordered_homes(
                 ScalarExit::Jump { successor } -> ordered_homes(table, slot + 1, successor.target, remaining - 1),
                 ScalarExit::Return { .. } -> remaining == 1,
                 ScalarExit::ReturnUnit { .. } -> remaining == 1,
+                // Both edges have discharged all live roots and no
+                // later block can construct, transfer or test a sum.
+                ScalarExit::Conditional { .. } -> true,
                 _ -> false
             }
         }
@@ -1401,6 +1462,7 @@ machine read_blocks(
                                                 locals.ordered = locals.ordered || locals.root_count != 0;
                                             },
                                             _ -> {
+                                                locals.closed = true;
                                                 locals.root_count = 0;
                                             }
                                         };
@@ -1509,7 +1571,7 @@ machine read_crash_exit(
 }
 
 machine read_exit(
-    locals: @|local_records|::Locals,
+    locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -1525,7 +1587,7 @@ machine read_exit(
 }
 
 machine read_ordinary_exit(
-    locals: @|local_records|::Locals,
+    locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -1539,8 +1601,8 @@ machine read_ordinary_exit(
         decoded.code != |terminator|::OK || head.list_count_b != 0 -> false,
         locals.discard != 0 && head.tag != |terminator|::TAG_JUMP -> false,
         head.tag == |terminator|::TAG_JUMP && (head.list_count_a != 0 || locals.root_count > 1) -> false,
-        head.tag != |terminator|::TAG_JUMP && (head.list_count_a as u64) != locals.root_count -> false,
-        head.tag == |terminator|::TAG_CONDITIONAL && locals.root_count != 0 -> false,
+        head.tag != |terminator|::TAG_JUMP && head.tag != |terminator|::TAG_CONDITIONAL && (head.list_count_a as u64) != locals.root_count -> false,
+        head.tag == |terminator|::TAG_CONDITIONAL && (head.list_count_a != 0 || locals.root_count > 1) -> false,
         head.tag == |terminator|::TAG_RETURN -> {
             row.exit = ScalarExit::Return { edge: head.primary_id, value: head.secondary_id };
             |local_records|::return_cleanup(bytes, pos, locals, locals.root_count) && byte_is(bytes, pos, 0)
@@ -1550,15 +1612,20 @@ machine read_ordinary_exit(
             |local_records|::return_cleanup(bytes, pos, locals, locals.root_count) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_JUMP -> {
-            let jump: ScalarSuccessor = read_successor(locals.discard, bytes, pos, arguments, body);
+            let jump: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
             row.exit = ScalarExit::Jump { successor: jump };
-            jump.edge != 0 && byte_is(bytes, pos, 0)
+            jump.edge != 0 && jump_cleanup(bytes, pos, locals) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_CONDITIONAL -> {
-            let yes: ScalarSuccessor = read_successor(0, bytes, pos, arguments, body);
-            let no: ScalarSuccessor = read_successor(0, bytes, pos, arguments, body);
+            let drop_id: u64 = match locals.root_count == 1 {
+                true -> locals.roots[0],
+                false -> 0
+            };
+            let yes: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
+            let ok: bool = yes.edge != 0 && read_cleanup(bytes, pos, drop_id);
+            let no: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
             row.exit = ScalarExit::Conditional { condition: head.primary_id, when_true: yes, when_false: no };
-            yes.edge != 0 && no.edge != 0 && yes.edge != no.edge && byte_is(bytes, pos, 0)
+            ok && no.edge != 0 && yes.edge != no.edge && read_cleanup(bytes, pos, drop_id) && byte_is(bytes, pos, 0)
         },
         _ -> false
     }
