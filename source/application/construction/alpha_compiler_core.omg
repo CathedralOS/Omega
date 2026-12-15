@@ -351,6 +351,7 @@ public data CompilerState {
     cur_body_addr: u64;
     cur_has_ret: u64;
     cur_result_slot: u64;
+    guarantee_start: u64;
     has_local_struct: u64;
     pending_nested: u64;
     last_expr_kind: u64;
@@ -1234,6 +1235,74 @@ machine byte_value(
         kind >= LITERAL_BYTE && kind < TYPED_BYTE -> kind - LITERAL_BYTE,
         kind >= TYPED_BYTE && kind < TYPED_BYTE + 256 -> kind - TYPED_BYTE,
         _ -> UNKNOWN_BYTE
+    }
+}
+
+// The expression checker already tracks exact byte values through
+// literals, casts and arithmetic. Check that value at each return,
+// restoring the statement cursor before compiling the next arm.
+public machine check_byte_return(
+    st: @mutable CompilerState
+) {
+    let value: u64 = byte_value(st.last_expr_kind);
+    match value < 256 {
+        true -> {
+            let resume: u64 = st.tok_start;
+            st.pos = st.guarantee_start;
+            byte_guarantees(st, value, true, MAX_OPS);
+            st.pos = resume;
+            next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+// Only apply a chain after parsing all its terms. An operator following
+// a bound can change the meaning of the entire expression.
+machine byte_guarantees(
+    st: @mutable CompilerState,
+    value: u64,
+    holds: bool,
+    fuel: u64
+)
+    terminates by fuel
+{
+    next_tok(st);
+    transition fuel > 0 && tok_is6(st, 114, 101, 115, 117, 108, 116) {
+        true -> {
+            next_tok(st);
+            let op: u64 = st.tok_kind;
+            next_tok(st);
+            let bound: u64 = st.tok_val;
+            let comparison: bool = op == TK_EQEQ || op == TK_LT || op == TK_LE || op == TK_GT || op == TK_GE;
+            transition comparison && st.tok_kind == TK_INT {
+                true -> {
+                    let valid: bool = holds && bound == normalized_limb(bound) && bound <= 255 && byte_comparison(op, value, bound);
+                    next_tok(st);
+                    transition {
+                        st.tok_kind == TK_ANDAND || tok_is7(st, 101, 110, 115, 117, 114, 101, 115) -> byte_guarantees(st, value, valid, fuel - 1),
+                        st.tok_kind == TK_LBRACE && !valid -> set_err(st, ERR_CHECKING),
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine byte_comparison(
+    op: u64,
+    value: u64,
+    bound: u64
+) -> bool {
+    transition {
+        op == TK_LT -> value < bound,
+        op == TK_LE -> value <= bound,
+        op == TK_GT -> value > bound,
+        op == TK_GE -> value >= bound,
+        _ -> value == bound
     }
 }
 

@@ -765,6 +765,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
         verify_file_calls(binary, gen2_exe)
         verify_file_records(binary, gen2_exe)
         verify_file_constants(binary, gen2_exe)
+        verify_byte_guarantees(binary, gen2_exe)
         verify_expression_types(binary, gen2_exe)
 
         bad_type_pkt = encode_packet(
@@ -1090,6 +1091,46 @@ def check_resolution(
             tapes.append(result.stdout)
     if tapes:
         assert tapes[0] == tapes[1], case
+
+
+def verify_byte_guarantees(binary: Path, gen2: Path) -> None:
+    """Check each known byte return against the machine's result bounds."""
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/result_contracts"
+    cases = {
+        "equal-ceiling", "bounded-local", "floor-and-ceiling", "repeated-promises",
+        "declaring-file", "promise-on-nested-state", "proved-from-input", "argument-length",
+        "false-ceiling", "false-floor", "second-promise-false", "later-conjunct-false",
+        "different-file-false", "shadow-does-not-prove", "transition-breaks-promise",
+        "empty-unsigned-interval",
+    }
+    for name, packet, outcome, expected in fixture_rows(directory):
+        if name in cases:
+            status = 247 if outcome == "refuse" else 0
+            check_resolution(binary, gen2, packet, status, expected if not status else None, name)
+
+    for condition, body, status in (
+        ("result == 42", "42", 0),
+        ("result == 42", "41 + 1", 0),
+        ("result == 42", "43", 247),
+        ("result == 41", "41 + 1", 247),
+        ("result < 256", "42", 247),
+        ("result > 255", "42", 247),
+        ("result > 41", "(42)", 0),
+        ("result > 42", "(42)", 247),
+        ("result <= 42", "transition true { true -> 43, _ -> 42 }", 247),
+        ("result <= 42", "transition true { true -> 42, _ -> 43 }", 247),
+        ("result > 1 && result < 43", "transition true { true -> 42, _ -> 2 }", 0),
+        ("result > 1 && result < 43", "transition true { true -> 42, _ -> 1 }", 247),
+        ("result < 41", "let n: u8 = 42; 40", 0),
+        ("result > 0", "0", 247),
+        ("result <= 255", "255", 0),
+        ("result > 254", "255", 0),
+        ("result >= 1", "0", 247),
+    ):
+        source = f"machine main() -> u8 ensures {condition} {{ {body} }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        value = 255 if body == "255" else 40 if body.endswith(" 40") else 42
+        check_resolution(binary, gen2, packet, status, value if not status else None, source)
 
 
 def verify_file_constants(native: Path, rebuilt: Path) -> None:
@@ -1573,6 +1614,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_file_calls(binary, g2_exe)
         verify_file_records(binary, g2_exe)
         verify_file_constants(binary, g2_exe)
+        verify_byte_guarantees(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
