@@ -414,9 +414,9 @@ machine check_selected(
                         @workspace.typed,
                         symbol as u32
                     );
-                    transition admission.status == |receiver|::OK {
-                        true -> BuildInputResult::Checked { machine_id: id, build_plan_symbol: admission.build_symbol },
-                        false -> BuildInputResult::ReceiverRefused { status: admission.status }
+                    transition admission {
+                        |receiver|::Admission::Admitted { build_symbol } -> BuildInputResult::Checked { machine_id: id, build_plan_symbol: build_symbol },
+                        |receiver|::Admission::Refused { status } -> BuildInputResult::ReceiverRefused { status: status }
                     }
                 },
                 _ -> BuildInputResult::Verification { location: failure_location(workspace) }

@@ -101,13 +101,19 @@ machine verify(
     check(|typing|::type_with_entry(source, @parsed.roots, @first, bytes, @pages[..], @bindings[..], @mutable resolved, @mutable info, @mutable output[..]) in |typing|::ModuleResult::Complete);
     let selected: u32 = first.root_syms[0];
     let result: |receiver|::Admission = |receiver|::admit(@parsed.roots, @first, @resolved, @info, selected);
-    check(result.status == expected);
-    match expected == |receiver|::OK {
-        true -> {
-            check(result.build_symbol != 0 && result.build_symbol == (bindings[0].root_syms[0] as u64));
+    transition result {
+        |receiver|::Admission::Admitted { build_symbol } -> {
+            check(expected == |admission|::RECEIVER_OK);
+            check(build_symbol != 0 && build_symbol == (bindings[0].root_syms[0] as u64));
             first.root_syms[0] = 0;
-            check(|receiver|::admit(@parsed.roots, @first, @resolved, @info, selected).status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE);
+            let changed: |receiver|::Admission = |receiver|::admit(@parsed.roots, @first, @resolved, @info, selected);
+            transition changed {
+                |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
+                _ -> {
+                    crash Trap;
+                }
+            }
         },
-        false -> check(result.build_symbol == 0)
-    };
+        |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected)
+    }
 }

@@ -7,8 +7,10 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 
-public data Admission = |receiver|::SourceReceiverOutcome;
-public const OK: u64 = |receiver|::RECEIVER_OK;
+public data Admission [copy] {
+    case Admitted(build_symbol: u64);
+    case Refused(status: u64);
+}
 
 public machine admit(
     roots: @|parser|::ParsedRootItems,
@@ -17,7 +19,21 @@ public machine admit(
     info: @|typed|::TypedSyntaxSideTable,
     selected: u32
 ) -> Admission {
-    let absent: Admission = |receiver|::SourceReceiverOutcome { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
+    let outcome: |receiver|::SourceReceiverOutcome = inspect(roots, page, resolved, info, selected);
+    transition outcome.status == |receiver|::RECEIVER_OK {
+        true -> Admission::Admitted { build_symbol: outcome.build_symbol },
+        false -> Admission::Refused { status: outcome.status }
+    }
+}
+
+machine inspect(
+    roots: @|parser|::ParsedRootItems,
+    page: @|resolve|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    info: @|typed|::TypedSyntaxSideTable,
+    selected: u32
+) -> |receiver|::SourceReceiverOutcome {
+    let absent: |receiver|::SourceReceiverOutcome = |receiver|::SourceReceiverOutcome { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
     transition {
         !|symbols|::is_ok(resolved) || !|typed|::is_ok(info) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS ->
             absent,
@@ -63,7 +79,7 @@ machine admit_machine(
     info: @|typed|::TypedSyntaxSideTable,
     symbol: u32,
     declaration: |machines|::Machine
-) -> Admission
+) -> |receiver|::SourceReceiverOutcome
     requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS
 {
     let slot: u64 = (symbol - 1) as u64;
@@ -105,7 +121,7 @@ machine validate_parameter(
     pool: @|typed|::TypePool,
     ty: u32,
     plan: u32
-) -> Admission {
+) -> |receiver|::SourceReceiverOutcome {
     let mutable_borrow: bool = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
     let referee: u32 = |typed|::type_data_a(pool, ty);
     let kind: u8 = |typed|::type_kind(pool, referee);
