@@ -9,6 +9,8 @@
 //! Stage 04 and Stage 06 using flat sorted tables with zero dense-ID hash or
 //! tree maps.
 
+mod lengths;
+
 use abstract_operations::AbstractOperationPlan;
 use legalized_operations::{
     LegalizedExactIntegerOperator, LegalizedOperationPlan, LegalizedScalarInstructionKind,
@@ -782,56 +784,35 @@ fn whole_byte_length(
 }
 
 fn collect_parameter_lengths(
+    module: &TerminalModule,
     function: &legalized_operations::LegalizedScalarFunction,
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
     let Some(contract) = &function.structural else {
         return;
     };
-    let Some(entry) = function.block(function.entry_block) else {
-        return;
-    };
-    let mut lengths = Vec::new();
-    for (place, value) in entry.instructions.iter().filter_map(whole_byte_length) {
-        let Some(parameter) = contract
-            .parameters
-            .iter()
-            .map(|row| &row.semantic)
-            .find(|parameter| parameter.place == place)
-        else {
-            continue;
-        };
-        if matches!(
-            parameter.access,
-            terminal_psi::StructuralAccess::SharedBorrow
-                | terminal_psi::StructuralAccess::MutableBorrow
-        ) && parameter.is_unqualified_root()
-            && contract
+    let parameters = contract
+        .parameters
+        .iter()
+        .map(|row| &row.semantic)
+        .filter(|parameter| {
+            contract
                 .structural_type(parameter.structural_type)
-                .is_some_and(|declaration| declaration.shape.is_borrowed_view_byte_sequence())
-            && !lengths.iter().any(|&(original, _)| original == place)
-        {
-            lengths.push((place, value));
-        }
-    }
-    if lengths.is_empty() {
-        return;
-    }
-    lengths.sort_unstable();
-    for block in &function.blocks {
-        if block.id != function.entry_block {
-            record_parameter_lengths(function.machine, &lengths, &block.instructions, forwarded);
-        }
-    }
+                .is_some_and(|declaration| {
+                    declaration.shape.is_borrowed_view_byte_sequence()
+                        && module.structural_type(parameter.structural_type) == Some(declaration)
+                })
+        });
+    lengths::collect(module, function, parameters, forwarded);
 }
 
 fn record_parameter_lengths(
     machine: MachineId,
     lengths: &[(semantic_vocabulary::PlaceId, ValueId)],
-    instructions: &[legalized_operations::LegalizedScalarInstruction],
+    reads: impl Iterator<Item = (semantic_vocabulary::PlaceId, ValueId)>,
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
-    for (place, value) in instructions.iter().filter_map(whole_byte_length) {
+    for (place, value) in reads {
         if let Ok(index) = lengths.binary_search_by_key(&place, |&(original, _)| original) {
             forwarded.push((machine, value, lengths[index].1));
         }
@@ -2111,7 +2092,7 @@ fn collect_legalized_exact_tokens(
             continue;
         }
         collect_single_edge_inputs(function, &mut definitions.forwarded);
-        collect_parameter_lengths(function, &mut definitions.forwarded);
+        collect_parameter_lengths(module, function, &mut definitions.forwarded);
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
@@ -3437,7 +3418,7 @@ mod tests {
         ScalarType::Integer(unsigned_u64())
     }
 
-    fn sample_terminal_module_with_contract()
+    pub(super) fn sample_terminal_module_with_contract()
     -> (TerminalModule, MachineId, ValueId, ValueId, ValueId) {
         let machine_id = MachineId::new(1).unwrap();
         let index_parameter = ValueId::new(1).unwrap();
@@ -3907,7 +3888,12 @@ mod tests {
         };
         let check = |read, cursor| {
             let mut inputs = OperandDefinitions::default();
-            record_parameter_lengths(machine, &[original], &[read], &mut inputs.forwarded);
+            record_parameter_lengths(
+                machine,
+                &[original],
+                whole_byte_length(&read).into_iter(),
+                &mut inputs.forwarded,
+            );
             let selected = ExactOperationTokenRecord {
                 left_value: Some(original.1),
                 right_value: Some(cursor),
