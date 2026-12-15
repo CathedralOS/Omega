@@ -878,11 +878,9 @@ fn tier3_combo_cross_boundary_pipeline_validated_and_parity_checked() {
     let live_report = published_object_verification::verify_retained_fact_transport(
         retained_body.published.object(),
         &retained_body.archive,
-        false,
+        is_strict_mode(),
     )
-    .expect(
-        "live retained fact-transport audit must succeed in default mode on combined_boundaries",
-    );
+    .expect("live retained fact-transport audit must succeed on combined_boundaries");
     assert!(
         live_report.denominators_conserved(),
         "live fact-transport denominators not conserved: {live_report:?}"
@@ -959,7 +957,7 @@ fn tier3_live_retained_stage_inputs_audit_and_mismatched_archive_rejected() {
         let report = published_object_verification::verify_retained_fact_transport(
             body.published.object(),
             &body.archive,
-            false,
+            is_strict_mode(),
         )
         .unwrap_or_else(|error| panic!("live fact-transport audit failed on `{name}`: {error:?}"));
         assert!(

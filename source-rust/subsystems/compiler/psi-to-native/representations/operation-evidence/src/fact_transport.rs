@@ -446,6 +446,32 @@ pub struct SealedSiteFact {
     pub validity_scope: FactValidityScope,
 }
 
+/// Provenance for obligations that are not sealed operation checks. A call
+/// requirement or a guarantee belongs to its contract, even if no machine
+/// instruction implements it. A reconstructed check is never proof authority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ObligationOrigin {
+    Reconstructed {
+        owner: SealedSiteOwner,
+        accepted_fact: [u8; 32],
+    },
+    CallRequirement {
+        site: semantic_vocabulary::InvocationSite,
+        clause: usize,
+    },
+    Guarantee {
+        contract: ContractId,
+        clause: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RetainedObligation {
+    pub machine: MachineId,
+    pub obligation: ObligationId,
+    pub origin: ObligationOrigin,
+}
+
 /// Dense `u32` handle identifying a physical or selected carrier without
 /// importing `selected-instructions` or `aegraph` types into `operation-evidence`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -612,6 +638,7 @@ pub struct NativeFactTransportTable {
     entry_range_provenance: Arc<[EntryContractRangeProvenance]>,
     entry_order_provenance: Arc<[EntryContractOrderProvenance]>,
     sealed_site_facts: Arc<[SealedSiteFact]>,
+    obligation_origins: Arc<[RetainedObligation]>,
     carrier_entries: Arc<[PhysicalCarrierEntry]>,
     carrier_subjects: Arc<[FactSubjectIdentity]>,
     carrier_proofs: Arc<[RetainedProofIdentity]>,
@@ -623,6 +650,7 @@ impl NativeFactTransportTable {
         self.entry_range_provenance.is_empty()
             && self.entry_order_provenance.is_empty()
             && self.sealed_site_facts.is_empty()
+            && self.obligation_origins.is_empty()
             && self.carrier_entries.is_empty()
             && self.boundary_ledgers.is_empty()
     }
@@ -679,6 +707,28 @@ impl NativeFactTransportTable {
 
     pub fn all_entry_order_provenance(&self) -> &[EntryContractOrderProvenance] {
         &self.entry_order_provenance
+    }
+
+    pub fn obligation_origins(&self) -> &[RetainedObligation] {
+        &self.obligation_origins
+    }
+
+    pub fn with_obligation_origins(mut self, mut rows: Vec<RetainedObligation>) -> Self {
+        rows.extend_from_slice(&self.obligation_origins);
+        rows.sort_unstable();
+        rows.dedup();
+        self.obligation_origins = rows.into();
+        self
+    }
+
+    /// Add accepted site proofs without discarding entry, carrier or boundary evidence.
+    /// Leave distinct owners of a shared obligation as separate records.
+    pub fn with_sealed_site_facts(mut self, mut sites: Vec<SealedSiteFact>) -> Self {
+        sites.extend_from_slice(&self.sealed_site_facts);
+        sites.sort_unstable();
+        sites.dedup();
+        self.sealed_site_facts = sites.into();
+        self
     }
 
     pub fn sealed_site_facts(&self, machine: MachineId) -> &[SealedSiteFact] {
@@ -1059,6 +1109,7 @@ impl NativeFactTransportBuilder {
             entry_range_provenance: Arc::from(self.entry_range_provenance),
             entry_order_provenance: Arc::from(self.entry_order_provenance),
             sealed_site_facts: Arc::from(self.sealed_site_facts),
+            obligation_origins: Arc::default(),
             carrier_entries: Arc::from(carrier_entries),
             carrier_subjects: Arc::from(carrier_subjects),
             carrier_proofs: Arc::from(carrier_proofs),

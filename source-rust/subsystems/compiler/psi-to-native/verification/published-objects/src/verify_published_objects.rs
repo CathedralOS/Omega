@@ -9,7 +9,6 @@ mod backing_geometry;
 pub mod fact_transport;
 
 use image_emission::{FragmentReplay, ObjectArtifact};
-use selected_instruction_analyses::SelectedProgramView;
 use target_lowering::RetainedTargetOperations;
 
 use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
@@ -415,47 +414,67 @@ pub fn verify_body_fact_transport(
     originals: &RetainedPhysicalInputs,
     strict: bool,
 ) -> Result<fact_transport::FactTransportAuditReport, diagnostics::Diagnostic> {
-    originals.check_object(artifact)?;
-    let replay = artifact.fragment_replay().ok_or_else(|| {
-        diagnostics::Diagnostic::error(
-            "fact-transport audit requires retained originals (ReplayUnavailable)",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
-    let original = retained_target(replay, &originals.target_operations, "fact-transport")?;
-    let current = original.target_for_correspondence();
-    let allocation_originals = allocation::AllocationOriginals::retain(&originals.allocation);
+    verify_object_fact_transport_accounting(artifact, originals)?;
+    let current = originals.target_operations.target_for_correspondence();
     let stage00_evidence_seals = current
         .lowering_facts()
         .authorization()
         .artifact()
         .published_evidence()
         .map(|evidence| evidence.seals.as_slice());
-    let report = fact_transport::audit_fact_transport_snapshot_with_evidence(
-        current.lowering_facts().module(),
-        current.optimized().plan(),
-        current.execution_plan().plan(),
-        allocation_originals.selected.selected_plan(),
-        stage00_evidence_seals,
-        strict,
-    );
-    if !report.is_clean(strict) {
-        let first_detail = report.violations.first().map_or_else(
-            || {
-                format!(
-                    "{} exact token(s) and {} provenance obligation(s) absent in strict mode",
-                    report.exact_tokens_absent, report.provenance_obligations_absent
-                )
-            },
-            |violation| format!("{violation:?}"),
+    let audit = |stage: &str, plan: &selected_instructions::SelectedInstructionPlan| {
+        let report = fact_transport::audit_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            stage00_evidence_seals,
+            strict,
+            plan.contracts.proved_value_ranges().fact_transport(),
         );
-        return Err(diagnostics::Diagnostic::error(format!(
-            "fact-transport audit failed ({} violation(s)): {first_detail}",
-            report.violations.len()
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        if !report.is_clean(strict) {
+            let first_detail = report.violations.first().map_or_else(
+                || report.format_report_line("rust", stage, "retained_body"),
+                |violation| format!("{violation:?}"),
+            );
+            return Err(diagnostics::Diagnostic::error(format!(
+                "fact-transport audit failed at {stage} ({} violation(s)): {first_detail}",
+                report.violations.len()
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        }
+        Ok(report)
+    };
+
+    // A later rewrite cannot repair a transient proof substitution. Inspect
+    // each distinct plan, counting the final inventory once per emitted body.
+    let allocated = originals.allocation.current();
+    let final_plan = allocated.selected_plan();
+    let mut previous: Option<&selected_instructions::SelectedInstructionPlan> = None;
+    for (stage, plan) in selected_outputs(&originals.selection) {
+        if !std::ptr::eq(plan, final_plan)
+            && previous.is_none_or(|prior| !std::ptr::eq(prior, plan))
+        {
+            audit(stage, plan)?;
+        }
+        previous = Some(plan);
     }
-    Ok(report)
+    audit("allocation", final_plan)
+}
+
+fn selected_outputs(
+    selection: &selected_instructions::RetainedSelection,
+) -> [(
+    &'static str,
+    &selected_instructions::SelectedInstructionPlan,
+); 5] {
+    [
+        ("instruction selection", &selection.selected),
+        ("SIMD normalization", &selection.after_simd),
+        ("address normalization", &selection.after_addressing),
+        ("structural rewrites", &selection.after_structural),
+        ("selected optimization", &selection.optimized),
+    ]
 }
 
 /// Independently verify cross-stage `ProvedValueRanges` and semantic fact-transport
@@ -490,7 +509,7 @@ pub fn verify_object_fact_transport_accounting(
     artifact: &ObjectArtifact,
     originals: &RetainedPhysicalInputs,
 ) -> Result<(), diagnostics::Diagnostic> {
-    originals.check_object(artifact)?;
+    let encoded = originals.check_object(artifact)?;
     let replay = artifact.fragment_replay().ok_or_else(missing_originals)?;
     let original_target = retained_target(replay, &originals.target_operations, "fact-transport")?;
     let current_frame = replay.fragment_source().frame_application_for_audit();
@@ -503,6 +522,8 @@ pub fn verify_object_fact_transport_accounting(
 
     let current_target = original_target.target_for_correspondence();
     let abstract_operations = &current_target.optimized().plan().proved_value_ranges;
+    verify_accepted_site_facts(current_target, abstract_operations)?;
+    verify_obligation_origins(current_target, abstract_operations)?;
     let target_working = &current_target
         .working_program_for_validation()
         .proved_value_ranges;
@@ -512,15 +533,20 @@ pub fn verify_object_fact_transport_accounting(
     let allocated_selected_plan = &originals.allocation.program().selected;
     let homed_selected_plan = &originals.allocation.program().homes.selected;
 
-    let selection = &originals.selection;
-    let selected_stages = [
-        &selection.selected,
-        &selection.after_simd,
-        &selection.after_addressing,
-        &selection.after_structural,
-        &selection.optimized,
-    ]
-    .map(|plan| plan.contracts.proved_value_ranges());
+    let selected_stages = selected_outputs(&originals.selection).map(|(_, plan)| plan);
+    if selected_stages.iter().any(|plan| {
+        plan.psi != allocated_selected_plan.psi
+            || plan.target != allocated_selected_plan.target
+            || plan.entry != allocated_selected_plan.entry
+            || plan.work_schedule != allocated_selected_plan.work_schedule
+            || plan.contracts.publication() != allocated_selected_plan.contracts.publication()
+    }) {
+        return Err(diagnostics::Diagnostic::error(
+            "fact-transport audit: retained selection belongs to another publication",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+    }
+    let selected_stages = selected_stages.map(|plan| plan.contracts.proved_value_ranges());
 
     let current_selected_plan = current_allocation.selected_plan();
     let current_selected = (!std::ptr::eq(current_selected_plan, allocated_selected_plan.as_ref()))
@@ -536,7 +562,205 @@ pub fn verify_object_fact_transport_accounting(
         allocated_selected: allocated_selected_plan.contracts.proved_value_ranges(),
         current_selected,
         homed_selected,
-    })
+    })?;
+
+    // The post-allocation plan and the physical program consumed by the
+    // encoder each carry contracts. Check the actual object-bound readback.
+    use semantic_vocabulary::fact_transport::{FactOriginStage, StageBoundary};
+    let final_selection = encoded
+        .physical
+        .machine
+        .selected
+        .contracts
+        .proved_value_ranges();
+    verify_range_transport_boundary(
+        allocated_selected_plan.contracts.proved_value_ranges(),
+        final_selection,
+        StageBoundary::new(
+            FactOriginStage::NativeAllocate07,
+            FactOriginStage::NativeEmit11,
+        ),
+    )?;
+    verify_range_transport_boundary(
+        final_selection,
+        encoded.physical.contracts.proved_value_ranges(),
+        StageBoundary::new(FactOriginStage::NativeEmit11, FactOriginStage::NativeEmit11),
+    )
+}
+
+/// Check every non-sealed origin against the admitted unit and the exact
+/// clause at its source call site. Matching obligation numbers alone would
+/// let two sites with the same requirement exchange provenance.
+fn verify_obligation_origins(
+    target: &target_lowering::replay::TargetOperationsForReplay,
+    ranges: &operation_evidence::value_ranges::ProvedValueRanges,
+) -> Result<(), diagnostics::Diagnostic> {
+    use operation_evidence::fact_transport::{ObligationOrigin, RetainedObligation};
+    let rows = obligation_origins(ranges);
+    let mut count = 0;
+    let mut require = |row: RetainedObligation| {
+        if rows.binary_search(&row).is_err() {
+            return Err(diagnostics::Diagnostic::error(format!(
+                "fact-transport audit lost obligation origin {row:?}",
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+        }
+        count += 1;
+        Ok(())
+    };
+    let unit = target.optimized().unit();
+    for fact in &unit.accepted_obligation_facts {
+        if fact.proof_bundle_fingerprint == [0; 32] {
+            require(RetainedObligation {
+                machine: fact.machine,
+                obligation: fact.obligation,
+                origin: ObligationOrigin::Reconstructed {
+                    owner: fact.owner.sealed_site_owner(),
+                    accepted_fact: fact.identity.bytes(),
+                },
+            })?;
+        }
+    }
+    for function in unit.functions.iter() {
+        let machine = target
+            .lowering_facts()
+            .module()
+            .machine(function.machine)
+            .ok_or_else(missing_originals)?;
+        for (clause, guarantee) in machine.contract.ensures.iter().enumerate() {
+            require(RetainedObligation {
+                machine: machine.id,
+                obligation: guarantee.obligation,
+                origin: ObligationOrigin::Guarantee {
+                    contract: machine.contract.id,
+                    clause,
+                },
+            })?;
+        }
+        let calls = machine
+            .module_invocations()
+            .map(|call| (call.site, call.inputs.requirement_obligations))
+            .chain(
+                machine
+                    .boundary_invocations()
+                    .map(|call| (call.site, call.requirement_obligations)),
+            )
+            .chain(
+                machine
+                    .callable_invocations()
+                    .map(|call| (call.site, call.inputs.requirement_obligations)),
+            );
+        for (site, obligations) in calls {
+            for (clause, &obligation) in obligations.iter().enumerate() {
+                require(RetainedObligation {
+                    machine: machine.id,
+                    obligation,
+                    origin: ObligationOrigin::CallRequirement { site, clause },
+                })?;
+            }
+        }
+    }
+    if count != rows.len() {
+        return Err(diagnostics::Diagnostic::error(
+            "unadmitted obligation origins in retained program",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+    }
+    Ok(())
+}
+
+fn obligation_origins(
+    ranges: &operation_evidence::value_ranges::ProvedValueRanges,
+) -> &[operation_evidence::fact_transport::RetainedObligation] {
+    ranges
+        .fact_transport()
+        .map_or(&[], |table| table.obligation_origins())
+}
+
+/// The optimization unit is an independent inventory of admitted checks. A
+/// comparison of downstream tables alone cannot see a missing first table.
+fn verify_accepted_site_facts(
+    target: &target_lowering::replay::TargetOperationsForReplay,
+    ranges: &operation_evidence::value_ranges::ProvedValueRanges,
+) -> Result<(), diagnostics::Diagnostic> {
+    use operation_evidence::fact_transport::SealedSiteOwner;
+    use semantic_vocabulary::fact_transport::{FactFamily, FactSubjectIdentity, FactValidityScope};
+
+    let mut sites = ranges
+        .fact_transport()
+        .map_or(&[][..], |table| table.all_sealed_site_facts())
+        .iter();
+    // Both inputs are canonical in (machine, owner, obligation) order.
+    for fact in &target.optimized().unit().accepted_obligation_facts {
+        if fact.proof_bundle_fingerprint == [0; 32] {
+            continue;
+        }
+        let error = || {
+            diagnostics::Diagnostic::error(format!(
+                "fact-transport audit lost or replaced sealed check {:?} on {:?} in {:?}",
+                fact.obligation, fact.owner, fact.machine,
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
+        };
+        let site = sites.next().ok_or_else(error)?;
+        if site.machine != fact.machine
+            || site.owner != fact.owner.sealed_site_owner()
+            || site.obligation != fact.obligation
+            || site.accepted_fact != fact.identity.bytes()
+            || site.fact_family != FactFamily::OperationSafetyObligation
+        {
+            return Err(error());
+        }
+        let valid = match (site.owner, site.subject, site.validity_scope) {
+            (
+                SealedSiteOwner::Operation(op),
+                FactSubjectIdentity::OperationSite {
+                    block_id,
+                    operation_id,
+                },
+                FactValidityScope::PostOperation(scope),
+            ) => {
+                op.get() == operation_id
+                    && scope == operation_id
+                    && semantic_vocabulary::BlockId::new(block_id)
+                        .and_then(|id| {
+                            target
+                                .lowering_facts()
+                                .module()
+                                .machine(site.machine)?
+                                .block(&id)
+                        })
+                        .is_some_and(|block| {
+                            block
+                                .operations
+                                .binary_search_by_key(&op, |operation| operation.id)
+                                .is_ok()
+                        })
+            }
+            (
+                SealedSiteOwner::Terminator(block),
+                FactSubjectIdentity::TerminatorSite(id),
+                FactValidityScope::BlockDominated(scope),
+            ) => block.get() == id && id == scope,
+            (
+                SealedSiteOwner::Edge(edge),
+                FactSubjectIdentity::EdgeSite(id),
+                FactValidityScope::BranchEdge(scope),
+            ) => edge.get() == id && id == scope,
+            _ => false,
+        };
+        if !valid {
+            return Err(error());
+        }
+    }
+    if let Some(extra) = sites.next() {
+        return Err(diagnostics::Diagnostic::error(format!(
+            "fact-transport audit found an unadmitted sealed check {:?} on {:?} in {:?}",
+            extra.obligation, extra.owner, extra.machine,
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+    }
+    Ok(())
 }
 
 struct CrossStageProvedValueRanges<'plans> {
@@ -623,6 +847,29 @@ fn verify_range_transport_boundary(
     downstream: &operation_evidence::value_ranges::ProvedValueRanges,
     boundary: semantic_vocabulary::fact_transport::StageBoundary,
 ) -> Result<(), diagnostics::Diagnostic> {
+    if obligation_origins(upstream) != obligation_origins(downstream) {
+        return Err(diagnostics::Diagnostic::error(format!(
+            "obligation provenance changed across {} -> {}",
+            boundary.from_stage.canonical_name(),
+            boundary.to_stage.canonical_name(),
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+    }
+    // This ledger is indexed by the upstream inventory. A second, forged site
+    // beside a genuine one must also fail, even when every original survives.
+    let sites = |ranges: &operation_evidence::value_ranges::ProvedValueRanges| {
+        ranges
+            .fact_transport()
+            .map_or(0, |table| table.all_sealed_site_facts().len())
+    };
+    if sites(downstream) > sites(upstream) {
+        return Err(diagnostics::Diagnostic::error(format!(
+            "unadmitted sealed fact across {} -> {}",
+            boundary.from_stage.canonical_name(),
+            boundary.to_stage.canonical_name(),
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+    }
     upstream
         .verify_transport_boundary(downstream, boundary)
         .map(|_| ())
@@ -1126,6 +1373,79 @@ mod fact_transport_accounting_tests {
                 .contains("native_allocate_07 -> native_emit_11"),
             "unexpected diagnostic: {drop_at_homed}"
         );
+    }
+
+    #[test]
+    fn obligations_cannot_move_between_contract_clauses() {
+        use operation_evidence::fact_transport::{
+            NativeFactTransportTable, ObligationOrigin, RetainedObligation,
+        };
+        use semantic_vocabulary::fact_transport::{FactOriginStage, StageBoundary};
+        use semantic_vocabulary::{ContractId, ObligationId};
+
+        let for_clause = |clause| {
+            let table = NativeFactTransportTable::default().with_obligation_origins(vec![
+                RetainedObligation {
+                    machine: MachineId::new(1).unwrap(),
+                    obligation: ObligationId::new(9).unwrap(),
+                    origin: ObligationOrigin::Guarantee {
+                        contract: ContractId::new(3).unwrap(),
+                        clause,
+                    },
+                },
+            ]);
+            ProvedValueRanges::empty().with_fact_transport(Some(std::sync::Arc::new(table)))
+        };
+        let boundary = StageBoundary::new(
+            FactOriginStage::NativeOptimize06,
+            FactOriginStage::NativeAllocate07,
+        );
+        let original = for_clause(0);
+        verify_range_transport_boundary(&original, &for_clause(0), boundary)
+            .expect("original clause");
+        verify_range_transport_boundary(&original, &for_clause(1), boundary)
+            .expect_err("same id on another clause");
+        verify_range_transport_boundary(&original, &ProvedValueRanges::empty(), boundary)
+            .expect_err("missing clause");
+    }
+
+    #[test]
+    fn sealed_obligations_keep_distinct_owners_and_reject_injected_copies() {
+        use operation_evidence::fact_transport::{
+            NativeFactTransportTable, SealedSiteFact, SealedSiteOwner,
+        };
+        use semantic_vocabulary::fact_transport::{
+            FactFamily, FactOriginStage, FactSubjectIdentity, FactValidityScope, StageBoundary,
+        };
+        use semantic_vocabulary::{EdgeId, ObligationId};
+
+        let machine = MachineId::new(1).unwrap();
+        let edge_site = |id: u64| SealedSiteFact {
+            machine,
+            owner: SealedSiteOwner::Edge(EdgeId::new(id).unwrap()),
+            obligation: ObligationId::new(17).unwrap(),
+            accepted_fact: [u8::try_from(id).unwrap(); 32],
+            fact_family: FactFamily::OperationSafetyObligation,
+            subject: FactSubjectIdentity::EdgeSite(id),
+            validity_scope: FactValidityScope::BranchEdge(id),
+        };
+        let boundary = StageBoundary::new(
+            FactOriginStage::NativeTargetLower04,
+            FactOriginStage::NativeSelect05,
+        );
+        let single = NativeFactTransportTable::default().with_sealed_site_facts(vec![edge_site(2)]);
+        let both = single
+            .clone()
+            .with_sealed_site_facts(vec![edge_site(1), edge_site(2)]);
+        assert_eq!(
+            both.sealed_site_facts(machine),
+            &[edge_site(1), edge_site(2)]
+        );
+        let one = ProvedValueRanges::empty().with_fact_transport(Some(std::sync::Arc::new(single)));
+        let two = ProvedValueRanges::empty().with_fact_transport(Some(std::sync::Arc::new(both)));
+        verify_range_transport_boundary(&two, &two, boundary).expect("both edges preserved");
+        verify_range_transport_boundary(&two, &one, boundary).expect_err("first edge lost");
+        verify_range_transport_boundary(&one, &two, boundary).expect_err("first edge forged");
     }
 
     #[test]

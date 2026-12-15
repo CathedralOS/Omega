@@ -6,4 +6,10 @@ ensures result <= 100u64
     index_value
 }
 
-machine main() {}
+machine main() crashes? Trap {
+    let index_value: u64 = bounded_order(7u64, 20u64);
+    match index_value == 7u64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}

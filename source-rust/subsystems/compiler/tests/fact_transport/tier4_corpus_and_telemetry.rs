@@ -244,6 +244,10 @@ fn tier4_m8_zero_default_overhead_and_telemetry() {
 
 #[test]
 fn tier4_native_fact_transport_closure_gate() {
+    let probes = repo_root().join(concat!(
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/",
+        "02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/"
+    ));
     let workloads = [
         (
             "duplicate_exact_defs",
@@ -253,6 +257,8 @@ fn tier4_native_fact_transport_closure_gate() {
             "generics_heavy",
             repo_root().join("tools/bench/workloads/generics_heavy/build.omg"),
         ),
+        ("fact_probes", probes.join("fact_probes/build.omg")),
+        ("range_sweep", probes.join("range_sweep/build.omg")),
     ];
 
     let accounting_request =
@@ -271,7 +277,7 @@ fn tier4_native_fact_transport_closure_gate() {
         let live_report = published_object_verification::verify_retained_fact_transport(
             retained_body.published.object(),
             &retained_body.archive,
-            false,
+            is_strict_mode(),
         )
         .unwrap_or_else(|error| {
             panic!("live retained fact-transport audit failed on `{workload_name}`: {error:?}")
@@ -406,13 +412,41 @@ fn tier4_native_fact_transport_closure_gate() {
     }
 }
 
+// A seal fingerprint commits to its machine, obligation, proposition, ordered
+// assumptions, axioms and proof. Consume each matching occurrence exactly once.
+fn matched_seals(mut rust: Vec<[u8; 32]>, mut omega: Vec<[u8; 32]>) -> usize {
+    rust.sort_unstable();
+    omega.sort_unstable();
+    let mut omega = omega.into_iter().peekable();
+    let mut matched = 0;
+    for seal in rust {
+        while omega.next_if(|other| *other < seal).is_some() {}
+        matched += usize::from(omega.next_if_eq(&seal).is_some());
+    }
+    matched
+}
+
+#[test]
+fn tier4_seal_agreement_requires_matching_fingerprints_and_multiplicity() {
+    let (a, b, c) = ([1; 32], [2; 32], [3; 32]);
+    assert_eq!(matched_seals(vec![a, b], vec![b, a]), 2);
+    assert_eq!(matched_seals(vec![a, b], vec![a, c]), 1);
+    assert_eq!(matched_seals(vec![a, a, b], vec![a, b, b]), 2);
+    assert_eq!(matched_seals(vec![a], vec![]), 0);
+}
+
 #[test]
 fn tier4_rust_vs_omega_self_host_differential() {
     let manifest = repo_root().join("tools/bench/workloads/floor/build.omg");
     let (rust_psi, rust_bytes) = compile_project_to_psi_only(&manifest);
-    let rust_seals = rust_psi
-        .published_evidence()
-        .map_or(0, |evidence| evidence.seals.len());
+    let rust_evidence = rust_psi.published_evidence().expect("floor evidence");
+    EvidenceSealValidator::validate_all_seals(
+        rust_psi.semantic_module(),
+        &rust_evidence.seals,
+        false,
+    )
+    .expect("rust-produced PSIOEVD seals must pass independent validation");
+    let rust_seals = rust_evidence.seals.len();
     assert!(rust_seals > 0);
 
     let self_host_binary = std::env::var("OMEGA_SELF_HOST_BIN")
@@ -534,22 +568,30 @@ fn tier4_rust_vs_omega_self_host_differential() {
     let omega_bytes = std::fs::read(&omega_psi_path).expect("read omega-produced .psi");
     let omega_artifact =
         CanonicalTerminalArtifact::from_bytes(&omega_bytes).expect("decode omega-produced .psi");
-    let omega_seals = if let Some(evidence) = omega_artifact.published_evidence() {
+    let omega_fingerprints: Vec<_> = if let Some(evidence) = omega_artifact.published_evidence() {
         EvidenceSealValidator::validate_all_seals(
             omega_artifact.semantic_module(),
             &evidence.seals,
             false,
         )
         .expect("omega-produced PSIOEVD seals must pass independent validation");
-        evidence.seals.len()
+        evidence.seals.iter().map(|seal| seal.fingerprint).collect()
     } else {
-        0
+        Vec::new()
     };
 
-    let matched = omega_seals.min(rust_seals);
-    let missing = rust_seals.saturating_sub(omega_seals);
-    let extra = omega_seals.saturating_sub(rust_seals);
-    let total_items = rust_seals.max(omega_seals);
+    let omega_seals = omega_fingerprints.len();
+    let matched = matched_seals(
+        rust_evidence
+            .seals
+            .iter()
+            .map(|seal| seal.fingerprint)
+            .collect(),
+        omega_fingerprints,
+    );
+    let missing = rust_seals - matched;
+    let extra = omega_seals - matched;
+    let total_items = matched + missing + extra;
     let row = FactTransportReportRow {
         implementation: "omega",
         boundary: "rust_vs_omega_self_host_parity",
@@ -561,6 +603,7 @@ fn tier4_rust_vs_omega_self_host_differential() {
         facts_in: total_items,
         preserved: matched,
         unexplained_loss: missing,
+        silent_substitution: extra,
         ..Default::default()
     };
     assert_eq!(
@@ -571,8 +614,9 @@ fn tier4_rust_vs_omega_self_host_differential() {
 
     if is_strict_mode() {
         assert_eq!(
-            omega_seals, rust_seals,
-            "OMEGA_FACT_TRANSPORT_STRICT=1 requires 100% Rust/Omega seal agreement (rust={rust_seals}, omega={omega_seals})"
+            (missing, extra),
+            (0, 0),
+            "strict Rust/Omega seal agreement failed (rust={rust_seals}, omega={omega_seals}, matched={matched})"
         );
     }
 }

@@ -97,6 +97,9 @@ pub struct FactTransportAuditReport {
     pub exact_tokens_in: usize,
     pub exact_tokens_retained: usize,
     pub exact_tokens_commuted: usize,
+    /// The selected program still names the accepted source proof, but
+    /// no exact opcode consumes it at this stage.
+    pub exact_tokens_as_provenance: usize,
     pub exact_tokens_absent: usize,
     pub exact_tokens_substituted: usize,
     pub provenance_obligations_in: usize,
@@ -133,6 +136,7 @@ impl FactTransportAuditReport {
         self.exact_tokens_in += other.exact_tokens_in;
         self.exact_tokens_retained += other.exact_tokens_retained;
         self.exact_tokens_commuted += other.exact_tokens_commuted;
+        self.exact_tokens_as_provenance += other.exact_tokens_as_provenance;
         self.exact_tokens_absent += other.exact_tokens_absent;
         self.exact_tokens_substituted += other.exact_tokens_substituted;
         self.provenance_obligations_in += other.provenance_obligations_in;
@@ -203,9 +207,9 @@ impl FactTransportAuditReport {
         self.exact_tokens_commuted
     }
 
-    /// Facts retained explicitly in instruction provenance tables.
+    /// Facts retained by instruction or selected program provenance.
     pub fn provenance_count(&self) -> usize {
-        self.provenance_obligations_retained
+        self.provenance_obligations_retained + self.exact_tokens_as_provenance
     }
 
     /// Facts legitimately invalidated at a verified barrier.
@@ -304,13 +308,11 @@ impl FactTransportAuditReport {
 
     /// Whether the audit is clean under the requested strictness mode.
     pub fn is_clean(&self, strict: bool) -> bool {
-        if !self.violations.is_empty() {
-            return false;
-        }
-        if strict && (self.exact_tokens_absent > 0 || self.provenance_obligations_absent > 0) {
-            return false;
-        }
-        true
+        self.violations.is_empty()
+            && self.invalidated_reused == 0
+            && self.exact_tokens_commuted <= self.exact_tokens_retained
+            && self.denominators_conserved()
+            && (!strict || (self.unsupported_count() == 0 && self.unresolved_count() == 0))
     }
 }
 
@@ -364,6 +366,28 @@ pub fn audit_fact_transport_snapshot_with_evidence(
     stage00_evidence_seals: Option<&[ObligationEvidenceSeal]>,
     strict: bool,
 ) -> FactTransportAuditReport {
+    audit_snapshot(
+        terminal_module,
+        abstract_plan,
+        legalized_plan,
+        selected_plan,
+        stage00_evidence_seals,
+        strict,
+        None,
+    )
+}
+
+/// Only the bound object verifier can supply independently checked origins.
+/// Standalone snapshots never get credit from an unverified side table.
+pub(super) fn audit_snapshot(
+    terminal_module: &TerminalModule,
+    abstract_plan: &AbstractOperationPlan,
+    legalized_plan: &LegalizedOperationPlan,
+    selected_plan: &SelectedInstructionPlan,
+    stage00_evidence_seals: Option<&[ObligationEvidenceSeal]>,
+    strict: bool,
+    origins: Option<&operation_evidence::fact_transport::NativeFactTransportTable>,
+) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
 
     let mut lowered_machines: Vec<MachineId> = selected_plan
@@ -404,14 +428,16 @@ pub fn audit_fact_transport_snapshot_with_evidence(
     report.merge(&range_report);
 
     // 2. Audit Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan) exact tokens.
-    let upstream_tokens = collect_legalized_exact_tokens(legalized_plan, &lowered_machines);
+    let (upstream_tokens, retained_proofs) =
+        collect_legalized_exact_tokens(legalized_plan, &lowered_machines, origins);
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
     let negative_signed_constants =
         collect_negative_signed_constants(legalized_plan, &lowered_machines);
     let all_downstream_tokens = collect_selected_exact_tokens(selected_plan);
 
-    let token_report = reconcile_selected_exact_tokens(
+    let token_report = reconcile_selected_tokens_with_provenance(
         &upstream_tokens,
+        &retained_proofs,
         &backed_non_exact_facts,
         &negative_signed_constants,
         all_downstream_tokens,
@@ -428,7 +454,15 @@ pub fn audit_fact_transport_snapshot_with_evidence(
         &abstract_plan.proved_value_ranges,
         stage00_evidence_seals,
     );
-    let downstream_provenance = collect_selected_provenance_obligations(selected_plan);
+    let mut downstream_provenance = collect_selected_provenance_obligations(selected_plan);
+    if let Some(origins) = origins {
+        for row in origins.all_sealed_site_facts() {
+            downstream_provenance.push((row.machine, row.obligation));
+        }
+        for row in origins.obligation_origins() {
+            downstream_provenance.push((row.machine, row.obligation));
+        }
+    }
     let provenance_report =
         audit_selected_provenance_obligations(&known_obligations, &downstream_provenance, strict);
     report.merge(&provenance_report);
@@ -610,6 +644,25 @@ pub fn audit_exact_token_records(
     downstream_tokens: &[ExactOperationTokenRecord],
     strict: bool,
 ) -> FactTransportAuditReport {
+    audit_tokens_with_provenance(upstream_tokens, downstream_tokens, &[], strict)
+}
+
+type ProofKey = (MachineId, ObligationId, [u8; 32]);
+
+fn proof_key(record: &ExactOperationTokenRecord) -> ProofKey {
+    (
+        record.machine,
+        record.obligation,
+        record.accepted_fact.bytes(),
+    )
+}
+
+fn audit_tokens_with_provenance(
+    upstream_tokens: &[ExactOperationTokenRecord],
+    downstream_tokens: &[ExactOperationTokenRecord],
+    retained_proofs: &[ProofKey],
+    strict: bool,
+) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
     if upstream_tokens.is_empty() && downstream_tokens.is_empty() {
         return report;
@@ -627,11 +680,9 @@ pub fn audit_exact_token_records(
     let mut upstream_invalid = vec![false; sorted_upstream.len()];
     let zero_identity = AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
 
-    let mut upstream_zero_count = 0usize;
     for (index, upstream) in sorted_upstream.iter().enumerate() {
         if upstream.accepted_fact == zero_identity {
             upstream_invalid[index] = true;
-            upstream_zero_count += 1;
             report.exact_tokens_substituted += 1;
             report
                 .violations
@@ -759,15 +810,27 @@ pub fn audit_exact_token_records(
     }
 
     report.exact_tokens_retained = retained_flags.iter().filter(|retained| **retained).count();
-    report.exact_tokens_absent =
-        sorted_upstream.len() - upstream_zero_count - report.exact_tokens_retained;
     report.exact_tokens_in = sorted_upstream.len() + downstream_substituted;
 
-    if strict && report.exact_tokens_absent > 0 {
-        for (index, retained) in retained_flags.iter().enumerate() {
-            if !*retained && !upstream_invalid[index] {
-                let missing = &sorted_upstream[index];
-                report
+    for (index, missing) in sorted_upstream.iter().enumerate() {
+        if retained_flags[index] || upstream_invalid[index] {
+            continue;
+        }
+        // One accepted site cannot account for two copies of the same proof.
+        // Any malformed downstream token was already rejected above.
+        let key = proof_key(missing);
+        if retained_proofs.binary_search(&key).is_ok()
+            && (index == 0 || proof_key(&sorted_upstream[index - 1]) != key)
+            && sorted_upstream
+                .get(index + 1)
+                .is_none_or(|other| proof_key(other) != key)
+        {
+            report.exact_tokens_as_provenance += 1;
+            continue;
+        }
+        report.exact_tokens_absent += 1;
+        if strict {
+            report
                     .violations
                     .push(FactTransportViolation::UnexplainedLoss {
                         stage_boundary: "stage04_to_stage06",
@@ -777,7 +840,6 @@ pub fn audit_exact_token_records(
                             missing.operator, missing.obligation
                         ),
                     });
-            }
         }
     }
 
@@ -1646,7 +1708,28 @@ fn describe_unmatched_downstream_seal(
 fn collect_legalized_exact_tokens(
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
-) -> Vec<ExactOperationTokenRecord> {
+    origins: Option<&operation_evidence::fact_transport::NativeFactTransportTable>,
+) -> (Vec<ExactOperationTokenRecord>, Vec<ProofKey>) {
+    use operation_evidence::fact_transport::{ObligationOrigin, SealedSiteOwner};
+    let mut evidence = Vec::new();
+    if let Some(table) = origins {
+        for row in table.all_sealed_site_facts() {
+            if let SealedSiteOwner::Operation(op) = row.owner {
+                evidence.push((row.machine, op, row.obligation, row.accepted_fact));
+            }
+        }
+        for row in table.obligation_origins() {
+            if let ObligationOrigin::Reconstructed {
+                owner: SealedSiteOwner::Operation(op),
+                accepted_fact,
+            } = row.origin
+            {
+                evidence.push((row.machine, op, row.obligation, accepted_fact));
+            }
+        }
+        evidence.sort_unstable();
+    }
+    let mut retained_proofs = Vec::new();
     let mut tokens = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
@@ -1707,11 +1790,20 @@ fn collect_legalized_exact_tokens(
                         right_value: Some(count),
                     });
                 }
-                _ => {}
+                _ => continue,
+            }
+            let record = tokens.last().expect("exact instruction");
+            let key = proof_key(record);
+            if evidence
+                .binary_search(&(key.0, instruction.operation, key.1, key.2))
+                .is_ok()
+            {
+                retained_proofs.push(key);
             }
         }
     }
-    tokens
+    retained_proofs.sort_unstable();
+    (tokens, retained_proofs)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1866,8 +1958,27 @@ fn verify_backed_non_exact_token(
     }))
 }
 
+#[cfg(test)]
 fn reconcile_selected_exact_tokens(
     upstream_tokens: &[ExactOperationTokenRecord],
+    backed_non_exact_facts: &[BackedNonExactFact],
+    negative_signed_constants: &[(MachineId, ValueId, i128)],
+    selected_tokens: Vec<SelectedExactTokenRecord>,
+    strict: bool,
+) -> FactTransportAuditReport {
+    reconcile_selected_tokens_with_provenance(
+        upstream_tokens,
+        &[],
+        backed_non_exact_facts,
+        negative_signed_constants,
+        selected_tokens,
+        strict,
+    )
+}
+
+fn reconcile_selected_tokens_with_provenance(
+    upstream_tokens: &[ExactOperationTokenRecord],
+    retained_proofs: &[ProofKey],
     backed_non_exact_facts: &[BackedNonExactFact],
     negative_signed_constants: &[(MachineId, ValueId, i128)],
     selected_tokens: Vec<SelectedExactTokenRecord>,
@@ -1953,7 +2064,12 @@ fn reconcile_selected_exact_tokens(
         remaining_downstream.push(selected_token.record);
     }
 
-    let token_report = audit_exact_token_records(upstream_tokens, &remaining_downstream, strict);
+    let token_report = audit_tokens_with_provenance(
+        upstream_tokens,
+        &remaining_downstream,
+        retained_proofs,
+        strict,
+    );
     report.merge(&token_report);
     report
 }
@@ -3228,6 +3344,40 @@ mod tests {
     }
 
     #[test]
+    fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
+        let original = ExactOperationTokenRecord {
+            machine: MachineId::new(7).unwrap(),
+            operator: ExactArithmeticKind::Subtract,
+            obligation: ObligationId::new(3).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([9; 32]),
+            left_value: Some(ValueId::new(1).unwrap()),
+            right_value: Some(ValueId::new(2).unwrap()),
+        };
+        let proof = proof_key(&original);
+        let report = audit_tokens_with_provenance(&[original], &[], &[proof], true);
+        assert!(report.is_clean(true));
+        assert_eq!(report.exact_tokens_as_provenance, 1);
+        assert_eq!(report.preserved_count(), 0);
+        assert_eq!(report.discharged_count(), 0);
+        assert_eq!(report.provenance_count(), 1);
+
+        let forged = (proof.0, proof.1, [8; 32]);
+        assert!(!audit_tokens_with_provenance(&[original], &[], &[forged], true).is_clean(true));
+        assert!(
+            !audit_tokens_with_provenance(&[original, original], &[original], &[proof], true)
+                .is_clean(true)
+        );
+        let swapped = ExactOperationTokenRecord {
+            left_value: original.right_value,
+            right_value: original.left_value,
+            ..original
+        };
+        let report = audit_tokens_with_provenance(&[original], &[swapped], &[proof], true);
+        assert!(!report.is_clean(true));
+        assert_eq!(report.silent_substitution_count(), 1);
+    }
+
+    #[test]
     fn fact_transport_exact_tokens_detect_substitution_commutation_and_strict_loss() {
         let machine_id = MachineId::new(1).unwrap();
         let left_value = ValueId::new(1).unwrap();
@@ -3601,6 +3751,30 @@ mod tests {
         assert!(!unknown_report.is_clean(false));
         assert!(unknown_report.denominators_conserved());
         assert_eq!(unknown_report.silent_substitution_count(), 1);
+    }
+
+    #[test]
+    fn fact_transport_checks_the_accounting_even_without_a_violation_record() {
+        let mut report = FactTransportAuditReport {
+            entry_ranges_in: 1,
+            ..Default::default()
+        };
+        assert!(!report.is_clean(false), "missing outcome");
+        report.entry_ranges_preserved = 1;
+        assert!(report.is_clean(true));
+        report.unsupported_facts = 1;
+        assert!(report.is_clean(false));
+        assert!(!report.is_clean(true));
+        report.unsupported_facts = 0;
+        report.invalidated_reused = 1;
+        assert!(!report.is_clean(false));
+        report.invalidated_reused = 0;
+        report.exact_tokens_in = 1;
+        report.exact_tokens_commuted = 1;
+        assert!(
+            !report.is_clean(false),
+            "commuted without any retained token"
+        );
     }
 
     #[test]

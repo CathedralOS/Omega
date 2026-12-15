@@ -180,21 +180,40 @@ fn tier1_impossible_arm_contradictory_premise_compiles() {
 
 #[test]
 fn tier1_relational_ranges_pass_independent_published_objects_audit() {
-    let published = compile_fixture_to_psi("tier1/relational_ranges.omg")
-        .expect("relational_ranges fixture must compile");
+    let published = crate::harness::compile_single_file_project_to_psi(include_str!(
+        "../fixtures/fact_transport/tier1/relational_ranges.omg"
+    ))
+    .expect("relational_ranges fixture must compile for native emission");
     let module = published.semantic_module();
     let machine = module
         .machines
         .iter()
         .find(|candidate| machine_has_name(module, candidate, "bounded_order"))
         .expect("bounded_order machine must exist");
-    let ranges = ProvedValueRanges::from_machines(module.machines.iter());
-    let report = published_object_verification::fact_transport::audit_proved_value_ranges_snapshot(
+    let body = crate::harness::emit_retained_native_body_for_audit(
+        Arc::clone(&published),
+        TargetProfile::LinuxX64,
+        &optimization_core::OptimizationSelections::default(),
+    );
+    let root = body.archive.root().expect("retained body");
+    let target = root.target_operations.target_for_correspondence();
+    let selected = &root.selection.optimized;
+    assert!(
+        selected.function(machine.id).is_some(),
+        "bounded_order must reach selection"
+    );
+    published_object_verification::verify_object_fact_transport_accounting(
+        body.published.object(),
+        root,
+    )
+    .expect("relational facts must reach the physical encoding");
+    let report = published_object_verification::fact_transport::audit_proved_value_ranges_snapshot_with_evidence(
         module,
         &[machine.id],
-        &ranges,
-        &ranges,
-        &ranges,
+        &target.optimized().plan().proved_value_ranges,
+        &target.execution_plan().plan().proved_value_ranges,
+        selected.contracts.proved_value_ranges(),
+        published.published_evidence().map(|evidence| evidence.seals.as_slice()),
     );
     assert!(
         report.is_clean(true),
