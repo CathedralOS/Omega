@@ -168,7 +168,20 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
         _ -> check(false)
     };
     match file.roots.items[1] {
-        |parser|::Root::Domain { declaration } -> check(|ids|::ident_is_source_backed(declaration.name)),
+        |parser|::Root::Domain { declaration } -> check(declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED),
         _ -> check(false)
     };
+}
+
+public machine test_array_domain_paths_and_failed_target_cleanup()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("domain [T /* gap */ :: X]::D;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..9], "[T::X]::D"));
+    check(|syntax|::parse_text("domain [|t|::Byte]::D; use t.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..14], "[|t|::Byte]::D"));
+    check(|syntax|::parse_text("domain [u8; 8];", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
 }

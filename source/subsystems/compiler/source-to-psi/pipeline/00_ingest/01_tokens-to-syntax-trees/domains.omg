@@ -158,10 +158,8 @@ machine exposed_name(
     crashes? Trap
 {
     let carrier: |ids|::Identifier = declaration.carrier;
-    let right: |spans|::SyntaxSpan = member.source_span.span;
     transition {
         carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32 -> member,
-        right.start > right.end || right.end > source.length -> |ids|::ident_missing(),
         _ -> {
             mutable bytes: [u8; |ids|::IDENT_TEXT_CAP];
             let prefix: u64 = match carrier.kind == |ids|::IDENT_KIND_MISSING {
@@ -175,8 +173,8 @@ machine exposed_name(
                 false -> |ids|::ident_missing(),
                 true -> {
                     let after: u64 = |src|::append_bytes(@mutable bytes[..], prefix, "::");
-                    let end: u64 = |src|::append_bytes(@mutable bytes[..], after, @source[right.start..right.end]);
-                    transition after == prefix + 2 && end >= after && end - after == right.end - right.start && end <= bytes.length {
+                    let end: u64 = append_name(source, member, @mutable bytes[..], after);
+                    transition after == prefix + 2 && end > after && end <= bytes.length {
                         true -> |ids|::ident_new_owned(@mutable table.generated_names, @bytes[..end], member.source_span),
                         false -> |ids|::ident_missing()
                     }
@@ -277,8 +275,8 @@ machine named_label(
 ) -> u64 {
     let start: u64 = name.path.start.arena_index as u64;
     transition {
-        start == 0 || start > table.used || start > table.names.length || name.path.count != 1u32 || offset >= bytes.length -> 0u64,
-        name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> append_name(source, table.names[start - 1], bytes, offset),
+        start == 0 || start > table.used || start > table.names.length || name.path.count == 0u32 || offset >= bytes.length -> 0u64,
+        name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> members(source, table, start - 1, name.path.count, bytes, offset),
         _ -> {
             bytes[offset] = 124u8;
             let end: u64 = append_name(source, name.qualifier, bytes, offset + 1);
@@ -286,7 +284,33 @@ machine named_label(
                 false -> 0u64,
                 true -> {
                     let head: u64 = |src|::append_bytes(bytes, end, "|::");
-                    append_name(source, table.names[start - 1], bytes, head)
+                    members(source, table, start - 1, name.path.count, bytes, head)
+                }
+            }
+        }
+    }
+
+    machine members(
+        source: @[u8],
+        table: @|types|::TypeReferenceTable,
+        index: u64,
+        count: u32,
+        bytes: @mutable [u8],
+        offset: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            index >= table.used || index >= table.names.length -> 0u64,
+            _ -> {
+                let end: u64 = append_name(source, table.names[index], bytes, offset);
+                transition {
+                    count <= 1u32 -> end,
+                    end == 0 || end > bytes.length || bytes.length - end < 2 -> 0u64,
+                    _ -> {
+                        let next: u64 = |src|::append_bytes(bytes, end, "::");
+                        members(source, table, index + 1, count - 1u32, bytes, next)
+                    }
                 }
             }
         }
