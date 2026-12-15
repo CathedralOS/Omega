@@ -429,7 +429,8 @@ machine imm_fits_for_ri_opcode(
         true -> imm_fits_x64_signed32(imm_val),
         false ->
             match {
-                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI -> imm_fits_arm64_add_sub_cmp(imm_val),
+                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_CMP_RI ->
+                    imm_fits_arm64_add_sub_cmp(imm_val),
                 opcode == |selected_ir|::SEL_OP_XOR_RI && imm_val == ALL_ONES_U64 -> true,
                 _ -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
             }
@@ -3748,6 +3749,72 @@ machine range_has_other_vreg_use(
     }
 }
 
+machine classify_trailing_branch_fusion(
+    last_inst: |selected_ir|::SelectedInstructionEntry,
+    is_x64_arch: bool
+) -> u8 {
+    // 0 = none, 1 = TEST_RR, 2 = TEST_RI, 3 = CMP_RR, 4 = CMP_RI, 5 = CMP_ZERO, 6 = NEG
+    let opc: u8 = last_inst.opcode;
+    let is_wrapping: bool = last_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+    match {
+        opc == |selected_ir|::SEL_OP_AND_RR -> 1u8,
+        opc == |selected_ir|::SEL_OP_AND_RI || opc == |selected_ir|::SEL_OP_AND_MASK ->
+            match is_x64_arch {
+                true ->
+                    match last_inst.immediate_value <= 4294967295u64 || last_inst.immediate_value >= 18446744071562067968u64 {
+                        true -> 2u8,
+                        false -> 0u8
+                    },
+                false ->
+                    match |a64_imm|::aarch64_logical_immediate_encoding(last_inst.immediate_value).present {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
+            },
+        (opc == |selected_ir|::SEL_OP_SUB_RR && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RR -> 3u8,
+        ((opc == |selected_ir|::SEL_OP_SUB_RI || opc == |selected_ir|::SEL_OP_ADD_RI) && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RI -> {
+            let cmp_imm_val: u64 = match opc == |selected_ir|::SEL_OP_ADD_RI {
+                true -> 0u64 -% last_inst.immediate_value,
+                false -> last_inst.immediate_value
+            };
+            match {
+                cmp_imm_val == 0u64 -> 5u8,
+                imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_CMP_RI, cmp_imm_val, is_x64_arch) -> 4u8,
+                _ -> 0u8
+            }
+        },
+        opc == |selected_ir|::SEL_OP_NEG -> 6u8,
+        _ -> 0u8
+    }
+}
+
+machine trailing_branch_fusion_opcode(
+    fusion_kind: u8
+) -> u8 {
+    match fusion_kind {
+        1u8 -> |selected_ir|::SEL_OP_TEST_RR,
+        2u8 -> |selected_ir|::SEL_OP_TEST_RI,
+        3u8 -> |selected_ir|::SEL_OP_CMP_RR,
+        4u8 -> |selected_ir|::SEL_OP_CMP_RI,
+        _ -> |selected_ir|::SEL_OP_CMP_ZERO
+    }
+}
+
+machine trailing_branch_fusion_imm(
+    fusion_kind: u8,
+    last_inst: |selected_ir|::SelectedInstructionEntry
+) -> u64 {
+    match fusion_kind {
+        4u8 ->
+            match last_inst.opcode == |selected_ir|::SEL_OP_ADD_RI {
+                true -> 0u64 -% last_inst.immediate_value,
+                false -> last_inst.immediate_value
+            },
+        5u8 -> 0u64,
+        _ -> last_inst.immediate_value
+    }
+}
+
 machine fuse_trailing_and_branches_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     range_start: u64,
@@ -3769,17 +3836,8 @@ machine fuse_trailing_and_branches_in_range(
                 true -> {
                     let last_idx: u64 = start_pos + inst_len - 1u64;
                     let last_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[last_idx];
-                    let is_and_rr: bool = last_inst.opcode == |selected_ir|::SEL_OP_AND_RR;
-                    let is_and_ri: bool = last_inst.opcode == |selected_ir|::SEL_OP_AND_RI || last_inst.opcode == |selected_ir|::SEL_OP_AND_MASK;
-                    let imm_ok: bool = match is_and_ri {
-                        false -> is_and_rr,
-                        true ->
-                            match program.target_arch == |selected_ir|::SEL_ARCH_X86_64 {
-                                true -> last_inst.immediate_value <= 4294967295u64 || last_inst.immediate_value >= 18446744071562067968u64,
-                                false -> |a64_imm|::aarch64_logical_immediate_encoding(last_inst.immediate_value).present
-                            }
-                    };
-                    match imm_ok && last_inst.destination_vreg == term.condition_vreg && !range_has_other_vreg_use(
+                    let fusion_kind: u8 = classify_trailing_branch_fusion(last_inst, program.target_arch == |selected_ir|::SEL_ARCH_X86_64);
+                    match fusion_kind != 0u8 && last_inst.destination_vreg == term.condition_vreg && !range_has_other_vreg_use(
                             program,
                             range_start,
                             block_end,
@@ -3787,15 +3845,24 @@ machine fuse_trailing_and_branches_in_range(
                             last_inst.destination_vreg
                         ) {
                         true -> {
-                            program.instructions[last_idx].opcode = match is_and_rr {
-                                true -> |selected_ir|::SEL_OP_TEST_RR,
-                                false -> |selected_ir|::SEL_OP_TEST_RI
+                            match fusion_kind == 6u8 {
+                                true -> {
+                                    program.instructions[last_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                                    program.blocks[block_cursor].instructions_len = inst_len -% 1u64;
+                                    program.terminators[block_cursor].condition_vreg = last_inst.source_left_vreg;
+                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                },
+                                false -> {
+                                    program.instructions[last_idx].opcode = trailing_branch_fusion_opcode(fusion_kind);
+                                    program.instructions[last_idx].destination_vreg = 0u64;
+                                    program.instructions[last_idx].auxiliary_kind = 0u8;
+                                    program.instructions[last_idx].immediate_value = trailing_branch_fusion_imm(fusion_kind, last_inst);
+                                    program.instructions[last_idx].writes_flags = true;
+                                    program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                                    program.terminators[block_cursor].condition_vreg = 0u64;
+                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                }
                             };
-                            program.instructions[last_idx].destination_vreg = 0u64;
-                            program.instructions[last_idx].writes_flags = true;
-                            program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
-                            program.terminators[block_cursor].condition_vreg = 0u64;
-                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                         },
                         false -> {}
                     };
