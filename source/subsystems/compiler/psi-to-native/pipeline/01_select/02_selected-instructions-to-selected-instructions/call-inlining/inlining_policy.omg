@@ -81,20 +81,21 @@ public machine evaluate_inline_budget(
 }
 
 // Computes predecessor counts and detects every block participating in any cycle
-// (either a self-loop or a multi-block cycle where `u` can reach `u` in >= 1 step).
-// Mirrors `call_inlining.rs::compute_callee_cycles`.
-public machine analyze_callee_cycles(
+// (either a self-loop or a multi-block cycle where `u` can reach `u` in >= 1 step)
+// over caller-supplied scratch slices. Mirrors `call_inlining.rs::compute_callee_cycles`.
+public machine analyze_callee_cycles_with_scratch(
     blocks: @[CfgBlock],
     count: u64,
     out_preds: @mutable [u64],
-    out_in_cycle: @mutable [bool]
+    out_in_cycle: @mutable [bool],
+    visited: @mutable [bool],
+    queue: @mutable [u64]
 ) -> bool
-    requires count <=
-    blocks.length && count <= out_preds.length && count <= out_in_cycle.length
+    requires count <= blocks.length && count <= out_preds.length && count <= out_in_cycle.length
 {
-    match count > MAX_CFG_BLOCKS {
+    match count > visited.length || count > queue.length {
         true -> false,
-        _ -> run_bounded(blocks, count, out_preds, out_in_cycle)
+        _ -> run_bounded(blocks, count, out_preds, out_in_cycle, visited, queue)
     }
 
     machine validate_cfg_blocks(
@@ -102,8 +103,7 @@ public machine analyze_callee_cycles(
         i: u64,
         count: u64
     ) -> bool
-        requires count <=
-        blocks.length && i <= count
+        requires count <= blocks.length && i <= count
         terminates by count - i
     {
         transition i < count {
@@ -123,10 +123,15 @@ public machine analyze_callee_cycles(
         blocks: @[CfgBlock],
         count: u64,
         out_preds: @mutable [u64],
-        out_in_cycle: @mutable [bool]
+        out_in_cycle: @mutable [bool],
+        visited: @mutable [bool],
+        queue: @mutable [u64]
     ) -> bool
-        requires count <= MAX_CFG_BLOCKS && count <=
-        blocks.length && count <= out_preds.length && count <= out_in_cycle.length
+        requires count <= blocks.length
+            && count <= out_preds.length
+            && count <= out_in_cycle.length
+            && count <= visited.length
+            && count <= queue.length
     {
         match !validate_cfg_blocks(blocks, 0u64, count) {
             true -> false,
@@ -136,7 +141,7 @@ public machine analyze_callee_cycles(
                 match !preds_ok {
                     true -> false,
                     _ -> {
-                        mark_cycles(blocks, 0u64, count, out_in_cycle);
+                        mark_cycles(blocks, 0u64, count, out_in_cycle, visited, queue);
                         true
                     }
                 }
@@ -158,6 +163,23 @@ public machine analyze_callee_cycles(
                 out_preds[i] = 0u64;
                 out_in_cycle[i] = false;
                 zero_outputs(out_preds, out_in_cycle, i + 1u64, n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine clear_visited(
+        visited: @mutable [bool],
+        i: u64,
+        n: u64
+    )
+        requires n <= visited.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                visited[i] = false;
+                clear_visited(visited, i + 1u64, n)
             },
             _ -> {}
         }
@@ -191,8 +213,7 @@ public machine analyze_callee_cycles(
         count: u64,
         out_preds: @mutable [u64]
     ) -> bool
-        requires count <=
-        blocks.length && count <= out_preds.length && i <= count
+        requires count <= blocks.length && count <= out_preds.length && i <= count
         terminates by count - i
     {
         transition i < count {
@@ -218,14 +239,14 @@ public machine analyze_callee_cycles(
     machine push_node(
         target: u64,
         count: u64,
-        visited: @mutable [bool; 16],
-        queue: @mutable [u64; 16],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
         q_len: u64
     ) -> u64
-        requires count <= MAX_CFG_BLOCKS && q_len <= MAX_CFG_BLOCKS
-        ensures result >= q_len && result <= MAX_CFG_BLOCKS
+        requires count <= visited.length && count <= queue.length && q_len <= count
+        ensures result >= q_len && result <= count
     {
-        match target < count && !visited[target] && q_len < MAX_CFG_BLOCKS {
+        match target < count && target < visited.length && !visited[target] && q_len < count && q_len < queue.length {
             true -> {
                 visited[target] = true;
                 queue[q_len] = target;
@@ -238,37 +259,40 @@ public machine analyze_callee_cycles(
     machine can_reach_self(
         blocks: @[CfgBlock],
         count: u64,
-        start: u64
+        start: u64,
+        visited: @mutable [bool],
+        queue: @mutable [u64]
     ) -> bool
-        requires count <= MAX_CFG_BLOCKS && count <=
-        blocks.length && start < count
+        requires count <= blocks.length && count <= visited.length && count <= queue.length && start < count
     {
-        mutable visited: [bool; 16];
-        mutable queue: [u64; 16];
+        clear_visited(visited, 0u64, count);
         let b0: CfgBlock = blocks[start];
         let q1: u64 = match b0.succ_count >= 1u64 {
-            true -> push_node(b0.succ_0, count, @mutable visited, @mutable queue, 0u64),
+            true -> push_node(b0.succ_0, count, visited, queue, 0u64),
             _ -> 0u64
         };
         let q2: u64 = match b0.succ_count >= 2u64 {
-            true -> push_node(b0.succ_1, count, @mutable visited, @mutable queue, q1),
+            true -> push_node(b0.succ_1, count, visited, queue, q1),
             _ -> q1
         };
-        bfs_self(blocks, count, start, @mutable visited, @mutable queue, 0u64, q2, MAX_CFG_BLOCKS)
+        bfs_self(blocks, count, start, visited, queue, 0u64, q2, count)
     }
 
     machine bfs_self(
         blocks: @[CfgBlock],
         count: u64,
         target_self: u64,
-        visited: @mutable [bool; 16],
-        queue: @mutable [u64; 16],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
         q_head: u64,
         q_len: u64,
         rem: u64
     ) -> bool
-        requires count <= MAX_CFG_BLOCKS && count <=
-        blocks.length && q_head <= q_len && q_len <= MAX_CFG_BLOCKS
+        requires count <= blocks.length
+            && count <= visited.length
+            && count <= queue.length
+            && q_head <= q_len
+            && q_len <= count
         terminates by rem
     {
         transition q_head < q_len && rem > 0u64 {
@@ -302,20 +326,41 @@ public machine analyze_callee_cycles(
         blocks: @[CfgBlock],
         i: u64,
         count: u64,
-        out_in_cycle: @mutable [bool]
+        out_in_cycle: @mutable [bool],
+        visited: @mutable [bool],
+        queue: @mutable [u64]
     )
-        requires count <= MAX_CFG_BLOCKS && count <=
-        blocks.length && count <= out_in_cycle.length && i <= count
+        requires count <= blocks.length
+            && count <= out_in_cycle.length
+            && count <= visited.length
+            && count <= queue.length
+            && i <= count
         terminates by count - i
     {
         transition i < count {
             true -> {
-                out_in_cycle[i] = can_reach_self(blocks, count, i);
-                mark_cycles(blocks, i + 1u64, count, out_in_cycle)
+                out_in_cycle[i] = can_reach_self(blocks, count, i, visited, queue);
+                mark_cycles(blocks, i + 1u64, count, out_in_cycle, visited, queue)
             },
             _ -> {}
         }
     }
+}
+
+// Computes predecessor counts and detects every block participating in any cycle
+// (either a self-loop or a multi-block cycle where `u` can reach `u` in >= 1 step).
+// Mirrors `call_inlining.rs::compute_callee_cycles`.
+public machine analyze_callee_cycles(
+    blocks: @[CfgBlock],
+    count: u64,
+    out_preds: @mutable [u64],
+    out_in_cycle: @mutable [bool]
+) -> bool
+    requires count <= blocks.length && count <= out_preds.length && count <= out_in_cycle.length
+{
+    mutable visited: [bool; 16];
+    mutable queue: [u64; 16];
+    analyze_callee_cycles_with_scratch(blocks, count, out_preds, out_in_cycle, @mutable visited[..], @mutable queue[..])
 }
 
 // Counts parallel-copy hazard temporaries required for single-predecessor
