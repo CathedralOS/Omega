@@ -85,6 +85,40 @@ fn touching_closers_end_a_nested_type_application() {
 }
 
 #[test]
+fn long_domain_chains_preserve_source_order() {
+    for count in [129, 512, 513] {
+        let policies = " & Policy".repeat(count - 2);
+        let source = format!("data Packet {{ value: Payload in First{policies} & Last; }}");
+        let syntax = crate::tests::parse_source(&source);
+        let Item::Data(packet) = syntax.root_items().next().unwrap() else {
+            panic!("expected packet declaration");
+        };
+        let [DataMember::Field(field)] = syntax.items.data_members(packet.members) else {
+            panic!("expected payload field");
+        };
+        let references = &syntax.type_references;
+        let TypeReferenceNode::Constrained { constraints, .. } =
+            references.type_reference(field.type_reference)
+        else {
+            panic!("expected constrained payload");
+        };
+        let domains = references.constraints(*constraints);
+        assert_eq!(domains.len(), count);
+        for (index, constraint) in domains.iter().enumerate() {
+            let TypeConstraintNode::Domain(domain) = constraint else {
+                panic!("expected a domain at {index}");
+            };
+            let expected = match index {
+                0 => "First",
+                last if last + 1 == count => "Last",
+                _ => "Policy",
+            };
+            assert_eq!(domain.name.as_str(&syntax), expected);
+        }
+    }
+}
+
+#[test]
 fn nested_type_arguments_keep_their_own_closing_handles() {
     let syntax = crate::tests::parse_source(
         "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }",

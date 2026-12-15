@@ -73,7 +73,6 @@ data Probe [copy] {
     first: u64;
     static_count: u64;
     static_depth: u64;
-    constraints: u64;
     cursor: |input|::ParserCursor;
     checkpoint: |trees|::OperandCheckpoint;
     base: u64;
@@ -163,7 +162,7 @@ machine next_domain_constraint(
     base: |spans|::PageHandle,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
-    pending: @mutable |args|::Pending
+    argument_start: u64
 ) -> Step {
     transition |names|::parse_static_name(stream, cursor, base.generation, true, table) {
         |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
@@ -176,14 +175,14 @@ machine next_domain_constraint(
                         name: name,
                         target: target,
                         allows_some: false,
-                        start: pending.handles.argument_count
+                        start: argument_start
                     };
                     Step::Enter {
                         frame: TypeFrame::Application { call: call },
                         rest: |input|::cursor_advance(stream, rest)
                     }
                 },
-                false -> finish_domain(stream, rest, base, start, |types|::DomainConstraint { name: name,.. }, table, pending)
+                false -> finish_domain(stream, rest, base, start, |types|::DomainConstraint { name: name,.. }, table)
             }
         }
     }
@@ -195,19 +194,21 @@ machine finish_domain(
     base: |spans|::PageHandle,
     start: u64,
     domain: |types|::DomainConstraint,
-    table: @mutable |types|::TypeReferenceTable,
-    pending: @mutable |args|::Pending
+    table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     transition {
-        !|args|::push_constraint(pending, domain) -> Step::Stop { result: TypeResult::Incomplete },
-        |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND ->
-            Step::Domain {
-                base: base,
-                first: start,
-                rest: |input|::cursor_advance(stream, rest)
-            },
+        |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND -> {
+            transition |args|::push_constraint(table, domain) {
+                false -> Step::Stop { result: TypeResult::Incomplete },
+                true -> Step::Domain {
+                        base: base,
+                        first: start,
+                        rest: |input|::cursor_advance(stream, rest)
+                    }
+            }
+        },
         _ -> {
-            let range: |spans|::PageHandleSpan = |args|::finish_constraints(pending, start, table, base.generation);
+            let range: |spans|::PageHandleSpan = |args|::finish_constraints(table, start, domain, base.generation);
             transition range.count == 0 {
                 true -> Step::Stop { result: TypeResult::Incomplete },
                 false -> Step::Emit {
@@ -498,14 +499,14 @@ machine finish_argument(
     cursor: |input|::ParserCursor,
     call: |args|::Application,
     current: |spans|::PageHandle,
-    pending: @mutable |args|::Pending,
+    pending: @mutable |args|::HandleList,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let end: u64 = pending.handles.argument_count;
+    let end: u64 = pending.argument_count;
     transition {
         code == |input|::PUNCT_COMMA -> {
-            transition |args|::push_argument(@mutable pending.handles, current) {
+            transition |args|::push_argument(pending, current) {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> Step::Enter {
                         frame: TypeFrame::Application { call: call },
@@ -514,22 +515,17 @@ machine finish_argument(
             }
         },
         code != GREATER -> expected(cursor, GREATER),
-        call.start > end || end > pending.handles.arguments.length -> Step::Stop { result: TypeResult::Incomplete },
+        call.start > end || end > pending.arguments.length -> Step::Stop { result: TypeResult::Incomplete },
         _ -> {
-            pending.handles.argument_count = call.start;
+            pending.argument_count = call.start;
             transition call.target {
                 |args|::Target::Generic { lifetimes, post_check } ->
-                    finish_generic(source, stream, cursor, call.name, lifetimes, @pending.handles.arguments[call.start..end], current, post_check, table),
+                    finish_generic(source, stream, cursor, call.name, lifetimes, @pending.arguments[call.start..end], current, post_check, table),
                 _ -> {
-                    let range: |spans|::PageHandleSpan = |args|::publish_arguments(
-                        @pending.handles.arguments[call.start..end],
-                        current,
-                        table,
-                        current.generation
-                    );
+                    let range: |spans|::PageHandleSpan = |args|::publish_arguments(@pending.arguments[call.start..end], current, table, current.generation);
                     transition range.count == 0 {
                         true -> Step::Stop { result: TypeResult::Incomplete },
-                        false -> finish_domain_arguments(stream, |input|::cursor_advance(stream, cursor), call, range, pending, table)
+                        false -> finish_domain_arguments(stream, |input|::cursor_advance(stream, cursor), call, range, table)
                     }
                 }
             }
@@ -542,7 +538,6 @@ machine finish_domain_arguments(
     rest: |input|::ParserCursor,
     call: |args|::Application,
     range: |spans|::PageHandleSpan,
-    pending: @mutable |args|::Pending,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     transition call.target {
@@ -563,7 +558,7 @@ machine finish_domain_arguments(
         |args|::Target::DomainIndices -> Step::DomainIndices { arguments: range, rest: rest },
         |args|::Target::Domain { base, first } -> {
             let domain: |types|::DomainConstraint = |types|::DomainConstraint { name: call.name, arguments: range };
-            finish_domain(stream, rest, base, first, domain, table, pending)
+            finish_domain(stream, rest, base, first, domain, table)
         },
         |args|::Target::Generic { .. } -> Step::Stop { result: TypeResult::Incomplete }
     }
@@ -833,7 +828,8 @@ machine unwind(
                 false -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
-        TypeFrame::Application { call } -> finish_argument(source, stream, cursor, call, current, @mutable stack.pending, @mutable tables.type_references),
+        TypeFrame::Application { call } ->
+            finish_argument(source, stream, cursor, call, current, @mutable stack.pending_arguments, @mutable tables.type_references),
         TypeFrame::Borrow { access, lifetime,.. } ->
             Step::Emit {
                 node: |types|::TypeReferenceNode::Reference { referee: current, access: access, lifetime: lifetime },
@@ -935,7 +931,7 @@ machine emit_array(
 // recursive machine call or a second copy of the file tables.
 public data Stack {
     without_domain_suffix: bool;
-    pending: |args|::Pending;
+    pending_arguments: |args|::HandleList;
     frames: [TypeFrame; 128];
     depth: u64;
     expressions: |expressions|::ExpressionStack;
@@ -1147,8 +1143,7 @@ public machine initialize(
 ) {
     stack.depth = 0;
     stack.without_domain_suffix = false;
-    stack.pending.handles.argument_count = 0;
-    stack.pending.constraint_count = 0;
+    stack.pending_arguments.argument_count = 0;
     stack.expressions.base = 0;
     stack.expressions.match_fields.used = 0;
     stack.expressions.matches.bound = 0;
@@ -1267,8 +1262,7 @@ machine begin_probe(
     cursor: |input|::ParserCursor
 ) -> Probe {
     Probe {
-        first: stack.pending.handles.argument_count,
-        constraints: stack.pending.constraint_count,
+        first: stack.pending_arguments.argument_count,
         cursor: cursor,
         checkpoint: |trees|::operand_checkpoint(tables),
         base: stack.expressions.base,
@@ -1290,8 +1284,7 @@ machine rewind_probe(
     stack.expressions.base = probe.base;
     stack.expressions.goal = probe.goal;
     |trees|::rewind_operand(tables, probe.checkpoint);
-    stack.pending.handles.argument_count = probe.first;
-    stack.pending.constraint_count = probe.constraints;
+    stack.pending_arguments.argument_count = probe.first;
     stack.expressions.field_lists = probe.fields;
     stack.expressions.match_fields.used = probe.match_fields;
     stack.expressions.matches.bound = probe.bound;
@@ -1454,7 +1447,7 @@ machine cast_step(
                             let call: |args|::Application = |args|::Application {
                                 name: name,
                                 target: |args|::Target::Cast { site: site },
-                                start: stack.pending.handles.argument_count,
+                                start: stack.pending_arguments.argument_count,
                                 allows_some: false
                             };
                             Step::Enter {
@@ -1549,7 +1542,7 @@ machine advance_type(
                                     stack.expressions.base = test.depth + 1;
                                     let call: |args|::Application = |args|::Application {
                                         target: |args|::Target::Membership { test: test },
-                                        start: stack.pending.handles.argument_count,
+                                        start: stack.pending_arguments.argument_count,
                                         ..
                                     };
                                     Step::Enter { frame: TypeFrame::Application { call: call }, rest: cursor }
@@ -1708,14 +1701,15 @@ machine advance_type(
         },
         Step::Evaluate { request, cursor } -> evaluate(stack, tables, request, cursor),
         Step::Cast { action } -> cast_step(stream, generation, tables, stack, action),
-        Step::Domain { base, first, rest } -> next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, @mutable stack.pending),
+        Step::Domain { base, first, rest } ->
+            next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, stack.pending_arguments.argument_count),
         Step::Enter { frame, rest } -> {
             transition depth < stack.frames.length {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
                     stack.frames[depth] = frame;
                     stack.depth = depth + 1;
-                    let start: u64 = stack.pending.handles.argument_count;
+                    let start: u64 = stack.pending_arguments.argument_count;
                     transition frame {
                         TypeFrame::AppliedRequirement { head_end,.. } -> {
                             transition {
@@ -1797,7 +1791,7 @@ machine advance_type(
                         !target && at_domain_suffix(source, stream, node, rest) ->
                             Step::Domain {
                                 base: current,
-                                first: stack.pending.constraint_count,
+                                first: tables.type_references.pending_constraint_count,
                                 rest: |input|::cursor_advance(stream, rest)
                             },
                         depth == 0 -> Step::Stop { result: TypeResult::Parsed { handle: current, rest: rest } },

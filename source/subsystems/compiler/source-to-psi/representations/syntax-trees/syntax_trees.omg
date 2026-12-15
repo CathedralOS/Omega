@@ -89,10 +89,5 @@ public machine clear(
     tables.statements.dispatches.used = |flow|::DispatchCheckpoint { .. };
     tables.statements.selector_count = 0;
     |ids|::ident_text_arena_init(@mutable tables.statements.generated_names);
-    |ids|::ident_text_arena_init(@mutable tables.type_references.generated_names);
-    tables.type_references.count = 0;
-    tables.type_references.used = 0;
-    tables.type_references.constraint_count = 0;
-    tables.type_references.argument_count = 0;
-    tables.type_references.lifetime_count = 0;
+    |types|::rewind(@mutable tables.type_references, |types|::TypeCheckpoint { .. });
 }

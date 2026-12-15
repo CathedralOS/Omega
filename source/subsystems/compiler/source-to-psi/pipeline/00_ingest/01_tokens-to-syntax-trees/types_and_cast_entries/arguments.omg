@@ -33,17 +33,10 @@ public data Application [copy] {
     start: u64;
 }
 
-// Match the two destination pages. Each frame remembers the start of
-// its suffix, so suspending a constraint never widens an argument slot.
+// Each application remembers the start of its argument suffix.
 public data HandleList {
     arguments: [|spans|::PageHandle; |types|::TYPE_NODE_CAPACITY];
     argument_count: u64;
-}
-
-public data Pending {
-    handles: HandleList;
-    constraints: [|types|::DomainConstraint; 128];
-    constraint_count: u64;
 }
 
 public machine span(
@@ -141,55 +134,76 @@ machine append_arguments(
     }
 }
 
+// The published prefix grows forward. Suspended domains grow backward
+// from the end of the same page, leaving the middle free for nested chains.
 public machine push_constraint(
-    pending: @mutable Pending,
-    value: |types|::DomainConstraint
+    table: @mutable |types|::TypeReferenceTable,
+    domain: |types|::DomainConstraint
 ) -> bool {
-    let slot: u64 = pending.constraint_count;
-    transition slot < pending.constraints.length {
-        false -> false,
-        true -> {
-            pending.constraints[slot] = value;
-            pending.constraint_count = slot + 1;
+    let pending: u64 = table.pending_constraint_count;
+    transition {
+        pending >= table.constraints.length || table.constraint_count >= table.constraints.length - pending -> false,
+        _ -> {
+            table.constraints[table.constraints.length - pending - 1] = domain;
+            table.pending_constraint_count = pending + 1;
             true
         }
     }
 }
 
 public machine finish_constraints(
-    pending: @mutable Pending,
-    start: u64,
     table: @mutable |types|::TypeReferenceTable,
+    start: u64,
+    last: |types|::DomainConstraint,
     generation: u32
 ) -> |spans|::PageHandleSpan {
-    let end: u64 = pending.constraint_count;
+    let pending: u64 = table.pending_constraint_count;
     let first: u64 = table.constraint_count;
     transition {
-        start >= end || end > pending.constraints.length -> |spans|::PageHandleSpan { .. },
-        first > table.constraints.length || end - start > table.constraints.length - first -> |spans|::PageHandleSpan { .. },
+        start > pending || pending >= table.constraints.length || first >= table.constraints.length -> |spans|::PageHandleSpan { .. },
         _ -> {
-            append_constraints(@pending.constraints[start..end], table, first, 0);
-            table.constraint_count = first + (end - start);
-            pending.constraint_count = start;
-            span(first, end - start, generation)
+            let preceding: u64 = pending - start;
+            let end: u64 = first + preceding;
+            let source_end: u64 = table.constraints.length - start;
+            // Reserve the last row below any suspended parent.
+            transition end < source_end && end < table.constraints.length {
+                false -> |spans|::PageHandleSpan { .. },
+                true -> {
+                    publish_constraints(table, first, source_end, preceding);
+                    table.constraints[end] = last;
+                    table.constraint_count = end + 1;
+                    table.pending_constraint_count = start;
+                    span(first, preceding + 1, generation)
+                }
+            }
         }
     }
 }
 
-machine append_constraints(
-    items: @[|types|::DomainConstraint],
+// The source runs backwards. Where the ranges overlap, each swap puts
+// both rows in their final positions. Stop when the cursors meet.
+machine publish_constraints(
     table: @mutable |types|::TypeReferenceTable,
-    first: u64,
-    index: u64
+    destination: u64,
+    source_end: u64,
+    remaining: u64
 )
-    requires index <= items.length, first <= table.constraints.length, items.length <= table.constraints.length - first
-    terminates by items.length - index
+    requires source_end <= table.constraints.length, remaining <= source_end
+    terminates by remaining
 {
-    transition index == items.length {
-        true -> {},
-        false -> {
-            table.constraints[first + index] = items[index];
-            append_constraints(items, table, first, index + 1)
+    transition remaining > 0 && destination < source_end {
+        false -> {},
+        true -> {
+            let source: u64 = source_end - 1;
+            let domain: |types|::DomainConstraint = table.constraints[source];
+            match destination >= source_end - remaining {
+                true -> {
+                    table.constraints[source] = table.constraints[destination];
+                },
+                false -> {}
+            };
+            table.constraints[destination] = domain;
+            publish_constraints(table, destination + 1, source, remaining - 1)
         }
     }
 }
