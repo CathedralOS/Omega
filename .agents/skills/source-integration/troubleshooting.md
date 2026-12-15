@@ -44,6 +44,14 @@ a renamed machine and a twin missing the third `Build::bind` argument. Check
 the stage that refused each one. A later publication error can conceal an
 accepted malformed binding. A profile mask cannot select a machine.
 
+If unrelated projects fail on the same installed file, reduce to a product
+assignment. Check which files the current prelude admits. Parse the first
+failing file independently and measure every full table before resizing.
+An incomplete parse may have no token position. For example, the first
+line of numeric_policy.omg was reported when the parser had retained 74
+roots. [The page counts](https://github.com/CathedralOS/Omega/pull/17214)
+show several tables needed more room. Test exact fit, overflow and reuse.
+
 When valid Build files repeatedly fail name lookup, keep one compiled CLI.
 Run the same project with just the product assignment, then add a single
 binding to a local machine, then use the imported machine. Compare the first
@@ -142,6 +150,13 @@ used all 23 declared dependencies. The old scope kept four and first failed
 on `stage03_access_borrow_factory`. Restore the current manifest as a unit
 when every edge is live. Check the changed import set even if the stage
 lies outside the files edited for this batch.
+
+Check virtual memory and resident memory separately when a hosted build
+reports an allocation failure. Inspect VmPeak and VmHWM in /proc/<pid>/status
+and memory.events in the cgroup. In the scoped Linux build at `3e55bd9221b`,
+a 15,100,000 KiB address space limit allowed a peak over 14 GiB virtual
+while resident usage peaked near 11 GiB during compilation. Leave room for
+the host and other jobs. Stagger large builds if their peaks would overlap.
 
 For a focused test that exceeds memory before scheduling, inspect what the
 test's imports pull in. The selected-source tests used a single forwarding
