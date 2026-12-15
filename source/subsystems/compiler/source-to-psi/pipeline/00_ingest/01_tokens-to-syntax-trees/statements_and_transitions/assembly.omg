@@ -2,6 +2,7 @@
 // the same expression parser and handles as the surrounding machine.
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/paths.omg;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_assembly_and_signatures}/assembly_contracts.omg as rules;
 use {psi_tokens}/compact.omg as tokens;
@@ -18,6 +19,10 @@ public data Issue [copy] {
     case Empty;
     case LocalMachine;
     case LocalLabel;
+    case RootRank;
+    case DuplicateRank;
+    case RankView;
+    case ExpectedBy;
     case Separator;
     case DuplicateClobbers;
     case EmptyClobbers;
@@ -81,7 +86,11 @@ public machine parse_statement(
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let header: Result = read_contract(source, stream, start, generation, table, @mutable contract, false, |tokens|::COMPACT_MAX_TOKENS);
             let result: Result = match header {
-                Result::Parsed { rest } -> read_blocks(source, stream, rest, generation, table, |spans|::PageHandle { .. }, |tokens|::COMPACT_MAX_TOKENS),
+                Result::Parsed { rest } ->
+                    match contract.ranking.arena_index == 0 {
+                        true -> read_blocks(source, stream, rest, generation, table, |spans|::PageHandle { .. }, |tokens|::COMPACT_MAX_TOKENS),
+                        false -> Result::Invalid { issue: Issue::RootRank, site: cursor }
+                    },
                 _ -> header
             };
             transition result {
@@ -173,7 +182,13 @@ machine read_contract(
                 site: cursor
             },
         clause == |rules|::ASSEMBLY_CLAUSE_REGISTERS -> Result::Invalid { issue: Issue::Registers, site: cursor },
-        clause == |rules|::ASSEMBLY_CLAUSE_TERMINATES -> Result::Incomplete,
+        clause == |rules|::ASSEMBLY_CLAUSE_TERMINATES -> {
+            let parsed: Result = rank(source, stream, cursor, generation, table, contract);
+            transition parsed {
+                Result::Parsed { rest } -> read_contract(source, stream, rest, generation, table, contract, label, remaining - 1),
+                _ -> parsed
+            }
+        },
         clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS && contract.has_clobbers -> Result::Invalid { issue: Issue::DuplicateClobbers, site: cursor },
         clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS -> {
             let first: u32 = table.statements.assembly.used.clobbers;
@@ -492,6 +507,92 @@ machine operands(
                     transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
                         true -> operands(source, stream, |input|::cursor_advance(stream, rest), generation, table, remaining - 1),
                         false -> Result::Parsed { rest: rest }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rank(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    site: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    contract: @mutable |ir|::Contract
+) -> Result {
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, site);
+    let keyword: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
+    let arrow: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
+    transition {
+        !|keywords|::lexeme_equals(keyword, "by") -> Result::Invalid { issue: Issue::ExpectedBy, site: after },
+        contract.ranking.arena_index != 0 -> Result::Invalid { issue: Issue::DuplicateRank, site: site },
+        _ -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
+            let goal: |expressions|::Goal = |expressions|::Goal::NoStructLiteral { logical: false };
+            transition |refs|::parse_expression_handle(source, stream, start, generation, goal, table) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site as at } -> Result::Expected { code: code, site: at },
+                |expressions|::ExpressionResult::Refused { error, site as at } -> Result::Expression { error: error, site: at },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    let path: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition |input|::cursor_code(stream, rest) == arrow {
+                        false -> Result::Expected { code: arrow, site: rest },
+                        true -> {
+                            transition |paths|::parse_path_handle_span(
+                                    source,
+                                    stream,
+                                    path,
+                                    generation,
+                                    @mutable table.expressions,
+                                    |paths|::PathSpelling::LastMember
+                                ) {
+                                |paths|::PathResult::Full -> Result::Incomplete,
+                                |paths|::PathResult::Expected { expected, site as at } -> Result::Expected { code: expected, site: at },
+                                |paths|::PathResult::Parsed { members, rest as tail,.. } -> {
+                                    transition descending_view(source, table, members) {
+                                        false -> Result::Invalid { issue: Issue::RankView, site: rest },
+                                        true -> {
+                                            contract.ranking = handle;
+                                            Result::Parsed { rest: skip_semicolon(stream, tail) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A file-qualified head is one path member. Use its normalized spelling
+// when the source contained trivia between the qualification tokens.
+machine descending_view(
+    source: @[u8],
+    table: @|trees|::SyntaxTreeTables,
+    path: |spans|::PageHandleSpan
+) -> bool {
+    let last: u64 = (path.start.arena_index as u64) + (path.count as u64);
+    transition path.start.arena_index > 0 && path.count >= 2 && last >= 3 && last - 3 < table.expressions.path_members.length && last - 2 < table.expressions.path_members.length {
+        false -> false,
+        true -> {
+            let order: |ids|::Identifier = table.expressions.path_members[last - 3];
+            let finish: |spans|::SyntaxSpan = table.expressions.path_members[last - 2].source_span.span;
+            let prefix: |spans|::SyntaxSpan = order.source_span.span;
+            let owned: @[u8] = @table.expressions.path_text.owned_bytes[..];
+            transition finish.start < finish.end && finish.end <= source.length {
+                false -> false,
+                true -> {
+                    let name: @[u8] = @source[finish.start..finish.end];
+                    transition {
+                        order.kind == |ids|::IDENT_KIND_OWNED && order.owned_start <= owned.length && order.owned_len <= owned.length - order.owned_start ->
+                            |rules|::is_descending_nat_view_tail(@owned[order.owned_start..order.owned_start + order.owned_len], name),
+                        prefix.start < prefix.end && prefix.end <= source.length ->
+                            |rules|::is_descending_nat_view_tail(@source[prefix.start..prefix.end], name),
+                        _ -> false
                     }
                 }
             }
