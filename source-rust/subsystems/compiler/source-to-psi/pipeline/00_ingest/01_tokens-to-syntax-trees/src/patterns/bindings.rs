@@ -476,26 +476,24 @@ fn rewrite_expression(
             })
         }
         RewritePlan::StructLiteral(fields_span) => {
-            let mut updated_fields: Option<Vec<syntax_trees::expression::TableStructLiteralField>> =
-                None;
-            for offset in 0..fields_span.len() {
+            let mut new_fields = fields_span;
+            for offset in 0..fields_span.count() {
                 let original_value =
-                    syntax_trees.expressions.struct_fields(fields_span)[offset].value;
+                    syntax_trees.expressions.struct_fields(fields_span)[offset as usize].value;
                 let rewritten_value =
                     rewrite_expression(syntax_trees, original_value, fields, captures);
-                if let Some(ref mut struct_fields) = updated_fields {
-                    struct_fields[offset].value = rewritten_value;
-                } else if rewritten_value != original_value {
-                    let mut struct_fields =
-                        syntax_trees.expressions.struct_fields(fields_span).to_vec();
-                    struct_fields[offset].value = rewritten_value;
-                    updated_fields = Some(struct_fields);
+                if rewritten_value != original_value {
+                    syntax_trees.expressions.rewrite_struct_field_value(
+                        fields_span,
+                        &mut new_fields,
+                        offset,
+                        rewritten_value,
+                    );
                 }
             }
-            let Some(struct_fields) = updated_fields else {
+            if new_fields == fields_span {
                 return expression;
-            };
-            let new_fields = syntax_trees.expressions.insert_struct_fields(struct_fields);
+            }
             let ExpressionNode::StructLiteral(struct_literal) =
                 syntax_trees.expressions.expression(expression)
             else {
@@ -733,24 +731,25 @@ fn rewrite_arm_pattern(
         });
     }
 
-    let mut changed_fields = None;
-    for (index, handle) in pattern.fields.handles().enumerate() {
+    let original_fields = pattern.fields;
+    for offset in 0..original_fields.count() {
+        let handle = original_fields.handle_at(offset);
         let MatchFieldAction::Equal(expected) = trees.expressions.match_field(handle).action else {
             continue;
         };
         let rewritten = rewrite_expression(trees, expected, outer, captures);
         if rewritten != expected {
-            let fields = changed_fields
-                .get_or_insert_with(|| trees.expressions.match_fields(pattern.fields).to_vec());
-            fields[index].action = MatchFieldAction::Equal(rewritten);
+            trees.expressions.rewrite_match_field_equality(
+                original_fields,
+                &mut pattern.fields,
+                offset,
+                rewritten,
+            );
         }
     }
     let guard = rewrite_optional_expression(trees, pattern.guard, visible.as_ref(), captures);
-    let changed = guard != pattern.guard || changed_fields.is_some();
+    let changed = guard != pattern.guard || pattern.fields != original_fields;
     pattern.guard = guard;
-    if let Some(fields) = changed_fields {
-        pattern.fields = trees.expressions.insert_match_fields(fields);
-    }
     changed
 }
 
@@ -845,25 +844,20 @@ fn rewrite_expression_span(
     if expressions.is_empty() || (fields.is_empty() && captures.is_empty()) {
         return expressions;
     }
-    let mut rewritten: Option<Vec<ExpressionHandle>> = None;
-    for offset in 0..expressions.len() {
-        let original = syntax_trees.expressions.expression_handles(expressions)[offset];
+    let mut rewritten = expressions;
+    for offset in 0..expressions.count() {
+        let original = syntax_trees.expressions.expression_handles(expressions)[offset as usize];
         let next = rewrite_expression(syntax_trees, original, fields, captures);
-        if let Some(ref mut values) = rewritten {
-            values[offset] = next;
-        } else if next != original {
-            let mut values = syntax_trees
-                .expressions
-                .expression_handles(expressions)
-                .to_vec();
-            values[offset] = next;
-            rewritten = Some(values);
+        if next != original {
+            syntax_trees.expressions.rewrite_expression_handle(
+                expressions,
+                &mut rewritten,
+                offset,
+                next,
+            );
         }
     }
-    match rewritten {
-        Some(values) => syntax_trees.expressions.insert_expression_handles(values),
-        None => expressions,
-    }
+    rewritten
 }
 
 fn single_destructured_field_name(

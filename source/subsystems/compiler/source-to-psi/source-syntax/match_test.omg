@@ -361,6 +361,27 @@ public machine test_bound_subject_excludes_qualified_and_applied_names()
     check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Member);
 }
 
+public machine test_bound_values_keep_nested_fields_and_operands_contiguous()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine pack() { match packet { selected -> Envelope { prefix: selected, payload: Pair { tag: 0, content: combine(selected, [selected, 1], selected), .. }, suffix: selected } } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.field_count == 5 && table.handle_count == 5 && table.subject_count == 1);
+    check(table.fields[0].value.arena_index == 5 && table.nodes[4] in |values|::ExpressionNode::Integer);
+    check(table.fields[1].value.arena_index == 12 && table.nodes[11] in |values|::ExpressionNode::Call);
+    check(table.fields[2].value.arena_index == 4 && saved_capture(table.nodes[3]) == 1);
+    check(table.fields[3].value.arena_index == 13 && table.nodes[12] in |values|::ExpressionNode::StructLiteral);
+    check(table.fields[4].value.arena_index == 14 && saved_capture(table.nodes[13]) == 1);
+    check(table.expression_handles[0].arena_index == 8 && saved_capture(table.nodes[7]) == 1);
+    check(table.expression_handles[1].arena_index == 9 && table.nodes[8] in |values|::ExpressionNode::Integer);
+    check(table.expression_handles[2].arena_index == 7 && saved_capture(table.nodes[6]) == 1);
+    check(table.expression_handles[3].arena_index == 10 && table.nodes[9] in |values|::ExpressionNode::ArrayLiteral);
+    check(table.expression_handles[4].arena_index == 11 && saved_capture(table.nodes[10]) == 1);
+}
+
 public machine test_bound_call_keeps_the_written_static_target()
     satisfies MatchTests::run
     crashes? Trap
