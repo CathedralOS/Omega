@@ -220,7 +220,22 @@ public machine test_provider_installation()
     };
     ambig.selected_count = 3;
     let r_am: |pib|::InstallResult = |pib|::select_provider_candidates(@ambig);
-    require_true(r_am.status == |pib|::PI_ERR_AMBIGUOUS_SELECTED && r_am.error_boundary == 10);
+    require_true(r_am.status == |pib|::PI_ERR_AMBIGUOUS_SELECTED && r_am.error_boundary == 10 && r_am.selection_count == 0);
+
+    // 4. Over-capacity candidate_count or selected_count must fail closed instead of clamping
+    mutable over_cands: |pib|::InstallInput = make_valid_install_input();
+    over_cands.candidate_count = 17;
+    require_true(|pib|::select_provider_candidates(@over_cands).status == |pib|::PI_ERR_CAPACITY);
+
+    mutable over_sel: |pib|::InstallInput = make_valid_install_input();
+    over_sel.selected_count = 17;
+    require_true(|pib|::select_provider_candidates(@over_sel).status == |pib|::PI_ERR_CAPACITY);
+
+    mutable empty_over_sel: |pib|::InstallInput;
+    empty_over_sel.plan_psi = 1;
+    empty_over_sel.artifact_psi = 1;
+    empty_over_sel.selected_count = 17;
+    require_true(|pib|::select_provider_candidates(@empty_over_sel).status == |pib|::PI_ERR_CAPACITY);
 }
 
 public machine test_native_binding_settlements()
@@ -274,5 +289,28 @@ public machine test_native_binding_settlements()
 
     mutable bad_entry: |pib|::NativeBindingInput = make_valid_nb_input();
     bad_entry.calling[1].valid_entry_mechanism = false;
-    require_true(|pib|::settle_native_bindings(@bad_entry).status == |pib|::NB_ERR_INVALID_ENTRY_MECHANISM);
+    let r_be: |pib|::NativeBindingResult = |pib|::settle_native_bindings(@bad_entry);
+    require_true(r_be.status == |pib|::NB_ERR_INVALID_ENTRY_MECHANISM && r_be.settled_count == 0);
+
+    // 5. Unknown binding_kind (in-scope and out-of-scope) must fail closed instead of falling through to syscall
+    mutable bad_kind_in: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_kind_in.rows[2].binding_kind = 99;
+    require_true(|pib|::settle_native_bindings(@bad_kind_in).status == |pib|::NB_ERR_INVALID_KIND);
+
+    mutable bad_kind_zero: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_kind_zero.rows[3].binding_kind = 0;
+    require_true(|pib|::settle_native_bindings(@bad_kind_zero).status == |pib|::NB_ERR_INVALID_KIND);
+
+    // 6. Over-capacity row_count or calling_count must fail closed instead of clamping
+    mutable over_rows: |pib|::NativeBindingInput = make_valid_nb_input();
+    over_rows.row_count = 17;
+    require_true(|pib|::settle_native_bindings(@over_rows).status == |pib|::NB_ERR_CAPACITY);
+
+    mutable over_call: |pib|::NativeBindingInput = make_valid_nb_input();
+    over_call.calling_count = 17;
+    require_true(|pib|::settle_native_bindings(@over_call).status == |pib|::NB_ERR_CAPACITY);
+
+    mutable empty_over_call: |pib|::NativeBindingInput;
+    empty_over_call.calling_count = 17;
+    require_true(|pib|::settle_native_bindings(@empty_over_call).status == |pib|::NB_ERR_CAPACITY);
 }
