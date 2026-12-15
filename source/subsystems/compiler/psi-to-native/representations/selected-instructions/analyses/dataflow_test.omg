@@ -251,6 +251,25 @@ public machine test_register_writes_traversal_and_usage(
     require_true(bufs.rw_units[1u64].unit_id == 8u16 && bufs.rw_units[1u64].witness_count == 2u64);
     require_true(bufs.rw_units[2u64].unit_id == 12u16 && bufs.rw_units[2u64].witness_count == 2u64);
 
+    // Negative twin: unknown operand access tag fails closed instead of being skipped as a Use.
+    bufs.rw_ops[1u64].access = 99u8;
+    let bad_acc: |rw|::TraversalCounters = |rw|::walk_function_writes(
+        42u64,
+        42u64,
+        false,
+        1u64,
+        1u64,
+        @bufs.rw_ops[..],
+        2u64,
+        @bufs.rw_imps[..],
+        @mutable bufs.rw_homes[..],
+        2u64,
+        @bufs.rw_views[..],
+        2u64,
+        callee_saved_mask
+    );
+    require_true(bad_acc.status == |rw|::RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW);
+
     // Reverse-ordered 8 dense virtual registers exercise heapsort + O(1) dense lookup.
     fill_reverse_homes(@mutable bufs.rw_homes[..], 0u64);
     require_true(|rw|::build_sorted_home_index(@mutable bufs.rw_homes[..], 8u64) == |rw|::RW_OK);
@@ -872,4 +891,49 @@ public machine test_machine_effects_catalog_calls_operands_and_transparency(
         @mutable bufs.me_out[..]
     );
     require_true(r_ambig.status == |me|::ME_ERR_AMBIGUOUS_DECLARATION && r_ambig.offending_instruction == 11u32);
+
+    // 8. Negative twin: unknown operand access tag fails closed in check_operands even when op and req match.
+    let bad_access_ops: [|me|::SelectedOperandRow; 1] = [|me|::SelectedOperandRow { operand: 0u16, virtual_register: 0u32, access: 9u8, class_id: 1u16, has_fixed_view: false, fixed_view: 0u16, has_tied_to: false, tied_to: 0u16, early_clobber: false }];
+    let bad_access_reqs: [|me|::ConstraintOperandRow; 1] = [|me|::ConstraintOperandRow { operand: 0u16, access: 9u8, class_id: 1u16, has_fixed_view: false, fixed_view: 0u16, has_tied_to: false, tied_to: 0u16, early_clobber: false }];
+    require_true(!|me|::check_operands(@vregs[..], @bad_access_ops[..], 0u64, 1u64, @bad_access_reqs[..], 0u64, 1u64));
+
+    // 9. Negative twin: instruction claiming both has_call_target and is_foreign_call fails closed.
+    let both_call_insns: [|me|::SelectedInsnSpec; 1] = [|me|::SelectedInsnSpec { id: 12u32, semantic_kind: 20u32, constraint_key: 2u32, is_store: false, store_byte_size: 0u8, work_provenance_ok: true, has_call_target: true, call_target_kind: 1u8, call_target_id: 1u64, is_tail_call: false, is_foreign_call: true, foreign_boundary_id: 77u64, foreign_ordinal: 0u32, op_start: 0u64, op_count: 2u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0xFFu64 }];
+    let r_both: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
+        @both_call_insns[..],
+        @vregs[..],
+        @ops[..],
+        @cspecs[..],
+        @reqs[..],
+        @decls[..],
+        @bufs.me_decl_idx[..],
+        dcount,
+        @mutable bufs.me_calls[..],
+        0u64,
+        @fcalls[..],
+        @mutable bufs.me_fcall_ids[..],
+        owner,
+        @mutable bufs.me_out[..]
+    );
+    require_true(r_both.status == |me|::ME_ERR_CONSTRAINT_EFFECT_MISMATCH && r_both.offending_instruction == 12u32);
+
+    // 10. Negative twin: targetless tail call fails closed.
+    let bad_tail_insns: [|me|::SelectedInsnSpec; 1] = [|me|::SelectedInsnSpec { id: 13u32, semantic_kind: 10u32, constraint_key: 1u32, is_store: false, store_byte_size: 0u8, work_provenance_ok: true, has_call_target: false, call_target_kind: 0u8, call_target_id: 0u64, is_tail_call: true, is_foreign_call: false, foreign_boundary_id: 0u64, foreign_ordinal: 0u32, op_start: 0u64, op_count: 2u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64 }];
+    let r_tail: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
+        @bad_tail_insns[..],
+        @vregs[..],
+        @ops[..],
+        @cspecs[..],
+        @reqs[..],
+        @decls[..],
+        @bufs.me_decl_idx[..],
+        dcount,
+        @mutable bufs.me_calls[..],
+        0u64,
+        @fcalls[..],
+        @mutable bufs.me_fcall_ids[..],
+        owner,
+        @mutable bufs.me_out[..]
+    );
+    require_true(r_tail.status == |me|::ME_ERR_CONSTRAINT_EFFECT_MISMATCH && r_tail.offending_instruction == 13u32);
 }
