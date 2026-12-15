@@ -376,6 +376,7 @@ fn optimize_graph_body(
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
     let mut region_scratch: Option<RegionScratch> = None;
     let mut live_implicit = LiveImplicitUnits::default();
+    let mut saved_ranges = Vec::new();
     let mut any_changed = false;
 
     for block_idx in 0..function.blocks.len() {
@@ -426,6 +427,27 @@ fn optimize_graph_body(
             );
             continue;
         };
+
+        // Apply the selector's guard facts only after function-wide propagation.
+        // The graph may combine regions within this block. No other block can
+        // use these refinements, even if it reads the same single-def register.
+        if let Some(selected) = proved_value_ranges.and_then(EntryRanges::selected) {
+            for &(register, bound) in selected.block_refinements(function.blocks[block_idx].id) {
+                let index = register.0 as usize;
+                if def_count.get(index) != Some(&1) {
+                    continue;
+                }
+                let previous = entry_ranges[index];
+                let refined = match previous {
+                    Some(existing) => existing.intersect(bound).or(previous),
+                    None => Some(bound),
+                };
+                if refined != previous {
+                    saved_ranges.push((index, previous));
+                    entry_ranges[index] = refined;
+                }
+            }
+        }
 
         let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
 
@@ -700,6 +722,9 @@ fn optimize_graph_body(
                 #[cfg(feature = "dag-bytes")]
                 None,
             );
+        }
+        for (index, previous) in saved_ranges.drain(..).rev() {
+            entry_ranges[index] = previous;
         }
         if let Some(insts) = new_block_insts {
             function.blocks[block_idx].instructions = insts;
