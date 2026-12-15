@@ -18,6 +18,8 @@ This ledger records individual native code experiments. The [transport inventory
 | [10](https://github.com/CathedralOS/Omega/pull/17674) | Only the true arm of `word <= 255` passes the word. Widening the guard or switching arms can pass 256. | Read the selected range in each call's own block before joining the inputs. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
 | [11](https://github.com/CathedralOS/Omega/pull/17674) | A slice length and a guarded word travel together. Only the wider guard can return 259 at word 256, salt 1 and length 2. | Check the scalar and structural ABI positions before joining the scalar. Test both orders of the two words. | Both bounded helpers fell from 7 instructions / 21 bytes to 3 / 8. Both controls stayed at 7 / 21. | `heat_grid` returned 45. |
 | [12](https://github.com/CathedralOS/Omega/pull/17674) | A countdown carries a bounded word to a helper. The back edge can also replace it with 256. | Match the checked call to its legalized argument and join every incoming transfer for surviving parameters. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. The wider and changed cases stayed at 5 / 14. | `heat_grid` returned 45. |
+| [13](https://github.com/CathedralOS/Omega/pull/17674) | The pair 9 and 255 stays inside [9, 255] under a swap. Replace 255 with 256 and odd trip counts expose bit eight. | Prove a common interval from independent arrivals and all the internal copies, then publish both results together. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. The control stayed at 5 / 14. | `heat_grid` returned 45. |
+| [14](https://github.com/CathedralOS/Omega/pull/17674) | A write to a borrowed slice can change a byte and keep its length fixed. | Reconcile the two length reads feeding the exact subtraction in the loop rank. Change the target place and require rejection. | The original 66 encoded instructions and the entire image were unchanged. | `euclid_gcd` and `fibonacci_golden` returned 12 and 161. |
 
 ## Run 1. Guarded masks
 
@@ -305,11 +307,72 @@ We repeated six pairs pinned to CPU 1, starting with the patch. Median selection
 
 Each of the 24 builds used a fresh artifact directory, with a miss and no restore for both the Build and product frontends. Every output exited zero. Both experiments suggest a cost in the native stages. The size of that cost depends on the run order. Variation in earlier stages makes the whole-build difference inconclusive.
 
-### Next case observed on x86-64
+### The question for run 13
 
 In a temporary copy of `carried_range`, add a second word after `value`. Replace the back edge with `relay(other, value, salt, left - 1)`. Pass 9 and 255 initially. Give the control the same arguments except for 256 in place of 255. Use salt 1 for trip counts 0 and 1 and salt 23 for counts 2 and 3. The results were 1, 1, 23, 23 for the first route and 1, 257, 23, 279 for the control. All three validators passed.
 
 The checked back edge swapped values 7 and 6. The exit call read value 6. Both helpers still took five instructions and 14 bytes. The forwarding pass waits for all inputs, so neither of the dependent parameters can supply the other’s bound. Can we show that both words stay in [9, 255] by checking every initial value and every simultaneous assignment? A cycle without an independent input supplies no such proof.
+
+## Run 13. Swapping two bounded values
+
+At [`8be2d73a81f`](https://github.com/CathedralOS/Omega/commit/8be2d73a81f2cd277cd219a75f62ab538c1e9dcd) the [rotation](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/rotating_range/main.omg) passed all three validators. All 68 source records balanced. The new test failed at the receiving parameter of `byte_merge` with [0, 18446744073709551615] in place of [9, 255]. The existing countdown test still passed.
+
+### Why the loop stalled
+
+After all independent arguments had arrived, each block parameter still depended on the other. The [selector](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges/forwarding.rs) now handles ordinary forwarding first. If some block parameters are still waiting, [the second pass](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges/forwarding/cycles.rs) identifies strongly connected components of the remaining graph using two iterative walks. It processes them in dependency order.
+
+The base case consists of all the inputs from outside a component. Each one must be proved, and there must be at least one. Their smallest enclosing interval includes every initial value. An internal edge must copy a scalar of the same type in the same machine between block parameters. All those copies read the previous values, so the new values stay in the interval. Publish the results together and resume ordinary forwarding. Retain any tighter direct bound on an individual slot. A recursive function call cannot establish this block invariant.
+
+The independent test enumerates 512 directed graphs of copies among three slots and seven nonempty subsets of initial values 9, 255 and 256. In 2,432 combinations every slot is reachable from a source. Of these, 2,353 have cycles. The test tracks individual reachable values through simultaneous steps, then checks both endpoints against the selector. Separate cases cover a cycle with no seed, an unresolved predecessor and recursion through a function call.
+
+### What survived into the image
+
+| Linux target | Bounded helper before | After | Wider control | Selected | Optimized, framed and encoded | Image bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| x86-64 | 5 instructions / 14 bytes | 2 / 4 | 5 / 14 | 202 | 166 → 164 | 4,680 → 4,680 |
+| Arm64 | 3 / 12 | 2 / 8 | 3 / 12 | 198 | 162 → 161 | 4,600 → 4,596 |
+
+The bounded helper returns the salt. Both wider controls retained their original bytes. The total instruction counts also held for macOS and Windows on both architectures. All three validators passed on all six targets. Linux x86-64 agreed with the Psi interpreter. Linux Arm64 ran under QEMU.
+
+For the [swap sweep](fact_preservation.md#replay-the-swap-sweep), use the same trip counts, words and salts as the countdown. Pass `word` and `word ^ 255` to the bounded route. It must return the salt. Call the control twice, placing 256 in either slot and the word in the other. Set bit eight of the expected salt only for odd salt and a trip count that puts 256 in the first slot at exit. Both compilers passed all 262,144 combinations on each Linux architecture. Each combination tests the three routes.
+
+The final compiler also passed the five earlier sweeps. Across all six sweeps it passed 854,528 input combinations on each Linux architecture, or 1,709,056 input and target combinations. The Linux x86-64 [heat grid](../../samples/programs/collections/heat_grid/main.omg) retained identical bytes and exited 45. We measured the change in the helper's code size. We did not measure an application speedup.
+
+### Compilation cost
+
+We alternated the order of the two compilers over six cold pairs on CPUs 1 and 2. Median selection moved from 26.11 to 23.79 ms, optimization from 22.57 to 24.69 ms and the combined stages from 48.68 to 48.75 ms. Three pairs took longer. The paired median change for the combined stages was +6.31 ms with the baseline first and −7.21 ms with the patch first.
+
+Median wall time moved from 13.32 to 12.41 seconds and process CPU time from 15.38 to 14.67 seconds. Five pairs finished sooner. Product resolution alone fell from 8.50 to 7.75 seconds, even though it runs before the changed code.
+
+For six more pairs on CPU 1, we reversed the starting order. Median selection went from 20.49 to 22.18 ms, optimization from 20.96 to 21.71 ms and the combined stages from 41.45 to 43.89 ms. Four pairs took longer. The paired median change for the combined stages was +7.60 ms with the baseline first and −0.18 ms with the patch first. Median wall time moved from 14.49 to 15.39 seconds, process CPU time from 14.02 to 14.56 seconds and product resolution from 8.60 to 8.92 seconds.
+
+All 24 builds used fresh stores. The Build and product frontends each recorded one miss and no restore per build. Every executable matched the corresponding validated image and exited zero. Combined time increased in seven of twelve pairs, with a strong order effect in both experiments. The data allow a small compilation cost but give no stable estimate of its size. The whole-build result is inconclusive.
+
+## Run 14. The length of a borrowed view
+
+### Finding the common cause
+
+On Linux x86-64, [Euclid](../../samples/programs/arithmetic/euclid_gcd/main.omg) and [Fibonacci](../../samples/programs/arithmetic/fibonacci_golden/main.omg) both ran correctly with the compiler from run 12. Enabling `FactTransportAccounting` rejected both at selection. The machine numbers differed, but the exact subtraction for obligation 2 had the same mismatch. Both applications included [the console reader](../../source/library/system/console.omg). Its loop terminates by `out_line.length - position`.
+
+In the checked Psi dump, value 3 reads the length of entry place 1. The loop reads value 5 from place 3. The entry jump supplies place 1 and every back edge passes place 3 unchanged. A byte write changes the contents. The [view descriptor](../spec/terminal-psi/byte_views.md#values-and-observations) retains its length. Legalization removes the invariant parameter and selection reuses the entry length. That leaves the verifier expecting `5 - 2` and finding `3 - 2` in terms of value IDs.
+
+The [smaller case](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/view_extent/main.omg) fills a three-byte slice starting at position 3 and then position 1. The two calls must both return 3, and the array must change from [5, 6, 8] to [5, 7, 7]. It reproduced the same rejection with value 4 replacing 6 in the subtraction. The right operand stayed at value 3.
+
+### Which observations may share a proof
+
+The [verifier](../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/fact_transport/entry_lengths.rs) checks the first length in the entry block against later reads in the same machine. It requires a direct borrowed byte view with the same parameter place, position, type, access and multiplicity across the semantic and target descriptions. Only a shared read of the whole view at byte offset 8 with an unsigned 64-bit result and no indices or ownership effects qualifies. A writable descriptor slot, an owned buffer or a path through a field cannot supply this identity.
+
+The [regression](../../source-rust/subsystems/compiler/tests/fact_transport/tier4_corpus_and_telemetry.rs) checks that the audit accepted equivalent inputs. Then it changes just the target place of the formal parameter, keeping the proof intact. The audit reports `SilentSubstitution` even though the input counts still balance. The unit test varies the path, access, width and offset independently.
+
+### Results
+
+All three validators passed on Linux, macOS and Windows for x86-64 and Arm64. We executed the Linux images on native x86-64 and emulated Arm64. The x86-64 test agreed with Psi. Both Linux images were byte-identical to the earlier builds with the two other validators. Each had 66 encoded instructions. The files occupied 4,408 bytes on x86-64 and 4,392 on Arm64. The verifier change allowed the same code to pass the audit.
+
+Euclid and Fibonacci then passed all three validators on Linux x86-64. Their binaries and output matched the ordinary baseline builds byte for byte. Their exit codes were 12 and 161. These checks cover compilation of the console routine. The small slice case exercises the writes directly.
+
+### Next question
+
+Can the audit distinguish two views starting at the same byte with different lengths? Use a three-byte backing array, compare a two-byte prefix with the whole view and subtract position 1 from each length. The answers must be 1 and 2. Replacing one length with the other while retaining the exact proof must fail.
 
 ## Live fact accounting
 
@@ -331,20 +394,22 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | `guarded_argument` | 41 | 0 | 32 | 0 | 73 |
 | `mixed_argument` | 47 | 0 | 39 | 0 | 86 |
 | `carried_range` | 47 | 0 | 32 | 0 | 79 |
-| **Total** | **799** | **37** | **832** | **0** | **1,668** |
+| `rotating_range` | 41 | 0 | 27 | 0 | 68 |
+| `view_extent` | 29 | 0 | 21 | 0 | 50 |
+| **Total** | **869** | **37** | **880** | **0** | **1,786** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These twelve workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These fourteen workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
 timeout 2400 mbx test --locked -p compiler --test fact_transport -- --nocapture --test-threads=2 </dev/null
 ```
 
-The live native tests require complete accounting even in a normal test run. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. The differential compares individual seal fingerprints with multiplicity and checks that the self-host rejects a tampered artifact.
+The live native tests require complete accounting even in a normal test run. The separate comparison with the Omega-written compiler left ten seals unresolved during runs 13 and 14 because no self-hosted binary was available. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. The differential compares individual seal fingerprints with multiplicity and checks that the self-host rejects a tampered artifact.
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11 or `case_name=carried_range` for run 12. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11, `case_name=carried_range` for run 12, `case_name=rotating_range` for run 13 or `case_name=view_extent` for run 14. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -361,6 +426,17 @@ objdump -D -b binary -m i386:x86-64 --start-address=4096 "$out/image/omega-progr
 ```
 
 Use the call targets in the emitted entry to locate each function. Follow jumps to loop bodies and count work inside the back edge separately. Compare selected, optimized, framed and encoded counts in the timing table. A change in a leaf can disappear into alignment padding. An unchanged application can still be useful as a correctness control.
+
+To reproduce the shared console check from run 14, use the same compiler and a new output directory for each program. Compare the executable, output and exit status with a build from the baseline without `FactTransportAccounting`.
+
+```sh
+for app in euclid_gcd fibonacci_golden; do
+    timeout 240 "$compiler" build --target linux_x86_64 --validator FactTransportAccounting --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/$app" "samples/programs/arithmetic/$app/build.omg" </dev/null || exit 1
+    code=0
+    timeout 10 "$out/$app/omega-program" </dev/null || code=$?
+    printf '%s exited %s\n' "$app" "$code"
+done
+```
 
 ### Replay the countdown sweep
 
@@ -418,3 +494,30 @@ public machine main()
 ```
 
 Build this copy with the same three validators. Run the published application for each target. The registered test alone calls only `check()`. Require exit zero with empty output. Use the unmodified fixture for instruction counts and timing.
+
+### Replay the swap sweep
+
+Start with a temporary copy of `rotating_range` and the countdown sweep above. Replace `raised` with this independent expectation.
+
+```omega
+machine expected(
+    salt: u64,
+    wide: bool
+) -> u64
+    requires salt <= 255
+{
+    transition wide && (salt & 1) == 1 {
+        true -> salt | 256,
+        false -> salt
+    }
+}
+```
+
+Replace the `let same` statement inside `visit` with these two statements. Keep the rest of the loop and the build and exit checks unchanged.
+
+```omega
+        let even: bool = (left & 1) == 0;
+        let same: bool = relay(word, word ^ 255, salt, left) == salt
+            && wide(256, word, salt, left) == expected(salt, even)
+            && wide(word, 256, salt, left) == expected(salt, !even);
+```

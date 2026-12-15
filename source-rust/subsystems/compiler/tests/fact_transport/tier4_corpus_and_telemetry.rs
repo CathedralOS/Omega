@@ -325,6 +325,60 @@ fn tier4_native_fact_transport_carried_range() {
 }
 
 #[test]
+fn tier4_native_fact_transport_rotating_range() {
+    check_private_probes(
+        "rotating_range",
+        &[RangeProbe {
+            bounded: "byte_merge",
+            controls: &["wide_merge"],
+            parameter: Some((0, 9)),
+        }],
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_view_extent() {
+    // A mutable byte view permits byte writes. The descriptor's length
+    // remains fixed. Inspect the real selected body and change only the
+    // correspondence between the formal parameter and the target place.
+    let (bundle, retained) =
+        verify_live_workload("view_extent", &fact_probe_manifest("view_extent"));
+    let root = retained.archive.root().expect("retained view body");
+    let current = root.target_operations.target_for_correspondence();
+    let execution = current.execution_plan().plan();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            plan,
+            &root.selection.selected,
+            true,
+        )
+    };
+    let original = audit(execution);
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+    assert!(original.exact_tokens_equivalent_inputs > 0);
+    let mut changed = execution.clone();
+    let module = bundle.psi.semantic_module();
+    let fill = module
+        .machines
+        .iter()
+        .find(|m| machine_has_name(module, m, "fill"))
+        .expect("fill");
+    let function = changed
+        .scalar_functions
+        .iter_mut()
+        .find(|f| f.machine == fill.id)
+        .unwrap();
+    let descriptor = &mut function.structural.as_mut().unwrap().parameters[0];
+    descriptor.target.place =
+        semantic_vocabulary::PlaceId::new(descriptor.semantic.place.get() + 1).unwrap();
+    let rejected = audit(&changed);
+    assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
+    assert!(rejected.denominators_conserved());
+}
+
+#[test]
 fn tier4_native_fact_transport_mixed_argument() {
     check_private_probes(
         "mixed_argument",
@@ -332,12 +386,12 @@ fn tier4_native_fact_transport_mixed_argument() {
             RangeProbe {
                 bounded: "byte_merge",
                 controls: &["wide_merge"],
-                parameter: Some(0),
+                parameter: Some((0, 0)),
             },
             RangeProbe {
                 bounded: "byte_last",
                 controls: &["wide_last"],
-                parameter: Some(1),
+                parameter: Some((1, 0)),
             },
         ],
     );
@@ -349,7 +403,7 @@ fn check_private_ranges(name: &'static str) {
         &[RangeProbe {
             bounded: "byte_merge",
             controls: &["wide_merge", "extra_merge"],
-            parameter: Some(0),
+            parameter: Some((0, 0)),
         }],
     );
 }
@@ -370,7 +424,8 @@ fn check_private_probes(name: &'static str, probes: &'static [RangeProbe]) {
 struct RangeProbe {
     bounded: &'static str,
     controls: &'static [&'static str],
-    parameter: Option<u32>,
+    // The slot and the lower bound shared by both routes.
+    parameter: Option<(u32, i128)>,
 }
 
 fn check_range_program(name: &str, probes: &[RangeProbe]) {
@@ -412,7 +467,7 @@ fn assert_range_reduces_work(
             .iter()
             .find(|candidate| machine_has_name(module, candidate, name))
             .unwrap_or_else(|| panic!("missing machine {name}"));
-        if let Some(parameter) = probe.parameter {
+        if let Some((parameter, min)) = probe.parameter {
             use operation_evidence::provenance::ValueDefinitionSite;
             // These bounds arise at selection. Check the actual plans up to
             // the graph consumer, which can eliminate the value entirely.
@@ -444,7 +499,7 @@ fn assert_range_reduces_work(
                     .unwrap_or_else(|| panic!("no entry range for {name} at {stage}"));
                 assert_eq!(
                     (range.min, range.max),
-                    (0, max),
+                    (min, max),
                     "{name} at {stage} on {:?}",
                     plan.target
                 );

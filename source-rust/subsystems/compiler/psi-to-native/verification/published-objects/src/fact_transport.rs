@@ -9,6 +9,8 @@
 //! Stage 04 and Stage 06 using flat sorted tables with zero dense-ID hash or
 //! tree maps.
 
+mod entry_lengths;
+
 use abstract_operations::AbstractOperationPlan;
 use legalized_operations::{
     LegalizedExactIntegerOperator, LegalizedOperationPlan, LegalizedScalarInstructionKind,
@@ -700,8 +702,8 @@ struct ExactDefinition {
 #[derive(Default)]
 struct OperandDefinitions {
     arithmetic: Vec<ExactDefinition>,
-    /// Direct typed SSA identities established by an edge or by an initial field
-    /// snapshot, keyed by machine, value at the use, and forwarded value.
+    /// Typed SSA identities from a single edge, an initial field snapshot or
+    /// the same borrowed extent, keyed by machine, use and original value.
     forwarded: Vec<(MachineId, ValueId, ValueId)>,
 }
 
@@ -1978,6 +1980,7 @@ fn collect_legalized_exact_tokens(
             continue;
         }
         collect_single_edge_inputs(function, &mut definitions.forwarded);
+        entry_lengths::collect(module, function, &mut definitions.forwarded);
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {

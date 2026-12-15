@@ -1,5 +1,7 @@
 //! Forward an immutable parameter only after all of its inputs have arrived.
-//! An unresolved cycle retains the one-hop joins of the original selection.
+//! For block copies in a cycle, prove an invariant from all external inputs.
+
+mod cycles;
 
 use super::join_inputs;
 use operation_evidence::provenance::ValueDefinitionSite;
@@ -72,10 +74,20 @@ impl Entry {
     }
 }
 
+type Edge = (Parameter, usize, ValueRange);
+
+fn outgoing(edges: &[Edge], key: Parameter) -> impl Iterator<Item = (usize, ValueRange)> + '_ {
+    let start = edges.partition_point(|edge| edge.0 < key);
+    edges[start..]
+        .iter()
+        .take_while(move |edge| edge.0 == key)
+        .map(|&(_, child, range)| (child, range))
+}
+
 #[derive(Default)]
 pub(super) struct Forwarding {
     entries: Vec<Entry>,
-    edges: Vec<(Parameter, usize, ValueRange)>,
+    edges: Vec<Edge>,
 }
 
 impl Forwarding {
@@ -160,36 +172,36 @@ impl Forwarding {
                 .enumerate()
                 .filter_map(|(index, entry)| (entry.pending == 0).then_some(index))
                 .collect();
-            // Each parameter becomes ready at most once. Edges left in a
-            // cycle cannot contribute to a new transitive proof.
-            while let Some(index) = ready.pop() {
-                let parent = &self.entries[index];
-                let key = parent.parameter;
-                let range = parent.range;
-                let start = self.edges.partition_point(|edge| edge.0 < key);
-                for &(source, child, actual) in &self.edges[start..] {
-                    if source != key {
-                        break;
-                    }
-                    let entry = &mut self.entries[child];
-                    entry.include(actual.intersect(range).unwrap_or(actual));
-                    entry.pending -= 1;
-                    if entry.pending == 0 {
-                        if let Some(bound) =
-                            entry.incoming.and_then(|all| entry.range.intersect(all))
-                        {
-                            entry.range = bound;
-                        }
-                        ready.push(child);
-                    }
-                }
-            }
+            self.propagate(&mut ready);
+            cycles::resolve(&mut self);
         }
         changes.extend(self.entries.into_iter().filter_map(|entry| {
             (entry.range != entry.original).then_some((entry.parameter, entry.range))
         }));
         changes.sort_unstable_by_key(|row| row.0);
         changes
+    }
+
+    fn propagate(&mut self, ready: &mut Vec<usize>) {
+        while let Some(index) = ready.pop() {
+            let parent = &self.entries[index];
+            let range = parent.range;
+            for (child, actual) in outgoing(&self.edges, parent.parameter) {
+                let entry = &mut self.entries[child];
+                if entry.pending == 0 {
+                    // Internal edges of a group proved simultaneously.
+                    continue;
+                }
+                entry.include(actual.intersect(range).unwrap_or(actual));
+                entry.pending -= 1;
+                if entry.pending == 0 {
+                    if let Some(bound) = entry.incoming.and_then(|all| entry.range.intersect(all)) {
+                        entry.range = bound;
+                    }
+                    ready.push(child);
+                }
+            }
+        }
     }
 }
 
@@ -302,6 +314,109 @@ mod tests {
         assert_eq!(resolve(block(2), None), None);
         assert_eq!(resolve(block(2), entry), None);
         assert_eq!(resolve(block(3), edge(2, None, literal)), None);
+    }
+
+    fn block_parameter(slot: u32) -> Parameter {
+        Parameter {
+            definition: ValueDefinitionSite::BlockParameter {
+                block: semantic_vocabulary::BlockId::new(2).unwrap(),
+                position: slot,
+            },
+            value: ValueId::new(u64::from(slot) + 6).unwrap(),
+            ..parameter(1)
+        }
+    }
+
+    #[test]
+    fn every_three_word_copy_graph_preserves_the_hull_of_reachable_inputs() {
+        // A source supplies 9, 255 or 256. Enumerate all subsets of sources
+        // and all directed copies. Track the individual values for three
+        // simultaneous steps, independently of the interval solver.
+        let values = [9_i128, 255, 256];
+        let slots = [block_parameter(0), block_parameter(1), block_parameter(2)];
+        for copies in 0..512_u16 {
+            let sends = |from: usize, to: usize| copies & (1 << (from * 3 + to)) != 0;
+            for initial in 1..8_u8 {
+                let mut reachable: [u8; 3] = std::array::from_fn(|i| initial & (1 << i));
+                for _ in 0..3 {
+                    let prior = reachable;
+                    for (to, set) in reachable.iter_mut().enumerate() {
+                        for (from, bits) in prior.into_iter().enumerate() {
+                            if sends(from, to) {
+                                *set |= bits;
+                            }
+                        }
+                    }
+                }
+                if reachable.contains(&0) {
+                    continue;
+                }
+                let mut graph = Forwarding::default();
+                for (to, &target) in slots.iter().enumerate().rev() {
+                    let mut sources = Vec::new();
+                    if initial & (1 << to) != 0 {
+                        let value = values[to];
+                        sources.push(arg(
+                            1,
+                            None,
+                            ValueRange {
+                                min: value,
+                                max: value,
+                            },
+                        ));
+                    }
+                    for (from, &source) in slots.iter().enumerate() {
+                        if sends(from, to) {
+                            sources.push(arg(from as u64 + 2, Some(source), WORD));
+                        }
+                    }
+                    graph.record(target, WORD, sources.len(), sources.into_iter());
+                }
+                let changes = graph.resolve();
+                for (target, bits) in slots.into_iter().zip(reachable) {
+                    let min = values[bits.trailing_zeros() as usize];
+                    let max = values[bits.ilog2() as usize];
+                    assert!(
+                        changes.contains(&(target, ValueRange { min, max })),
+                        "copies={copies:09b}, inputs={initial:03b}, target={target:?}, got {changes:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_base_case_or_recursive_call_blocks_loop_inference() {
+        let (a, b, c) = (block_parameter(0), block_parameter(1), block_parameter(2));
+        let callee = parameter(2);
+        let mut graph = Forwarding::default();
+        graph.record(a, WORD, 1, [arg(1, Some(b), WORD)].into_iter());
+        graph.record(b, WORD, 1, [arg(1, Some(a), WORD)].into_iter());
+        // A later cycle with an independent seed cannot ignore a predecessor
+        // which has no base case of its own.
+        graph.record(
+            c,
+            WORD,
+            3,
+            [
+                arg(1, Some(b), WORD),
+                arg(2, Some(c), WORD),
+                arg(3, None, BYTE),
+            ]
+            .into_iter(),
+        );
+        graph.record(callee, WORD, 1, [arg(1, Some(c), WORD)].into_iter());
+        assert!(graph.resolve().is_empty());
+
+        let mut graph = Forwarding::default();
+        graph.record(a, WORD, 1, [arg(1, Some(callee), WORD)].into_iter());
+        graph.record(
+            callee,
+            WORD,
+            2,
+            [arg(1, None, BYTE), arg(2, Some(a), WORD)].into_iter(),
+        );
+        assert!(graph.resolve().is_empty());
     }
 
     #[test]
