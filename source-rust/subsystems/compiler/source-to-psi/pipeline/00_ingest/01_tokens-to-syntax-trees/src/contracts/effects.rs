@@ -1,3 +1,36 @@
+use crate::errors::parse_error::ParseError;
+use syntax_trees::types::TypeReferenceHandle;
+
+// Nested applications publish arguments before the enclosing effect row.
+// Keep its first handle inline so a single service needs no scratch allocation.
+#[derive(Default)]
+pub(crate) struct EffectRow {
+    first: TypeReferenceHandle,
+    additional: Vec<TypeReferenceHandle>,
+}
+
+impl EffectRow {
+    pub(crate) fn push(&mut self, reference: TypeReferenceHandle) {
+        if self.first.is_valid() {
+            self.additional.push(reference);
+        } else {
+            self.first = reference;
+        }
+    }
+
+    pub(crate) fn publish(
+        self,
+        trees: &mut syntax_trees::SyntaxTrees,
+    ) -> arena::HandleSpan<TypeReferenceHandle> {
+        if !self.first.is_valid() {
+            return arena::HandleSpan::empty();
+        }
+        trees
+            .type_references
+            .insert_type_reference_handles(std::iter::once(self.first).chain(self.additional))
+    }
+}
+
 /// A `?` suffix relaxes the operational clause to `May` (`{ no, yes }`);
 /// the bare keyword asserts `Must` (`{ yes }`).
 pub(crate) fn operational_modality<'tokens, 'source>(
@@ -14,8 +47,6 @@ pub(crate) fn operational_modality<'tokens, 'source>(
         Ok((OperationalModality::Must, input))
     }
 }
-
-use crate::errors::parse_error::ParseError;
 
 pub(crate) fn parse_crash_cause<'tokens, 'source>(
     cause: &syntax_trees::identifier::Identifier,
@@ -47,14 +78,11 @@ pub(crate) fn reject_retired_operational_reach(
         service.as_str(&input)
     )))
 }
+
 pub(crate) fn parse_effect_reference<'tokens, 'source>(
     trees: &mut syntax_trees::SyntaxTrees,
     input: crate::token_input::cursor::Input<'tokens, 'source>,
-) -> crate::token_input::cursor::ParseResult<
-    'tokens,
-    'source,
-    syntax_trees::types::TypeReferenceHandle,
-> {
+) -> crate::token_input::cursor::ParseResult<'tokens, 'source, TypeReferenceHandle> {
     let (name, rest) = input.take_path_head()?;
     crate::types::references::parse_named_type_reference(
         trees,
@@ -67,7 +95,7 @@ pub(crate) fn parse_effect_reference<'tokens, 'source>(
 fn take_service_reach_row_member<'tokens, 'source>(
     trees: &mut syntax_trees::SyntaxTrees,
     input: crate::token_input::cursor::Input<'tokens, 'source>,
-    service_reaches: &mut Vec<syntax_trees::types::TypeReferenceHandle>,
+    service_reaches: &mut EffectRow,
 ) -> Result<crate::token_input::cursor::Input<'tokens, 'source>, ParseError> {
     use tokens::PunctuationKind;
     let (service, rest) = input.take_path_head()?;
@@ -91,7 +119,7 @@ pub(crate) fn take_operational_reaches_clause<'tokens, 'source>(
     trees: &mut syntax_trees::SyntaxTrees,
     input: crate::token_input::cursor::Input<'tokens, 'source>,
     service_reach_keyword_source_spans: &mut Vec<source_text::SourceSpan>,
-    service_reaches: &mut Vec<syntax_trees::types::TypeReferenceHandle>,
+    service_reaches: &mut EffectRow,
     service_reach_is_installation_bound: &mut bool,
     at_clause_boundary: impl Fn(crate::token_input::cursor::Input<'_, '_>) -> bool,
 ) -> Result<crate::token_input::cursor::Input<'tokens, 'source>, ParseError> {
@@ -99,7 +127,7 @@ pub(crate) fn take_operational_reaches_clause<'tokens, 'source>(
     service_reach_keyword_source_spans.push(input.current_source_span());
     let mut input = input.take_contextual("reaches")?;
     if input.at_punctuation(PunctuationKind::LessEqual) {
-        if *service_reach_is_installation_bound || !service_reaches.is_empty() {
+        if *service_reach_is_installation_bound || service_reaches.first.is_valid() {
             return Err(input.error_here(
                 "an installation-bound reach row must be declared once as `reaches <= Bound`",
             ));

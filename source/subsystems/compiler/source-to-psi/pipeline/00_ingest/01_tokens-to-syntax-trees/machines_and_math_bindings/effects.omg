@@ -6,6 +6,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/machine_declarations.omg as syntax;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -19,8 +20,10 @@ public data Clause [copy] {
 }
 
 public data Pending {
-    reaches: |args|::HandleList;
-    invokes: |args|::HandleList;
+    // Reaches grow from the front and invokes from the back. Both rows
+    // must fit together on the same type argument page.
+    handles: |args|::HandleList;
+    invoke_count: u64;
     explicit: bool;
     bound: bool;
 }
@@ -41,18 +44,67 @@ public data Result [copy] {
     case Incomplete;
 }
 
+machine push_effect(
+    pending: @mutable Pending,
+    clause: Clause,
+    handle: |spans|::PageHandle
+) -> bool {
+    let invokes: u64 = pending.invoke_count;
+    let capacity: u64 = pending.handles.arguments.length;
+    transition {
+        handle.arena_index == 0 || invokes >= capacity || pending.handles.argument_count >= capacity - invokes -> false,
+        clause in Clause::Invokes -> {
+            pending.handles.arguments[capacity - invokes - 1] = handle;
+            pending.invoke_count = invokes + 1;
+            true
+        },
+        _ -> |args|::push_argument(@mutable pending.handles, handle)
+    }
+}
+
+machine publish_invokes(
+    source: @[|spans|::PageHandle],
+    destination: @mutable [|spans|::PageHandle],
+    index: u64
+)
+    requires source.length == destination.length, index <= source.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        false -> {},
+        true -> {
+            destination[index] = source[source.length - 1 - index];
+            publish_invokes(source, destination, index + 1)
+        }
+    }
+}
+
 public machine publish(
     pending: @mutable Pending,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> bool {
     let generation: u32 = item.path.start.generation;
-    let reaches: u64 = pending.reaches.argument_count;
-    let invokes: u64 = pending.invokes.argument_count;
-    item.service_reach_is_installation_bound = pending.bound;
-    item.service_reaches = |args|::finish_arguments(@mutable pending.reaches, 0, @mutable table.type_references, generation);
-    item.invokes = |args|::finish_arguments(@mutable pending.invokes, 0, @mutable table.type_references, generation);
-    (item.service_reaches.count as u64) == reaches && (item.invokes.count as u64) == invokes
+    let reaches: u64 = pending.handles.argument_count;
+    let invokes: u64 = pending.invoke_count;
+    let first: u64 = table.type_references.argument_count;
+    let capacity: u64 = table.type_references.arguments.length;
+    transition {
+        first > capacity || reaches > capacity || invokes > capacity -> false,
+        first + reaches + invokes > capacity -> false,
+        reaches > 0 && pending.handles.arguments[reaches - 1].arena_index == 0 -> false,
+        _ -> {
+            let invoke_start: u64 = first + reaches;
+            let end: u64 = invoke_start + invokes;
+            item.service_reaches = |args|::finish_arguments(@mutable pending.handles, 0, @mutable table.type_references, generation);
+            publish_invokes(@pending.handles.arguments[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
+            table.type_references.argument_count = end;
+            item.invokes = |args|::span(invoke_start, invokes, generation);
+            item.service_reach_is_installation_bound = pending.bound;
+            pending.invoke_count = 0;
+            true
+        }
+    }
 }
 
 public machine parse(
@@ -65,8 +117,8 @@ public machine parse(
     clause: Clause
 ) -> Result {
     transition {
-        pending.reaches.argument_count > pending.reaches.arguments.length -> Result::Incomplete,
-        clause in Clause::Invokes -> members(source, stream, cursor, generation, table, @mutable pending.invokes, clause, 1),
+        pending.handles.argument_count > pending.handles.arguments.length -> Result::Incomplete,
+        clause in Clause::Invokes -> members(source, stream, cursor, generation, table, pending, clause, 1),
         _ -> {
             let bound: bool = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
             let none: bool = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
@@ -75,7 +127,7 @@ public machine parse(
                 false -> cursor
             };
             let boundary: bool = |facts|::clause_boundary(source, stream, first, clause in Clause::Refinement);
-            let count: u32 = pending.reaches.argument_count as u32;
+            let count: u32 = pending.handles.argument_count as u32;
             let status: u32 = |checks|::validate_reaches_clause_transition(pending.bound, count, bound, none, boundary, boundary);
             pending.explicit = true;
             transition {
@@ -93,8 +145,8 @@ public machine parse(
                 none -> Result::Parsed { kind: |syntax|::ClauseKind::ReachesNone, rest: first },
                 _ -> {
                     pending.bound = bound;
-                    let capacity: u64 = pending.reaches.arguments.length;
-                    members(source, stream, first, generation, table, @mutable pending.reaches, clause, capacity)
+                    let capacity: u64 = pending.handles.arguments.length;
+                    members(source, stream, first, generation, table, pending, clause, capacity)
                 }
             }
         }
@@ -107,7 +159,7 @@ machine members(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    pending: @mutable |args|::HandleList,
+    pending: @mutable Pending,
     clause: Clause,
     remaining: u64
 ) -> Result
@@ -128,7 +180,7 @@ machine members(
                 |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     transition {
-                        rest.pos <= cursor.pos || !|args|::push_argument(pending, handle) -> Result::Incomplete,
+                        rest.pos <= cursor.pos || !push_effect(pending, clause, handle) -> Result::Incomplete,
                         clause in Clause::Invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },
                         _ -> {
                             let code: u8 = |input|::cursor_code(stream, rest);

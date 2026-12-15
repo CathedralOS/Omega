@@ -126,8 +126,8 @@ public machine parse_machine_clauses(
     mutable pending: |services|::Pending;
     pending.explicit = false;
     pending.bound = false;
-    pending.reaches.argument_count = 0;
-    pending.invokes.argument_count = 0;
+    pending.handles.argument_count = 0;
+    pending.invoke_count = 0;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
         (owner in Owner::Refinement) || !|keywords|::lexeme_equals(word, "satisfies") ->

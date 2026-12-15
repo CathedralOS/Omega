@@ -1,3 +1,4 @@
+use crate::contracts::effects::EffectRow;
 use crate::contracts::facts::parse_proof_facts_until;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
 use crate::token_input::cursor::Input;
@@ -85,10 +86,10 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
         return Ok((SignatureClauses::empty(), input));
     }
 
-    let mut service_reaches = Vec::new();
+    let mut service_reaches = EffectRow::default();
     let mut service_reach_keyword_source_spans = Vec::new();
     let mut service_reach_is_installation_bound = false;
-    let mut invokes = Vec::new();
+    let mut invokes = EffectRow::default();
     let mut suspends_keyword_source_spans = Vec::new();
     let mut blocks_keyword_source_spans = Vec::new();
     let mut suspends = false;
@@ -283,20 +284,8 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
         has_crash_routes,
     )
     .map_err(|message| input.error_here(message))?;
-    let service_reaches = if service_reaches.is_empty() {
-        HandleSpan::empty()
-    } else {
-        syntax_trees
-            .type_references
-            .insert_type_reference_handles(service_reaches)
-    };
-    let invokes = if invokes.is_empty() {
-        HandleSpan::empty()
-    } else {
-        syntax_trees
-            .type_references
-            .insert_type_reference_handles(invokes)
-    };
+    let service_reaches = service_reaches.publish(syntax_trees);
+    let invokes = invokes.publish(syntax_trees);
     let contracts = if contracts.is_empty() {
         HandleSpan::empty()
     } else {

@@ -1,3 +1,4 @@
+use crate::contracts::effects::EffectRow;
 use crate::contracts::facts::parse_required_logical_proof_facts_until;
 use crate::contracts::signatures::parse_signature_clauses;
 use crate::declarations::data::parse_field_type;
@@ -366,7 +367,7 @@ fn parse_refinement_clause<'tokens, 'source>(
                         "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set",
                     ));
                 }
-                let mut reaches = Vec::new();
+                let mut reaches = EffectRow::default();
                 let mut installation_bound = false;
                 input = crate::contracts::effects::take_operational_reaches_clause(
                     syntax_trees,
@@ -376,13 +377,7 @@ fn parse_refinement_clause<'tokens, 'source>(
                     &mut installation_bound,
                     refinement_reaches_clause_boundary,
                 )?;
-                signature.service_reaches = if reaches.is_empty() {
-                    HandleSpan::empty()
-                } else {
-                    syntax_trees
-                        .type_references
-                        .insert_type_reference_handles(reaches)
-                };
+                signature.service_reaches = reaches.publish(syntax_trees);
                 signature.contract_axes.reaches = language_core::ReachAxis::Closed;
                 continue;
             }

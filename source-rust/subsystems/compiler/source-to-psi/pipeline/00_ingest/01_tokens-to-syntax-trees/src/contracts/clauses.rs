@@ -1,3 +1,4 @@
+use crate::contracts::effects::EffectRow;
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::{
     parse_expression_handle_without_struct_literals,
@@ -60,8 +61,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     let mut ranking_range = syntax_trees::expression::ExpressionHandle::invalid();
     let mut service_reach_keyword_source_spans = Vec::new();
     let mut service_reach_is_installation_bound = false;
-    let mut service_reaches = Vec::new();
-    let mut invokes = Vec::new();
+    let mut service_reaches = EffectRow::default();
+    let mut invokes = EffectRow::default();
     let mut suspends_keyword_source_spans = Vec::new();
     let mut blocks_keyword_source_spans = Vec::new();
     let mut suspends = false;
@@ -401,12 +402,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             ranking_range,
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
-            service_reaches: syntax_trees
-                .type_references
-                .insert_type_reference_handles(service_reaches),
-            invokes: syntax_trees
-                .type_references
-                .insert_type_reference_handles(invokes),
+            service_reaches: service_reaches.publish(syntax_trees),
+            invokes: invokes.publish(syntax_trees),
             suspends_keyword_source_spans,
             blocks_keyword_source_spans,
             suspends,
