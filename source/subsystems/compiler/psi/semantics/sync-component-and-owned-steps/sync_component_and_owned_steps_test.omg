@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -332,6 +331,22 @@ public machine test_component_path_and_cell_translation()
     ];
     assert_true(|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @idx_path, 1u64));
     assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @empty_path, 0u64));
+    // Negative twins: SEG_OTHER or OOB FixedIndex on fixed array fails; empty path on absent root fails.
+    let other_path: [|ct|::CompPathSeg; 4] = [
+        |ct|::CompPathSeg { kind: |ct|::SEG_OTHER, a: 0u64, b: 0u64 },
+        s0,
+        s0,
+        s0
+    ];
+    let oob_idx_path: [|ct|::CompPathSeg; 4] = [
+        |ct|::CompPathSeg { kind: |ct|::SEG_FIXED_INDEX, a: 4u64, b: 0u64 },
+        s0,
+        s0,
+        s0
+    ];
+    assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @other_path, 1u64));
+    assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @oob_idx_path, 1u64));
+    assert_true(!|ct|::translate_path(@prod_types, @prod_fields, @recv_types, @recv_fields, 99u64, 1u64, @empty_path, 0u64).ok);
 }
 
 public machine test_selected_call_progress_and_forwarding_chains()
@@ -375,6 +390,8 @@ public machine test_selected_call_progress_and_forwarding_chains()
         effects_require_progress: true,
         lock_order_has_progress: false
     }));
+    // Unknown SelectedCallSpec.kind fails closed (owes import progress).
+    assert_true(|sf|::owes_import_progress(|sf|::SelectedCallSpec { kind: 99u64, effects_require_progress: false, lock_order_has_progress: false }));
 
     let n0: |sf|::ForwardNode = empty_node();
     // Graph:
@@ -588,4 +605,9 @@ public machine test_owned_activation_prepare_and_step_transfers()
         worker_structural_param_count: 0u64
     };
     assert_true(|sf|::classify_owned_step_transfer(non_act) == |sf|::TRANSFER_NOT_ACTIVATION);
+
+    // Unknown action fails closed to TRANSFER_UNPROVED.
+    mutable unk_act: |sf|::OwnedTransferSpec = non_act;
+    unk_act.action = 99u64;
+    assert_true(|sf|::classify_owned_step_transfer(unk_act) == |sf|::TRANSFER_UNPROVED);
 }

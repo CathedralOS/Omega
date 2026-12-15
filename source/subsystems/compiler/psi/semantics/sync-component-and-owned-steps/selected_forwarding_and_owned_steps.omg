@@ -83,15 +83,20 @@ public data OwnedTransferSpec [copy] {
 public machine owes_import_progress(
     spec: SelectedCallSpec
 ) -> bool {
-    transition (spec.kind == CALL_IMPORTED_EFFECTS) {
-        true -> {
-            spec.effects_require_progress || spec.lock_order_has_progress
-        },
+    transition (spec.kind > CALL_UNRESOLVED_IMPORT) {
+        true -> true,
         false -> {
-            transition (spec.kind == CALL_IMPORTED_LOCK_ORDER) {
-                true -> spec.lock_order_has_progress,
+            transition (spec.kind == CALL_IMPORTED_EFFECTS) {
+                true -> {
+                    spec.effects_require_progress || spec.lock_order_has_progress
+                },
                 false -> {
-                    spec.kind == CALL_IMPORTED_WAIT || spec.kind == CALL_UNRESOLVED_IMPORT
+                    transition (spec.kind == CALL_IMPORTED_LOCK_ORDER) {
+                        true -> spec.lock_order_has_progress,
+                        false -> {
+                            spec.kind == CALL_IMPORTED_WAIT || spec.kind == CALL_UNRESOLVED_IMPORT
+                        }
+                    }
                 }
             }
         }
@@ -237,52 +242,57 @@ public machine is_owned_activation_step(
 public machine classify_owned_step_transfer(
     spec: OwnedTransferSpec
 ) -> u64 {
-    transition (spec.action == ACT_PREPARE) {
-        true -> {
-            let single_input: bool = (spec.scalar_arg_count == 1u64 && spec.extra_structural_arg_count == 0u64) || (spec.scalar_arg_count == 0u64
-                && spec.extra_structural_arg_count == 1u64);
-            transition (spec.has_structural_result && spec.has_backing_arg && single_input) {
-                true -> TRANSFER_CONTINUE,
-                false -> TRANSFER_UNPROVED
-            }
-        },
+    transition (spec.action > ACT_OTHER) {
+        true -> TRANSFER_UNPROVED,
         false -> {
-            transition (is_owned_activation_step(spec.action)) {
-                false -> TRANSFER_NOT_ACTIVATION,
+            transition (spec.action == ACT_PREPARE) {
                 true -> {
-                    transition (spec.has_structural_result && spec.has_owner_arg && spec.token_is_ready && spec.shape_matches_worker) {
-                        false -> TRANSFER_UNPROVED,
+                    let single_input: bool = (spec.scalar_arg_count == 1u64 && spec.extra_structural_arg_count == 0u64) || (spec.scalar_arg_count == 0u64
+                        && spec.extra_structural_arg_count == 1u64);
+                    transition (spec.has_structural_result && spec.has_backing_arg && single_input) {
+                        true -> TRANSFER_CONTINUE,
+                        false -> TRANSFER_UNPROVED
+                    }
+                },
+                false -> {
+                    transition (is_owned_activation_step(spec.action)) {
+                        false -> TRANSFER_NOT_ACTIVATION,
                         true -> {
-                            transition (spec.has_rejected_case) {
+                            transition (spec.has_structural_result && spec.has_owner_arg && spec.token_is_ready && spec.shape_matches_worker) {
+                                false -> TRANSFER_UNPROVED,
                                 true -> {
-                                    transition (spec.selected_arm == ARM_NONE) {
-                                        true -> TRANSFER_SPLIT,
-                                        false -> {
-                                            transition (spec.selected_arm == ARM_REJECT) {
-                                                true -> TRANSFER_CONTINUE,
+                                    transition (spec.has_rejected_case) {
+                                        true -> {
+                                            transition (spec.selected_arm == ARM_NONE) {
+                                                true -> TRANSFER_SPLIT,
                                                 false -> {
-                                                    transition (spec.selected_arm == ARM_EXECUTE) {
-                                                        false -> TRANSFER_UNPROVED,
-                                                        true -> {
-                                                            let worker_arity_ok: bool = (spec.worker_scalar_param_count == 1u64 && spec.worker_structural_param_count == 0u64)
-                                                                || (spec.worker_scalar_param_count == 0u64 && spec.worker_structural_param_count == 1u64);
-                                                            transition (worker_arity_ok) {
-                                                                true -> TRANSFER_ENTER,
-                                                                false -> TRANSFER_UNPROVED
+                                                    transition (spec.selected_arm == ARM_REJECT) {
+                                                        true -> TRANSFER_CONTINUE,
+                                                        false -> {
+                                                            transition (spec.selected_arm == ARM_EXECUTE) {
+                                                                false -> TRANSFER_UNPROVED,
+                                                                true -> {
+                                                                    let worker_arity_ok: bool = (spec.worker_scalar_param_count == 1u64 && spec.worker_structural_param_count == 0u64)
+                                                                        || (spec.worker_scalar_param_count == 0u64 && spec.worker_structural_param_count == 1u64);
+                                                                    transition (worker_arity_ok) {
+                                                                        true -> TRANSFER_ENTER,
+                                                                        false -> TRANSFER_UNPROVED
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
+                                        },
+                                        false -> {
+                                            let worker_arity_ok: bool = (spec.worker_scalar_param_count == 1u64 && spec.worker_structural_param_count == 0u64)
+                                                || (spec.worker_scalar_param_count == 0u64 && spec.worker_structural_param_count == 1u64);
+                                            transition (worker_arity_ok) {
+                                                true -> TRANSFER_ENTER,
+                                                false -> TRANSFER_UNPROVED
+                                            }
                                         }
-                                    }
-                                },
-                                false -> {
-                                    let worker_arity_ok: bool = (spec.worker_scalar_param_count == 1u64 && spec.worker_structural_param_count == 0u64)
-                                        || (spec.worker_scalar_param_count == 0u64 && spec.worker_structural_param_count == 1u64);
-                                    transition (worker_arity_ok) {
-                                        true -> TRANSFER_ENTER,
-                                        false -> TRANSFER_UNPROVED
                                     }
                                 }
                             }
