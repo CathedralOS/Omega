@@ -331,7 +331,7 @@ machine instructions(
                         |input|::cursor_advance(stream, rest)
                     );
                     let transfer: u32 = |rules|::classify_assembly_transfer_operands(word, single_name, instruction_end(stream, rest));
-                    transition {
+                    match {
                         instruction_end(stream, rest) -> head,
                         item.condition.source_span.span.end == 0 && transfer == |rules|::ASSEMBLY_TRANSFER_TRANSITION_TARGET -> Result::Incomplete,
                         _ -> operands(source, stream, rest, generation, table, |tokens|::COMPACT_MAX_TOKENS)

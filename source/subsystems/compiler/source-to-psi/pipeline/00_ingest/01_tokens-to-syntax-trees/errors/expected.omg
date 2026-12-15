@@ -620,6 +620,11 @@ machine expected_token(
     ensures result <= out.length
 {
     transition {
+        error.found == |tokens|::TAG_INVALID && error.reason in Reason::Assembly -> {
+            let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
+            let expected: u64 = append_expected(out, prefix, error.reason);
+            |src|::append_bytes(out, expected, ", found EOF")
+        },
         error.found == |tokens|::TAG_INVALID -> |src|::append_bytes(out, 0, "expected token, found EOF"),
         error.start <= error.end && error.end <= source.length -> {
             let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
