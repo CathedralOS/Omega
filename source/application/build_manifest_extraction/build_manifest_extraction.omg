@@ -1234,6 +1234,15 @@ machine walk_build_statements(
     }
 }
 
+public machine extract_root_data_into_manifest(
+    source_bytes: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |ids|::Identifier,
+    manifest: @mutable |planner|::ParsedBuildManifest
+) {
+    manifest.declares_build_plan = manifest.declares_build_plan || ident_equals(source_bytes, @tables.type_references.generated_names, name, "BuildPlan");
+}
+
 // Extracts declarations from one top-level Stage 01 `Machine` AST node into
 // `manifest` using `tables`, `root_members`, and `parameters`.
 // Callers (`source/application/commands/build_command.omg` after `source_syntax::parse_text`)
