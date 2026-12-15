@@ -1,0 +1,18 @@
+use {omega}/build/dependency.omg;
+use psi_to_native_test.omg as facade_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_driver_psi_to_native_facade" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image/callback_thunks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compile_body_and_observations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image/component_settlement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/component_suppliers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../runtime/driver_dispatch_and_runtime" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image/handler_order" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image/image_and_callables" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/inputs_and_suppliers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/installation_inputs" }));
+    _ = builder.tests.group::<|facade_tests|::PsiToNativeFacadeTests::run>();
+}
