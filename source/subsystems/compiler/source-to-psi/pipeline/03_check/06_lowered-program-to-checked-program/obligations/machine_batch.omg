@@ -561,7 +561,19 @@ machine select_verdict_loop(
                                 accepted_count: accepted_count,
                                 canceled_count: canceled_count
                             },
-                        false -> select_verdict_loop(ordered, count, pos + 1u64, total_activity, canceled_count, sat_add(accepted_count, 1u64))
+                        false ->
+                            match item.status == STATUS_ACCEPTED {
+                                true -> select_verdict_loop(ordered, count, pos + 1u64, total_activity, canceled_count, sat_add(accepted_count, 1u64)),
+                                false ->
+                                    BatchSummary {
+                                        status: SUMMARY_REFUSED,
+                                        first_failing_machine: item.machine_id,
+                                        first_refusal_code: item.refusal_code,
+                                        total_activity: total_activity,
+                                        accepted_count: accepted_count,
+                                        canceled_count: canceled_count
+                                    }
+                            }
                     }
             }
         }
