@@ -162,6 +162,67 @@ fn complete_visits(row: &str) -> Result<usize, String> {
     Ok(count)
 }
 
+// The sealed dot-product captures have different instruction counts. Check the
+// complete inventory so duplicate evidence cannot cover a missing architecture.
+// Calls and operands are still reported once per capture without an ISA label.
+fn check_inventory(log: &str) -> Result<(), String> {
+    for (prefix, mut expected) in [
+        (
+            "DAG functions ",
+            [
+                "Aarch64 input=32 unvisited=0 revisited=0",
+                "X86_64 input=32 unvisited=0 revisited=0",
+            ],
+        ),
+        (
+            "DAG inventory ",
+            [
+                "Aarch64 input=411 output=363 visits=32 admitted=159 barriers=162 settlements=1 unavailable=0 no_registers=0 terminators=63",
+                "X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63",
+            ],
+        ),
+        (
+            "DAG provenance ",
+            [
+                "Aarch64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130",
+                "X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130",
+            ],
+        ),
+        (
+            "DAG absent ",
+            [
+                "Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0",
+                "X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0",
+            ],
+        ),
+        (
+            "DAG call bindings ",
+            ["visits=32 bound=35 bypassed_visits=1 bypassed_calls=0"; 2],
+        ),
+        (
+            "DAG retained stage=",
+            ["0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3";
+                2],
+        ),
+        (
+            "DAG final operands ",
+            ["functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0";
+                2],
+        ),
+    ] {
+        let mut observed: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .collect();
+        observed.sort_unstable();
+        expected.sort_unstable();
+        if observed != expected {
+            return Err(format!("unexpected {prefix}evidence: {observed:?}"));
+        }
+    }
+    Ok(())
+}
+
 fn check_reports(log: &str) -> Result<(), String> {
     let proofs = single_report(log, "DAG proof_coverage ")?;
     let observed = counter(proofs, "observed=")?;
@@ -188,29 +249,14 @@ fn check_reports(log: &str) -> Result<(), String> {
     {
         return Err("incomplete optimizer lineage".into());
     }
-    for (prefix, expected) in [
-        (
-            "DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0",
-            2,
-        ),
-        ("DAG retained stage=0 calls=37", 2),
-        ("DAG final operands functions=32", 2),
-    ] {
-        if log
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(prefix)
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
-            })
-            .count()
-            != expected
-        {
-            return Err(format!("incomplete optimizer evidence: {prefix}"));
-        }
-    }
+    check_inventory(log)?;
     for isa in ["x86_64", "arm64"] {
+        let checked = single_report(log, &format!("DAG matrix {isa} checked="))?;
+        if !checked.starts_with("64/1492992 elapsed=") {
+            return Err(format!("unexpected scalar matrix for {isa}: {checked}"));
+        }
         let matrix = single_report(log, &format!("DAG matrix {isa} replayed="))?;
-        if !matrix.starts_with("64 ") {
+        if !matrix.starts_with("64 elapsed=") {
             return Err(format!("missing scalar matrix for {isa}"));
         }
         for kind in ["proposal", "region"] {
@@ -399,10 +445,22 @@ mod tests {
         log.push_str(
             "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2\n",
         );
-        for _ in 0..2 {
-            log.push_str("DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\nDAG retained stage=0 calls=37 boundary_resolved=3\nDAG final operands functions=32 scalar_registers=29\n");
-        }
+        log.push_str("DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\n");
+        log.push_str("DAG retained stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3\n");
+        log.push_str("DAG final operands functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
+        log.push_str("DAG absent Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\n");
+        log.push_str("DAG functions Aarch64 input=32 unvisited=0 revisited=0\n");
+        log.push_str("DAG provenance Aarch64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
+        log.push_str("DAG inventory Aarch64 input=411 output=363 visits=32 admitted=159 barriers=162 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
+        log.push_str("DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\n");
+        log.push_str("DAG retained stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3\n");
+        log.push_str("DAG final operands functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
+        log.push_str("DAG absent X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\n");
+        log.push_str("DAG functions X86_64 input=32 unvisited=0 revisited=0\n");
+        log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
+        log.push_str("DAG inventory X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
         for isa in ["x86_64", "arm64"] {
+            log.push_str(&format!("DAG matrix {isa} checked=64/1492992 elapsed=1s\n"));
             log.push_str(&format!("DAG matrix {isa} replayed=64 elapsed=1s\n"));
             for kind in ["proposal", "region"] {
                 for count in [93, 64] {
@@ -413,6 +471,19 @@ mod tests {
         assert!(check_reports(&log).is_ok());
         for change in [
             log.replace("observed=8", "observed=0"),
+            log.replacen("Aarch64", "X86_64", 1),
+            log.replace("Aarch64", "X86_64"),
+            log.replacen("unvisited_sites=0", "unvisited_sites=1", 1),
+            log.replacen("surviving_operations=130", "surviving_operations=129", 1),
+            log.replacen("unavailable=0", "unavailable=1", 1),
+            log.replacen("final_excluded=0", "final_excluded=1", 1),
+            log.replacen("input=411", "input=416", 1),
+            log.replacen("no_registers=0", "no_registers=1", 1),
+            log.replacen("changed_unresolved=0", "changed_unresolved=1", 1),
+            log.replacen("missing_literals=0", "missing_literals=1", 1),
+            log.replacen("checked=64/1492992", "checked=63/1492992", 1),
+            log.replacen("checked=64/1492992", "checked=64/64", 1),
+            format!("{log}DAG inventory X86_64 input=0\n"),
             format!(
                 "{log}DAG lineage regions=186 indexed_regions=0 legacy_regions=186 checked_transports=0\n"
             ),
