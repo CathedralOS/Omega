@@ -1,0 +1,36 @@
+use {omega}/language/core/math/cauchy.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/real_addition.omg as sums;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/math/real.omg;
+public machine positive_denominator(
+    pair: |sums|::Pair,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(|sums|::source(pair.left)), |real|::Positive(|sums|::source(pair.right))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |cauchy|::sample(|sums|::samples(pair), index).den), |nat|::Nat::Zero)
+{
+    |sums|::positive(pair, index);
+    |sums|::commutative(pair, index);
+}
+
+public machine addition(
+    pair: |sums|::Pair
+) -> |real|::Real
+    requires |real|::Positive(|sums|::source(pair.left)), |real|::Positive(|sums|::source(pair.right)), |real|::Regularity(|sums|::source(pair.left)), |real|::Regularity(|sums|::source(pair.right))
+{
+    transition {
+        _ -> (|sums|::sum(pair))
+    }
+}
+
+public machine related(
+    first: |sums|::Pair,
+    second: |sums|::Pair,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(|sums|::source(first.left)), |real|::Positive(|sums|::source(first.right)), |real|::Positive(|sums|::source(second.left)), |real|::Positive(|sums|::source(second.right)), |proof|::Identity::<|nat|::Nat>(|sums|::distance_excess(|sums|::source(first.left), |sums|::source(second.left), |sums|::twice(index)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|sums|::distance_excess(|sums|::source(first.right), |sums|::source(second.right), |sums|::twice(index)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|sums|::distance_excess(|sums|::samples(first), |sums|::samples(second), index), |nat|::Nat::Zero)
+{
+    |sums|::related(first, second, index);
+}

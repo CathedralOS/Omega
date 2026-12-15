@@ -1,0 +1,35 @@
+# Adding real numbers given by rational functions
+
+A sequence can approximate a real at a requested precision without
+storing a decimal expansion. A regular sequence has positive denominators
+and its samples at positive indices m and n differ by at most 1/m + 1/n.
+
+Adding at the same index could double that error. The
+[addition library](../../../../source/library/core/math/real_addition.omg)
+instead samples both functions at 2n. At indices m and n each input
+contributes at most 1/(2m) + 1/(2n), so their sum meets the original
+regularity condition. The sum of the signed rationals uses their product
+denominator. Swapping the inputs yields the same rational at each index.
+
+Two representatives of the same real obey the distance bound 4/n.
+The pointwise theorem `related` takes the two input bounds at 2n and
+gives the output bound at n. Interpret these fractions at positive n.
+The zero index is used only for denominator validity and the
+division-free form of the bound.
+
+The input is a pair of functions from natural indices to rationals.
+The construction takes evidence of positivity and regularity and projects
+the resulting sequence into `Real`. A caller holding only two opaque
+`Real` values still needs a quotient lift. The existing declaration
+`Real::add` is separate.
+
+Run the proof-only consumer from the repository root.
+
+```sh
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+timeout 850 omega --check --verify samples/programs/verification/real_addition/addition.omg </dev/null
+```
+
+As a negative check in a copy of the library, change just the right
+operand in `at` to read `pair.left` as well. The commutativity proof
+must fail because the computed sample now ignores the right input.
