@@ -560,7 +560,7 @@ machine try_fuse_alu_operand(
     requires k < deleted.length
     requires settlement_count <= settlements.length
 {
-    transition get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
+    transition sh_reg == other_reg || get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
         true -> false,
         false -> {
             let sh_pos: u64 = find_shift_producer_rev(insts, deleted, k, sh_reg);
@@ -1160,6 +1160,39 @@ machine stable_operand(
     pos == NONE_IDX || pos < start
 }
 
+machine try_narrow_alu_pair(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    defs: @[u32],
+    uses: @[u32],
+    settlements: @[u64],
+    settlement_count: u64,
+    end: u64,
+    alu_pos: u64,
+    op: u8,
+    base: u32,
+    shifted: u32,
+    commuted: bool
+) -> bool
+    requires end < insts.length
+    requires end < deleted.length
+    requires alu_pos < end
+    requires settlement_count <= settlements.length
+{
+    let alu: FuseInst = insts[alu_pos];
+    let pre_fused: bool = alu.kind == IK_SHIFTED_ALU || alu.kind == IK_ADD_SHIFTED_LEFT;
+    match !pre_fused && base == shifted {
+        true -> false,
+        false -> {
+            let sh: WordShift = word_alu_operand(insts, deleted, defs, uses, alu_pos, base, shifted, commuted);
+            match sh.producer <= alu_pos && stable_operand(insts, deleted, end, alu_pos, base) {
+                true -> install_word_fold(insts, deleted, settlements, settlement_count, end, sh, alu_pos, base, op, IK_SHIFTED_WORD),
+                false -> false
+            }
+        }
+    }
+}
+
 machine try_narrow_fold(
     insts: @mutable [FuseInst],
     deleted: @mutable [u8],
@@ -1184,19 +1217,24 @@ machine try_narrow_fold(
                     let op: u8 = word_alu_kind(alu);
                     match alu.op_count == 3u8 && !alu.is_pinned_or_mem && op != ALU_NONE {
                         true -> {
-                            let right: WordShift = word_alu_operand(insts, deleted, defs, uses, alu_pos, alu.op0, alu.op1, false);
-                            let rhs: bool = right.producer <= alu_pos && low_word_direction(insts, deleted, right) != SH_NONE;
-                            let sh: WordShift = match rhs {
-                                true -> right,
-                                false -> word_alu_operand(insts, deleted, defs, uses, alu_pos, alu.op1, alu.op0, true)
-                            };
-                            let base: u32 = match rhs {
-                                true -> alu.op0,
-                                false -> alu.op1
-                            };
-                            match sh.producer <= alu_pos && stable_operand(insts, deleted, end, alu_pos, base) {
-                                true -> install_word_fold(insts, deleted, settlements, settlement_count, end, sh, alu_pos, base, op, IK_SHIFTED_WORD),
-                                false -> false
+                            let did_rhs: bool = try_narrow_alu_pair(
+                                insts,
+                                deleted,
+                                defs,
+                                uses,
+                                settlements,
+                                settlement_count,
+                                end,
+                                alu_pos,
+                                op,
+                                alu.op0,
+                                alu.op1,
+                                false
+                            );
+                            match did_rhs {
+                                true -> true,
+                                false ->
+                                    try_narrow_alu_pair(insts, deleted, defs, uses, settlements, settlement_count, end, alu_pos, op, alu.op1, alu.op0, true)
                             }
                         },
                         false -> false
@@ -1205,10 +1243,10 @@ machine try_narrow_fold(
                 false -> false
             }
         },
-        row.kind == IK_CMP && row.op_count == 2u8 && (row.flag_observations & FLAGS_UNKNOWN) == 0u8 -> {
+        row.kind == IK_CMP && row.op_count == 2u8 && row.op0 != row.op1 && (row.flag_observations & FLAGS_UNKNOWN) == 0u8 -> {
             let sh: WordShift = word_shift_at(insts, deleted, defs, uses, end, row.op1, NONE_IDX);
             let lhs: u64 = find_definition(insts, deleted, end, row.op0);
-            match sh.producer < end && lhs < end {
+            match sh.producer < end && lhs < end && lhs != sh.producer && lhs != sh.normalization {
                 true -> {
                     let normalization: u8 = match sh.normalization < end {
                         true -> insts[sh.normalization].kind,

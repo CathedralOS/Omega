@@ -282,13 +282,13 @@ machine propagate_flag_users_round(
                     mutable merged: u8 = current;
                     let succ0_u64: u64 = block.successor_0 as u64;
                     let succ1_u64: u64 = block.successor_1 as u64;
-                    match block.successor_count >= 1u8 && succ0_u64 < entries.length {
+                    match block.successor_count >= 1u8 && succ0_u64 < blocks.length && succ0_u64 < entries.length {
                         true -> {
                             merged = merged | entries[succ0_u64];
                         },
                         false -> {}
                     };
-                    match block.successor_count >= 2u8 && succ1_u64 < entries.length {
+                    match block.successor_count >= 2u8 && succ1_u64 < blocks.length && succ1_u64 < entries.length {
                         true -> {
                             merged = merged | entries[succ1_u64];
                         },
@@ -539,7 +539,7 @@ public machine match_word_test_fold(
     requires end_index < instructions.length
 {
     let cmp: WordInstruction = instructions[end_index];
-    match cmp.kind == INST_COMPARE_I64_ZERO && cmp.operand_count == 1u8 && cmp.is_clean_row {
+    match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64_ZERO && cmp.operand_count == 1u8 && cmp.is_clean_row {
         false -> empty_word_fold(),
         true -> {
             let tested_reg: u32 = cmp.operand_0;
@@ -547,7 +547,7 @@ public machine match_word_test_fold(
                 false -> empty_word_fold(),
                 true -> {
                     let prod_pos: u64 = find_definition_before(instructions, deleted, tested_reg, end_index);
-                    match prod_pos < end_index && prod_pos <= 4294967295u64 {
+                    match prod_pos < end_index && prod_pos < 4294967295u64 {
                         false -> empty_word_fold(),
                         true -> {
                             let producer: WordInstruction = instructions[prod_pos];
@@ -631,7 +631,7 @@ machine resolve_shift_source(
                 false -> no_shift_source(),
                 true -> {
                     let inst0: WordInstruction = instructions[pos0];
-                    let has_norm: bool = (inst0.kind == INST_ZERO_EXTEND_U32 || inst0.kind == INST_SIGN_EXTEND_I32) && pos0 <= 4294967295u64;
+                    let has_norm: bool = (inst0.kind == INST_ZERO_EXTEND_U32 || inst0.kind == INST_SIGN_EXTEND_I32) && pos0 < 4294967295u64;
                     let norm_pos: u32 = match has_norm {
                         true -> pos0 as u32,
                         false -> NO_POS
@@ -704,11 +704,12 @@ public machine match_word_compare_fold(
     requires end_index < instructions.length
 {
     let cmp: WordInstruction = instructions[end_index];
-    match cmp.kind == INST_COMPARE_I64 && cmp.operand_count == 2u8 && cmp.is_clean_row {
+    match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64 && cmp.operand_count == 2u8 && cmp.operand_0 != cmp.operand_1
+            && cmp.is_clean_row {
         false -> empty_word_fold(),
         true -> {
             let rhs_shift: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, cmp.operand_1, end_index);
-            match rhs_shift.matched && rhs_shift.producer_pos < end_index && rhs_shift.producer_pos <= 4294967295u64 {
+            match rhs_shift.matched && rhs_shift.producer_pos < end_index && rhs_shift.producer_pos < 4294967295u64 {
                 false -> empty_word_fold(),
                 true -> {
                     let prod_inst: WordInstruction = instructions[rhs_shift.producer_pos];
@@ -727,8 +728,15 @@ public machine match_word_compare_fold(
                         false -> INST_OTHER
                     };
                     let word_dir: u8 = resolve_word_shift_direction(raw_def_kind, rhs_shift.direction, rhs_shift.shift_amount);
-                    match expected_norm != INST_OTHER && lhs_def_pos < end_index && instructions[lhs_def_pos].kind == expected_norm && word_dir != SHIFT_DIR_NONE
-                            && register_stable_in_range(instructions, deleted, rhs_shift.raw_register, rhs_shift.producer_pos, end_index) {
+                    let lhs_overlaps_removed: bool = lhs_def_pos == rhs_shift.producer_pos || (rhs_shift.normalization_pos != NO_POS && lhs_def_pos == (rhs_shift.normalization_pos as u64));
+                    match expected_norm != INST_OTHER && lhs_def_pos < end_index && !lhs_overlaps_removed && instructions[lhs_def_pos].kind == expected_norm
+                            && word_dir != SHIFT_DIR_NONE && register_stable_in_range(
+                            instructions,
+                            deleted,
+                            rhs_shift.raw_register,
+                            rhs_shift.producer_pos,
+                            end_index
+                        ) {
                         false -> empty_word_fold(),
                         true ->
                             WordFoldResult {
@@ -802,7 +810,7 @@ machine try_word_fold_pair(
 ) -> WordFoldResult
     requires alu_pos < end_index && end_index < instructions.length
 {
-    match alu_pos > 4294967295u64 {
+    match alu_pos >= 4294967295u64 {
         true -> empty_word_fold(),
         false -> {
             match already_fused {
@@ -837,43 +845,47 @@ machine try_word_fold_pair(
                             }
                     }
                 },
-                false -> {
-                    let shift_src: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, other_reg, alu_pos);
-                    match shift_src.matched && shift_src.producer_pos < alu_pos && shift_src.producer_pos <= 4294967295u64 {
-                        false -> empty_word_fold(),
-                        true -> {
-                            let raw_def: u64 = find_definition_before(instructions, deleted, shift_src.raw_register, shift_src.producer_pos);
-                            let raw_kind: u8 = match raw_def < instructions.length {
-                                true -> instructions[raw_def].kind,
-                                false -> INST_OTHER
-                            };
-                            let word_dir: u8 = resolve_word_shift_direction(raw_kind, shift_src.direction, shift_src.shift_amount);
-                            match word_dir != SHIFT_DIR_NONE && register_stable_in_range(
-                                    instructions,
-                                    deleted,
-                                    shift_src.raw_register,
-                                    shift_src.producer_pos,
-                                    end_index
-                                ) && register_stable_in_range(instructions, deleted, lhs_reg, alu_pos, end_index) {
+                false ->
+                    match lhs_reg == other_reg {
+                        true -> empty_word_fold(),
+                        false -> {
+                            let shift_src: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, other_reg, alu_pos);
+                            match shift_src.matched && shift_src.producer_pos < alu_pos && shift_src.producer_pos < 4294967295u64 {
                                 false -> empty_word_fold(),
-                                true ->
-                                    WordFoldResult {
-                                        matched: true,
-                                        fold_kind: FOLD_KIND_SHIFTED_ALU_I32,
-                                        alu_op: alu_op,
-                                        shift_direction: word_dir,
-                                        shift_amount: shift_src.shift_amount,
-                                        lhs_register: lhs_reg,
-                                        rhs_register: shift_src.raw_register,
-                                        removed_0: alu_pos as u32,
-                                        removed_1: shift_src.producer_pos as u32,
-                                        removed_2: shift_src.normalization_pos,
-                                        is_narrow_or_signed: false
+                                true -> {
+                                    let raw_def: u64 = find_definition_before(instructions, deleted, shift_src.raw_register, shift_src.producer_pos);
+                                    let raw_kind: u8 = match raw_def < instructions.length {
+                                        true -> instructions[raw_def].kind,
+                                        false -> INST_OTHER
+                                    };
+                                    let word_dir: u8 = resolve_word_shift_direction(raw_kind, shift_src.direction, shift_src.shift_amount);
+                                    match word_dir != SHIFT_DIR_NONE && register_stable_in_range(
+                                            instructions,
+                                            deleted,
+                                            shift_src.raw_register,
+                                            shift_src.producer_pos,
+                                            end_index
+                                        ) && register_stable_in_range(instructions, deleted, lhs_reg, alu_pos, end_index) {
+                                        false -> empty_word_fold(),
+                                        true ->
+                                            WordFoldResult {
+                                                matched: true,
+                                                fold_kind: FOLD_KIND_SHIFTED_ALU_I32,
+                                                alu_op: alu_op,
+                                                shift_direction: word_dir,
+                                                shift_amount: shift_src.shift_amount,
+                                                lhs_register: lhs_reg,
+                                                rhs_register: shift_src.raw_register,
+                                                removed_0: alu_pos as u32,
+                                                removed_1: shift_src.producer_pos as u32,
+                                                removed_2: shift_src.normalization_pos,
+                                                is_narrow_or_signed: false
+                                            }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -891,7 +903,7 @@ public machine match_word_alu_fold(
     requires end_index < instructions.length
 {
     let end_inst: WordInstruction = instructions[end_index];
-    match end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8 && end_inst.is_clean_row {
+    match end_index < deleted.length && !deleted[end_index] && end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8 && end_inst.is_clean_row {
         false -> empty_word_fold(),
         true -> {
             let temp_reg: u32 = end_inst.operand_0;
