@@ -176,6 +176,12 @@ machine type_bodies(
                 },
                 |parser|::Root::Measure { declaration } ->
                     |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
+                        _ -> {}
+                    },
                 |parser|::Root::Domain { declaration } ->
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {

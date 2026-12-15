@@ -191,7 +191,9 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     let point_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 0u32, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved) && point_sym != |resolver|::SYMBOL_NONE);
 
-    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, point_def, point_sym, @mutable resolved);
+    mutable clauses: |machines|::ClausePage;
+    clauses.fact_count = 0;
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, point_def, point_sym, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
     let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
     let u64_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_TYPE);
@@ -398,14 +400,16 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
     mutable resolved: |resolver|::ResolvedSyntaxSideTable;
     |resolver|::init_side_table(@mutable resolved);
     let sym: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
-    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, definition, sym, @mutable resolved);
+    mutable clauses: |machines|::ClausePage;
+    clauses.fact_count = 0;
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, sym, @mutable resolved);
     require_ok(resolved.type_syms[0] != |resolver|::SYMBOL_NONE);
     require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS);
 
     tables.type_references.names[0] = make_ident(6, 13);
     |resolver|::init_side_table(@mutable resolved);
     let retry: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
-    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, definition, retry, @mutable resolved);
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, retry, @mutable resolved);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(resolved.refusal.span_start == 6 && resolved.refusal.span_end == 13);
 }

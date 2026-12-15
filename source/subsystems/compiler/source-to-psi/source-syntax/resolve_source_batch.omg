@@ -135,7 +135,16 @@ machine resolve_roots(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } ->
-                            |stage02_resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved),
+                            |stage02_resolve|::resolve_data_types(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                definition,
+                                sym,
+                                resolved
+                            ),
                         |records|::DataItem::Alias { definition } ->
                             |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved)
                     },

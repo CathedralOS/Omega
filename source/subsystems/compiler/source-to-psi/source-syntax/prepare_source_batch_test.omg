@@ -168,6 +168,71 @@ public machine test_prepare_machine_preconditions_on_their_own_pages()
     check(typed.fact_indices[1].count == 0 && prepared.expr_const[3].kind == |prep|::CONST_NONE);
 }
 
+public machine test_default_domain_fields_and_subject_are_local_to_the_declaration()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    // Each predicate needs fields declared later in the file.
+    let source: @[u8] = "data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } data Middle [copy] requires cell.value <= 60 { cell: Cell; } data Cell [copy] { value: i32; }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(typed.fact_values[0].arena_index != 0 && typed.fact_values[1].arena_index != 0);
+
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+
+    let impossible: @[u8] = "data Never requires false {}";
+    check(|syntax|::parse_text(impossible, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(impossible, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(impossible, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    check(prepared.expr_const[0].kind == |prep|::CONST_BOOL && !prepared.expr_const[0].bool_val);
+
+    let non_bool: @[u8] = "data Limit requires self.value { value: u64; }";
+    check(|syntax|::parse_text(non_bool, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(non_bool, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(non_bool, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+    check(typed.refusal.found_type == |types|::TYPE_U64);
+
+    let missing: @[u8] = "data Limit requires ready { ready: bool; } data Other requires ready { value: u64; }";
+    check(|syntax|::parse_text(missing, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(missing, @parsed.roots, @mutable resolved);
+    check(resolved.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
+public machine test_default_domain_subject_retains_generic_arguments()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Item<T> requires self.ready { value: T; ready: bool; }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let owner: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_DATA);
+    let receiver: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, 0, |side|::KIND_PARAMETER);
+    check(receiver > 0 && (receiver as u64) <= typed.sym_types.length);
+    let subject: u32 = typed.sym_types[(receiver - 1) as u64];
+    check(|types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@typed.pool, subject) == owner && |types|::type_data_c(@typed.pool, subject) == 1);
+}
+
 public machine test_requires_facts_bind_before_machine_locals()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap

@@ -614,6 +614,10 @@ public machine index_data_definition(
                     };
                     index_generic_parameters(source, tables, definition.generics, data_sym, resolved);
                     index_data_members(source, tables, definition.members, data_sym, resolved);
+                    match definition.requires_facts.count > 0 {
+                        true -> index_predicate_subject(resolved, data_sym, definition.name.source_span.span),
+                        false -> {}
+                    };
                     data_sym
                 }
             }
@@ -749,6 +753,27 @@ public machine index_type_alias(
     }
 }
 
+// Both named and default domains append their subject after the
+// declaration's own children. Field names stay local to the data scope.
+machine index_predicate_subject(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    owner: u32,
+    span: |rel|::SyntaxSpan
+) {
+    match is_ok(resolved) {
+        true -> {
+            let subject: u32 = intern_name(@mutable resolved.names, "self");
+            match subject == 0 {
+                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                false -> {
+                    _ = insert_unique_symbol(resolved, KIND_PARAMETER, owner, subject, NS_VALUE, false, 0, span.start, span.end);
+                }
+            };
+        },
+        false -> {}
+    };
+}
+
 // Stage 01 keeps the carrier in the name only for a fixed target. Both
 // spellings retain the terminal segment's source span for duplicate errors.
 public machine index_domain_declaration(
@@ -804,19 +829,7 @@ public machine index_domain_declaration(
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE)
                     };
                     index_generic_parameters(source, tables, declaration.generics, sym, resolved);
-                    // Rust's insert_domain_symbol_children appends the implicit subject last.
-                    match is_ok(resolved) {
-                        true -> {
-                            let subject: u32 = intern_name(@mutable resolved.names, "self");
-                            match subject == 0u32 {
-                                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
-                                false -> {
-                                    _ = insert_unique_symbol(resolved, KIND_PARAMETER, sym, subject, NS_VALUE, false, 0u32, span.start, span.end);
-                                }
-                            };
-                        },
-                        false -> {}
-                    };
+                    index_predicate_subject(resolved, sym, span);
                     sym
                 }
             }
@@ -2282,20 +2295,28 @@ machine resolve_name_expression(
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32 {
         let span: |rel|::SyntaxSpan = at.span;
-        let selected: Candidate = candidate(resolved, scope, at.source_id, name);
-        let candidate: u32 = selected.symbol;
+        // A bare field in a default domain denotes the existing field
+        // symbol. Never make fields visible as ordinary module values.
+        let field: u32 = match scope > 0 && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |lookup|::KIND_DATA {
+            true -> |rside|::find_child_by_name_and_kind(resolved, scope, name, KIND_FIELD),
+            false -> SYMBOL_NONE
+        };
+        let head: u32 = match field == SYMBOL_NONE {
+            true -> candidate(resolved, scope, at.source_id, name).symbol,
+            false -> field
+        };
         transition {
-            |rside|::overloaded(resolved, candidate) -> {
-                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, candidate, 0);
+            |rside|::overloaded(resolved, head) -> {
+                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, head, 0);
                 SYMBOL_NONE
             },
             // typing_queries/unbound_calls.rs defers record field paths and
             // builtin view names to the ranking checker.
-            candidate == SYMBOL_NONE && !lexicographic -> {
+            head == SYMBOL_NONE && !lexicographic -> {
                 record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0);
                 SYMBOL_NONE
             },
-            _ -> candidate
+            _ -> head
         }
     }
 
@@ -3597,6 +3618,7 @@ public machine resolve_data_types(
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     definition: |decl|::DataDefinition,
     data_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -3630,14 +3652,22 @@ public machine resolve_data_types(
         false -> {}
     };
     let members_span: |rel|::PageHandleSpan = definition.members;
-    transition members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
+    match members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
         true -> {
             let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
             let count: u64 = members_span.count as u64;
-            transition start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
+            match start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
                 true -> walk_members(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
+        },
+        false -> {}
+    };
+    match definition.requires_facts.count > 0 && is_ok(resolved) {
+        true -> {
+            mutable stack: WorkStack;
+            stack.len = 0;
+            resolve_predicate_facts(source, tables, signatures, parameters, clauses, definition.requires_facts, data_sym, 0, 0, @mutable stack, resolved);
         },
         false -> {}
     }

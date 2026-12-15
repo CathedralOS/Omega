@@ -48,7 +48,7 @@ machine prepare_roots(
                                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
                                     |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared);
                                 },
-                                false -> {}
+                                false -> |stage04_prepare|::prepare_predicates(@roots.tables, resolved, typed, definition.requires_facts, false, prepared)
                             },
                         _ -> {}
                     },
@@ -80,7 +80,15 @@ machine prepare_roots(
                 |parser|::Root::Domain { declaration } ->
                     match declarations {
                         true -> {},
-                        false -> |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration, prepared)
+                        false ->
+                            |stage04_prepare|::prepare_predicates(
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                declaration.requires_facts,
+                                declaration.index_arguments.count > 0,
+                                prepared
+                            )
                     },
                 _ -> {}
             };
