@@ -744,7 +744,8 @@ machine index_one_structural_type(
             transition view.code == |sfield|::OK {
                 false -> INIT_ERR_MALFORMED,
                 true -> {
-                    vm.zero_shapes[slot].shared_bytes = !row.header.shape.declares_requires && is_shared_bytes(view.value);
+                    vm.zero_shapes[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
+                        && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
                     INIT_OK
                 }
             }

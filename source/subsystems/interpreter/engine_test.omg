@@ -3618,7 +3618,7 @@ machine write_shared_field(
             declaration_identity: 7,
             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
             has_inline_carrier: true,
-            inline_carrier: 35
+            inline_carrier: 32
         },
         field_type: |sfield|::FieldType::ByteSequence {
             carrier: |sfield|::ByteSequenceCarrierRecord {
@@ -3637,11 +3637,14 @@ machine write_byte_view_type(
     bufs: @mutable EngineTestBufs,
     access: u8
 ) {
-    bufs.tables.structural_types[2].header.type_id = 35;
+    bufs.tables.structural_types[2].header.type_id = 32;
     bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
     bufs.tables.structural_types[2].header.shape.offset = writer.offset;
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
+    bufs.tables.structural_types[2].header.no_code_affine_cleanup = true;
+    bufs.tables.structural_types[2].header.descriptor_cleanup = true;
+    bufs.tables.structural_types[2].payload_end = writer.offset;
 }
 
 machine run_shared_view_array(
@@ -3758,7 +3761,7 @@ public machine test_record_entry_owns_the_returned_storage(
             require_ok(input.root_id != 0);
             let bytes: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
             let view: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, input.root_id, bytes);
-            require_ok(view.found && view.binding.access == |tags|::ACCESS_SHARED_BORROW && view.binding.type_id == 35);
+            require_ok(view.found && view.binding.access == |tags|::ACCESS_SHARED_BORROW && view.binding.type_id == 32);
             require_ok(view.binding.len == 0 && view.binding.cap == 0 && view.binding.root_id == input.root_id);
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, input.root_id, path);
@@ -3830,17 +3833,11 @@ machine write_input_entry(
     bufs.tables.structural_types[1].header.type_id = 31;
     bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
     bufs.tables.structural_types[1].header.shape.offset = writer.offset;
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3);
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_u64_type());
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 4, 8, 33);
-    bufs.tables.structural_types[2].header.type_id = 32;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
-    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
-    bufs.tables.structural_types[2].header.no_code_affine_cleanup = true;
-    bufs.tables.structural_types[2].header.descriptor_cleanup = true;
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
-    bufs.tables.structural_types[2].payload_end = writer.offset;
+    write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW);
     bufs.tables.structural_types[3].header.type_id = 33;
     bufs.tables.structural_types[3].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
     bufs.tables.structural_types[3].target_type = 32;
@@ -3908,6 +3905,9 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, input.root_id, path);
             require_ok(initial.found && initial.val.lo == 64);
+            let identifier: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
+            let empty: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, input.root_id, identifier);
+            require_ok(empty.found && empty.binding.len == 0 && empty.binding.access == |tags|::ACCESS_SHARED_BORROW);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
