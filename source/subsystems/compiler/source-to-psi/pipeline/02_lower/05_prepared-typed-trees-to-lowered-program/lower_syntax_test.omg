@@ -18,6 +18,7 @@ public trait LowerSyntaxTests {
 machine require_ok(
     condition: bool
 )
+    ensures condition
     crashes? Trap
 {
     transition condition {
@@ -129,4 +130,138 @@ public machine test_lower_add_machine_to_ssa()
     require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_RETURN);
     require_ok(program.blocks[0].term_val_a == 5u32);
     require_ok(fn_ty != 0u32);
+}
+
+public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "sel f a b";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let sel_name: u32 = |rside|::intern_name(@mutable resolved.names, "sel");
+    let flag_name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+    let first_name: u32 = |rside|::intern_name(@mutable resolved.names, "a");
+    let second_name: u32 = |rside|::intern_name(@mutable resolved.names, "b");
+    let sel_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, sel_name, true, 0u32, 0u64, 3u64);
+    let flag_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, sel_sym, flag_name, false, 0u32, 4u64, 5u64);
+    let first_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, sel_sym, first_name, false, 1u32, 6u64, 7u64);
+    let second_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, sel_sym, second_name, false, 2u32, 8u64, 9u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 3u32, |tside|::TYPE_U64);
+    require_ok(fn_ty != 0u32);
+    require_ok(sel_sym > 0u32 && (sel_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    require_ok(flag_sym > 0u32 && (flag_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    require_ok(first_sym > 0u32 && (first_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    require_ok(second_sym > 0u32 && (second_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    typed.sym_types[(sel_sym - 1u32) as u64] = fn_ty;
+    typed.sym_types[(flag_sym - 1u32) as u64] = |tside|::TYPE_BOOL;
+    typed.sym_types[(first_sym - 1u32) as u64] = |tside|::TYPE_U64;
+    typed.sym_types[(second_sym - 1u32) as u64] = |tside|::TYPE_U64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let spec_id: u32 = |pside|::register_monomorphic_spec(@mutable prepared, sel_sym, 0u32, false);
+    require_ok(spec_id != |pside|::SPEC_NONE);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.items[1] = |machines|::StateParameterNode { .. };
+    params.items[2] = |machines|::StateParameterNode { .. };
+    params.used = 3u32;
+
+    // Expr 0: Name(f), Expr 1: Name(a), Expr 2: Name(b), Expr 3: Boolean(true), Expr 4: Match(f { true -> a, _ -> b })
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
+        purpose: |exprs|::SubjectCapturePurpose::Match,
+        subject: make_handle(0u64)
+    };
+    tables.expressions.patterns[0] = |exprs|::MatchPattern::Value { value: make_handle(3u64) };
+    tables.expressions.patterns[1] = |exprs|::MatchPattern::Wildcard;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm {
+        patterns: make_span(0u64, 1u64),
+        guard: |rel|::PageHandle { .. },
+        value: make_handle(1u64),
+        source_span: |rel|::SyntaxSourceSpan { .. }
+    };
+    tables.expressions.arms[1] = |exprs|::TableMatchArm {
+        patterns: make_span(1u64, 1u64),
+        guard: |rel|::PageHandle { .. },
+        value: make_handle(2u64),
+        source_span: |rel|::SyntaxSourceSpan { .. }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Match {
+        value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 2u64) }
+    };
+    tables.expressions.count = 5u64;
+    tables.expressions.subject_count = 1u32;
+    tables.expressions.pattern_count = 2u32;
+    tables.expressions.arm_count = 2u32;
+    resolved.expr_syms[0] = flag_sym;
+    resolved.expr_syms[1] = first_sym;
+    resolved.expr_syms[2] = second_sym;
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+    typed.expr_types[4] = |tside|::TYPE_U64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(4u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let sel_decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 3u64),
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, sel_decl, sel_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    require_ok(program.machine_count == 1u32);
+    require_ok(program.block_count == 4u32);
+    require_ok(program.machines[0].block_count == 4u32);
+    require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_BRANCH);
+    require_ok(program.blocks[0].term_target_true == 2u32 && program.blocks[0].term_target_false == 3u32);
+    require_ok(program.blocks[1].terminator_kind == |lpir|::TERM_JUMP && program.blocks[1].term_target_true == 4u32);
+    require_ok(program.blocks[2].terminator_kind == |lpir|::TERM_JUMP && program.blocks[2].term_target_true == 4u32);
+    require_ok(program.blocks[3].terminator_kind == |lpir|::TERM_RETURN);
+    require_ok(program.blocks[3].inst_count == 1u32);
+    let phi_slot: u64 = program.blocks[3].inst_start as u64;
+    match phi_slot < |lpir|::MAX_LOWERED_INSTS {
+        true -> require_ok(program.insts[phi_slot].op == |lpir|::OP_BLOCK_PARAM),
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: 3-arm match fails closed with LOWER_REFUSAL_UNSUPPORTED_EXPR.
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Match {
+        value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 3u64) }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, sel_decl, sel_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }

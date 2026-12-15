@@ -326,6 +326,8 @@ machine check_block(
     typed: @|tside|::TypedSyntaxSideTable,
     machine_idx: u32,
     block_slot: u64,
+    machine_block_start: u64,
+    machine_block_count: u64,
     return_type: u32,
     local_start: u32,
     local_count: u32,
@@ -333,8 +335,12 @@ machine check_block(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires block_slot < |lpir|::MAX_LOWERED_BLOCKS
+        && machine_block_start <= |lpir|::MAX_LOWERED_BLOCKS
+        && machine_block_count <= |lpir|::MAX_LOWERED_BLOCKS - machine_block_start
 {
     let block_id: u32 = (block_slot + 1u64) as u32;
+    let machine_first_block_id: u64 = machine_block_start + 1u64;
+    let machine_last_block_id: u64 = machine_block_start + machine_block_count;
     let blk: |lpir|::LoweredBlock = program.blocks[block_slot];
     let ibase: u64 = blk.inst_start as u64;
     let icount: u64 = blk.inst_count as u64;
@@ -378,7 +384,8 @@ machine check_block(
                     };
                 },
                 blk.terminator_kind == |lpir|::TERM_JUMP -> {
-                    match blk.term_target_true == |lpir|::BLOCK_NONE || blk.term_target_true > program.block_count {
+                    let target_u64: u64 = blk.term_target_true as u64;
+                    match blk.term_target_true == |lpir|::BLOCK_NONE || target_u64 < machine_first_block_id || target_u64 > machine_last_block_id {
                         true ->
                             |cverdict|::record_refusal(
                                 verdict,
@@ -388,16 +395,30 @@ machine check_block(
                                 0u32,
                                 blk.term_target_true
                             ),
-                        false -> {}
+                        false -> {
+                            match blk.term_val_a != |lpir|::VALUE_NONE && blk.term_val_a > max_defined_id {
+                                true ->
+                                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, blk.term_val_a),
+                                false -> {}
+                            };
+                        }
                     };
                 },
                 blk.terminator_kind == |lpir|::TERM_BRANCH -> {
-                    match blk.term_val_a == |lpir|::VALUE_NONE || blk.term_val_a > max_defined_id {
+                    match blk.term_val_a == |lpir|::VALUE_NONE || blk.term_val_a > max_defined_id || ((blk.term_val_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, blk.term_val_a),
-                        false -> {}
+                        false -> {
+                            let cond_ty: u32 = program.insts[(blk.term_val_a - 1u32) as u64].type_id;
+                            match cond_ty != |tside|::TYPE_NONE && !|tside|::types_compatible(@typed.pool, |tside|::TYPE_BOOL, cond_ty) {
+                                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, cond_ty),
+                                false -> {}
+                            };
+                        }
                     };
-                    match blk.term_target_true == |lpir|::BLOCK_NONE || blk.term_target_true > program.block_count || blk.term_target_false == |lpir|::BLOCK_NONE
-                            || blk.term_target_false > program.block_count {
+                    let true_u64: u64 = blk.term_target_true as u64;
+                    let false_u64: u64 = blk.term_target_false as u64;
+                    match blk.term_target_true == |lpir|::BLOCK_NONE || true_u64 < machine_first_block_id || true_u64 > machine_last_block_id
+                            || blk.term_target_false == |lpir|::BLOCK_NONE || false_u64 < machine_first_block_id || false_u64 > machine_last_block_id {
                         true ->
                             |cverdict|::record_refusal(
                                 verdict,
@@ -528,7 +549,7 @@ public machine check_lowered_program(
     {
         transition offset < bcount && |cverdict|::is_ok(verdict) {
             true -> {
-                check_block(program, typed, machine_idx, bstart + offset, return_type, local_start, local_count, states, verdict);
+                check_block(program, typed, machine_idx, bstart + offset, bstart, bcount, return_type, local_start, local_count, states, verdict);
                 match |cverdict|::is_ok(verdict) && verdict.checked_block_count < 4294967295u32 {
                     true -> {
                         verdict.checked_block_count = verdict.checked_block_count + 1u32;
