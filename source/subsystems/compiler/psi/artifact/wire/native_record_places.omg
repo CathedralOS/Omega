@@ -129,7 +129,14 @@ machine inventory_rows(
     terminates by records.length - index
 {
     transition {
-        !selected && layouts.length == 0 && records.length > 0 -> scalar_array_inventory(bytes, records, 0),
+        !selected && layouts.length == 0 && records.length > 0 && records[0].header.shape.shape_tag != |types|::TAG_SUM ->
+            scalar_array_inventory(bytes, records, 0),
+        !selected && index < records.length && records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
+            transition plain_sum(@records[index]) {
+                false -> false,
+                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
+            }
+        },
         index == records.length -> layout_index == layouts.length,
         selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
             inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
@@ -190,7 +197,16 @@ machine inventory_rows(
     }
 }
 
+public data CaseFields [copy] {
+    place_start: u64;
+    case_id: u64;
+    count: u64;
+}
+
 public data Place [copy] {
+    multiplicity: u8;
+    first_case: u64;
+    case_count: u64;
     producer: u64;
     storage: u64;
     first: u64;
@@ -203,6 +219,8 @@ public data Place [copy] {
 
 public data Locals {
     slots: [Place; 64];
+    cases: [CaseFields; 64];
+    case_count: u64;
     ids: [u64; 64];
     identities: [u64; 64];
     scalars: [|places|::ScalarTypeWire; 64];
@@ -220,6 +238,7 @@ public machine declarations(
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     locals.count = n.value as u64;
     locals.total = 0;
+    locals.case_count = 0;
     locals.established = 0;
     n.ok && locals.count <= locals.slots.length && read_places(bytes, pos, records, locals, 0, n.value as u64)
 }
@@ -246,6 +265,7 @@ machine read_places(
                 producer: kind.id_a,
                 storage: kind.id_b,
                 first: locals.total,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
                 ..
             };
             pos.offset = reader.offset;
@@ -276,6 +296,28 @@ machine read_storage(
     transition {
         index == records.length -> false,
         records[index].header.type_id != place.storage -> read_storage(bytes, records, place, locals, index + 1),
+        records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
+            let row: |catalog|::StructuralRow = records[index];
+            place.multiplicity = row.header.multiplicity;
+            place.first_case = locals.case_count;
+            place.case_count = row.case_count;
+            transition {
+                !plain_sum(@row) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
+                _ -> {
+                    let input: @[u8] = @bytes[..row.payload_end];
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+                    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+                    count.status == |codec|::CODEC_OK && (count.value as u64) == row.case_count && read_cases(
+                        bytes,
+                        records,
+                        input,
+                        @mutable reader,
+                        locals,
+                        row.case_count
+                    )
+                }
+            }
+        },
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
             let saved: bool = records[index].header.declaration_identity == 0;
@@ -303,12 +345,84 @@ machine read_storage(
                         bytes,
                         records,
                         input,
-                        reader.offset,
+                        @mutable reader,
                         locals,
                         row.field_count,
                         0
-                    )
+                    ) && reader.offset == input.length
                 }
+            }
+        }
+    }
+}
+
+// A sum home is construction-only. The selected case owns its field list,
+// independent of the flattened field count in the type catalog.
+machine plain_sum(
+    row: @|catalog|::StructuralRow
+) -> bool {
+    let h: |types|::DeclarationHeader = row.header;
+    h.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && !h.shape.declares_requires && row.clause_count == 0 && (h.multiplicity == |tags|::MULTIPLICITY_AFFINE
+        || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim && h.no_code_affine_cleanup && h.descriptor_cleanup && !h.has_erased_lifetimes
+        && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
+}
+
+machine read_cases(
+    module_bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @mutable Locals,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = locals.case_count;
+    transition {
+        remaining == 0 -> reader.offset == input.length,
+        index >= locals.cases.length -> false,
+        _ -> {
+            let declaration: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
+            let id: |wire|::ReadU64Result = |wire|::read_id(reader, input);
+            let name: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
+            let n: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
+            transition {
+                declaration.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK || n.status != |codec|::CODEC_OK ->
+                    false,
+                _ -> {
+                    locals.cases[index] = CaseFields {
+                        place_start: locals.total,
+                        case_id: id.value,
+                        count: n.value as u64
+                    };
+                    locals.case_count = index + 1;
+                    transition read_fields(module_bytes, records, input, reader, locals, n.value as u64, 0) {
+                        false -> false,
+                        true -> read_cases(module_bytes, records, input, reader, locals, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine case_fields(
+    locals: @Locals,
+    home: Place,
+    id: u64,
+    remaining: u64
+) -> CaseFields
+    terminates by remaining
+{
+    let missing: CaseFields = CaseFields { .. };
+    transition {
+        remaining == 0 || remaining > home.case_count || home.first_case >= locals.case_count || home.first_case >= locals.cases.length -> missing,
+        remaining > locals.cases.length - home.first_case || remaining > locals.case_count - home.first_case -> missing,
+        _ -> {
+            let row: CaseFields = locals.cases[home.first_case + remaining - 1];
+            transition row.case_id == id {
+                true -> row,
+                false -> case_fields(locals, home, id, remaining - 1)
             }
         }
     }
@@ -318,7 +432,7 @@ machine read_fields(
     module_bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     bytes: @[u8],
-    offset: u64,
+    reader: @mutable |wire|::WireReader,
     locals: @mutable Locals,
     remaining: u64,
     previous: u64
@@ -328,8 +442,8 @@ machine read_fields(
     let index: u64 = locals.total;
     mutable field: |fields|::FieldDeclaration;
     transition {
-        remaining == 0 -> offset == bytes.length,
-        index >= locals.ids.length || |fields|::decode_field(bytes, offset, @mutable field) != |codec|::CODEC_OK -> false,
+        remaining == 0 -> true,
+        index >= locals.ids.length || |fields|::decode_field(bytes, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
         field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= previous -> false,
         _ -> {
             let scalar: |places|::ScalarTypeWire = match field.field_type {
@@ -340,6 +454,7 @@ machine read_fields(
                 true -> inline_scalar(module_bytes, records, field.header.inline_carrier, 0),
                 false -> scalar
             };
+            reader.offset = field.end;
             locals.scalars[index] = scalar;
             locals.ids[index] = field.header.field_id;
             // Rust projects Boolean fields by identity without a separate
@@ -350,7 +465,7 @@ machine read_fields(
             };
             locals.total = index + 1;
             transition local_scalar(scalar) && carrier.tag == scalar.tag && carrier.sub_tag == scalar.sub_tag && carrier.width_bits == scalar.width_bits {
-                true -> read_fields(module_bytes, records, bytes, field.end, locals, remaining - 1, field.header.field_id),
+                true -> read_fields(module_bytes, records, bytes, reader, locals, remaining - 1, field.header.field_id),
                 false -> false
             }
         }
@@ -384,12 +499,13 @@ public machine establish(
     let id: u64 = result.prefix.slot_id;
     transition {
         result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> invalid,
-        result.prefix.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
+        result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
             invalid,
         _ -> {
             let row: Place = locals.slots[id - 1];
             transition {
-                row.live || operation != row.producer || row.storage != result.prefix.structural_type -> invalid,
+                result.prefix.multiplicity != row.multiplicity || row.live || operation != row.producer || row.storage != result.prefix.structural_type ->
+                    invalid,
                 _ -> {
                     locals.slots[id - 1].live = true;
                     locals.established = locals.established + 1;
@@ -421,7 +537,7 @@ public machine field_position(
         false -> locals.ids.length,
         true -> {
             let row: Place = locals.slots[place - 1];
-            transition row.live && row.first <= locals.ids.length && row.count <= locals.ids.length - row.first {
+            transition row.live && row.case_count == 0 && row.first <= locals.ids.length && row.count <= locals.ids.length - row.first {
                 true -> find(locals, field, identity, row.first, row.count, 0),
                 false -> locals.ids.length
             }

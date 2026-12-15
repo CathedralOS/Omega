@@ -365,3 +365,109 @@ machine admit_published(
         }
     }
 }
+
+// The case identity and its own field roster determine the payload.
+// A different case of the same type must never consume this initializer.
+public machine test_case_uses_only_the_selected_payload(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Item");
+    let field: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "n");
+    let empty_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "Empty");
+    let count_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "Count");
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    bufs.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: owner,
+        name_len: 10,
+        multiplicity: 2,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: 3,
+        case_count: 2,
+        ..
+    };
+    bufs.publish_input.structural_type_count = 1;
+    bufs.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+        id: 7,
+        name_start: field,
+        name_len: 1,
+        relevance: 1,
+        field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+            kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+            width: 64
+        }),
+        ..
+    };
+    bufs.publish_input.structural_field_count = 1;
+    bufs.publish_input.structural_cases[0] = |canonical_publish|::PublishedStructuralCase { id: 3, name_start: empty_name, name_len: 5, .. };
+    bufs.publish_input.structural_cases[1] = |canonical_publish|::PublishedStructuralCase {
+        id: 5,
+        name_start: count_name,
+        name_len: 5,
+        field_count: 1,
+        ..
+    };
+    bufs.publish_input.structural_case_count = 2;
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1,
+        result: |scalar_body|::ScalarValue { id: 1, scalar_type: word },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 42,
+        ..
+    };
+    bufs.publish_input.op_count = 1;
+    bufs.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+        field_id: 7,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: 1,
+        ..
+    };
+    bufs.publish_input.record_field_init_count = 1;
+    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 2, 1, 5, 0, 1) == 1);
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 1;
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: key,
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        structural_place_count: 1,
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    bufs.publish_input.machine_count = 1;
+    require_ok(admit(bufs));
+    bufs.publish_input.struct_ops[0].id_a = 3;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_ops[0].id_a = 6;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_ops[0].id_a = 5;
+    bufs.publish_input.record_field_inits[0].field_id = 3;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.record_field_inits[0].field_id = 7;
+    bufs.publish_input.ops[0].result.scalar_type = |scalar_body|::signed_type(64);
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.ops[0].result.scalar_type = word;
+    bufs.publish_input.struct_ops[0].id_a = 3;
+    bufs.publish_input.struct_ops[0].count_a = 0;
+    bufs.publish_input.struct_ops[0].op_tag = |structural|::OP_ESTABLISH_SCALAR_CASE;
+    bufs.publish_input.record_field_init_count = 0;
+    require_ok(admit(bufs));
+}

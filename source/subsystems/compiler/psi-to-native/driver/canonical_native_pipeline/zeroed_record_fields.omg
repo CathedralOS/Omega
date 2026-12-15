@@ -309,7 +309,8 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
-        !in_acyclic_entry || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD) || op.callee != 0u64 -> rejected,
+        !in_acyclic_entry || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
+            rejected,
         op.left > locals.array_extents.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, result_type, dest, out_input),
         locals.array_extents[op.left - 1] != 0 -> rejected,
@@ -322,6 +323,13 @@ public machine lower(
                 }
             }
         },
+        // These sum homes have no observable reads, claims, cleanup machine
+        // or escaping path. Keep every payload producer and its effects.
+        |body|::case_constructor(op.kind) ->
+            FieldStep {
+                ok: unit && op.right != 0 && op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start,
+                next_dest: dest
+            },
         op.kind == |structural|::OP_ESTABLISH_RECORD -> {
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
