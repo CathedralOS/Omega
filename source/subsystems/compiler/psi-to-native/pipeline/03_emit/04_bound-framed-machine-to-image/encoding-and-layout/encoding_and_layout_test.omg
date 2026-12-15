@@ -2135,3 +2135,317 @@ public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
     let ok_movz64_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xd2c0_0020u32);
     require_true(!ok_movz64_hw2.is_barrier);
 }
+
+public machine test_branch_relaxation_and_patching_fail_closed()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let zero_inst: |br|::InstRow = |br|::InstRow {
+        inst_id: 1u64,
+        offset: 0u64,
+        byte_len: 1u64,
+        branch_kind: |br|::BRANCH_NONE,
+        target_block: 0u64,
+        fallthrough_block: 0u64,
+        target_offset: 0u64,
+        fallthrough_offset: 0u64,
+        displacement: 0i64
+    };
+    let zero_off: |br|::BlockOffsetEntry = |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 };
+
+    // 1. reflow_function rejects duplicate block IDs.
+    mutable dup_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 0u64,
+            byte_count: 1u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 1u64,
+            byte_count: 1u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable two_insts: [|br|::InstRow; 2] = [zero_inst, zero_inst];
+    mutable two_offs: [|br|::BlockOffsetEntry; 2] = [zero_off, zero_off];
+    require_true(!|br|::reflow_function(@mutable dup_blocks[..], 2u64, @mutable two_insts[..], @mutable two_offs[..]).some);
+
+    // 2. reflow_function rejects unknown branch_kind (99u8).
+    mutable one_blk: [|br|::BlockLayout; 1] = [|br|::BlockLayout { block_id: 1u64, offset: 0u64, byte_count: 2u64, inst_start: 0u64, inst_len: 1u64 }];
+    mutable bad_kind_inst: [|br|::InstRow; 1] = [|br|::InstRow { inst_id: 1u64, offset: 0u64, byte_len: 2u64, branch_kind: 99u8, target_block: 1u64, fallthrough_block: 1u64, target_offset: 0u64, fallthrough_offset: 0u64, displacement: 0i64 }];
+    mutable one_off: [|br|::BlockOffsetEntry; 1] = [zero_off];
+    require_true(!|br|::reflow_function(@mutable one_blk[..], 1u64, @mutable bad_kind_inst[..], @mutable one_off[..]).some);
+
+    // 3. reflow_function rejects 2B short conditional branch whose displacement exceeds i8.
+    mutable short_oob_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 132u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable short_oob_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 2u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    mutable three_offs: [|br|::BlockOffsetEntry; 3] = [zero_off, zero_off, zero_off];
+    require_true(!|br|::reflow_function(@mutable short_oob_blocks[..], 3u64, @mutable short_oob_insts[..], @mutable three_offs[..]).some);
+
+    // 4. elide_fallthrough_jumps rejects out-of-bounds prev.inst_start with RELAX_ERR_OVERFLOW.
+    mutable oob_start_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 9u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 0u64,
+            byte_count: 1u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 4u64,
+        rule_evaluations: 16u64,
+        candidates: 16u64,
+        validation_steps: 16u64,
+        commits: 16u64
+    };
+    let elide_oob: |br|::RelaxOutcome = |br|::elide_fallthrough_jumps(
+        @mutable oob_start_blocks[..],
+        2u64,
+        @mutable two_insts[..],
+        @mutable two_offs[..],
+        budget
+    );
+    require_true(elide_oob.status == |br|::RELAX_ERR_OVERFLOW);
+
+    // 5. widen_and_patch_branches rejects unknown arch, duplicate block IDs, and OOB block spans.
+    mutable ep: [u64; 1] = [0u64];
+    let bad_arch: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        99u8,
+        @mutable one_blk[..],
+        1u64,
+        @mutable two_insts[..],
+        1u64,
+        @mutable ep[..],
+        0u64,
+        @mutable one_off[..]
+    );
+    require_true(bad_arch.status == |bp|::PATCH_UNSUPPORTED_ARCH);
+
+    let dup_patch: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable dup_blocks[..],
+        2u64,
+        @mutable two_insts[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(dup_patch.status == |bp|::PATCH_DUPLICATE_BLOCK);
+
+    let oob_span_patch: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable oob_start_blocks[..],
+        2u64,
+        @mutable two_insts[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(oob_span_patch.status == |bp|::PATCH_OVERFLOW);
+
+    // 6. widen_and_patch_branches rejects out-of-order widening insertion offsets.
+    mutable ooo_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 200u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 400u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable ooo_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 200u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 3u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 1u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    let ooo_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable ooo_blocks[..],
+        3u64,
+        @mutable ooo_insts[..],
+        3u64,
+        @mutable ep[..],
+        0u64,
+        @mutable three_offs[..]
+    );
+    require_true(ooo_res.status == |bp|::PATCH_OVERFLOW);
+
+    // 7. widen_and_patch_branches rejects out-of-range x86 2B jump and unaligned AArch64 jump.
+    mutable jmp_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 140u64,
+            byte_count: 1u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable x86_short_jmp: [|br|::InstRow; 2] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    let bad_x86_jmp: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable jmp_blocks[..],
+        2u64,
+        @mutable x86_short_jmp[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(bad_x86_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
+
+    mutable a64_jmp_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 4u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 6u64,
+            byte_count: 4u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable a64_jmp: [|br|::InstRow; 2] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    let bad_a64_jmp: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_AARCH64,
+        @mutable a64_jmp_blocks[..],
+        2u64,
+        @mutable a64_jmp[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(bad_a64_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
+}
