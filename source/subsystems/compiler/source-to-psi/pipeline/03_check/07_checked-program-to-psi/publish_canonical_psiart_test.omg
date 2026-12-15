@@ -1937,23 +1937,22 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_borrowed_direct_call_lends_a_field(
-    bufs: @mutable CanonicalPsiartTestBufs
-)
-    satisfies PublishCanonicalPsiartTests::run
+machine record_pair(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    program: @mutable |lowered_ir|::LoweredProgram,
+    access: u32
+) -> u32
     crashes? Trap
 {
-    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
-    mutable typed: |typed_table|::TypedSyntaxSideTable;
-    mutable program: |lowered_ir|::LoweredProgram;
-    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let inner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
-    let code: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, inner, "code");
-    let outer: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
-    let payload: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, outer, "payload");
+    build_constant_add_program(resolved, typed, program);
+    let inner: u32 = declare_symbol(resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
+    let code: u32 = declare_symbol(resolved, |resolved_table|::KIND_FIELD, inner, "code");
+    let outer: u32 = declare_symbol(resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
+    let payload: u32 = declare_symbol(resolved, |resolved_table|::KIND_FIELD, outer, "payload");
     let child: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, inner, 0, 0);
     let parent: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, outer, 0, 0);
-    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_SHARED, 0);
+    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, access, 0);
     require_ok(inner > 0 && (inner as u64) <= program.records.length && outer > 0 && (outer as u64) <= program.records.length);
     require_ok(code > 0 && (code as u64) <= typed.sym_types.length && payload > 0 && (payload as u64) <= typed.sym_types.length);
     typed.sym_types[(code - 1) as u64] = |typed_table|::TYPE_U64;
@@ -1963,6 +1962,20 @@ public machine test_borrowed_direct_call_lends_a_field(
     program.fields[0] = |lowered_ir|::SourceField { symbol: payload, type_id: child, .. };
     program.fields[1] = |lowered_ir|::SourceField { symbol: code, type_id: |typed_table|::TYPE_U64, .. };
     program.field_count = 2;
+    borrow
+}
+
+public machine test_borrowed_direct_call_lends_a_field(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let borrow: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_SHARED);
+    let child: u32 = program.fields[0].type_id;
     let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "observe");
     let view: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, child, |typed_table|::REF_ACCESS_SHARED, 0);
     _ = |lowered_ir|::append_local(@mutable program, 100, borrow, true, false);
@@ -2017,23 +2030,13 @@ public machine test_record_parameters_publish_child_storage_once(
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
-    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let inner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
-    let code: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, inner, "code");
-    let outer: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
-    let payload: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, outer, "payload");
-    let child: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, inner, 0, 0);
-    let parent: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, outer, 0, 0);
-    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_MUTABLE, 0);
-    require_ok(inner > 0 && (inner as u64) <= program.records.length && outer > 0 && (outer as u64) <= program.records.length);
-    require_ok(code > 0 && (code as u64) <= typed.sym_types.length && payload > 0 && (payload as u64) <= typed.sym_types.length);
-    typed.sym_types[(code - 1) as u64] = |typed_table|::TYPE_U64;
-    typed.sym_types[(payload - 1) as u64] = child;
-    program.records[(outer - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[(inner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 1, count: 1 };
-    program.fields[0] = |lowered_ir|::SourceField { symbol: payload, type_id: child, .. };
-    program.fields[1] = |lowered_ir|::SourceField { symbol: code, type_id: |typed_table|::TYPE_U64, .. };
-    program.field_count = 2;
+    let borrow: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_MUTABLE);
+    let child: u32 = program.fields[0].type_id;
+    let parent: u32 = |typed_table|::type_data_a(@typed.pool, borrow);
+    let inner: u32 = |typed_table|::type_data_a(@typed.pool, child);
+    let payload: u32 = program.fields[0].symbol;
+    let code: u32 = program.fields[1].symbol;
+    require_ok(inner > 0 && (inner as u64) <= program.records.length && (inner as u64) <= resolved.multiplicity.length);
     _ = |lowered_ir|::append_local(@mutable program, 100, borrow, true, false);
     _ = |lowered_ir|::append_local(@mutable program, 101, child, true, false);
     program.machines[0].local_count = 2;

@@ -1045,7 +1045,7 @@ machine emit_place(
                         b == 0 || b > slot -> invalid,
                         _ -> {
                             let source: u64 = b - 1;
-                            let place: u64 = |projection|::whole(workspace.value_places[source]);
+                            let place: |projection|::Place = workspace.value_places[source];
                             let record: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_DATA;
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
@@ -1053,10 +1053,10 @@ machine emit_place(
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
-                            transition fresh && program.insts[source].type_id == local.type_id && place != 0 && workspace.local_places[a - 1].id == 0 {
+                            transition fresh && program.insts[source].type_id == local.type_id && place.id != 0 && workspace.local_places[a - 1].id == 0 {
                                 false -> invalid,
                                 true -> {
-                                    workspace.local_places[a - 1] = workspace.value_places[source];
+                                    workspace.local_places[a - 1] = place;
                                     state
                                 }
                             }

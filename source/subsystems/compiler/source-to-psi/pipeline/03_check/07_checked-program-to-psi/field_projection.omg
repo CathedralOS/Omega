@@ -197,10 +197,11 @@ public machine lend(
                 }
             };
             let root: u64 = path.root;
+            let count: u64 = path.count;
             let first: u64 = input.path_seg_count;
             transition {
-                !valid || root >= slot || root >= values.length || path.count > 16 -> invalid,
-                first > input.path_segs.length || path.count > input.path_segs.length - first -> invalid,
+                !valid || root >= slot || root >= values.length || count > 16 -> invalid,
+                first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,
                 _ -> {
                     let base: |ir|::LoweredInst = program.insts[root];
                     let local: u64 = base.arg_a as u64;
@@ -210,13 +211,13 @@ public machine lend(
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
                         program.locals[local - 1].type_id != base.type_id -> invalid,
                         access == |tags|::ACCESS_MUTABLE_BORROW && !writable(typed, program.locals[local - 1]) -> invalid,
-                        !append_path(@path, input, path.count, false) -> invalid,
+                        !append_path(@path, input, count, false) -> invalid,
                         _ -> Place {
                                 id: place,
                                 storage: map.ids[key],
                                 access: access,
                                 first_seg: first as u32,
-                                seg_count: path.count as u32
+                                seg_count: count as u32
                             }
                     }
                 }
