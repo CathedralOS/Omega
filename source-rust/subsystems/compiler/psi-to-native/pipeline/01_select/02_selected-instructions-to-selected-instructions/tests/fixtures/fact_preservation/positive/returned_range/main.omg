@@ -1,0 +1,73 @@
+// A value below 256 cannot share a set bit with salt shifted left by eight.
+// The wider callee can return 256, so its caller must retain the intersection.
+machine bounded(
+    word: u64
+) -> u64
+    ensures result <= 255
+{
+    transition word <= 255 {
+        true -> word,
+        false -> 0
+    }
+}
+
+machine wider(
+    word: u64
+) -> u64
+    ensures result <= 256
+{
+    transition word <= 256 {
+        true -> word,
+        false -> 0
+    }
+}
+
+machine mix(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition {
+        _ -> (bounded(word) & (salt << 8)) ^ salt
+    }
+}
+
+machine control(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition {
+        _ -> (wider(word) & (salt << 8)) ^ salt
+    }
+}
+
+public trait ReturnRangeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies ReturnRangeTests::run
+    crashes? Trap
+{
+    transition mix(255, 23) == 23 && mix(256, 1) == 1 && control(256, 1) == 257 && control(255, 23) == 23 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

@@ -841,16 +841,19 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
     );
 }
 
-#[test]
-fn selected_value_ranges_seed_aegraph_and_without_selected_drops_them() {
-    use SelectedInstructionKind as Kind;
-    let target = NativeTarget::linux_x64();
+fn extend_byte_then_invert(
+    target: NativeTarget,
+) -> (
+    SelectedFunction,
+    ValidatedTargetRegisterEnvironment,
+    SelectedConstraintKeys,
+    RegisterClassId,
+) {
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
 
     // v1 = ZeroExtendU8(v0); v2 = BitwiseNotI64(v1).
-    // When SelectedValueRanges proves v0 in [0, 200], aegraph elides ZeroExtendU8.
     let body = [ENode::Zext(EClassId(0), 8), ENode::Not(EClassId(1))]
         .into_iter()
         .enumerate()
@@ -865,16 +868,67 @@ fn selected_value_ranges_seed_aegraph_and_without_selected_drops_them() {
             .unwrap()
         })
         .collect();
-    let (mut function, environment, keys, class) =
-        tests::build_single_block_fn(target, 1, 2, body, VirtualRegisterId(2));
-    let selected_ranges = selected_instructions::SelectedValueRanges {
+    tests::build_single_block_fn(target, 1, 2, body, VirtualRegisterId(2))
+}
+
+fn selected_input_range(upper: i128) -> selected_instructions::SelectedValueRanges {
+    selected_instructions::SelectedValueRanges {
         register_ranges: std::sync::Arc::from([(
             VirtualRegisterId(0),
-            operation_evidence::value_ranges::ValueRange::new(0, 200).unwrap(),
+            operation_evidence::value_ranges::ValueRange::new(0, upper).unwrap(),
         )]),
         block_offsets: std::sync::Arc::from([]),
         block_entries: std::sync::Arc::from([]),
+    }
+}
+
+#[test]
+fn baseline_graph_uses_selected_ranges_only_when_the_word_fits() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    use std::sync::Arc;
+
+    let target = NativeTarget::linux_x64();
+    let normalize = |upper| {
+        let (function, environment, _, _) = extend_byte_then_invert(target);
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = target;
+        plan.entry = function.machine;
+        plan.contracts = Arc::new(
+            selected_instructions::SelectedProgramContracts::default().with_selected_value_ranges(
+                vec![(function.machine, Arc::new(selected_input_range(upper)))],
+            ),
+        );
+        plan.functions = vec![function].into();
+        let mut program = selected_instructions::SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+        };
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut program,
+            &environment,
+            &optimization_core::OptimizationSelections::default(),
+        )
+        .unwrap();
+        let normalized = program.plan.function(program.plan.entry).unwrap();
+        selected_instructions::verify_selected_function_invariants(normalized).unwrap();
+        normalized.blocks[0]
+            .instructions
+            .iter()
+            .map(|row| row.kind)
+            .collect::<Vec<_>>()
     };
+    // The first value outside a byte, 256, must still become zero before NOT.
+    assert_eq!(normalize(256), [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+    assert_eq!(normalize(255), [Kind::BitwiseNotI64]);
+}
+
+#[test]
+fn selected_value_ranges_seed_aegraph_and_without_selected_drops_them() {
+    use SelectedInstructionKind as Kind;
+    let (mut function, environment, keys, class) =
+        extend_byte_then_invert(NativeTarget::linux_x64());
+    let selected_ranges = selected_input_range(200);
     let entry_ranges = crate::aegraph::EntryRanges::with_selected(&selected_ranges);
     assert!(entry_ranges.without_selected().is_none());
     let changed = optimize_function_aegraph(
