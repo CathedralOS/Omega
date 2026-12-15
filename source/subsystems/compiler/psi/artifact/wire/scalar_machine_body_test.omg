@@ -179,7 +179,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     mutable output: [u8; 512];
     mutable args: [u64; 0];
     mutable params: [|body|::ScalarValue; 0];
-    require_true(!|body|::write_block(@params[..], @operations[..], @args[..], @mutable output[..], 0, table.rows[0]).ok);
+    require_true(!|body|::write_block(@params[..], @operations[..], @args[..], @mutable output[..], 0, table.rows[0], |body|::BooleanGuard { .. }).ok);
 
     // A declared empty write frame still cannot authorize the trapping site.
     mutable explicit: [u8; 472];

@@ -625,6 +625,38 @@ public data CanonicalPublishResult [copy] {
     fingerprint: [u8; 32];
 }
 
+// The declared mask is unchanged. Only independently impossible branch
+// arms can carry a crash absent from that mask.
+public machine guarded_crash_sites(
+    input: @CanonicalPublishInput,
+    body: |scalar|::ScalarBodyResult,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || input.op_count > input.ops.length -> false,
+        _ -> {
+            let block: |scalar|::ScalarBlock = input.blocks.rows[body.first_block + remaining - 1];
+            let covered: bool = match block.exit {
+                |scalar|::ScalarExit::Crash { cause,.. } ->
+                    |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard(
+                        @input.blocks,
+                        @body,
+                        @input.ops[..input.op_count],
+                        block.id
+                    ).value != 0,
+                _ -> true
+            };
+            match covered {
+                true -> guarded_crash_sites(input, body, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine reset_publish_input(
     input: @mutable CanonicalPublishInput
 ) {
@@ -10554,7 +10586,25 @@ machine encode_semantic_module(
                     _ -> {
                         let ext_idx: u64 = find_external_exit_for_slot(input, block_slot, 0u64);
                         let bext_idx: u64 = find_block_ext_for_slot(input, spec, block_slot);
+                        let missing_route: bool = match row.exit {
+                            |scalar|::ScalarExit::Crash { cause,.. } -> !|scalar|::declared_crash(spec.promises.crash_mask, cause),
+                            _ -> false
+                        };
+                        let guard: |scalar|::BooleanGuard = match section == BLOCK_SECTION_BODY && missing_route {
+                            false -> |scalar|::BooleanGuard { .. },
+                            true -> {
+                                let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
+                                    first_block: spec.first_block,
+                                    block_count: spec.block_count,
+                                    entry_block: spec.entry_block,
+                                    ..
+                                };
+                                |scalar|::impossible_crash_guard(@input.blocks, @body, @input.ops[..input.op_count], row.id)
+                            }
+                        };
                         let next: |codec_bytes|::WriteResult = match {
+                            section == BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || block_has_struct_ops(input, first, n, 0)) ->
+                                fail,
                             section == BLOCK_SECTION_SUMMARY -> write_summary_calls(input, out, offset, first, n, 0),
                             section == BLOCK_SECTION_BEHAVIOR -> {
                                 let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, out, offset, row.id, first, n, 0);
@@ -10674,7 +10724,8 @@ machine encode_semantic_module(
                                             @input.args[0..input.arg_count],
                                             out,
                                             offset,
-                                            row
+                                            row,
+                                            guard
                                         );
                                         match w_blk.ok && ext_idx < input.external_exit_count {
                                             false -> w_blk,
