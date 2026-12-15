@@ -77,26 +77,44 @@ In the Omega worker, run `mbx test -p terminal-interpreter --lib process_exit_re
 
 For a byte-backed claim, require `exit-bytes=checked` on each control replay. The process-exit reader begins at the artifact header and walks the preceding tables. Match the entry and both exit declarations to the installed code. Never search for an ID in a byte string or take an offset from the producer. Change the requirement in every copy of the executable while keeping the reports fixed. Require rejection even though the images are still identical to one another.
 
-To isolate a wire refusal before rebuilding the full gate, set `IMAGE` to one actual saved artifact. This check compiles only the standalone reader in a fresh directory with the proof repository’s Lean toolchain. The diagnostic reads from byte zero and prints the first failure. It issues no certificate.
+## Distinguish an empty table from a failed read
+
+Set `IMAGE` to an absolute path to a saved artifact. Use a proof revision with `ExitWire.readCatalog`. For a batch, append the other paths to the last line. The reader compiles once, checks every file and reports failures without dropping later files. Any refusal makes the batch fail. This diagnostic issues no certificate.
 
 ```bash
-cd "$PROOFS/soundness/synchronization"
-trial=$(mktemp -d)
-timeout 60 lean -DwarningAsError=true -o "$trial/PsiExitBytes.olean" PsiExitBytes.lean </dev/null || exit 1
-cat >"$trial/ReadExit.lean" <<'LEAN'
+check_psi_boundary_tables() (
+  set -eu
+  cd "$PROOFS/soundness/synchronization"
+  trial=$(mktemp -d)
+  timeout 60 lean -DwarningAsError=true -o "$trial/PsiExitBytes.olean" PsiExitBytes.lean </dev/null
+  cat >"$trial/ReadTables.lean" <<'LEAN'
 import PsiExitBytes
 open Omega.Synchronization.Compiler.ExitWire
 def main (args : List String) : IO UInt32 := do
-  let [file] := args | throw (IO.userError "Expected one saved image")
-  let b ← IO.FS.readBinFile file
-  match readDeclarations.run ⟨b, 0, b.size, 0⟩ with
-  | .ok (d, _) => IO.println (repr d); return 0
-  | .error reason => IO.eprintln reason; return 1
+  if args.isEmpty then throw (IO.userError "Expected at least one saved image")
+  let mut failed := false
+  for file in args do
+    try
+      let b ← IO.FS.readBinFile file
+      match readCatalog.run ⟨b, 0, b.size, 0⟩ with
+      | .ok (.empty entry pos, _) => IO.println s!"{file} empty entry={entry} count-offset={pos}"
+      | .ok (.exits d, _) => IO.println s!"{file} exits {repr d}"
+      | .error reason => IO.eprintln s!"{file} {reason}"; failed := true
+    catch error =>
+      IO.eprintln s!"{file} {error}"
+      failed := true
+  return if failed then 1 else 0
 LEAN
-LEAN_PATH="$trial" timeout 60 lean -DwarningAsError=true --run "$trial/ReadExit.lean" "$IMAGE" </dev/null
+  LEAN_PATH="$trial" timeout 60 lean -DwarningAsError=true --run "$trial/ReadTables.lean" "$@" </dev/null
+)
+check_psi_boundary_tables "$IMAGE"
 ```
 
-The Dijkstra binary heap sample exercises the primitive before the public use in the projected code. A positive decode must give the same `publicId` and `requirement` with a distinct `primitive`. A changed primitive requirement must fail. Check `--psi-mandatory` with the compiler for the actual mutation test. A successful prefix decode cannot justify a later instruction, an offered provider or a local grant.
+Use `samples/programs/basics/standalone` as an empty-table witness. Require `boundary-table=empty` from independent control replay on both installations. Confirm that the physical count is zero, the proof scope lists no boundary IDs and there are no slots, offers or bindings. Keep checking atomic operations and other synchronization effects separately.
+
+Keep those reports fixed and replace the published, direct and saved images together. Try unreadable bytes, a changed entry, a real exit program, then the exit program with the boundary count and following four bytes cleared. The earlier scope references must still prevent an empty result. Exercise synthetic graphs separately from artifact admission. A graph comparison alone cannot earn executable coverage.
+
+The Dijkstra binary heap sample exercises the primitive before the public use in the projected code. For this exit image a positive decode must give the same `publicId` and `requirement` with a distinct `primitive`. A changed primitive requirement must fail. Check `--psi-mandatory` with the compiler for the actual mutation test. A successful prefix decode cannot justify a later instruction, an offered provider or a local grant.
 
 If the reader stops at an unsupported table, identify the first unsupported field in the wire schema. Verify a reader for that field and check that the next field begins at the right position in two independently built images. Include a truncated input and an unsupported variant. Compare the resulting coverage with the earlier control result. A program can pass a projection check while its byte-level coverage remains open.
 
