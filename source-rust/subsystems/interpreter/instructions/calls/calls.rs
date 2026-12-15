@@ -1114,12 +1114,11 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.account.as_ref(),
             recycled_slab,
         )?;
-        let caller = self.suspend_with_values(
+        self.suspend_with_values(
             SuspendedCallResult::Scalar(operation.result.expect_scalar().id),
             Vec::new(),
             values,
         )?;
-        caller.next_operation += 1;
         self.structural_values = RuntimeRows::new(self.account.as_ref());
         self.live_affine_frontier = crate::SortedIdSet::new();
         self.live_claims = crate::SortedIdMap::new();
