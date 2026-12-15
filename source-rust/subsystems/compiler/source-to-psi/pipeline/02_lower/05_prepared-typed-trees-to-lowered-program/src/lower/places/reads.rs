@@ -549,11 +549,10 @@ impl<'a> Lowering<'a> {
         Ok((source, field, length))
     }
 
-    fn measured_byte_view_length(
-        &mut self,
-        at: &Located,
-        source: SourceOrigin,
-    ) -> Checked<(Option<semantic_vocabulary::StructuralFieldId>, ValueId)> {
+    // A byte observation also reads each descriptor on the way to its
+    // operand. Measure those after the selectors have been evaluated and
+    // before forming the inner length's own runtime-index obligations.
+    fn measure_byte_view_path(&mut self, at: &Located, source: SourceOrigin) -> Checked<()> {
         if !matches!(
             self.record_type(at.record)?.shape,
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -563,6 +562,15 @@ impl<'a> Lowering<'a> {
         ) {
             return Err(self.internal("a byte observation has no byte descriptor"));
         }
+        self.measure_indexed_views(at.root, &at.path, source)
+    }
+
+    fn measured_byte_view_length(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<(Option<semantic_vocabulary::StructuralFieldId>, ValueId)> {
+        self.measure_byte_view_path(at, source)?;
         self.collection_length_value(at, source)
     }
 
@@ -572,15 +580,7 @@ impl<'a> Lowering<'a> {
         source: SourceOrigin,
     ) -> Checked<terminal_psi::control_flow::ByteSequenceOperand> {
         use terminal_psi::control_flow::ByteSequenceOperand;
-        if !matches!(
-            self.record_type(at.record)?.shape,
-            StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                access: None
-                    | Some(StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
-            })
-        ) {
-            return Err(self.internal("a byte observation has no byte descriptor"));
-        }
+        self.measure_byte_view_path(at, source)?;
         let (source, field, length) = self.collection_length_at(at, source)?;
         Ok(match field {
             Some(field) => ByteSequenceOperand::Field {

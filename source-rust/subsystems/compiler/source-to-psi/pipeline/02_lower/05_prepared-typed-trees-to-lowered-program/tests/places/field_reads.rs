@@ -21,6 +21,38 @@ use terminal_psi::{
     TerminalIdentityIndex, TerminalMachine, Terminator,
 };
 
+#[test]
+fn nested_byte_reads_measure_the_outer_view_before_the_byte_descriptor() {
+    let source = r"
+        data Receiver<'a> { arguments: @'a[@'a[u8]]; }
+        machine first(receiver: @Receiver) -> bool {
+            receiver.arguments.length > 0 &&
+            receiver.arguments[0].length > 0 &&
+            receiver.arguments[0][0] == 45u8
+        }";
+    Program::of(source).judged(|_| {}).accepted();
+
+    // Measuring a descriptor does not prove that an element exists.
+    for guard in [
+        "receiver.arguments.length > 0 &&",
+        "receiver.arguments[0].length > 0 &&",
+    ] {
+        let unguarded = source.replace(guard, "");
+        Program::of(&unguarded).judged(|_| {}).rejected();
+    }
+}
+
+#[test]
+fn byte_equality_measures_the_selected_element_of_each_view() {
+    Program::of(
+        "machine equal(args: @[@[u8]], index: u64) -> bool {
+            index < args.length && args[index] == args[0]
+        }",
+    )
+    .judged(|_| {})
+    .accepted();
+}
+
 /// The read `machine` returns, as `(place, path)`.
 fn returned_read(machine: &TerminalMachine) -> (PlaceId, Vec<StructuralPathSegment>) {
     let value = returned(machine);
