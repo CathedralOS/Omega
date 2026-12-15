@@ -1,11 +1,13 @@
 // End-to-end pure-Omega compiler pipeline:
 // Omega source text -> Stage 00-07 `source-to-psi` canonical sealed `PSIART` v4
-// (`PSITERM\0`) -> `psi-to-native/driver/saved_psi_to_native` native executable
-// image (ELF64 Linux x86-64/ARM64, PE64 Windows x86-64, signed Mach-O macOS ARM64).
+// (`PSITERM\0`) -> `psi-to-native/driver/canonical_native_pipeline` (Stages 00-04)
+// native executable image (ELF64 Linux x86-64/ARM64, PE64 Windows x86-64/ARM64,
+// Mach-O macOS x86-64/ARM64).
 
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as source_to_psi;
 use {psi_artifact_codec}/closed_module.omg;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 
 public const STATUS_OK: u8 = 0u8;
 public const STATUS_SOURCE_TO_PSI_FAILED: u8 = 1u8;
@@ -17,13 +19,13 @@ public data SourceToNativeWorkspace {
     frontend: |source_to_psi|::Stage06Workspace;
     canonical_publish: |source_to_psi|::CanonicalPsiartWorkspace;
     psiart_bytes: [u8; 16384];
-    backend: |saved_psi|::SavedPsiCompileWorkspace;
+    backend: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
 }
 
 public data SourceToNativeResult [copy] {
     status: u8;
     psi_error_code: u8;
-    native_status: u8;
+    native_status: u32;
     psiart_byte_length: u64;
     entry_machine_id: u64;
     machine_count: u64;
@@ -44,7 +46,7 @@ machine failed_source_to_psi(
     SourceToNativeResult {
         status: STATUS_SOURCE_TO_PSI_FAILED,
         psi_error_code: psi_error_code,
-        native_status: 0u8,
+        native_status: 0u32,
         psiart_byte_length: 0u64,
         entry_machine_id: 0u64,
         machine_count: 0u64,
@@ -77,28 +79,28 @@ public machine compile_omega_source_to_native_executable(
         true -> failed_source_to_psi(pub_res.error_code, selected_profile),
         false -> {
             let written_bytes: u64 = pub_res.written;
-            let native_res: |saved_psi|::CompiledNativeImage = |saved_psi|::compile_saved_psi_to_native_executable(
+            let native_res: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
                 @workspace.psiart_bytes[0u64..written_bytes],
                 |closed_module|::default_load_limits(),
                 selected_profile,
                 @mutable workspace.backend,
                 image_output
             );
-            let final_status: u8 = match native_res.status == |saved_psi|::COMPILE_OK {
+            let final_status: u8 = match native_res.admitted && native_res.failed_stage == |canonical_native|::STAGE_NONE {
                 true -> STATUS_OK,
                 false -> STATUS_PSI_TO_NATIVE_FAILED
             };
             SourceToNativeResult {
                 status: final_status,
                 psi_error_code: 0u8,
-                native_status: native_res.status,
+                native_status: native_res.status_code,
                 psiart_byte_length: written_bytes,
                 entry_machine_id: pub_res.entry_machine_id,
                 machine_count: pub_res.machine_count,
                 target_profile: native_res.target_profile,
                 object_format: native_res.object_format,
                 architecture: native_res.architecture,
-                lowered_operation_count: native_res.lowered_operation_count,
+                lowered_operation_count: native_res.abstract_operation_count,
                 text_byte_length: native_res.text_byte_length,
                 text_file_offset: native_res.text_file_offset,
                 entry_address: native_res.entry_address,

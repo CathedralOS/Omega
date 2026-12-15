@@ -1,9 +1,9 @@
 // End-to-end positive and negative twin tests compiling real Omega source text
 // through Stage 00-07 (`source-to-psi` canonical sealed `PSIART` v4) and
-// `psi-to-native/driver/saved_psi_to_native` into native executable images.
+// `psi-to-native/driver/canonical_native_pipeline` (Stages 00-04) into native
+// executable images.
 
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use source_to_native.omg as pipeline;
 use canonical_thirteen_stage.omg as canonical_thirteen;
@@ -21,7 +21,6 @@ use {build_inputs_package_selection_and_generated}/package_selection_and_contrac
 
 public data SourceToNativeTestBuffers {
     workspace: |pipeline|::SourceToNativeWorkspace;
-    canonical_backend: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     application_workspace: |application|::Workspace;
     retained: |application|::SharedPsi;
     image_output: [u8; 65536];
@@ -194,7 +193,7 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     );
     require_ok(bad_target.status == |pipeline|::STATUS_PSI_TO_NATIVE_FAILED);
     require_ok(bad_target.psiart_byte_length > 0u64);
-    require_ok(bad_target.native_status == |saved_psi|::COMPILE_ERR_UNSUPPORTED_TARGET);
+    require_ok(bad_target.native_status == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
     require_ok(bad_target.image_byte_length == 0u64);
 }
 
@@ -623,7 +622,7 @@ public machine test_thirteen_stage_canonical_source_to_native_pipeline(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(linux_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -643,7 +642,7 @@ public machine test_thirteen_stage_canonical_source_to_native_pipeline(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(macos_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -657,7 +656,7 @@ public machine test_thirteen_stage_canonical_source_to_native_pipeline(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(bad_target.status == |canonical_thirteen|::THIRTEEN_STAGE_BACKEND_FAILED);
@@ -680,7 +679,7 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(linux_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -693,7 +692,7 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(macos_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -706,7 +705,7 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(windows_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -719,7 +718,7 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(linux_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -732,7 +731,7 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(macos_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
@@ -745,7 +744,7 @@ public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
         @mutable buffers.workspace.frontend,
         @mutable buffers.workspace.canonical_publish,
         @mutable buffers.workspace.psiart_bytes[..],
-        @mutable buffers.canonical_backend,
+        @mutable buffers.workspace.backend,
         @mutable buffers.image_output[..]
     );
     require_ok(windows_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
