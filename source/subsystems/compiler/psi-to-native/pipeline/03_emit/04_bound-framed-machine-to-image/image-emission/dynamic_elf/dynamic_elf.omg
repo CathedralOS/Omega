@@ -15,9 +15,10 @@ public const ARCH_AARCH64: u32 = 1u32;
 public const ARCH_WASM32: u32 = 2u32;
 public const ARCH_WASM64: u32 = 3u32;
 
-public const ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP: u32 = 0u32;
-public const ORCHESTRATION_OWNER_ELF: u32 = 1u32;
-public const ORCHESTRATION_OWNER_PRODUCTION_BRIDGE: u32 = 2u32;
+public const ORCHESTRATION_OWNER_NONE: u32 = 0u32;
+public const ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP: u32 = 1u32;
+public const ORCHESTRATION_OWNER_ELF: u32 = 2u32;
+public const ORCHESTRATION_OWNER_PRODUCTION_BRIDGE: u32 = 3u32;
 
 public const STATUS_OK: u32 = 0u32;
 public const STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN: u32 = 1u32;
@@ -81,12 +82,12 @@ public machine validate_dynamic_elf_image_emission(
     match check.fragment_replay_valid {
         false -> STATUS_FRAGMENT_REPLAY_FAILED,
         _ -> {
-            match check.entry_preparation_valid {
-                false -> STATUS_ENTRY_PREPARATION_FAILED,
+            let target_status: u32 = validate_dynamic_elf_target(check.target_check);
+            match target_status != STATUS_OK {
+                true -> target_status,
                 _ -> {
-                    let target_status: u32 = validate_dynamic_elf_target(check.target_check);
-                    match target_status != STATUS_OK {
-                        true -> target_status,
+                    match check.entry_preparation_valid {
+                        false -> STATUS_ENTRY_PREPARATION_FAILED,
                         _ -> {
                             match check.terminal_image_valid {
                                 false -> STATUS_TERMINAL_IMAGE_VALIDATION_FAILED,
@@ -142,7 +143,7 @@ public machine dynamic_elf_orchestration_owner(
                         true -> ORCHESTRATION_OWNER_ELF,
                         _ -> {
                             match target_valid {
-                                true -> STATUS_OK,
+                                true -> ORCHESTRATION_OWNER_NONE,
                                 _ -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE
                             }
                         }

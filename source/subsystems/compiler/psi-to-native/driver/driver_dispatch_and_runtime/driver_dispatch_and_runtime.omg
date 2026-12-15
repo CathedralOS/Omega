@@ -23,6 +23,7 @@ public const PRODUCE_REFUSE_CONTAINED_COMPONENTS: u64 = 5u64;
 public const PRODUCE_REFUSE_MISSING_RUNTIME_ENTRY: u64 = 6u64;
 public const PRODUCE_REFUSE_PRODUCER_AUTH_REQUIRED: u64 = 7u64;
 public const PRODUCE_REFUSE_WASM_COHORT_UNSUPPORTED: u64 = 8u64;
+public const PRODUCE_REFUSE_UNKNOWN_ENGINE: u64 = 9u64;
 
 public const ADMIT_ENTRY_SHARED_LIBRARY_NONE: u64 = 0u64;
 public const ADMIT_ENTRY_REFUSE_MISSING_ROOT: u64 = 1u64;
@@ -108,19 +109,23 @@ public machine decide_produce_route(
                             }
                     },
                 false ->
-                    match !is_authorized {
-                        true -> PRODUCE_REFUSE_PRODUCER_AUTH_REQUIRED,
-                        false ->
-                            match is_wasm_target {
-                                true ->
-                                    match is_cohort {
-                                        true -> PRODUCE_REFUSE_WASM_COHORT_UNSUPPORTED,
-                                        false -> PRODUCE_ROUTE_WASM_IMAGE
-                                    },
+                    match engine_kind == ENGINE_NATIVE {
+                        false -> PRODUCE_REFUSE_UNKNOWN_ENGINE,
+                        true ->
+                            match !is_authorized {
+                                true -> PRODUCE_REFUSE_PRODUCER_AUTH_REQUIRED,
                                 false ->
-                                    match is_cohort {
-                                        true -> PRODUCE_ROUTE_NATIVE_COHORT,
-                                        false -> PRODUCE_ROUTE_NATIVE_IMAGE
+                                    match is_wasm_target {
+                                        true ->
+                                            match is_cohort {
+                                                true -> PRODUCE_REFUSE_WASM_COHORT_UNSUPPORTED,
+                                                false -> PRODUCE_ROUTE_WASM_IMAGE
+                                            },
+                                        false ->
+                                            match is_cohort {
+                                                true -> PRODUCE_ROUTE_NATIVE_COHORT,
+                                                false -> PRODUCE_ROUTE_NATIVE_IMAGE
+                                            }
                                     }
                             }
                     }

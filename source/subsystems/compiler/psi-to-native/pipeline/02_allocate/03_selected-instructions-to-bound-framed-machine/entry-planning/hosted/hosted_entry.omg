@@ -228,7 +228,7 @@ public machine target_arch(
 public machine returns_to_loader(
     target: u64
 ) -> bool {
-    target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64
+    target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64
 }
 
 machine push_op(
@@ -457,12 +457,16 @@ public machine compute_runtime_order(
 ) -> RuntimeOrderResult
     requires storage_count <= storage.length
 {
-    match storage_count > maximum || maximum > 8u64 || storage_count > slots_out.length {
+    match storage_count > maximum || maximum > 8u64 {
         true -> RuntimeOrderResult { status: STATUS_RECEIVER_EXCEEDS_REGISTERS, len: 0u64 },
-        false -> {
-            _ = init_slots_step(slots_out, 0u64, storage_count);
-            runtime_order_step(storage, 0u64, storage_count, slots_out)
-        }
+        false ->
+            match storage_count > slots_out.length {
+                true -> RuntimeOrderResult { status: STATUS_CAPACITY_EXCEEDED, len: 0u64 },
+                false -> {
+                    _ = init_slots_step(slots_out, 0u64, storage_count);
+                    runtime_order_step(storage, 0u64, storage_count, slots_out)
+                }
+            }
     }
 }
 

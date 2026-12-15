@@ -55,6 +55,8 @@ public const ALLOCATION_ERR_OTHER: u64 = 1u64;
 public const ENCODING_ERR_ENCODING: u64 = 0u64;
 public const ENCODING_ERR_FRAME_PROTOCOL: u64 = 1u64;
 public const ENCODING_ERR_BODY_CONTRACT: u64 = 2u64;
+public const ENCODING_ERR_WINDOWS_INTERNET: u64 = 3u64;
+public const ENCODING_ERR_FIXED_ACTIVATION: u64 = 4u64;
 
 public const LAYOUT_ERR_LAYOUT: u64 = 0u64;
 public const LAYOUT_ERR_REALIZATION: u64 = 1u64;
@@ -86,8 +88,7 @@ public machine observation_reset(
         terminates by NATIVE_STAGE_COUNT - stage_index
     {
         match stage_index < NATIVE_STAGE_COUNT {
-            false -> {
-            },
+            false -> {},
             true -> {
                 target.stage_counts[stage_index] = 0u64;
                 zero_stage_counts(target, stage_index + 1u64)
@@ -105,16 +106,14 @@ public machine observation_enter(
     match stage_index < NATIVE_STAGE_COUNT {
         true -> {
             let current: u64 = record.stage_counts[stage_index];
-            match current < 1000000000u64 {
+            match current < 18446744073709551615u64 {
                 true -> {
                     record.stage_counts[stage_index] = current + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             }
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -147,6 +146,24 @@ public machine validate_target_replay_custody(
     }
 }
 
+public machine validate_physical_originals_custody_all(
+    has_target_replay: bool,
+    has_selection_replay: bool,
+    has_machine_replay: bool,
+    has_allocation_replay: bool
+) -> u64
+    reaches none
+{
+    match has_target_replay && has_selection_replay && has_machine_replay && has_allocation_replay {
+        true -> CUSTODY_OK_RETAINED,
+        false ->
+            match !has_target_replay && !has_selection_replay && !has_machine_replay && !has_allocation_replay {
+                true -> CUSTODY_OK_NONE,
+                false -> CUSTODY_REFUSE_MISMATCH
+            }
+    }
+}
+
 public machine validate_physical_originals_custody(
     has_target_replay: bool,
     has_machine_replay: bool,
@@ -154,14 +171,7 @@ public machine validate_physical_originals_custody(
 ) -> u64
     reaches none
 {
-    match has_target_replay && has_machine_replay && has_allocation_replay {
-        true -> CUSTODY_OK_RETAINED,
-        false ->
-            match !has_target_replay && !has_machine_replay && !has_allocation_replay {
-                true -> CUSTODY_OK_NONE,
-                false -> CUSTODY_REFUSE_MISMATCH
-            }
-    }
+    validate_physical_originals_custody_all(has_target_replay, has_target_replay, has_machine_replay, has_allocation_replay)
 }
 
 public machine validate_layout_replay_custody(
@@ -226,7 +236,7 @@ public machine route_encoding_error(
 ) -> u64
     reaches none
 {
-    match encoding_error_kind == ENCODING_ERR_BODY_CONTRACT {
+    match encoding_error_kind == ENCODING_ERR_BODY_CONTRACT || encoding_error_kind == ENCODING_ERR_WINDOWS_INTERNET || encoding_error_kind == ENCODING_ERR_FIXED_ACTIVATION {
         true -> BODY_EMISSION_OBJECT,
         false -> BODY_EMISSION_PHYSICAL
     }

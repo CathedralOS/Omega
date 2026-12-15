@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -45,6 +44,8 @@ public machine test_produce_dispatch_and_containment_gates()
     // Native cohort vs single image
     require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, false, true, 0u64, 0u64, false, true, true) == |dispatch_mod|::PRODUCE_ROUTE_NATIVE_COHORT);
     require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, false, true, 0u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_ROUTE_NATIVE_IMAGE);
+    // Unknown engine tag fails closed
+    require_true(|dispatch_mod|::decide_produce_route(99u64, false, true, 0u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_REFUSE_UNKNOWN_ENGINE);
 }
 
 public machine test_entry_admission_budget_and_image_request_policies()

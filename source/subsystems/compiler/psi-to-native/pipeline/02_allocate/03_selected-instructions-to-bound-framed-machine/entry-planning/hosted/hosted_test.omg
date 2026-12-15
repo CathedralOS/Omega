@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -228,6 +227,13 @@ public machine test_runtime_order_permutations_and_rejections()
     ];
     assert_true(|he|::compute_runtime_order(@oob[..], 2u64, 6u64, @mutable slots[..]).status == |he|::STATUS_RECEIVER_OUT_OF_TELESCOPE);
     assert_true(|he|::compute_runtime_order(@valid[..], 3u64, 2u64, @mutable slots[..]).status == |he|::STATUS_RECEIVER_EXCEEDS_REGISTERS);
+    mutable tiny_slots: [u64; 2];
+    assert_true(|he|::compute_runtime_order(@valid[..], 3u64, 6u64, @mutable tiny_slots[..]).status == |he|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(|he|::returns_to_loader(|he|::TARGET_MACOS_ARM64));
+    assert_true(|he|::returns_to_loader(|he|::TARGET_WINDOWS_X64));
+    assert_true(!|he|::returns_to_loader(|he|::TARGET_LINUX_X64));
+    assert_true(!|he|::returns_to_loader(|he|::TARGET_UEFI_X64));
+    assert_true(!|he|::returns_to_loader(99u64));
 
     mutable ops: [|he|::HostedOpRow; 8];
     assert_true(|he|::plan_hosted_entry(|he|::TARGET_UEFI_X64, |he|::MODE_LOADER_STACK, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
