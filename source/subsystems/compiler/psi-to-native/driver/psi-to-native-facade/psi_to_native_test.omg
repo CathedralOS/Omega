@@ -837,6 +837,22 @@ public machine test_canonical_driver_suppliers_and_settlement_negative_twins()
     );
     require_true(!unverified_res.ok && unverified_res.status == |components_stage|::COMPONENTS_STAGE_ERR_UNVERIFIED_SUPPLIER_BINDING);
 
+    // Unverified supplier binding with empty supplier roots must still be refused.
+    let empty_roots: [u64; 0] = [];
+    let unverified_empty_roots_res: |components_stage|::DriverComponentsStageResult = |components_stage|::verify_and_settle_components_stage(
+        @empty_roots[..],
+        @valid_leaf_catalog[..],
+        @empty_imports[..],
+        @empty_plans[..],
+        @rogue_supplier_binding[..],
+        @empty_reached[..],
+        @empty_products[..],
+        0u64,
+        @empty_calls[..],
+        @empty_receivers[..]
+    );
+    require_true(!unverified_empty_roots_res.ok && unverified_empty_roots_res.status == |components_stage|::COMPONENTS_STAGE_ERR_UNVERIFIED_SUPPLIER_BINDING);
+
     // Inconsistent shared export slot (same slot_commitment, different locator_digest) -> COMPONENTS_STAGE_ERR_INCONSISTENT_SHARED_EXPORT.
     let conflicting_products: [|component_settlement|::ComponentProductRow; 2] = [
         |component_settlement|::ComponentProductRow {

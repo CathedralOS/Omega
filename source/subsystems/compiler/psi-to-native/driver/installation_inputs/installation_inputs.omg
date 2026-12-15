@@ -103,10 +103,15 @@ public machine enter_stage(
     stage: u64
 ) {
     match stage < 9u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
-            obs.counts[stage] = obs.counts[stage] +% 1u64;
+            let current: u64 = obs.counts[stage];
+            match current < 18446744073709551615u64 {
+                true -> {
+                    obs.counts[stage] = current + 1u64;
+                },
+                false -> {}
+            }
         }
     }
 }
@@ -224,8 +229,7 @@ machine shift_right_pairs(
     terminates by cur - pos
 {
     match cur > pos {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[cur] = buf[cur - 1u64];
             shift_right_pairs(buf, pos, cur - 1u64)
@@ -339,52 +343,61 @@ machine validate_loop(
                                                             }
                                                     }
                                                 },
-                                                false -> {
-                                                    let sr: PairSearch = search_pair(@delivery_keys[..], deliv_len, key);
-                                                    match sr.found {
-                                                        true ->
+                                                false ->
+                                                    match row.kind == ASSUMPTION_INTERRUPT_DELIVERY {
+                                                        false ->
                                                             ValidateResult {
-                                                                code: ERR_DUPLICATE_ASSUMPTION,
+                                                                code: ERR_INVALID_DESCRIPTION,
                                                                 bootstrap_count: boot_len,
                                                                 delivery_count: deliv_len
                                                             },
-                                                        false ->
-                                                            match deliv_len < delivery_keys.length {
-                                                                false ->
+                                                        true -> {
+                                                            let sr: PairSearch = search_pair(@delivery_keys[..], deliv_len, key);
+                                                            match sr.found {
+                                                                true ->
                                                                     ValidateResult {
-                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                        code: ERR_DUPLICATE_ASSUMPTION,
                                                                         bootstrap_count: boot_len,
                                                                         delivery_count: deliv_len
                                                                     },
-                                                                true ->
-                                                                    match sr.pos <= deliv_len {
+                                                                false ->
+                                                                    match deliv_len < delivery_keys.length {
                                                                         false ->
                                                                             ValidateResult {
                                                                                 code: ERR_CAPACITY_EXCEEDED,
                                                                                 bootstrap_count: boot_len,
                                                                                 delivery_count: deliv_len
                                                                             },
-                                                                        true -> {
-                                                                            shift_right_pairs(delivery_keys, sr.pos, deliv_len);
-                                                                            delivery_keys[sr.pos] = key;
-                                                                            validate_loop(
-                                                                                artifact_psi_id,
-                                                                                target_profile_id,
-                                                                                root_entry_id,
-                                                                                callback_entries,
-                                                                                interrupt_ops,
-                                                                                assumptions,
-                                                                                idx + 1u64,
-                                                                                bootstrap_keys,
-                                                                                boot_len,
-                                                                                delivery_keys,
-                                                                                deliv_len + 1u64
-                                                                            )
-                                                                        }
+                                                                        true ->
+                                                                            match sr.pos <= deliv_len {
+                                                                                false ->
+                                                                                    ValidateResult {
+                                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                                        bootstrap_count: boot_len,
+                                                                                        delivery_count: deliv_len
+                                                                                    },
+                                                                                true -> {
+                                                                                    shift_right_pairs(delivery_keys, sr.pos, deliv_len);
+                                                                                    delivery_keys[sr.pos] = key;
+                                                                                    validate_loop(
+                                                                                        artifact_psi_id,
+                                                                                        target_profile_id,
+                                                                                        root_entry_id,
+                                                                                        callback_entries,
+                                                                                        interrupt_ops,
+                                                                                        assumptions,
+                                                                                        idx + 1u64,
+                                                                                        bootstrap_keys,
+                                                                                        boot_len,
+                                                                                        delivery_keys,
+                                                                                        deliv_len + 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                     }
                                                             }
+                                                        }
                                                     }
-                                                }
                                             }
                                         }
                                     }

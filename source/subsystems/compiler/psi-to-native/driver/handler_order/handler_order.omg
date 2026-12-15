@@ -37,8 +37,7 @@ machine zero_states(
     terminates by node_count - idx
 {
     match idx < node_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             states[idx] = STATE_UNSEEN;
             zero_states(states, node_count, idx + 1u64)
@@ -334,6 +333,16 @@ machine visit_roots(
     }
 }
 
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
 public machine handler_planning_order(
     dep_offsets: @[u64],
     dep_targets: @[u64],
@@ -364,7 +373,7 @@ public machine handler_planning_order(
                                 true -> PlanOrderResult { code: ERR_INVALID_GRAPH, before_len: 0u64, after_len: 0u64 },
                                 false -> {
                                     zero_states(states, node_count, 0u64);
-                                    let budget: u64 = node_count +% dep_targets.length +% 2u64;
+                                    let budget: u64 = saturating_add_u64(saturating_add_u64(node_count, dep_targets.length), 2u64);
                                     let r_before: VisitResult = match root_handlers.length == 0u64 {
                                         true -> VisitResult { code: OK, count: 0u64 },
                                         false ->

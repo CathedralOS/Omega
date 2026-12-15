@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -113,6 +112,20 @@ public machine test_installation_assumptions_and_duplicate_refusal()
         @mutable deliv_keys[..]
     );
     assert_true(r_ent.code == |ii|::ERR_UNKNOWN_ENTRY);
+
+    // 4. Unknown assumption kind must fail closed with ERR_INVALID_DESCRIPTION instead of defaulting to delivery.
+    let bad_kind: [|ii|::InstallationAssumptionRow; 1] = [|ii|::InstallationAssumptionRow { kind: 9u8, description_valid: true, psi_id: 777u64, profile_id: 3u32, entry_machine_id: 10u32, installation_op_id: 100u32 }];
+    let r_kind: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
+        777u64,
+        3u32,
+        10u32,
+        @callbacks[..],
+        @interrupts[..],
+        @bad_kind[..],
+        @mutable boot_keys[..],
+        @mutable deliv_keys[..]
+    );
+    assert_true(r_kind.code == |ii|::ERR_INVALID_DESCRIPTION);
 }
 
 public machine test_private_entry_ram_scalars_and_observations()

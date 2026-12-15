@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -117,4 +116,43 @@ public machine test_cycle_and_owner_mismatch_refusals()
         @mutable verified_entries[..]
     );
     assert_true(r_own.code == |cs|::ERR_PACKAGE_OWNER_MISMATCH);
+
+    // 3. Truncated pub_owner_keys must fail closed even when pkg == 0u64.
+    let zero_root: [u64; 1] = [0u64];
+    let zero_req: [u64; 1] = [0u64];
+    let empty_own: [u64; 0] = [];
+    let zero_off: [u64; 2] = [0u64, 0u64];
+    let empty_tgt: [u64; 0] = [];
+    let r_trunc_own: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
+        @zero_root[..],
+        @zero_req[..],
+        @empty_own[..],
+        @zero_off[..],
+        @empty_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_trunc_own.code == |cs|::ERR_PACKAGE_OWNER_MISMATCH);
+
+    // 4. Truncated dep_offsets must fail closed instead of defaulting to empty dependencies.
+    let zero_own: [u64; 1] = [0u64];
+    let trunc_off: [u64; 1] = [0u64];
+    let r_trunc_off: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
+        @zero_root[..],
+        @zero_req[..],
+        @zero_own[..],
+        @trunc_off[..],
+        @empty_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_trunc_off.code == |cs|::ERR_MISSING_DEPENDENCY);
 }
