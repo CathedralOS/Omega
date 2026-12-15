@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -30,15 +29,13 @@ machine put_u16_le(
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     match off + 2u64 <= buf.length {
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     buf[off] = (val & 0xffu16) as u8;
     buf[off + 1u64] = ((val >> 8u16) & 0xffu16) as u8;
@@ -55,15 +52,13 @@ machine put_u32_le(
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     match off + 4u64 <= buf.length {
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     buf[off] = (val & 0xffu32) as u8;
     buf[off + 1u64] = ((val >> 8u32) & 0xffu32) as u8;
@@ -85,8 +80,7 @@ machine put_u64_le(
         false -> {
             crash Trap;
         },
-        true -> {
-        }
+        true -> {}
     };
     put_u32_le(buf, off + 4u64, hi);
 }
@@ -271,4 +265,64 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     // Tampering a single byte rejects.
     shim[28] = 0x90u8;
     assert_true(!|hue|::validate_x86_64_owned_entry_bytes(|hue|::TARGET_MACOS_X64, @shim[..], 0x10000u64, 0x0ff00u64, 0x20000u64, parts));
+}
+
+public machine test_fail_closed_targets_and_binary_header_bounds()
+    satisfies HostedUnitEntryTests::run
+    crashes? Trap
+{
+    // Unsupported or unknown target rejected by call_overhead_checked and compute_owned_stack_bytes.
+    assert_true(!|hue|::call_overhead_checked(|hue|::TARGET_UNSUPPORTED).ok);
+    assert_true(!|hue|::call_overhead_checked(99u64).ok);
+    assert_true(!|hue|::compute_owned_stack_bytes(16u64, |hue|::TARGET_UNSUPPORTED).ok);
+    assert_true(!|hue|::compute_owned_stack_bytes(16u64, 99u64).ok);
+
+    // PE optional_size < 20 rejected even if AddressOfEntryPoint bytes happen to match.
+    mutable pe: [u8; 256];
+    pe[0] = 77u8;
+    pe[1] = 90u8;
+    put_u32_le(@mutable pe[..], 0x3cu64, 0x40u32);
+    pe[0x40] = 80u8;
+    pe[0x41] = 69u8;
+    put_u16_le(@mutable pe[..], 0x44u64, 0x8664u16);
+    put_u16_le(@mutable pe[..], 0x46u64, 1u16);
+    put_u16_le(@mutable pe[..], 0x54u64, 16u16); // too small (< 20)
+    put_u16_le(@mutable pe[..], 0x58u64, 0x020bu16);
+    put_u32_le(@mutable pe[..], 0x68u64, 0x1004u32);
+    let pe_shim: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+    assert_true(!|hue|::pe_entry_points_to(@pe[..], |hue|::TARGET_WINDOWS_X64, 4u64, @pe_shim[..]));
+
+    // ELF phentsize < 56, overflowing text_address + shim_offset, and shim spilling past PT_LOAD p_filesz rejected.
+    mutable elf: [u8; 192];
+    elf[0] = 0x7fu8;
+    elf[1] = 69u8;
+    elf[2] = 76u8;
+    elf[3] = 70u8;
+    elf[4] = 2u8;
+    elf[5] = 1u8;
+    put_u16_le(@mutable elf[..], 16u64, 2u16);
+    put_u16_le(@mutable elf[..], 18u64, 62u16);
+    put_u64_le(@mutable elf[..], 24u64, 0x401008u64);
+    put_u64_le(@mutable elf[..], 32u64, 64u64);
+    put_u16_le(@mutable elf[..], 54u64, 48u16); // invalid phentsize (< 56)
+    put_u16_le(@mutable elf[..], 56u64, 1u16);
+    put_u32_le(@mutable elf[..], 64u64, 1u32);
+    put_u32_le(@mutable elf[..], 68u64, 5u32);
+    put_u64_le(@mutable elf[..], 72u64, 0x80u64);
+    put_u64_le(@mutable elf[..], 80u64, 0x401000u64);
+    put_u64_le(@mutable elf[..], 96u64, 9u64); // only 1 byte left at rel=8 for 2-byte shim
+    elf[0x88] = 0x90u8;
+    elf[0x89] = 0xc3u8;
+    let elf_shim: [u8; 2] = [0x90u8, 0xc3u8];
+    assert_true(!|hue|::elf_entry_points_to(@elf[..], 62u16, 0x401000u64, 8u64, @elf_shim[..]));
+
+    // Fix phentsize to 56: shim still spills past p_filesz (9 < 8 + 2) -> rejected.
+    put_u16_le(@mutable elf[..], 54u64, 56u16);
+    assert_true(!|hue|::elf_entry_points_to(@elf[..], 62u16, 0x401000u64, 8u64, @elf_shim[..]));
+
+    // Overflowing text_address + shim_offset rejected even when entry == MAX_U64.
+    put_u64_le(@mutable elf[..], 24u64, |hue|::MAX_U64);
+    put_u64_le(@mutable elf[..], 80u64, |hue|::MAX_U64 - 8u64);
+    put_u64_le(@mutable elf[..], 96u64, 8u64);
+    assert_true(!|hue|::elf_entry_points_to(@elf[..], 62u16, |hue|::MAX_U64, 16u64, @elf_shim[..]));
 }
