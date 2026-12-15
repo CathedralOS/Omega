@@ -265,6 +265,19 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
         @mutable bufs.out_bytes[..]
     );
     require_ok(!trapping.ok && trapping.written == 0 && trapping.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+    // An admitted program cannot turn an exact shift into a wrapping one.
+    program.insts[2].op = |lowered_ir|::OP_SHL;
+    program.insts[2].imm_u64 = 0;
+    let exact_shift: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls(

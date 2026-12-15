@@ -1409,10 +1409,14 @@ machine supported_comparison(
 }
 
 machine supported_unsigned_operation(
+    result_type: u32,
     expression: |values|::TableBinaryExpression
 ) -> bool {
     transition {
         expression.negation -> false,
+        // Both hosted native targets currently emit 64-bit shifts.
+        expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
+            result_type == |tside|::TYPE_U64 && expression.policy == |numeric|::ARITH_WRAPPING,
         expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
             expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
@@ -1437,7 +1441,7 @@ machine supported_expressions(
             let supported: bool = match node {
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
-                        || (unsigned_scalar(typed.expr_types[index]) && supported_unsigned_operation(expression))),
+                        || (unsigned_scalar(typed.expr_types[index]) && supported_unsigned_operation(typed.expr_types[index], expression))),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (unsigned_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),

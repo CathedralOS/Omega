@@ -1154,8 +1154,11 @@ machine eval_binary_const(
     require_const: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue {
+    let shift: bool = operator in |exprs|::BinaryOperator::ShiftLeft || operator in |exprs|::BinaryOperator::ShiftRight;
     match {
-        left.kind == |pside|::CONST_NONE || right.kind == |pside|::CONST_NONE -> {
+        // Suffixed shifts execute with their written count and overflow
+        // policies. Folding them as exact shifts can reject valid counts.
+        left.kind == |pside|::CONST_NONE || right.kind == |pside|::CONST_NONE || (shift && policy != |numeric|::ARITH_EXACT) -> {
             match require_const {
                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
                 false -> {}
