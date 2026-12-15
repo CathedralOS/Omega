@@ -208,6 +208,8 @@ machine same(
 const WORDS: u64 = (|ir|::MAX_LOWERED_BLOCKS + 63u64) / 64u64;
 
 public data BlockSet [copy] {
+    // One past the highest possibly set slot. Avoid scanning unused rows.
+    limit: u64;
     words: [u64; WORDS];
 }
 
@@ -218,6 +220,12 @@ public machine include(
     requires slot < |ir|::MAX_LOWERED_BLOCKS
 {
     let word: u64 = slot >> 6u64;
+    match slot >= set.limit {
+        true -> {
+            set.limit = slot + 1;
+        },
+        false -> {}
+    };
     set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
 }
 
@@ -233,6 +241,12 @@ public machine intersect(
     set: @mutable BlockSet,
     other: @BlockSet
 ) {
+    match other.limit < set.limit {
+        true -> {
+            set.limit = other.limit;
+        },
+        false -> {}
+    };
     step(set, other, 0);
 
     machine step(
@@ -279,19 +293,9 @@ public machine relative(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        let word: u64 = slot >> 6u64;
-        let offset: u64 = slot & 63u64;
-        transition {
-            slot >= branches.length || word >= WORDS -> prior,
-            ((positive.words[word] | negative.words[word]) >> offset) == 0 -> {
-                // Only the selected edges can contribute an ordering.
-                let skip: u64 = 64u64 - offset;
-                transition skip < branches.length - slot {
-                    true -> scan(branches, slot + skip, positive, negative, left, right, prior),
-                    false -> prior
-                }
-            },
-            _ -> {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> prior,
+            true -> {
                 let yes: bool = has_block(positive, slot);
                 let no: bool = has_block(negative, slot);
                 let branch: Branch = branches[slot];
