@@ -1655,8 +1655,8 @@ public machine test_atomics_element_views_and_f16_simd(
     require_ok(is_malformed(run_element_access(bufs, false, 2u64, scalar_u64_type(), scalar_u64_type())));
 }
 
-// Establish p1 = [v1, v1] and p2 = a whole view of p1.
-machine write_pair_and_view(
+// Establish p1 = [v1, v1] and start a view of p1. The caller selects the region.
+machine write_pair_and_view_prefix(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     writing: bool
@@ -1680,8 +1680,84 @@ machine write_pair_and_view(
     _ = |wire|::write_id(writer, buffer, 2u64);
     write_whole_struct_arg(writer, buffer, 1u64, access);
     _ = |wire|::write_id(writer, buffer, 34u64);
+}
+
+machine write_pair_and_view(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    writing: bool
+) {
+    write_pair_and_view_prefix(writer, buffer, writing);
     _ = |wire|::write_u8(writer, buffer, 0u8);
     write_op_trailer(writer, buffer);
+}
+
+machine run_representation_bytes(
+    bufs: @mutable EngineTestBufs,
+    writing: bool,
+    start: u64,
+    end: u64
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 5u32);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 559u64, 1u64, scalar_u8_type(), 42u64, 0u64);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560u64, 2u64, scalar_u64_type(), start, 0u64);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 561u64, 3u64, scalar_u64_type(), end, 0u64);
+    write_pair_and_view_prefix(@mutable writer, @mutable bufs.semantic[..], writing);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 981u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 564u64);
+    require_ok(writer.offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
+    run_module(bufs, writer.offset, 0u64, 0u64)
+}
+
+machine check_representation_window(
+    bufs: @mutable EngineTestBufs,
+    writing: bool
+)
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_representation_bytes(bufs, writing, 1u64, 2u64)));
+    let window: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
+    require_ok(window.offset == 1u64 && window.len == 1u64 && window.root_id == bufs.vm.place_bindings[0u64].root_id);
+    require_ok(is_complete_unit(run_representation_bytes(bufs, writing, 2u64, 2u64)));
+    require_ok(bufs.vm.place_bindings[1u64].len == 0u64);
+    require_ok(is_malformed(run_representation_bytes(bufs, writing, 2u64, 1u64)));
+    require_ok(is_malformed(run_representation_bytes(bufs, writing, 1u64, 3u64)));
+    let destination: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 2u64);
+    require_ok(!destination.found);
+    require_ok(is_malformed(run_representation_bytes(bufs, writing, 3u64, 3u64)));
+}
+
+public machine test_shared_representation_byte_window(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_representation_window(bufs, false);
+}
+
+public machine test_mutable_representation_byte_window(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_representation_window(bufs, true);
 }
 
 machine run_collection_length(
