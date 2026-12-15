@@ -835,9 +835,9 @@ public machine scalar_term_cmp(
             false ->
                 |integer_types|::compare_signed_magnitudes(
                     left_arena.nodes[left_idx].wide_is_negative,
-                    |scalar_terms|::wide_magnitude(left_arena, @left_arena.nodes[left_idx]),
+                    |scalar_terms|::wide_magnitude(left_arena, left_arena.nodes[left_idx].child_start, left_arena.nodes[left_idx].child_len),
                     right_arena.nodes[right_idx].wide_is_negative,
-                    |scalar_terms|::wide_magnitude(right_arena, @right_arena.nodes[right_idx])
+                    |scalar_terms|::wide_magnitude(right_arena, right_arena.nodes[right_idx].child_start, right_arena.nodes[right_idx].child_len)
                 )
         }
     }
@@ -1178,7 +1178,7 @@ public machine scalar_term_hash_into(
                     true -> 1u8,
                     false -> 0u8
                 };
-                let limbs: @[u64] = |scalar_terms|::wide_magnitude(arena, @arena.nodes[node_idx]);
+                let limbs: @[u64] = |scalar_terms|::wide_magnitude(arena, arena.nodes[node_idx].child_start, arena.nodes[node_idx].child_len);
                 hash_limbs(hash_mix_u64(hash_mix_u8(after_ty, sign_byte), limbs.length), limbs, limbs.length)
             },
             _ -> state
@@ -1715,7 +1715,7 @@ public machine clone_or_substitute_scalar_arena(
                 |scalar_terms|::SCALAR_OK
             },
             original.kind == |scalar_terms|::SCALAR_KIND_WIDE_INTEGER -> {
-                let limbs: @[u64] = |scalar_terms|::wide_magnitude(source, @original);
+                let limbs: @[u64] = |scalar_terms|::wide_magnitude(source, original.child_start, original.child_len);
                 let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer(
                     destination,
                     original.primary_int_type,

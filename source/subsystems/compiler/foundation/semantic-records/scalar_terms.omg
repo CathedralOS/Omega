@@ -948,14 +948,15 @@ machine validate_float_bits_operand(
 
 // Wide literals use child_start and child_len as a range in the limb
 // table. An empty range cannot denote a wide integer.
-public machine wide_magnitude<'storage>(
-    arena: @'storage FullScalarArena,
-    node: @FullScalarNode
-) -> @'storage[u64] {
-    let start: u64 = node.child_start as u64;
-    let count: u64 = node.child_len as u64;
+public machine wide_magnitude(
+    arena: @FullScalarArena,
+    limb_start: u16,
+    limb_count: u16
+) -> @[u64] {
+    let start: u64 = limb_start as u64;
+    let count: u64 = limb_count as u64;
     let end: u64 = start + count;
-    match node.kind == SCALAR_KIND_WIDE_INTEGER && start <= end && end <= arena.limb_len && arena.limb_len <= MAX_FULL_SCALAR_LIMBS && end <= MAX_FULL_SCALAR_LIMBS {
+    match start <= end && end <= arena.limb_len && arena.limb_len <= MAX_FULL_SCALAR_LIMBS && end <= MAX_FULL_SCALAR_LIMBS {
         true -> @arena.limbs[start..end],
         false -> @arena.limbs[0u64..0u64]
     }
@@ -965,7 +966,11 @@ machine valid_wide_literal(
     arena: @FullScalarArena,
     node: @FullScalarNode
 ) -> bool {
-    |integer_types|::int_type_admits_wide(node.primary_int_type, node.wide_is_negative, wide_magnitude(arena, node))
+    node.kind == SCALAR_KIND_WIDE_INTEGER && |integer_types|::int_type_admits_wide(
+        node.primary_int_type,
+        node.wide_is_negative,
+        wide_magnitude(arena, node.child_start, node.child_len)
+    )
 }
 
 public machine validate_full_scalar_node(
@@ -2281,14 +2286,26 @@ public machine eval_full_scalar_arena(
         transition {
             !closed_operand(arena, left, left_value) || !closed_operand(arena, right, right_value) -> |integer_types|::INT_CMP_INVALID,
             !integer_comparison_operands_match(carrier, full_scalar_node_type(left), full_scalar_node_type(right)) -> |integer_types|::INT_CMP_INVALID,
-            left_value.some -> |integer_types|::compare_wide_with_compact(right.wide_is_negative, wide_magnitude(arena, right), left_value.value, false),
-            right_value.some -> |integer_types|::compare_wide_with_compact(left.wide_is_negative, wide_magnitude(arena, left), right_value.value, true),
+            left_value.some ->
+                |integer_types|::compare_wide_with_compact(
+                    right.wide_is_negative,
+                    wide_magnitude(arena, right.child_start, right.child_len),
+                    left_value.value,
+                    false
+                ),
+            right_value.some ->
+                |integer_types|::compare_wide_with_compact(
+                    left.wide_is_negative,
+                    wide_magnitude(arena, left.child_start, left.child_len),
+                    right_value.value,
+                    true
+                ),
             _ ->
                 |integer_types|::compare_signed_magnitudes(
                     left.wide_is_negative,
-                    wide_magnitude(arena, left),
+                    wide_magnitude(arena, left.child_start, left.child_len),
                     right.wide_is_negative,
-                    wide_magnitude(arena, right)
+                    wide_magnitude(arena, right.child_start, right.child_len)
                 )
         }
 
