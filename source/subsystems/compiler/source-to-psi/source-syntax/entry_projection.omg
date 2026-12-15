@@ -2,6 +2,7 @@
 // This owner projects direct, unapplied parents in one selected source page.
 // Imported parents stay explicit. These signatures alone never authorize an entry.
 use source-syntax/entry_candidates.omg as candidates;
+use source-syntax/entry_calling.omg as calling;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
 use {syntax_trees_text}/types.omg;
@@ -32,6 +33,7 @@ public data LocalSurface {
     selection: |candidates|::Selection;
     scopes: [|scopes|::CollectedScopeEntry; |typed|::MAX_TYPED_SYMBOLS];
     scope_count: u64;
+    policy: |calling|::Policy;
     imports: [ImportedParent; |typed|::MAX_TYPE_REF_TYPES];
     import_count: u64;
     requirements: [Requirement; 128];
@@ -50,6 +52,7 @@ public machine clear(
 ) {
     surface.selection = |candidates|::Selection::InvalidSource;
     surface.scope_count = 0;
+    surface.policy = |calling|::Policy::Absent;
     surface.import_count = 0;
     surface.requirement_count = 0;
 }
@@ -214,9 +217,11 @@ machine collect(
                                     let position: u64 = surface.import_count;
                                     match position < surface.imports.length {
                                         true -> {
+                                            let prior: |calling|::Policy = surface.policy;
+                                            surface.policy = |calling|::select(source, roots, reference, ordinal as u64, prior);
                                             surface.imports[position] = ImportedParent { ordinal: ordinal as u64, reference: reference };
                                             surface.import_count = position + 1;
-                                            true
+                                            |calling|::valid_for(surface.policy, generation)
                                         },
                                         false -> false
                                     }
