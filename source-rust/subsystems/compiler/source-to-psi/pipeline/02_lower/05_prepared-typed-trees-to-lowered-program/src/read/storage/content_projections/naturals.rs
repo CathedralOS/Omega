@@ -124,21 +124,7 @@ impl Program<'_> {
                 }
             }
             ExpressionNode::Cast(cast) => {
-                let types = &typed.type_reference_table;
-                let is_nat = |reference| {
-                    types.contains_type_reference(reference)
-                        && matches!(types.type_reference(reference), TypeReferenceNode::Named {symbol,..}
-                    if typed.core_vocabulary(*symbol)==Some(CoreVocabulary::ProofNatural))
-                };
-                if cast.form != language_core::cast_form::CastForm::Value
-                    || cast.domain != numerics::arithmetic::ArithmeticDomain::Exact
-                    || !is_nat(cast.target_type)
-                    || !is_nat(cast.result_type)
-                    || !cast.semantic_domain.is_empty()
-                    || !cast.semantic_domain_arguments.is_empty()
-                    || cast.semantic_domain_symbol.is_valid()
-                    || cast.semantic_domain_id != semantic_vocabulary::SemanticDomainId::NULL
-                {
+                if !self.exact_natural_cast(cast) {
                     return Err(invalid(
                         expression,
                         "content natural cast must be an exact value cast to core Nat",

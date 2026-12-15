@@ -48,6 +48,8 @@ pub(in crate::read) enum ClauseUse<'a> {
     /// or what the called machine's body computes. A result or field
     /// declaration supplies the expected type of its expression.
     Value(Option<ValueType>),
+    /// An exact core Nat projection with a nonnegative integer denotation.
+    Natural,
     /// A mathematical integer, which no carrier bounds.
     Integer,
 }

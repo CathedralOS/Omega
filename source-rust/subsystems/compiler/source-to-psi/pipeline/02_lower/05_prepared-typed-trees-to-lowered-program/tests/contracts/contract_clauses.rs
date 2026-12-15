@@ -689,3 +689,56 @@ fn inline_member_helper_pair() {
     let rejection = neg.judged(|_| {}).rejected();
     assert!(!rejection.unproved.is_empty(), "{rejection:?}");
 }
+
+#[test]
+fn exact_natural_conversions_keep_the_integer_contract_and_formation_rules() {
+    macro_rules! core_file {
+        ($file:literal) => {
+            (
+                concat!("core/", $file),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let lower = |source: &str| {
+        Program::try_of(&[
+            ("product/main.omg", source),
+            core_file!("proof/foundation.omg"),
+            core_file!("proof/algebra.omg"),
+            core_file!("math/nat.omg"),
+        ])
+    };
+    lower(include_str!(
+        "../fixtures/natural_identity/contracts/sum/main.omg"
+    ))
+    .unwrap()
+    .judged(|_| {})
+    .accepted();
+    let mismatch = lower(include_str!(
+        "../fixtures/natural_identity/contracts/false_sum/main.omg"
+    ))
+    .unwrap()
+    .judged(|_| {})
+    .rejected();
+    assert_eq!(mismatch.unproved.len(), 1, "{mismatch:?}");
+    assert!(
+        mismatch.unproved[0].starts_with("NormalGuarantee {"),
+        "{mismatch:?}"
+    );
+    lower(include_str!(
+        "../fixtures/natural_identity/contracts/square/main.omg"
+    ))
+    .unwrap()
+    .judged(|_| {})
+    .accepted();
+    let failure = lower(include_str!(
+        "../fixtures/natural_identity/contracts/signed/main.omg"
+    ))
+    .err()
+    .expect("reflexivity must not justify conversion from a possibly negative value");
+    assert!(failure.message.contains("nonnegativity"), "{failure:?}");
+}

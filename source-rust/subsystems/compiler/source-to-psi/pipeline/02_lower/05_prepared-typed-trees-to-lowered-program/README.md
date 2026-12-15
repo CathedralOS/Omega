@@ -24,6 +24,12 @@ records the original declaration and root machine for stage 06 to check.
 
 An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
 
+For an executable contract comparing two exact conversions to core `Nat`,
+the clause reader first establishes nonnegativity from unsigned embeddings,
+nonnegative literals, addition and multiplication. The conversions preserve
+the integer values, so the checker receives their mathematical equality.
+A possibly negative operand still needs an independent formation proof.
+
 For a fixed array, lowering names the literal element paths that the machine or its contracts use. Dynamic indices retain the identity of their selector. Zero initialization and restoration still owe the requirements of the element type and any separately qualified index.
 
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
