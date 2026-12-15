@@ -58,7 +58,7 @@ public machine read_with_arguments(
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
             transition {
-                start > bytes.length || len > bytes.length - start -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEnvelope },
+                start > bytes.length || len > bytes.length - start -> Inspection::RecordRefusal { reason: |records|::invalid_sections() },
                 len == 0 -> Inspection::UnsupportedShape,
                 layout.identity_count > ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
                     Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },

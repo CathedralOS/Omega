@@ -552,7 +552,7 @@ public machine test_scalar_inspection_refusals(
         match |si|::read(@empty_bytes[0u64..0u64], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
             |si|::Inspection::RecordRefusal { reason } ->
                 match reason {
-                    |records|::InspectionRecords::InvalidEnvelope -> true,
+                    |records|::InspectionRecords::InvalidEnvelope { reason as detail } -> detail in |records|::EnvelopeError::UnexpectedEnd,
                     _ -> false
                 },
             _ -> false

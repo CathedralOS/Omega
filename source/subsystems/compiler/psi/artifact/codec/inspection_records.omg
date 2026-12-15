@@ -25,15 +25,45 @@ public data RecordLayout [copy] {
     work: |loading|::LoadAccount;
 }
 
+// CanonicalTerminalArtifactEnvelopeError. Preserve the decoded detail
+// without carrying the cursor, section ranges or load account to the CLI.
+public data EnvelopeError [copy] {
+    case UnexpectedEnd;
+    case InvalidMagic;
+    case UnsupportedFormatMarker(marker: u16);
+    case InvalidDebugTag(tag: u8);
+    case TrailingBytes(count: u64);
+    case NonCanonicalSections;
+}
+
 public data InspectionRecords {
     case PendingModuleValidation(layout: RecordLayout);
-    case InvalidEnvelope;
+    case InvalidEnvelope(reason: EnvelopeError);
     case InvalidSemanticHeader(reason: |prefix|::SemanticHeaderError);
     case InvalidSemanticPrefix;
     case InvalidOptimization;
     case InvalidDeclarations;
     case InvalidEvidence;
     case ResourceLimit;
+}
+
+public machine invalid_sections(
+) -> InspectionRecords {
+    InspectionRecords::InvalidEnvelope { reason: EnvelopeError::NonCanonicalSections }
+}
+
+machine envelope_refusal(
+    decoded: |envelope|::EnvelopeDecodeResult
+) -> InspectionRecords {
+    let reason: EnvelopeError = match decoded.status {
+        |envelope|::ENV_UNEXPECTED_END -> EnvelopeError::UnexpectedEnd,
+        |envelope|::ENV_INVALID_MAGIC -> EnvelopeError::InvalidMagic,
+        |envelope|::ENV_UNSUPPORTED_FORMAT_MARKER -> EnvelopeError::UnsupportedFormatMarker { marker: decoded.unsupported_marker },
+        |envelope|::ENV_INVALID_DEBUG_TAG -> EnvelopeError::InvalidDebugTag { tag: decoded.invalid_debug_tag },
+        |envelope|::ENV_TRAILING_BYTES -> EnvelopeError::TrailingBytes { count: decoded.trailing_bytes },
+        _ -> EnvelopeError::NonCanonicalSections
+    };
+    InspectionRecords::InvalidEnvelope { reason: reason }
 }
 
 public machine read(
@@ -59,9 +89,9 @@ public machine read_with_declarations(
     let at: |envelope|::EnvelopeSlices = envelope.slices;
     transition {
         |envelope|::envelope_is_resource_refusal(envelope.status) -> InspectionRecords::ResourceLimit,
-        envelope.status != |envelope|::ENV_OK -> InspectionRecords::InvalidEnvelope,
-        at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> InspectionRecords::InvalidEnvelope,
-        at.optimization_start > bytes.length || at.optimization_len > bytes.length - at.optimization_start -> InspectionRecords::InvalidEnvelope,
+        envelope.status != |envelope|::ENV_OK -> envelope_refusal(envelope),
+        at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> invalid_sections(),
+        at.optimization_start > bytes.length || at.optimization_len > bytes.length - at.optimization_start -> invalid_sections(),
         _ -> {
             let semantic: @[u8] = @bytes[at.semantic_start..at.semantic_start + at.semantic_len];
             let account: |loading|::LoadAccount = |loading|::LoadAccount { limit: envelope.account.limit, used: envelope.account.used };
@@ -139,7 +169,7 @@ machine read_publication(
 ) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     transition {
-        at.pub_metadata_start > bytes.length || at.pub_metadata_len > bytes.length - at.pub_metadata_start -> InspectionRecords::InvalidEnvelope,
+        at.pub_metadata_start > bytes.length || at.pub_metadata_len > bytes.length - at.pub_metadata_start -> invalid_sections(),
         at.pub_metadata_len > scratch.length -> InspectionRecords::ResourceLimit,
         _ ->
             match read_declarations(@bytes[at.pub_metadata_start..at.pub_metadata_start + at.pub_metadata_len], scratch, metadata) {
@@ -148,7 +178,7 @@ machine read_publication(
                 DeclarationResult::Read -> {
                     transition {
                         !at.has_pub_evidence -> InspectionRecords::PendingModuleValidation { layout: layout },
-                        at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> InspectionRecords::InvalidEnvelope,
+                        at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> invalid_sections(),
                         _ -> {
                             mutable read: RecordLayout = layout;
                             match |evidence|::read(
