@@ -5,7 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "host_cpu" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
     Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, linux_x86_64);
     Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::Aarch64HostCpu>(builder, linux_arm64);
     Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, macos_x86_64);

@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use run_and_saved_program_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "run_and_saved_program" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../execution/host_cpu" }));
+    _ = builder.tests.group::<|tests|::RunAndSavedProgramTests::run>();
+}
