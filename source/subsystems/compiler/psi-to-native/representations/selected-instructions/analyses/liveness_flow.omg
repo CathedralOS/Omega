@@ -452,15 +452,36 @@ machine find_operand_by_ordinal_loop(
     idx: u64
 ) -> u64
     requires op_count <= operands.length && idx <= op_count
-    terminates by op_count - idx
+    ensures result <= op_count
 {
-    transition (idx >= op_count) {
-        true -> op_count,
-        false -> {
-            let o: ConstraintOperand = operands[idx];
-            transition (o.instruction_id == inst_id && o.operand_ordinal == ordinal) {
-                true -> idx,
-                false -> find_operand_by_ordinal_loop(operands, op_count, inst_id, ordinal, idx + 1u64)
+    scan(operands, op_count, inst_id, ordinal, idx, false, op_count)
+
+    machine scan(
+        rows: @[ConstraintOperand],
+        count: u64,
+        target_inst: u32,
+        target_ord: u16,
+        i: u64,
+        found: bool,
+        found_idx: u64
+    ) -> u64
+        requires count <= rows.length && i <= count && found_idx <= count
+        ensures result <= count
+        terminates by count - i
+    {
+        transition (i >= count) {
+            true -> found_idx,
+            false -> {
+                let o: ConstraintOperand = rows[i];
+                transition (o.instruction_id == target_inst && o.operand_ordinal == target_ord) {
+                    true -> {
+                        transition (found) {
+                            true -> count,
+                            false -> scan(rows, count, target_inst, target_ord, i + 1u64, true, i)
+                        }
+                    },
+                    false -> scan(rows, count, target_inst, target_ord, i + 1u64, found, found_idx)
+                }
             }
         }
     }
