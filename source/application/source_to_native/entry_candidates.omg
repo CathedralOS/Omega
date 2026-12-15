@@ -37,7 +37,7 @@ public machine append_installed_target(
 ) -> bool
     crashes? Trap
 {
-    transition |publisher|::program_target_available(@input, |targets|::profile_target_name(slot.owner)) {
+    transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
         true -> {
             let binding: |vocabulary|::Binding = project_installed_entry(

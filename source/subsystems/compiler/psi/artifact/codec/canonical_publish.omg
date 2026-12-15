@@ -771,7 +771,7 @@ public machine append_program_entry(
         input.interfaces.schema_count > input.interfaces.schemas.length || schema_index >= input.interfaces.schema_count -> false,
         count >= input.interfaces.entries.length || target.length == 0 || used > input.name_pool.length || target.length > input.name_pool.length - used ->
             false,
-        !|pub_entry|::digest_is_nonzero(@physical_source_digest) || !program_target_available(@input, target) -> false,
+        !|pub_entry|::digest_is_nonzero(@physical_source_digest) || !program_target_available(input, target) -> false,
         _ -> {
             let start: u64 = push_name_bytes(input, target);
             transition start == used {
