@@ -27,6 +27,32 @@ ratios are index / (512 × order) starting at order 17. Multiplying the resultin
 by term 16 covers every finite continuation. Omega checks that identity and the
 rounding and term contracts separately.
 
+## Checking the enclosure in Omega
+
+Run the Omega checks below without installing Lean. The arithmetic proof uses
+natural-number identities with nonnegative remainders to express inequalities.
+
+* `advance_bounds` transports a term enclosure through multiplication by the
+  index and division by 512 times the order. The executable checks both
+  directed cross-products for all 16 terms at the current index.
+* `squared_enclosure` uses `bounded` through `extend_enclosure`. Take the
+  partial sum to be lower + below, its upper bound to be that sum + above,
+  and the upper bound on its last term to be term + term_room. After clearing
+  denominators, both squared errors are sums of products of naturals for
+  **every** finite continuation, including the empty one.
+* `split_square` and `residual_bound` justify the integer decomposition used by
+  `square_down`. The remainder is below the product of the two divisors.
+  One extra unit therefore covers the upper endpoint's rounding loss.
+* `rounding_cell` transports the two strict margins checked by `inside` to any
+  rational in the resulting interval. The executable checks the actual value
+  before printing it. Reject any nonzero exit even if a prefix was printed.
+
+The sequence of squared partial sums stays inside the same closed interval,
+so its limit does too. This last passage to a real limit and the connection
+between the u64 checks and the abstract identities are mathematical arguments
+here. Omega checks the identities and runs the concrete tests separately.
+The independent theorem below covers the real-valued error of the full grid.
+
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the
 integer model using Mathlib's real exponential remainder theorem. It also proves that
 raising the last output by one billionth violates the bound. A Lean evaluation guard
@@ -41,6 +67,7 @@ With the repository toolchain installed, run the normal sample gate.
 ```sh
 sample=samples/programs/verification/exponential_grid
 timeout 30 omega --check --verify "$sample/exponential_series.omg" </dev/null
+timeout 30 omega --check --verify "$sample/arithmetic.omg" </dev/null
 timeout 1800 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null
 ```
 

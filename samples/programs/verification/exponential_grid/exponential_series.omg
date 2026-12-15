@@ -261,3 +261,168 @@ public machine approximants(
 ) -> |cauchy|::Sequence<Argument, partial_sum> {
     |cauchy|::Sequence { state: argument }
 }
+machine square(
+    value: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> (|nat|::mul(value, value))
+    }
+}
+
+// One directed rounding step, cleared of denominators. The caller supplies
+// previous enclosure and the two cross-product gaps from the term audit.
+public machine advance_bounds(
+    exact: |nat|::Nat,
+    scale: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat,
+    next_lower: |nat|::Nat,
+    next_upper: |nat|::Nat,
+    discarded: |nat|::Nat,
+    added: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(exact, |nat|::add(|nat|::mul(lower, scale), below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, scale), |nat|::add(exact, above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(lower, factor), |nat|::add(|nat|::mul(next_lower, divisor), discarded)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, divisor), |nat|::add(|nat|::mul(upper, factor), added))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(next_lower, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale))))
+{
+}
+
+// In base 10^8 the second division uses 10^7. The residual is
+// remainder * base + low. residual_bound proves its strict upper bound.
+public machine split_square(
+    whole: |nat|::Nat,
+    fraction: |nat|::Nat,
+    base: |nat|::Nat,
+    divisor: |nat|::Nat,
+    ratio: |nat|::Nat,
+    quotient: |nat|::Nat,
+    low: |nat|::Nat,
+    carry: |nat|::Nat,
+    remainder: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(base, |nat|::mul(ratio, divisor)), |proof|::Identity::<|nat|::Nat>(square(fraction), |nat|::add(|nat|::mul(quotient, base), low)), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::mul(whole, fraction), |nat|::mul(whole, fraction)), quotient), |nat|::add(|nat|::mul(carry, divisor), remainder))
+    ensures |proof|::Identity::<|nat|::Nat>(square(|nat|::add(|nat|::mul(whole, base), fraction)), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(square(whole), ratio), carry), |nat|::mul(base, divisor)), |nat|::add(|nat|::mul(remainder, base), low)))
+{
+}
+
+machine extended_sum(
+    lower: |nat|::Nat,
+    below: |nat|::Nat,
+    base: |nat|::Nat,
+    term: |nat|::Nat,
+    continuation: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> (|nat|::add(|nat|::mul(|nat|::add(lower, below), base), |nat|::mul(term, continuation)))
+    }
+}
+machine scaled_upper(
+    lower: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat,
+    term: |nat|::Nat,
+    term_room: |nat|::Nat,
+    base: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> (|nat|::mul(|nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room)), base))
+    }
+}
+public machine square_difference(
+    large: |nat|::Nat,
+    small: |nat|::Nat,
+    difference: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(large, |nat|::add(small, difference))
+    ensures |proof|::Identity::<|nat|::Nat>(square(large), |nat|::add(square(small), |nat|::mul(|nat|::add(large, small), difference)))
+{
+}
+
+// Extend a prefix by any number of terms before squaring. The common
+// denominator includes the tail denominator. Each equality witnesses
+// a nonnegative difference, so both bounds survive the extension.
+public machine extend_enclosure(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat,
+    term: |nat|::Nat,
+    lower: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat,
+    term_room: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(lower, denominator(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))), |proof|::Identity::<|nat|::Nat>(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), |nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))))
+{
+    bounded(depth, factor, gap, stride, unit);
+}
+
+// Extend a prefix by any number of terms and square it. The common
+// denominator includes the tail denominator. Each equality witnesses
+// a nonnegative difference, so both squared bounds survive the extension.
+public machine squared_enclosure(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat,
+    term: |nat|::Nat,
+    lower: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat,
+    term_room: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(square(|nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))))), |proof|::Identity::<|nat|::Nat>(square(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit))), |nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit))))))
+{
+    extend_enclosure(depth, factor, gap, stride, unit, term, lower, below, above, term_room);
+    square_difference(
+        extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)),
+        |nat|::mul(lower, denominator(depth, factor, gap, stride, unit)),
+        |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))
+    );
+    square_difference(
+        scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)),
+        extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)),
+        |nat|::add(
+            |nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)),
+            |nat|::mul(term, slack(depth, factor, gap, stride, unit))
+        )
+    );
+}
+
+// The two Euclidean remainders leave a positive gap to the next quotient.
+public machine residual_bound(
+    base: |nat|::Nat,
+    divisor: |nat|::Nat,
+    low: |nat|::Nat,
+    remainder: |nat|::Nat,
+    first_gap: |nat|::Nat,
+    second_gap: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(base, |nat|::add(low, |nat|::Nat::Succ { prev: first_gap })), |proof|::Identity::<|nat|::Nat>(divisor, |nat|::Nat::Succ { prev: |nat|::add(remainder, second_gap) })
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(divisor, base), |nat|::add(|nat|::add(|nat|::mul(remainder, base), low), |nat|::add(|nat|::Nat::Succ { prev: first_gap }, |nat|::mul(second_gap, base))))
+{
+}
+
+// Transfer both strict rounding margins to any rational in the enclosure.
+// The two margins in inside are positive integers and scale is positive.
+public machine rounding_cell(
+    center: |nat|::Nat,
+    half: |nat|::Nat,
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    left_margin: |nat|::Nat,
+    right_margin: |nat|::Nat,
+    exact: |nat|::Nat,
+    scale: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(lower, half), |nat|::add(center, left_margin)), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(upper, right_margin)), |proof|::Identity::<|nat|::Nat>(exact, |nat|::add(|nat|::mul(lower, scale), below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, scale), |nat|::add(exact, above))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(exact, |nat|::mul(half, scale)), |nat|::add(|nat|::mul(center, scale), |nat|::add(|nat|::mul(left_margin, scale), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), scale), |nat|::add(exact, |nat|::add(above, |nat|::mul(right_margin, scale))))
+{
+}

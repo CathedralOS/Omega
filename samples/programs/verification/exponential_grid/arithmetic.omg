@@ -1,11 +1,12 @@
 use {omega}/language/core/math/exponential.omg;
 
 // Independently sum the series forward. Round each term outward.
-public machine certified(
+public machine accepts(
+    answer: u64,
     index: u64,
     audit_terms: bool
 ) -> bool
-    requires index <= 512
+    requires index <= 512, answer <= 9000000000
 {
     let lower0: u64 = 1000000000000000;
     let upper0: u64 = 1000000000000000;
@@ -44,7 +45,6 @@ public machine certified(
     let lower: u64 = lower0 + lower1 + lower2 + lower3 + lower4 + lower5 + lower6 + lower7 + lower8 + lower9 + lower10 + lower11 + lower12 + lower13 + lower14 + lower15 + lower16;
     // The extra upper16 bounds every finite tail by exponential_series.bounded.
     let upper: u64 = upper0 + upper1 + upper2 + upper3 + upper4 + upper5 + upper6 + upper7 + upper8 + upper9 + upper10 + upper11 + upper12 + upper13 + upper14 + upper15 + upper16 + upper16;
-    let answer: u64 = |exponential|::exp_q8_billionths(index);
     transition {
         !audit_terms -> inside(square_down(lower), square_down(upper) + 1, answer),
         !encloses(lower0 * index, upper0 * index, 512, lower1, upper1) -> false,
@@ -97,6 +97,18 @@ machine inside(
         answer * 1000000 >= lower + 500000 -> false,
         upper >= answer * 1000000 + 500000 -> false,
         _ -> true
+    }
+}
+
+public machine certified(
+    index: u64,
+    audit_terms: bool
+) -> bool
+    requires index <= 512
+{
+    let answer: u64 = |exponential|::exp_q8_billionths(index);
+    transition {
+        _ -> accepts(answer, index, audit_terms)
     }
 }
 
