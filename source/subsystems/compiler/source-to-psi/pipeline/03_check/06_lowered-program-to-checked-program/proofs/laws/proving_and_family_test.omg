@@ -1541,3 +1541,27 @@ public machine test_judge_signature_laws_orchestration(
     assert_true(theorems[0u64] == 8080u64);
     assert_true(unproved[0u64].site_span == 4242u64);
 }
+
+public machine test_standalone_pointwise_under_strict_goal_gate(
+    workspace: @mutable ProvingFamilyWorkspace
+)
+    satisfies ProvingAndFamilyTests::run
+    crashes? Trap
+{
+    let sq_push: |pf|::TermWriteResult = |pf|::arena_push_node(@mutable workspace.nodes[..], 0u64, |pf|::make_unary_node(|pf|::TERM_SQUASH, 0u64));
+    let bx_push: |pf|::TermWriteResult = |pf|::arena_push_node(@mutable workspace.nodes[..], sq_push.next_length, |pf|::make_unary_node(|pf|::TERM_BOX, 0u64));
+    let var_push: |pf|::TermWriteResult = |pf|::arena_push_node(@mutable workspace.nodes[..], bx_push.next_length, |pf|::make_variable_node(0u64));
+    let len: u64 = var_push.next_length;
+
+    // Admitted: single non-recursive statement citation with no split under Squash or Box goal.
+    assert_true(|pf|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], len, sq_push.handle));
+    assert_true(|pf|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], len, bx_push.handle));
+
+    // Refused: non-strict goal, split present, multiple citations, descent present, non-statement evidence, or OOB handle.
+    assert_true(!|pf|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], len, var_push.handle));
+    assert_true(!|pf|::can_check_standalone_pointwise_under_strict_goal(true, 1u64, false, true, @workspace.nodes[..], len, sq_push.handle));
+    assert_true(!|pf|::can_check_standalone_pointwise_under_strict_goal(false, 2u64, false, true, @workspace.nodes[..], len, sq_push.handle));
+    assert_true(!|pf|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, true, true, @workspace.nodes[..], len, sq_push.handle));
+    assert_true(!|pf|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, false, @workspace.nodes[..], len, sq_push.handle));
+    assert_true(!|pf|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], len, len));
+}

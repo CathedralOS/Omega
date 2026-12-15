@@ -1597,3 +1597,175 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
     let empty_defs: [|fmd|::ValueDefEq; 1] = [|fmd|::ValueDefEq { val_id: 0u16, rhs_node: 0u16 }];
     require_true(|fmd|::evaluate_value_equality_substitution(@bad_sub_nodes[..], @empty_defs[0u64..0u64], 1u16, 16u32).status == |fmd|::DENOTE_ERR_INVALID);
 }
+
+public machine test_quotient_reconstruction_orientation_and_divisor()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // Nodes:
+    // 0: x (atom 1)
+    // 1: 7 (lit 7)
+    // 2: 0 (lit 0)
+    // 3: y (atom 2)
+    // 4: x / 7
+    // 5: x % 7
+    // 6: (x / 7) * 7
+    // 7: 7 * (x / 7)
+    // 8: (x / 7) * 7 + x % 7
+    // 9: x % 7 + 7 * (x / 7)
+    // 10: x / 0
+    // 11: x % 0
+    // 12: (x / 0) * 0
+    // 13: (x / 0) * 0 + x % 0
+    // 14: x / y
+    // 15: x % y
+    // 16: (x / y) * y
+    // 17: (x / y) * y + x % y
+    let nodes: [|kdr|::IntMathTermNode; 18] = [
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_ATOM,
+            left: 0u16,
+            right: 0u16,
+            atom_id: 1u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_LIT,
+            left: 0u16,
+            right: 0u16,
+            atom_id: 0u32,
+            lit_val: 7i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_LIT,
+            left: 0u16,
+            right: 0u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_ATOM,
+            left: 0u16,
+            right: 0u16,
+            atom_id: 2u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_QUOT,
+            left: 0u16,
+            right: 1u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_REM,
+            left: 0u16,
+            right: 1u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_MUL,
+            left: 4u16,
+            right: 1u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_MUL,
+            left: 1u16,
+            right: 4u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_ADD,
+            left: 6u16,
+            right: 5u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_ADD,
+            left: 5u16,
+            right: 7u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_QUOT,
+            left: 0u16,
+            right: 2u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_REM,
+            left: 0u16,
+            right: 2u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_MUL,
+            left: 10u16,
+            right: 2u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_ADD,
+            left: 12u16,
+            right: 11u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_QUOT,
+            left: 0u16,
+            right: 3u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_REM,
+            left: 0u16,
+            right: 3u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_MUL,
+            left: 14u16,
+            right: 3u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        },
+        |kdr|::IntMathTermNode {
+            kind: |kdr|::IMT_ADD,
+            left: 16u16,
+            right: 15u16,
+            atom_id: 0u32,
+            lit_val: 0i64
+        }
+    ];
+
+    // Direct orientation: x == (x / 7) * 7 + x % 7 -> dividend_first=true, remainder_first=false, divisor_first=false.
+    let p_direct: |kdr|::QuotientReconstruction = |kdr|::match_quotient_reconstruction_parts(@nodes[..], 0u16, 8u16);
+    require_true(p_direct.matched && p_direct.dividend == 0u16 && p_direct.divisor == 1u16 && p_direct.dividend_first && !p_direct.remainder_first
+        && !p_direct.divisor_first);
+    require_true(|kdr|::decide_quotient_reconstruction(@nodes[..], 0u16, 8u16));
+
+    // Reversed commutative orientation: x % 7 + 7 * (x / 7) == x -> dividend_first=false, remainder_first=true, divisor_first=true.
+    let p_rev: |kdr|::QuotientReconstruction = |kdr|::match_quotient_reconstruction_parts(@nodes[..], 9u16, 0u16);
+    require_true(p_rev.matched && p_rev.dividend == 0u16 && p_rev.divisor == 1u16 && !p_rev.dividend_first && p_rev.remainder_first && p_rev.divisor_first);
+    require_true(|kdr|::decide_quotient_reconstruction(@nodes[..], 9u16, 0u16));
+
+    // Zero divisor matches syntactic shape, but decide_quotient_reconstruction refuses it.
+    require_true(|kdr|::match_quotient_reconstruction_parts(@nodes[..], 0u16, 13u16).matched);
+    require_true(!|kdr|::decide_quotient_reconstruction(@nodes[..], 0u16, 13u16));
+
+    // Symbolic (non-closed) divisor matches syntactic shape, but decide_quotient_reconstruction refuses it.
+    require_true(|kdr|::match_quotient_reconstruction_parts(@nodes[..], 0u16, 17u16).matched);
+    require_true(!|kdr|::decide_quotient_reconstruction(@nodes[..], 0u16, 17u16));
+}
