@@ -119,24 +119,63 @@ public machine sorted_contains_u64(
     }
 }
 
+machine u64_slice_non_decreasing_loop(
+    sorted: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= sorted.length
+    terminates by sorted.length - idx
+{
+    match idx >= sorted.length {
+        true -> true,
+        false ->
+            match idx == 0u64 || sorted[idx - 1u64] <= sorted[idx] {
+                true -> u64_slice_non_decreasing_loop(sorted, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine deferred_strictly_ascending_loop(
+    entries: @[DeferredLocalEntry],
+    idx: u64
+) -> bool
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx >= entries.length {
+        true -> true,
+        false ->
+            match idx == 0u64 || entries[idx - 1u64].dest_id < entries[idx].dest_id {
+                true -> deferred_strictly_ascending_loop(entries, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 public machine has_sole_store_sorted(
     sorted_stored_ids: @[u64],
     target: u64
 ) -> bool {
-    let idx: u64 = lower_bound_u64(sorted_stored_ids, target);
-    match idx < sorted_stored_ids.length {
+    match u64_slice_non_decreasing_loop(sorted_stored_ids, 0u64) {
         false -> false,
-        true ->
-            match sorted_stored_ids[idx] == target {
+        true -> {
+            let idx: u64 = lower_bound_u64(sorted_stored_ids, target);
+            match idx < sorted_stored_ids.length {
                 false -> false,
-                true -> {
-                    let next_idx: u64 = idx + 1u64;
-                    match next_idx < sorted_stored_ids.length {
-                        false -> true,
-                        true -> sorted_stored_ids[next_idx] != target
+                true ->
+                    match sorted_stored_ids[idx] == target {
+                        false -> false,
+                        true -> {
+                            let next_idx: u64 = idx + 1u64;
+                            match next_idx < sorted_stored_ids.length {
+                                false -> true,
+                                true -> sorted_stored_ids[next_idx] != target
+                            }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -180,9 +219,13 @@ public machine is_immutable_source(
     sorted_deferred: @[DeferredLocalEntry],
     slot_id: u64
 ) -> bool {
-    match sorted_contains_u64(sorted_mutated, slot_id) {
-        false -> true,
-        true -> find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id).found
+    match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
+        false -> false,
+        true ->
+            match sorted_contains_u64(sorted_mutated, slot_id) {
+                false -> true,
+                true -> find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id).found
+            }
     }
 }
 
@@ -191,9 +234,13 @@ public machine is_fragment_eligible(
     sorted_needs_memory_home: @[u64],
     slot_id: u64
 ) -> bool {
-    match sorted_contains_u64(sorted_mutated, slot_id) {
-        true -> false,
-        false -> !sorted_contains_u64(sorted_needs_memory_home, slot_id)
+    match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && u64_slice_non_decreasing_loop(sorted_needs_memory_home, 0u64) {
+        false -> false,
+        true ->
+            match sorted_contains_u64(sorted_mutated, slot_id) {
+                true -> false,
+                false -> !sorted_contains_u64(sorted_needs_memory_home, slot_id)
+            }
     }
 }
 
@@ -202,10 +249,15 @@ public machine is_deferred_establish(
     op_id: u64,
     slot_id: u64
 ) -> bool {
-    let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id);
-    match found.found {
+    match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
-        true -> sorted_deferred[found.value].establish_op == op_id
+        true -> {
+            let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id);
+            match found.found {
+                false -> false,
+                true -> sorted_deferred[found.value].establish_op == op_id
+            }
+        }
     }
 }
 
@@ -215,10 +267,15 @@ public machine is_deferred_store(
     dest_id: u64,
     src_id: u64
 ) -> bool {
-    let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, dest_id);
-    match found.found {
+    match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
-        true -> sorted_deferred[found.value].store_op == op_id && sorted_deferred[found.value].source_id == src_id
+        true -> {
+            let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, dest_id);
+            match found.found {
+                false -> false,
+                true -> sorted_deferred[found.value].store_op == op_id && sorted_deferred[found.value].source_id == src_id
+            }
+        }
     }
 }
 
@@ -238,40 +295,60 @@ public machine is_direct_fragment_scalar_read_lane_ok(
     }
 }
 
+machine byte_range_mask_loop(
+    pos: u64,
+    end: u64,
+    acc: u64
+) -> u64
+    requires pos <= end && end <= 16u64
+    terminates by end - pos
+{
+    match pos < end {
+        false -> acc,
+        true -> byte_range_mask_loop(pos + 1u64, end, acc | (1u64 << pos))
+    }
+}
+
 machine call_arg_locations_ok_loop(
     locations: @[FragmentLocation],
     total_bytes: u64,
-    idx: u64
+    idx: u64,
+    covered_mask: u64
 ) -> bool
     requires idx <= locations.length
-    requires total_bytes <= 16u64
+    requires total_bytes > 0u64 && total_bytes <= 16u64
     terminates by locations.length - idx
 {
     match idx < locations.length {
-        false -> true,
-        true -> {
-            let ok: bool = match locations[idx].is_register_or_stack {
+        false -> covered_mask == byte_range_mask_loop(0u64, total_bytes, 0u64),
+        true ->
+            match locations[idx].is_register_or_stack {
                 false -> false,
                 true -> {
                     let off: u64 = locations[idx].value_byte_offset;
                     let sz: u64 = locations[idx].byte_size;
-                    match off <= total_bytes && sz > 0u64 && sz <= total_bytes {
+                    match off <= 16u64 && sz > 0u64 && sz <= 16u64 {
                         false -> false,
                         true -> {
                             let end: u64 = off + sz;
-                            match end <= total_bytes {
+                            match end <= total_bytes && end <= 16u64 && off <= end {
                                 false -> false,
-                                true -> (off / 8u64) == ((end - 1u64) / 8u64)
+                                true ->
+                                    match (off / 8u64) == ((end - 1u64) / 8u64) {
+                                        false -> false,
+                                        true -> {
+                                            let loc_mask: u64 = byte_range_mask_loop(off, end, 0u64);
+                                            match (covered_mask & loc_mask) != 0u64 {
+                                                true -> false,
+                                                false -> call_arg_locations_ok_loop(locations, total_bytes, idx + 1u64, covered_mask | loc_mask)
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
                 }
-            };
-            match ok {
-                false -> false,
-                true -> call_arg_locations_ok_loop(locations, total_bytes, idx + 1u64)
             }
-        }
     }
 }
 
@@ -285,7 +362,7 @@ public machine is_fragment_compatible_call_argument(
         false ->
             match is_indirect {
                 true -> true,
-                false -> call_arg_locations_ok_loop(locations, total_bytes, 0u64)
+                false -> locations.length > 0u64 && call_arg_locations_ok_loop(locations, total_bytes, 0u64, 0u64)
             }
     }
 }
@@ -293,14 +370,16 @@ public machine is_fragment_compatible_call_argument(
 machine return_locations_ok_loop(
     locations: @[FragmentLocation],
     total_bytes: u64,
-    idx: u64
+    idx: u64,
+    seen_low: bool,
+    seen_high: bool
 ) -> bool
     requires idx <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
     terminates by locations.length - idx
 {
     match idx < locations.length {
-        false -> true,
+        false -> seen_low && (total_bytes <= 8u64 || seen_high),
         true -> {
             let low_size: u64 = match total_bytes < 8u64 {
                 true -> total_bytes,
@@ -310,10 +389,25 @@ machine return_locations_ok_loop(
             let sz: u64 = locations[idx].byte_size;
             let low_match: bool = off == 0u64 && sz == low_size;
             let high_match: bool = off == 8u64 && total_bytes > 8u64 && sz == (total_bytes - 8u64);
-            let ok: bool = locations[idx].is_register_or_stack && (low_match || high_match);
-            match ok {
+            match locations[idx].is_register_or_stack {
                 false -> false,
-                true -> return_locations_ok_loop(locations, total_bytes, idx + 1u64)
+                true ->
+                    match low_match {
+                        true ->
+                            match seen_low {
+                                true -> false,
+                                false -> return_locations_ok_loop(locations, total_bytes, idx + 1u64, true, seen_high)
+                            },
+                        false ->
+                            match high_match {
+                                false -> false,
+                                true ->
+                                    match seen_high {
+                                        true -> false,
+                                        false -> return_locations_ok_loop(locations, total_bytes, idx + 1u64, seen_low, true)
+                                    }
+                            }
+                    }
             }
         }
     }
@@ -325,9 +419,9 @@ public machine is_return_placement_fragment_compatible(
     total_bytes: u64,
     locations: @[FragmentLocation]
 ) -> bool {
-    match !is_direct_fragments || is_indirect_result || total_bytes == 0u64 || total_bytes > 16u64 {
+    match !is_direct_fragments || is_indirect_result || total_bytes == 0u64 || total_bytes > 16u64 || locations.length == 0u64 {
         true -> false,
-        false -> return_locations_ok_loop(locations, total_bytes, 0u64)
+        false -> return_locations_ok_loop(locations, total_bytes, 0u64, false, false)
     }
 }
 
@@ -430,12 +524,15 @@ public machine can_alias_immutable_copy(
 machine validate_contiguous_fragments_loop(
     sorted_fragments: @[TransportFragmentEntry],
     target_slot: u64,
+    start_offset: u64,
     cursor: u64,
     end_offset: u64,
+    has_prev_slot: bool,
+    prev_slot_end: u64,
     idx: u64
 ) -> bool
     requires idx <= sorted_fragments.length
-    requires cursor <= end_offset
+    requires start_offset <= cursor && cursor <= end_offset
     requires end_offset <= 1073741824u64
     terminates by sorted_fragments.length - idx
 {
@@ -443,24 +540,54 @@ machine validate_contiguous_fragments_loop(
         false -> cursor == end_offset,
         true ->
             match sorted_fragments[idx].slot_id == target_slot {
-                false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, cursor, end_offset, idx + 1u64),
+                false ->
+                    validate_contiguous_fragments_loop(
+                        sorted_fragments,
+                        target_slot,
+                        start_offset,
+                        cursor,
+                        end_offset,
+                        has_prev_slot,
+                        prev_slot_end,
+                        idx + 1u64
+                    ),
                 true -> {
                     let f_off: u64 = sorted_fragments[idx].byte_offset;
                     let f_sz: u64 = sorted_fragments[idx].byte_size;
                     let class_ok: bool = sorted_fragments[idx].class_matches;
-                    match !class_ok || f_sz == 0u64 || f_off > end_offset || f_sz > end_offset {
+                    match !class_ok || f_sz == 0u64 || f_off > end_offset || f_sz > end_offset || (has_prev_slot && f_off < prev_slot_end) {
                         true -> false,
                         false -> {
                             let f_end: u64 = f_off + f_sz;
                             match f_end > end_offset {
                                 true -> false,
                                 false ->
-                                    match f_end <= cursor || f_off >= end_offset {
-                                        true -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, cursor, end_offset, idx + 1u64),
+                                    match f_end <= start_offset {
+                                        true ->
+                                            validate_contiguous_fragments_loop(
+                                                sorted_fragments,
+                                                target_slot,
+                                                start_offset,
+                                                cursor,
+                                                end_offset,
+                                                true,
+                                                f_end,
+                                                idx + 1u64
+                                            ),
                                         false ->
-                                            match f_off == cursor {
+                                            match f_off == cursor && start_offset <= f_end {
                                                 false -> false,
-                                                true -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, f_end, end_offset, idx + 1u64)
+                                                true ->
+                                                    validate_contiguous_fragments_loop(
+                                                        sorted_fragments,
+                                                        target_slot,
+                                                        start_offset,
+                                                        f_end,
+                                                        end_offset,
+                                                        true,
+                                                        f_end,
+                                                        idx + 1u64
+                                                    )
                                             }
                                     }
                             }
@@ -482,7 +609,7 @@ public machine validate_contiguous_fragment_coverage(
 {
     match total_bytes == 0u64 {
         true -> false,
-        false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, start_offset, start_offset + total_bytes, 0u64)
+        false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, start_offset, start_offset, start_offset + total_bytes, false, 0u64, 0u64)
     }
 }
 
@@ -633,8 +760,12 @@ public machine can_alias_same_block_leaf_copy(
                         && source_alignment >= copy_alignment,
                 false -> {
                     let backing_alignment: u64 = resolve_same_block_backing_alignment(backing_kind, element_alignment, region_alignment);
-                    projection_readable && !has_scalar_descriptor_slot && runtime_indices_match_geometry && (byte_offset % copy_alignment) == 0u64
-                        && backing_alignment >= copy_alignment && all_strides_aligned_loop(runtime_index_strides, copy_alignment, 0u64)
+                    projection_readable && !has_scalar_descriptor_slot && runtime_indices_match_geometry && byte_offset <= source_byte_size && copy_byte_size <= source_byte_size - byte_offset
+                        && (byte_offset % copy_alignment) == 0u64 && backing_alignment >= copy_alignment && all_strides_aligned_loop(
+                        runtime_index_strides,
+                        copy_alignment,
+                        0u64
+                    )
                 }
             }
     }

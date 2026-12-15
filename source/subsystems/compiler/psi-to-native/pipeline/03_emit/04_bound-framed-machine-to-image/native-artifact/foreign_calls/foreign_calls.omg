@@ -129,6 +129,27 @@ machine partition_point_offset_le(
     }
 }
 
+machine spans_strictly_ascending_disjoint_loop(
+    spans: @[ByteSpan],
+    index: u64,
+    has_prev: bool,
+    prev_end: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    match index >= spans.length {
+        true -> true,
+        false -> {
+            let s: ByteSpan = spans[index];
+            match s.byte_count > 0u64 && s.offset <= MAX_U64 - s.byte_count && (!has_prev || prev_end <= s.offset) {
+                false -> false,
+                true -> spans_strictly_ascending_disjoint_loop(spans, index + 1u64, true, s.offset + s.byte_count)
+            }
+        }
+    }
+}
+
 // Requires `spans` to be strictly ascending and disjoint, matching
 // `CoveredInvocationIntervals::derive`.
 public machine intervals_contain_span(
@@ -136,7 +157,7 @@ public machine intervals_contain_span(
     offset: u64,
     count: u64
 ) -> bool {
-    match count > 0u64 && offset <= MAX_U64 - count {
+    match count > 0u64 && offset <= MAX_U64 - count && spans_strictly_ascending_disjoint_loop(spans, 0u64, false, 0u64) {
         false -> false,
         true -> {
             let end: u64 = offset + count;
@@ -197,19 +218,27 @@ public machine intervals_intersect_span(
     offset: u64,
     count: u64
 ) -> bool {
-    match offset <= MAX_U64 - count {
-        false -> false,
-        true -> {
-            let end: u64 = offset + count;
-            let index: u64 = partition_point_end_le(spans, offset, 0u64, spans.length);
-            match index < spans.length {
-                false -> false,
-                true -> {
-                    let s: ByteSpan = spans[index];
-                    s.offset <= MAX_U64 - s.byte_count && spans_intersect(s.offset, s.offset + s.byte_count, offset, end)
-                }
+    match spans_strictly_ascending_disjoint_loop(spans, 0u64, false, 0u64) {
+        false -> true,
+        true ->
+            match count == 0u64 {
+                true -> false,
+                false ->
+                    match offset <= MAX_U64 - count {
+                        false -> true,
+                        true -> {
+                            let end: u64 = offset + count;
+                            let index: u64 = partition_point_end_le(spans, offset, 0u64, spans.length);
+                            match index < spans.length {
+                                false -> false,
+                                true -> {
+                                    let s: ByteSpan = spans[index];
+                                    s.offset <= MAX_U64 - s.byte_count && spans_intersect(s.offset, s.offset + s.byte_count, offset, end)
+                                }
+                            }
+                        }
+                    }
             }
-        }
     }
 }
 
@@ -374,7 +403,12 @@ public machine verify_covered_bytes(
     image_bytes: @[u8],
     mutables: @[MutableRange]
 ) -> bool {
-    match object_bytes.length == machine_bytes.length && object_bytes.length == image_bytes.length {
+    match object_bytes.length == machine_bytes.length && object_bytes.length == image_bytes.length && spans_strictly_ascending_disjoint_loop(
+            spans,
+            0u64,
+            false,
+            0u64
+        ) {
         false -> false,
         true ->
             match validate_mutable_ranges_loop(spans, mutables, 0u64) {
@@ -398,6 +432,23 @@ machine caller_has_slot_loop(
             match caller_slots[index] == slot_id {
                 true -> true,
                 false -> caller_has_slot_loop(caller_slots, slot_id, index + 1u64)
+            }
+    }
+}
+
+machine all_param_order_valid_loop(
+    param_order: @[u64],
+    index: u64
+) -> bool
+    requires index <= param_order.length
+    terminates by param_order.length - index
+{
+    match index >= param_order.length {
+        true -> true,
+        false ->
+            match param_order[index] == PARAM_SCALAR || param_order[index] == PARAM_STRUCTURAL {
+                true -> all_param_order_valid_loop(param_order, index + 1u64),
+                false -> false
             }
     }
 }
@@ -474,7 +525,8 @@ public machine validate_structural_parameter_lane(
             match callback_present {
                 true -> LANE_UNSUPPORTED,
                 false ->
-                    match plan_param_count == param_order.length && count_structural_params_loop(param_order, 0u64, 0u64) == args.length {
+                    match pointer_size > 0u64 && pointer_align > 0u64 && plan_param_count == param_order.length && all_param_order_valid_loop(param_order, 0u64)
+                            && count_structural_params_loop(param_order, 0u64, 0u64) == args.length {
                         false -> LANE_ERR,
                         true -> validate_structural_args_loop(args, caller_slots, pointer_size, pointer_align, 0u64)
                     }

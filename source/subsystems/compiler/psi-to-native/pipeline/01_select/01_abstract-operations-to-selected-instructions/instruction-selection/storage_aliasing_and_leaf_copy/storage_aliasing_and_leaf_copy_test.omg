@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -131,16 +130,14 @@ public machine test_fragment_layouts_and_leaf_copy_strategies()
 
     let strat: |aliasing|::LeafCopyStrategy = |aliasing|::select_leaf_copy_strategy(false, false, true, true);
     match strat {
-        |aliasing|::LeafCopyStrategy::FragmentCopyAlias -> {
-        },
+        |aliasing|::LeafCopyStrategy::FragmentCopyAlias -> {},
         _ -> {
             crash Trap;
         }
     };
     let outcome: |aliasing|::DeferredReseatOutcome = |aliasing|::classify_deferred_reseat(16u64, true, false, true, false);
     match outcome {
-        |aliasing|::DeferredReseatOutcome::FragmentsForwarded -> {
-        },
+        |aliasing|::DeferredReseatOutcome::FragmentsForwarded -> {},
         _ -> {
             crash Trap;
         }
@@ -257,22 +254,19 @@ public machine test_owned_copy_same_block_alignment_and_reseat_mode()
     ));
 
     match |aliasing|::select_reseat_transfer_mode(false, true, true) {
-        |aliasing|::ReseatTransferMode::FragmentCopy -> {
-        },
+        |aliasing|::ReseatTransferMode::FragmentCopy -> {},
         _ -> {
             crash Trap;
         }
     };
     match |aliasing|::select_reseat_transfer_mode(true, true, true) {
-        |aliasing|::ReseatTransferMode::StreamingBulkCopy -> {
-        },
+        |aliasing|::ReseatTransferMode::StreamingBulkCopy -> {},
         _ -> {
             crash Trap;
         }
     };
     match |aliasing|::select_reseat_transfer_mode(true, true, false) {
-        |aliasing|::ReseatTransferMode::ByteCopy -> {
-        },
+        |aliasing|::ReseatTransferMode::ByteCopy -> {},
         _ -> {
             crash Trap;
         }
@@ -312,4 +306,84 @@ public machine test_owned_copy_same_block_alignment_and_reseat_mode()
     ];
     assert_true(!|aliasing|::fragments_need_offset_sort(@ascending_fragments[..], 7u64));
     assert_true(|aliasing|::fragments_need_offset_sort(@unsorted_fragments[..], 7u64));
+}
+
+public machine test_fail_closed_unsorted_coverage_and_projection_bounds()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    // Unsorted slices fail closed on all binary-search queries.
+    let unsorted_ids: [u64; 2] = [9u64, 2u64];
+    let sorted_ids: [u64; 2] = [1u64, 5u64];
+    let unsorted_deferred: [|aliasing|::DeferredLocalEntry; 2] = [
+        |aliasing|::DeferredLocalEntry {
+            dest_id: 9u64,
+            establish_op: 20u64,
+            store_op: 21u64,
+            source_id: 4u64
+        },
+        |aliasing|::DeferredLocalEntry {
+            dest_id: 5u64,
+            establish_op: 10u64,
+            store_op: 11u64,
+            source_id: 2u64
+        }
+    ];
+    let sorted_deferred: [|aliasing|::DeferredLocalEntry; 1] = [|aliasing|::DeferredLocalEntry { dest_id: 5u64, establish_op: 10u64, store_op: 11u64, source_id: 2u64 }];
+    assert_true(!|aliasing|::has_sole_store_sorted(@unsorted_ids[..], 2u64));
+    assert_true(!|aliasing|::is_immutable_source(@unsorted_ids[..], @sorted_deferred[..], 4u64));
+    assert_true(!|aliasing|::is_immutable_source(@sorted_ids[..], @unsorted_deferred[..], 5u64));
+    assert_true(!|aliasing|::is_fragment_eligible(@unsorted_ids[..], @sorted_ids[..], 4u64));
+    assert_true(!|aliasing|::is_fragment_eligible(@sorted_ids[..], @unsorted_ids[..], 4u64));
+    assert_true(!|aliasing|::is_deferred_establish(@unsorted_deferred[..], 10u64, 5u64));
+    assert_true(!|aliasing|::is_deferred_store(@unsorted_deferred[..], 11u64, 5u64, 2u64));
+
+    // Empty, partial, and duplicate call-arg / return fragment layouts fail closed.
+    let empty_locs: [|aliasing|::FragmentLocation; 0] = [];
+    let partial_locs: [|aliasing|::FragmentLocation; 1] = [|aliasing|::FragmentLocation { is_register_or_stack: true, is_gpr: true, value_byte_offset: 0u64, byte_size: 8u64 }];
+    let dup_locs: [|aliasing|::FragmentLocation; 2] = [partial_locs[0u64], partial_locs[0u64]];
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(8u64, false, @empty_locs[..]));
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @partial_locs[..]));
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @dup_locs[..]));
+    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 8u64, @empty_locs[..]));
+    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @partial_locs[..]));
+    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @dup_locs[..]));
+
+    // Duplicate transport fragments fail closed.
+    let dup_frags: [|aliasing|::TransportFragmentEntry; 2] = [
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            register_id: 1u64,
+            class_matches: true
+        },
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            register_id: 2u64,
+            class_matches: true
+        }
+    ];
+    assert_true(!|aliasing|::validate_contiguous_fragment_coverage(@dup_frags[..], 7u64, 0u64, 8u64));
+
+    // Projected same-block leaf copy exceeding source_byte_size fails closed.
+    let empty_strides: [u64; 0] = [];
+    assert_true(!|aliasing|::can_alias_same_block_leaf_copy(
+        false,
+        16u64,
+        8u64,
+        8u64,
+        16u64,
+        8u64,
+        false,
+        true,
+        false,
+        true,
+        |aliasing|::RegionBackingKind::OrdinaryRegion,
+        8u64,
+        8u64,
+        @empty_strides[..]
+    ));
 }
