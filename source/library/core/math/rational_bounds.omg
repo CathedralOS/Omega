@@ -1,0 +1,99 @@
+use proof/foundation.omg as proof;
+use math/nat.omg;
+use math/nat_metric.omg;
+use math/rat.omg;
+
+// Use after proving positivity separately, as required by Real.
+public machine excess(
+    left: |rat|::Rat,
+    right: |rat|::Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+) -> |nat|::Nat {
+    |rat|::rat_within(left, right, bound, precision)
+}
+
+machine directed_gap(
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    growth: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(upper, |nat|::add(lower, growth))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::saturating_sub(lower, upper), |nat|::saturating_sub(upper, lower)), growth)
+{
+    _ = |nat_metric|::le_add_right_self(lower, growth);
+    _ = |nat|::add_sub_cancel(lower, growth);
+}
+
+// The two signed cross-products differ by growth. A nonnegative
+// remainder certifies the error bound after clearing a positive scale.
+public machine growth_bound(
+    left: |rat|::Rat,
+    right: |rat|::Rat,
+    precision: |nat|::Nat,
+    scale: |nat|::Nat,
+    growth: |nat|::Nat,
+    remainder: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(left.num.neg, right.den), |nat|::mul(right.num.pos, left.den)), |nat|::add(|nat|::add(|nat|::mul(left.num.pos, right.den), |nat|::mul(right.num.neg, left.den)), growth)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(left.den, right.den), scale), |nat|::add(|nat|::mul(|nat|::mul(precision, growth), scale), remainder))
+    ensures |proof|::Identity::<|nat|::Nat>(excess(left, right, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+{
+    let lower: |nat|::Nat = |nat|::add(|nat|::mul(left.num.pos, right.den), |nat|::mul(right.num.neg, left.den));
+    let upper: |nat|::Nat = |nat|::add(|nat|::mul(left.num.neg, right.den), |nat|::mul(right.num.pos, left.den));
+    let product: |nat|::Nat = |nat|::mul(left.den, right.den);
+    let scaled: |nat|::Nat = |nat|::mul(precision, growth);
+    directed_gap(lower, upper, growth);
+    _ = |nat_metric|::le_add_right_self(|nat|::mul(scaled, scale), remainder);
+    _ = |nat_metric|::mul_le_cancel_right(scaled, product, scale);
+    |nat|::add_zero_right(product);
+}
+
+machine exchange_precision(
+    left: |rat|::Rat,
+    right: |rat|::Rat,
+    bound: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, bound, |nat|::mul(second, first)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, bound, |nat|::mul(first, second)), |nat|::Nat::Zero)
+{
+    |nat|::mul_comm(second, first);
+}
+
+machine combine_units(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, second), |nat|::mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, first)), |nat|::add(first, second))
+{
+    |nat|::add_zero_right(first);
+    |nat|::add_zero_right(second);
+    |nat|::add_comm(second, first);
+}
+
+// Both samples lie within their own reciprocal precision of a common sample.
+public machine common_sample(
+    left: |rat|::Rat,
+    middle: |rat|::Rat,
+    right: |rat|::Rat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, middle.den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(excess(left, middle, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, first), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(excess(right, middle, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, second), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(excess(left, right, |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero)
+{
+    |rat|::rat_within_symmetric(right, middle, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, second);
+    |rat|::rat_within_scale(left, middle, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, first, second);
+    |rat|::rat_within_scale(middle, right, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, second, first);
+    exchange_precision(middle, right, |nat|::mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, first), first, second);
+    combine_units(first, second);
+    |rat|::rat_within_triangle(
+        left,
+        middle,
+        right,
+        |nat|::mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, second),
+        |nat|::mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, first),
+        |nat|::mul(first, second)
+    );
+}
