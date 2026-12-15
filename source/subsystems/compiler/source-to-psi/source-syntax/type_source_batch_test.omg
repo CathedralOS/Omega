@@ -343,3 +343,44 @@ public machine test_builtin_type_spellings_only_exclude_type_binders()
         check(workspace.resolved.refusal.span_start < workspace.resolved.refusal.span_end);
     }
 }
+
+public machine test_match_bindings_use_the_captured_subject_type()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let generic: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(item: Option<u64>, seed: u64) -> u64 { match item { Option::Some { value } -> value, Option::None -> seed } }";
+    check(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let tuple: @[u8] = "machine choose(packet: u64, flag: bool) -> u64 { match (packet, flag) { (selected, ready) if ready -> selected, _ -> 1u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(tuple, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let record: @[u8] = "data Packet { ready: bool; count: u32; } machine take(item: Packet) -> u32 { match item { Packet { ready, count } if ready -> count, _ -> 0u32 } }";
+    check(|envelope|::parse_resolve_and_type_text(record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong_owner: @[u8] = "data A { case Item(n: u64); } data B { case Item(n: u64); } machine f(x: A) -> u64 { match x { B::Item { n } -> n, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(wrong_owner, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    let missing: @[u8] = "data A { case Empty; case Item(n: u64); } machine f(x: A) -> u64 { match x { A::Empty { n } -> n, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+}
+
+public machine test_patterns_check_fields_even_when_the_binding_is_unused()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let position: @[u8] = "data Pair { z: bool; a: u32; } machine take(x: Pair) -> u32 { match x { (_, z) -> z, _ -> 0u32 } }";
+    check(|envelope|::parse_resolve_and_type_text(position, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let valid: @[u8] = "data Box<T> { case Hit(n: T); } machine take(x: Box<u64>) -> u64 { match x { Box::<u64>::Hit { n } -> n, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong: @[u8] = "data Box<T> { case Hit(n: T); } machine take(x: Box<u64>) -> u64 { match x { Box::<bool>::Hit { n } -> n, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    let missing: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item { other as _ } -> true, _ -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    let omitted: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item {} -> true, _ -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(omitted, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    let rest: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item { .. } -> true, _ -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(rest, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
