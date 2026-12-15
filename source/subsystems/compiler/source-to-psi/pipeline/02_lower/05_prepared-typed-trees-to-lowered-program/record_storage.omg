@@ -73,8 +73,9 @@ machine fields(
 {
     transition offset < count {
         false -> Members::Complete,
-        true ->
-            match tables.data_members[base + offset] {
+        true -> {
+            let member: |decl|::DataMember = tables.data_members[base + offset];
+            transition member {
                 |decl|::DataMember::Variant { .. } -> Members::Variant,
                 |decl|::DataMember::Field { value } -> {
                     let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, (base + offset) as u32, |symbols|::KIND_FIELD);
@@ -94,5 +95,6 @@ machine fields(
                     }
                 }
             }
+        }
     }
 }
