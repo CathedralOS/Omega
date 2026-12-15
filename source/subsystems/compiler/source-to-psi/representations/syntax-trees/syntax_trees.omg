@@ -3,6 +3,7 @@
 use owner.omg;
 use identifiers.omg as ids;
 use declarations.omg;
+use mathematics.omg as math;
 use machine_declarations.omg as machines;
 use expressions/values.omg;
 use types.omg;
@@ -26,6 +27,7 @@ public data SyntaxTreeTables {
     retired_payload_fields: RetiredIdentities;
     text: |owner|::SyntaxTextOwner;
     generics: |declarations|::GenericParameterPage;
+    mathematics: |math|::Page;
     data_members: [|declarations|::DataMember; DATA_MEMBER_CAPACITY];
     data_member_count: u64;
     payload_fields: [|declarations|::DataField; 128];
@@ -69,6 +71,7 @@ public machine clear(
     tables: @mutable SyntaxTreeTables
 ) {
     |owner|::owner_init(@mutable tables.text);
+    tables.mathematics.used = |math|::Counts { .. };
     tables.generics.type_count = 0;
     tables.generics.lifetime_count = 0;
     tables.retired_members.count = 0;

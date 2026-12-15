@@ -11,6 +11,8 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use properties.omg as props;
+use relation_families.omg as families;
+use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
@@ -35,6 +37,7 @@ public data Issue [copy] {
     case MachineBounds;
     case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool);
     case RetiredProposition;
+    case Relation(name: |spans|::SyntaxSpan, issue: |families|::Issue);
     case RemovedBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
     case PropertyBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
     case ConformanceSubject(name: |spans|::SyntaxSpan);
@@ -44,6 +47,7 @@ public data Issue [copy] {
 public data Error [copy] {
     case Identifier(refusal: |input|::ParseRefusal);
     case Type(issue: |refs|::TypeError);
+    case Annotation(issue: |annotations|::Error);
     case Property(issue: |props|::PropertyError);
     case Binder(issue: Issue);
 }
@@ -260,10 +264,34 @@ machine parse_binder(
                             refuse(rest, Issue::PropertyBound { name: name, bound: bound })
                         },
                         // Trait colon binders use mathematical arrow domains, never a value type.
-                        syntax in Syntax::TraitRequirements -> Binder::Incomplete,
+                        syntax in Syntax::TraitRequirements -> relation(source, stream, after, generation, member, tables),
                         _ -> annotated(source, stream, after, generation, member, false, false, tables)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine relation(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    name: |ids|::Identifier,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Binder
+    crashes? Trap
+{
+    transition |annotations|::annotation(source, stream, cursor, generation, tables) {
+        |annotations|::Read::Incomplete -> Binder::Incomplete,
+        |annotations|::Read::Refused { error, site } -> Binder::Refused { error: Error::Annotation { issue: error }, site: site },
+        |annotations|::Read::Parsed { handle, rest } -> {
+            transition |families|::relation_family_signature(source, name, handle, @mutable tables.mathematics, @mutable tables.type_references.generated_names) {
+                |families|::Result::Incomplete -> Binder::Incomplete,
+                |families|::Result::Refused { issue } -> refuse(rest, Issue::Relation { name: name.source_span.span, issue: issue }),
+                |families|::Result::Parsed { contract } ->
+                    append(source, stream, rest, name, |decl|::TypeParameterKind::Proposition { contract: contract }, @mutable tables.generics)
             }
         }
     }
