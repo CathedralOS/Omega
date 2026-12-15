@@ -785,6 +785,52 @@ impl<'p> Converter<'p, '_> {
             } else {
                 Term::TwoZero
             }))),
+            ExpressionKind::Cast(operand) => {
+                let Some(ValueType::Record(record, ..)) = expression.result else {
+                    return Err(reject_signature(
+                        id,
+                        "mathematical conversion without a natural target",
+                    ));
+                };
+                let value = self.expression(id, operand, scope)?.term;
+                let carrier = self.declare_integers(id)?;
+                let data = self.data(id, record)?;
+                let SignatureEntryKind::Data { shape, .. } =
+                    &self.signature.entries[data as usize].kind
+                else {
+                    return Err(reject_signature(
+                        id,
+                        "natural projection without inductive data",
+                    ));
+                };
+                if shape.is_mutual()
+                    || shape.cases() != 2
+                    || shape.arity(0) != 0
+                    || shape.arity(1) != 1
+                    || shape.hypotheses(1) != 1
+                {
+                    return Err(reject_signature(
+                        id,
+                        "natural projection without zero and successor",
+                    ));
+                }
+                let zero = shape.constructor_entry(data, 0);
+                let successor = shape.constructor_entry(data, 1);
+                let natural = self.constant(data);
+                let zero = self.constant(zero);
+                let successor = self.constant(successor);
+                proof_admission::SourceIntegerTheory::natural_depth(
+                    &mut self.signature.arena,
+                    &self.signature.declarations,
+                    carrier,
+                    value,
+                    natural,
+                    zero,
+                    successor,
+                )
+                .map(plain)
+                .ok_or_else(|| reject_signature(id, "natural projection without concrete integers"))
+            }
             // A fixed-width literal is the integer it holds, as a payload or
             // formal of that type is (`value_ty`).
             ExpressionKind::Integer(literal) => {

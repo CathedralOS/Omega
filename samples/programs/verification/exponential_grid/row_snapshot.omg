@@ -1,0 +1,45 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use arithmetic.omg;
+use exponential_series.omg as series;
+use equations.omg;
+
+machine project(
+    value: u64
+) -> |nat|::Nat {
+    transition {
+        _ -> (embed(value) as |nat|::Nat)
+    }
+}
+
+// Use the same values that the validator reads from a stored row.
+public machine capture(
+    row: |arithmetic|::Row,
+    rest: |series|::Steps
+) -> |series|::Steps {
+    transition {
+        _ ->
+            |series|::Steps::Next {
+                lower: embed(row.lower) as |nat|::Nat,
+                upper: embed(row.upper) as |nat|::Nat,
+                discarded: embed(row.discarded) as |nat|::Nat,
+                added: embed(row.added) as |nat|::Nat,
+                rest: rest
+            }
+    }
+}
+
+// The tail starts one stride later with this row's two terms.
+public machine capture_products(
+    row: |arithmetic|::Row,
+    rest: |series|::Steps,
+    factor: u64,
+    divisor: u64,
+    stride: u64,
+    low: u64,
+    high: u64
+)
+    requires |equations|::LowerStep(project(low), project(factor), project(row.lower), project(divisor), project(row.discarded)), |equations|::UpperStep(project(high), project(factor), project(row.upper), project(divisor), project(row.added)), |proof|::Identity::<|series|::Products>(|series|::actual_products(rest, project(factor), |nat|::add(project(divisor), project(stride)), project(stride), project(row.lower), project(row.upper)), |series|::expected_products(rest, project(factor), |nat|::add(project(divisor), project(stride)), project(stride), project(row.lower), project(row.upper)))
+    ensures |proof|::Identity::<|series|::Products>(|series|::actual_products(capture(row, rest), project(factor), project(divisor), project(stride), project(low), project(high)), |series|::expected_products(capture(row, rest), project(factor), project(divisor), project(stride), project(low), project(high)))
+{
+}

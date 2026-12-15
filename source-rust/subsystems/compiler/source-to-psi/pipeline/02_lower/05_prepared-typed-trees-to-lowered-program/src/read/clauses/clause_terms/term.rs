@@ -3,6 +3,50 @@ use crate::StorageShape;
 use semantic_vocabulary::ValueId;
 
 impl Program<'_> {
+    /// Check the same builtin application in contracts and proof bodies.
+    pub(in crate::read) fn embedded_operand(
+        &self,
+        id: MachineId,
+        origin: SourceOrigin,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<ExpressionHandle> {
+        let table = &self.typed.expression_table;
+        let identity = |what| crate::publication::identity(id, what);
+        let violation = |what: &str| reject(id, origin, what);
+        if call.runtime_call.is_some()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.build_selection.is_valid()
+            || call.static_machine_parameter.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+        {
+            return Err(identity("integer embedding has an unformed application"));
+        }
+        if call.receiver.is_valid()
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
+            || !call.evidence_arguments.is_empty()
+        {
+            return Err(violation("integer embedding has an unformed application"));
+        }
+        self.applies_nothing(
+            id,
+            call.target_symbol,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        let [argument] = table.expression_handles(call.arguments) else {
+            return Err(violation("embed of other than one value"));
+        };
+        Ok(*argument)
+    }
+
     pub(in crate::read) fn clause_term(
         &mut self,
         id: MachineId,
@@ -516,42 +560,12 @@ impl Program<'_> {
                         .builtin_function_for_symbol(call.target_symbol)
                         == Some(symbols::BuiltinFunction::IntegerEmbed) =>
                 {
-                    if call.runtime_call.is_some()
-                        || call.requirement_application.is_valid()
-                        || call.exact_coercion_target.is_valid()
-                        || call.build_selection.is_valid()
-                        || call.static_machine_parameter.is_valid()
-                        || call.static_requirement_dispatch.is_some()
-                        || call.quotient_operation.is_some()
-                        || call.private_layout_operation.is_some()
-                        || call.installed_interrupt_operation.is_some()
-                        || call.layout_query.is_some()
-                        || call.native_code_layout.is_some()
-                    {
-                        return Err(identity("integer embedding has an unformed application"));
-                    }
-                    if call.receiver.is_valid()
-                        || call
-                            .operational_acknowledgement
-                            .has_waiting_acknowledgement()
-                        || !call.evidence_arguments.is_empty()
-                    {
-                        return Err(violation("integer embedding has an unformed application"));
-                    }
-                    self.applies_nothing(
-                        id,
-                        call.target_symbol,
-                        call.authored_machine_application,
-                        &call.machine_arguments,
-                    )?;
-                    let [argument] = table.expression_handles(call.arguments) else {
-                        return Err(violation("embed of other than one value"));
-                    };
+                    let argument = self.embedded_operand(id, origin, call)?;
                     // Embedding reads an integer's value without invoking a
                     // carrier operator. Domain qualifications do not change
                     // that value. The checker still proves the operand forms.
                     let (term, value_type) = self
-                        .clause_term(id, scope, *argument, ClauseUse::Scalar(None))?
+                        .clause_term(id, scope, argument, ClauseUse::Scalar(None))?
                         .scalar(id)?;
                     let ValueType::Scalar(ScalarType::Integer(carrier), _) = value_type else {
                         return Err(violation("embed of a value that is not an integer"));
