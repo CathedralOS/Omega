@@ -2130,6 +2130,9 @@ machine drain_expr_worklist(
                                                         false -> {}
                                                     };
                                                 },
+                                                // Fail closed until register and operand preparation is ported.
+                                                |flow|::StatementNode::AuthoredAssembly { .. } ->
+                                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_AUTHORED_ASSEMBLY, 0u64, 0u64, 0u32, 0u32),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
                                                     match handle.arena_index != 0u32 {
                                                         true -> {

@@ -1,0 +1,55 @@
+// Written assembly keeps source identifiers and shared expression handles.
+// Register interpretation and target instruction checks belong downstream.
+use identifiers.omg as ids;
+use relocation.omg as rel;
+
+public data AuthoredAssembly [copy] {
+    source_span: |rel|::SyntaxSourceSpan;
+    contract: Contract;
+    blocks: |rel|::PageHandleSpan;
+}
+
+public data Contract [copy] {
+    facts: |rel|::PageHandleSpan;
+    has_clobbers: bool;
+    clobbers: |rel|::PageHandleSpan;
+}
+
+public data Fact [copy] {
+    is_ensures: bool;
+    expression: |rel|::PageHandle;
+}
+
+public data Block [copy] {
+    label: |ids|::Identifier;
+    contract: Contract;
+    instructions: |rel|::PageHandleSpan;
+}
+
+public data Instruction [copy] {
+    source_span: |rel|::SyntaxSourceSpan;
+    mnemonic: |ids|::Identifier;
+    condition: |ids|::Identifier;
+    operands: |rel|::PageHandleSpan;
+}
+
+// File-local ranges use the same one-based handles as the statement page.
+// A failed parse rewinds all six columns together.
+public data Checkpoint [copy] {
+    graphs: u32;
+    blocks: u32;
+    instructions: u32;
+    operands: u32;
+    facts: u32;
+    clobbers: u32;
+}
+
+public data Page {
+    used: Checkpoint;
+    graphs: [AuthoredAssembly; 128];
+    blocks: [Block; 256];
+    instructions: [Instruction; 512];
+    operands: [|rel|::PageHandle; 1536];
+    facts: [Fact; 256];
+    clobbers: [|ids|::Identifier; 512];
+}
