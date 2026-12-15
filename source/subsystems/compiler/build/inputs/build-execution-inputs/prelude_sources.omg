@@ -1,0 +1,219 @@
+// Source assembly owns the admitted files and their immutable byte pool.
+// Bind the Build declarations and namespace sources by their virtual paths.
+// A matching path alone never grants toolchain origin.
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {build_inputs}/package_construction.omg as package_sources;
+use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
+use {symbol_table}/source_selection.omg as sources;
+
+public const PRELUDE_UNIT_COUNT: u64 = 9;
+public const PRELUDE_OK: u8 = 0;
+public const PRELUDE_INVALID_SOURCE: u8 = 1;
+public const PRELUDE_DUPLICATE: u8 = 2;
+public const PRELUDE_INCOMPLETE: u8 = 3;
+public const PRELUDE_UNSELECTED: u8 = 4;
+
+public data PreludeSources [copy] {
+    status: u8;
+    count: u64;
+    source_ids: [u64; PRELUDE_UNIT_COUNT];
+    has_alias: bool;
+    alias_source_id: u64;
+}
+
+machine matches_unit(
+    path: @[u8],
+    slot: u64
+) -> bool {
+    match slot {
+        0 -> |package_sources|::bytes_equal(path, @|custody|::BUILD_PRELUDE_ROOT[..]),
+        1 -> |package_sources|::bytes_equal(path, "<build-prelude>/Build/mod.omg"),
+        2 -> |package_sources|::bytes_equal(path, "<build-prelude>/RequiredOutput/mod.omg"),
+        3 -> |package_sources|::bytes_equal(path, "<build-prelude>/ProductTypeSchema/mod.omg"),
+        4 -> |package_sources|::bytes_equal(path, "<build-prelude>/ProductProviderRef/mod.omg"),
+        5 -> |package_sources|::bytes_equal(path, "<build-prelude>/TestGroup/mod.omg"),
+        6 -> |package_sources|::bytes_equal(path, "<build-prelude>/BuildLog/mod.omg"),
+        7 -> |package_sources|::bytes_equal(path, "<build-prelude>/BuildDeclarations/mod.omg"),
+        8 -> |package_sources|::bytes_equal(path, "<build-prelude>/Optimizations/mod.omg"),
+        _ -> false
+    }
+}
+
+machine unit_slot(
+    path: @[u8],
+    slot: u64
+) -> u64
+    requires slot <= PRELUDE_UNIT_COUNT
+    terminates by PRELUDE_UNIT_COUNT - slot
+{
+    transition {
+        slot == PRELUDE_UNIT_COUNT -> slot,
+        matches_unit(path, slot) -> slot,
+        _ -> unit_slot(path, slot + 1)
+    }
+}
+
+machine within(
+    span: |custody|::TextSpan,
+    length: u64
+) -> bool {
+    span.start <= length && span.len > 0 && span.len <= length - span.start
+}
+
+// The catalogue is indexed by dense source ID. Discover every unit before
+// publishing an ID or changing the caller's selection.
+machine collect(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    index: u64,
+    seen: @mutable [bool; PRELUDE_UNIT_COUNT],
+    result: @mutable PreludeSources
+) -> u8
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition index == files.length {
+        true -> PRELUDE_OK,
+        false -> {
+            let file: |custody|::SourceFile = files[index];
+            let path: |custody|::TextSpan = file.path;
+            transition {
+                file.source_id.index != index || path.start > bytes.length -> PRELUDE_INVALID_SOURCE,
+                path.len > bytes.length - path.start -> PRELUDE_INVALID_SOURCE,
+                _ -> {
+                    let name: @[u8] = @bytes[path.start..path.start + path.len];
+                    transition |custody|::is_build_prelude_path(name) {
+                        false -> collect(files, bytes, index + 1, seen, result),
+                        true -> {
+                            let slot: u64 = unit_slot(name, 0);
+                            transition {
+                                slot >= PRELUDE_UNIT_COUNT || file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE || !within(file.source, bytes.length) ->
+                                    PRELUDE_INVALID_SOURCE,
+                                seen[slot] -> PRELUDE_DUPLICATE,
+                                result.count >= PRELUDE_UNIT_COUNT -> PRELUDE_INVALID_SOURCE,
+                                _ -> {
+                                    seen[slot] = true;
+                                    result.source_ids[slot] = index;
+                                    result.count = result.count + 1;
+                                    collect(files, bytes, index + 1, seen, result)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_prelude(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8]
+) -> PreludeSources {
+    transition {
+        decision.has_alias_for && (!decision.inject || decision.alias_source_id != entry_source_id) -> PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+        !decision.inject -> PreludeSources { status: PRELUDE_OK, .. },
+        entry_source_id >= files.length -> PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+        _ -> {
+            let entry: |custody|::SourceFile = files[entry_source_id];
+            mutable seen: [bool; PRELUDE_UNIT_COUNT];
+            mutable result: PreludeSources;
+            let status: u8 = collect(files, bytes, 0, @mutable seen, @mutable result);
+            transition {
+                status != PRELUDE_OK -> PreludeSources { status: status, .. },
+                entry.origin != |custody|::SOURCE_ORIGIN_USER || entry.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
+                    PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+                result.count != PRELUDE_UNIT_COUNT -> PreludeSources { status: PRELUDE_INCOMPLETE, .. },
+                _ -> {
+                    result.has_alias = decision.has_alias_for;
+                    result.alias_source_id = decision.alias_source_id;
+                    result
+                }
+            }
+        }
+    }
+}
+
+public machine prelude_selected(
+    units: @PreludeSources,
+    selection: @|sources|::SourceSelection
+) -> bool {
+    units.status == PRELUDE_OK && (units.count == 0 || (units.count == PRELUDE_UNIT_COUNT && includes_all(units, selection, 0)))
+
+    machine includes_all(
+        units: @PreludeSources,
+        selection: @|sources|::SourceSelection,
+        slot: u64
+    ) -> bool
+        requires slot <= PRELUDE_UNIT_COUNT
+        terminates by PRELUDE_UNIT_COUNT - slot
+    {
+        transition slot == PRELUDE_UNIT_COUNT {
+            true -> true,
+            false -> {
+                let source_id: u64 = units.source_ids[slot];
+                transition {
+                    selection.kind == |sources|::SEL_ALL -> true,
+                    selection.kind != |sources|::SEL_EXPLICIT || source_id >= |sources|::SRC_MAX_FILES -> false,
+                    !|sources|::source_selection_includes(selection, source_id as u32) -> false,
+                    _ -> includes_all(units, selection, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+// Run before resolution. Only activate files already admitted by source
+// custody. Other sources keep their original selection.
+public machine install_prelude(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @mutable |sources|::SourceSelection
+) -> PreludeSources {
+    let units: PreludeSources = bind_prelude(decision, entry_source_id, files, bytes);
+    transition {
+        units.status != PRELUDE_OK || !decision.inject -> units,
+        selection.kind == |sources|::SEL_ALL -> units,
+        selection.kind != |sources|::SEL_EXPLICIT || files.length > |sources|::SRC_MAX_FILES || selection.flag_len != files.length || entry_source_id >= |sources|::SRC_MAX_FILES ->
+            PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+        !|sources|::source_selection_includes(selection, entry_source_id as u32) -> PreludeSources { status: PRELUDE_UNSELECTED, .. },
+        _ -> {
+            mutable flags: [bool; |sources|::SRC_MAX_FILES] = selection.flags;
+            transition enable_units(@units, @mutable flags, 0) {
+                false -> PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
+                true -> {
+                    selection.flags = flags;
+                    units
+                }
+            }
+        }
+    }
+
+    machine enable_units(
+        units: @PreludeSources,
+        flags: @mutable [bool; |sources|::SRC_MAX_FILES],
+        slot: u64
+    ) -> bool
+        requires slot <= PRELUDE_UNIT_COUNT
+        terminates by PRELUDE_UNIT_COUNT - slot
+    {
+        transition slot == PRELUDE_UNIT_COUNT {
+            true -> true,
+            false -> {
+                let source_id: u64 = units.source_ids[slot];
+                transition source_id < flags.length {
+                    false -> false,
+                    true -> {
+                        flags[source_id] = true;
+                        enable_units(units, flags, slot + 1)
+                    }
+                }
+            }
+        }
+    }
+}

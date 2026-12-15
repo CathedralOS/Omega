@@ -1,3 +1,6 @@
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 // Root integration tests for `source/subsystems/compiler/build/` (`compiler_build`)
 // verifying wiring across project-build, model, settings, publication, build-time,
 // planning, package-review, provider-review, and registered-tests.
@@ -130,6 +133,8 @@ public machine test_root_manifest_planner_wiring()
 
     |manifest_planner|::manifest_init(@mutable manifest);
     manifest.free_build_machine_count = 1u64;
+    manifest.authored_entry.span_start = 8;
+    manifest.authored_entry.span_end = 13;
     manifest.product_count = 1u64;
     manifest.product_kind = |manifest_planner|::PRODUCT_KIND_PACKAGE;
     let appended: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(@mutable manifest, "wired_package");
@@ -139,6 +144,10 @@ public machine test_root_manifest_planner_wiring()
     |root_build|::plan_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |manifest_planner|::PLAN_OK);
     require_true(validated_plan.measurement_current && validated_plan.can_retain_psi);
+    mutable selection: |sources|::SourceSelection;
+    let no_files: [|custody|::SourceFile; 0] = [];
+    let missing: |prelude|::PreludeSources = |root_build|::select_build_sources(@validated_plan, @no_files[..], "", @mutable selection);
+    require_true(missing.status == |prelude|::PRELUDE_INVALID_SOURCE && missing.count == 0);
 
     // Negative twin: unknown target fails closed through root facade.
     |root_build|::plan_manifest(@manifest, "pkg/build.omg", "unknown_arch", request, @mutable validated_plan);

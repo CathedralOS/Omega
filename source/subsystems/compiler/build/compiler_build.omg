@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as sources;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -155,6 +157,20 @@ public machine plan_manifest(
     |manifest_planner|::plan_build_manifest(manifest, manifest_relative_path, requested_target_name, request, out_plan);
 }
 
+// Install the admitted virtual sources in the same selection used by
+// resolution, typing and the final invocation check.
+public machine select_build_sources(
+    plan: @|manifest_planner|::ValidatedBuildPlan,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @mutable |sources|::SourceSelection
+) -> |prelude|::PreludeSources {
+    transition plan.status == |manifest_planner|::PLAN_OK {
+        false -> |prelude|::PreludeSources { status: |prelude|::PRELUDE_INVALID_SOURCE, .. },
+        true -> |prelude|::install_prelude(plan.build_prelude, plan.authored_entry.source_id, files, bytes, selection)
+    }
+}
+
 public machine run_project_build_driver(
     requested_target_name: @[u8],
     setting_field_name: @[u8],
@@ -167,6 +183,8 @@ public machine run_project_build_driver(
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
     plan: @|manifest_planner|::ValidatedBuildPlan,
+    files: @[|custody|::SourceFile],
+    source_bytes: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     selection: @|sources|::SourceSelection,
@@ -184,33 +202,51 @@ public machine run_project_build_driver(
     publication_request: @|project_build_driver|::PublicationPhaseRequest,
     out_report: @mutable |project_build_driver|::ProjectBuildPipelineReport
 ) {
-    mutable build_machines: [|execution_inputs|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
-    let count: u64 = |execution_inputs|::typed_machine_candidates(resolved, typed, selection, @mutable build_machines);
-    |project_build_driver|::execute_project_build_pipeline(
-        requested_target_name,
-        setting_field_name,
-        explicit_elf_interpreter_path,
-        settings_request,
-        provider_declaration_path,
-        provider_requirement_name,
-        provider_request,
-        session_root_path,
-        candidate_staging_path,
-        tool_relative_path,
-        plan.authored_entry,
-        @build_machines[..count],
-        evaluation_request,
-        test_group_tag,
-        wasi_private_relative_path,
-        project_build_request,
-        workspace_root_path,
-        requested_output_rel_path,
-        candidate_output_abs_path,
-        target_dir_component,
-        existing_owner_contents,
-        output_filename,
-        publication_text_pool,
-        publication_request,
-        out_report
-    );
+    let units: |prelude|::PreludeSources = |prelude|::bind_prelude(plan.build_prelude, plan.authored_entry.source_id, files, source_bytes);
+    transition plan.status != |manifest_planner|::PLAN_OK || !|prelude|::prelude_selected(@units, selection) {
+        true -> {
+            out_report.settings = |project_build_driver|::SettingsPhaseResult { .. };
+            out_report.providers = |project_build_driver|::ProviderPhaseResult { .. };
+            out_report.evaluation = |project_build_driver|::EvaluationPhaseResult { .. };
+            out_report.project_build = |project_build_driver|::ProjectBuildPhaseResult { .. };
+            out_report.publication = |project_build_driver|::PublicationPhaseResult { .. };
+            out_report.status = |project_build_driver|::DRIVER_ERR_BUILD_SCOPE_CUSTODY;
+            out_report.failed_phase = |project_build_driver|::PHASE_EVALUATION;
+            out_report.detail_code = match units.status == |prelude|::PRELUDE_OK {
+                true -> |prelude|::PRELUDE_UNSELECTED,
+                false -> units.status
+            };
+        },
+        false -> {
+            mutable build_machines: [|execution_inputs|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+            let count: u64 = |execution_inputs|::typed_machine_candidates(resolved, typed, selection, @mutable build_machines);
+            |project_build_driver|::execute_project_build_pipeline(
+                requested_target_name,
+                setting_field_name,
+                explicit_elf_interpreter_path,
+                settings_request,
+                provider_declaration_path,
+                provider_requirement_name,
+                provider_request,
+                session_root_path,
+                candidate_staging_path,
+                tool_relative_path,
+                plan.authored_entry,
+                @build_machines[..count],
+                evaluation_request,
+                test_group_tag,
+                wasi_private_relative_path,
+                project_build_request,
+                workspace_root_path,
+                requested_output_rel_path,
+                candidate_output_abs_path,
+                target_dir_component,
+                existing_owner_contents,
+                output_filename,
+                publication_text_pool,
+                publication_request,
+                out_report
+            );
+        }
+    }
 }
