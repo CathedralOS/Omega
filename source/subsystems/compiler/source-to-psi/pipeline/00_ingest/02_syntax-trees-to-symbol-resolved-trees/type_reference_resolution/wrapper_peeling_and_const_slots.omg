@@ -60,11 +60,11 @@ machine peel_wrappers_loop(
                 true -> {
                     let node: SyntaxTypeNode = nodes[idx];
                     let slot: u64 = written as u64;
-                    match is_peelable_plain_wrapper(node) && slot < out_stack.length {
+                    match is_peelable_plain_wrapper(node) && slot < out_stack.length && written < 4294967295u32 {
                         false -> PeelSummary { peeled_count: written, inner_node: current },
                         true -> {
                             out_stack[slot] = current;
-                            peel_wrappers_loop(nodes, node.child, out_stack, written +% 1u32, remaining - 1u64)
+                            peel_wrappers_loop(nodes, node.child, out_stack, written + 1u32, remaining - 1u64)
                         }
                     }
                 }
@@ -130,19 +130,6 @@ public machine classify_const_arg_operator_exposure(
     }
 }
 
-machine write_slot_match_at(
-    out_matches: @mutable [ConstSlotMatch],
-    index: u64,
-    value: ConstSlotMatch
-) {
-    transition index < out_matches.length {
-        true -> {
-            out_matches[index] = value;
-        },
-        false -> {}
-    }
-}
-
 machine match_pending_for_origin(
     pending_origins: @[u64],
     sel_idx: u64,
@@ -160,10 +147,11 @@ machine match_pending_for_origin(
             match pending_origins[sel_idx] == target_origin {
                 false -> match_pending_for_origin(pending_origins, sel_idx + 1u64, target_origin, ordinal, out_matches, written),
                 true -> {
-                    let next_written: u32 = match sel_idx <= 4294967295u64 {
+                    let slot: u64 = written as u64;
+                    let next_written: u32 = match sel_idx <= 4294967295u64 && slot < out_matches.length && written < 4294967295u32 {
                         true -> {
-                            write_slot_match_at(out_matches, written as u64, ConstSlotMatch { selection_index: sel_idx as u32, ordinal: ordinal });
-                            written +% 1u32
+                            out_matches[slot] = ConstSlotMatch { selection_index: sel_idx as u32, ordinal: ordinal };
+                            written + 1u32
                         },
                         false -> written
                     };
@@ -184,6 +172,7 @@ machine match_origins_for_arg(
     out_matches: @mutable [ConstSlotMatch],
     written: u32
 ) -> u32
+    requires origin_start <= 4294967295u64 && origin_count <= 4294967295u64
     requires origin_offset <= origin_count
     requires selection_start <= pending_origins.length
     terminates by origin_count - origin_offset
@@ -191,7 +180,7 @@ machine match_origins_for_arg(
     match origin_offset < origin_count {
         false -> written,
         true -> {
-            let norm_idx: u64 = origin_start +% origin_offset;
+            let norm_idx: u64 = origin_start + origin_offset;
             let next_written: u32 = match norm_idx < norm_origins.length {
                 true -> match_pending_for_origin(pending_origins, selection_start, norm_origins[norm_idx], ordinal, out_matches, written),
                 false -> written

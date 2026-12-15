@@ -198,13 +198,14 @@ public machine collect_evidence_requirements(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
+        requires edge_start <= 4294967295u64 && remaining_count <= 4294967295u64
         terminates by remaining_count
     {
         transition remaining_count == 0u64 {
             true -> stack_depth,
             false -> {
                 let offset: u64 = remaining_count - 1u64;
-                let edge_slot: u64 = edge_start +% offset;
+                let edge_slot: u64 = edge_start + offset;
                 let next_depth: u64 = match edge_slot < parent_edges.length && stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = parent_edges[edge_slot];

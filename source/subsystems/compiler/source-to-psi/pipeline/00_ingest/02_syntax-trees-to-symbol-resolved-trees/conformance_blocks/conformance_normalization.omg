@@ -98,16 +98,21 @@ machine match_realizations_for_candidate_loop(
         false -> {
             let real: RealizationCandidate = realizations[index];
             match real.result_shape_id == candidate.result_shape_id {
-                true ->
+                true -> {
+                    let next_matched: u32 = match matched_count < 4294967295u32 {
+                        true -> matched_count + 1u32,
+                        false -> 4294967295u32
+                    };
                     match_realizations_for_candidate_loop(
                         realizations,
                         candidate,
                         index + 1u64,
-                        matched_count +% 1u32,
+                        next_matched,
                         candidate.requirement_id,
                         real.machine_id,
                         remaining - 1u64
-                    ),
+                    )
+                },
                 false ->
                     match_realizations_for_candidate_loop(
                         realizations,
