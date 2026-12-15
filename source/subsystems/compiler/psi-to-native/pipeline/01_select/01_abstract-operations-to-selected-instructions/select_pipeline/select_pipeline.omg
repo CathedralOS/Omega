@@ -1399,6 +1399,9 @@ machine apply_shifted_alu_fusion_to_block(
                 let row: |shifted_alu|::SelectedInstRow = source_scratch.shift_rows[offset];
                 match row.kind == |shifted_alu|::INST_SHIFTED_ALU_I64 {
                     true -> {
+                        // Fusion classifies LSL, LSR and ASR as 1, 2 and 3 and excludes counts above 63.
+                        // The selected instruction carries the zero-based direction in bits 7:6.
+                        let direction: u8 = ((row.shift_dir -% |shifted_alu|::SHIFT_LEFT) & 3u64) as u8;
                         target_selected.instructions[start_pos + offset] = |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
                             register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -1406,7 +1409,7 @@ machine apply_shifted_alu_fusion_to_block(
                             source_left_vreg: row.op0,
                             source_right_vreg: row.op1,
                             auxiliary_kind: (row.alu_op & 255u64) as u8,
-                            shift_amount: (row.shift_amount & 255u64) as u8,
+                            shift_amount: (direction << 6u8) | ((row.shift_amount & 63u64) as u8),
                             ..
                         };
                     },
