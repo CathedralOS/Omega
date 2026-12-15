@@ -28,6 +28,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+use {stage02_declaration_lowering}/auxiliary_declarations.omg as auxiliary;
 use {stage02_top_level_declarations}/machine_satisfaction_and_origins.omg as origins;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
@@ -96,6 +97,7 @@ data WorkItem [copy] {
 }
 
 data WorkStack {
+    lexicographic: bool;
     items: [WorkItem; WORKLIST_CAP];
     len: u64;
 }
@@ -863,6 +865,148 @@ machine index_mathematical_owner(
                 false -> {}
             };
             owner
+        }
+    }
+}
+
+// lowering/declarations/measure.rs validates the computed signature before
+// publishing a symbol. Keep the complete spelling but diagnose the last name.
+public machine index_measure(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |decl|::MeasureDefinition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let path: |rel|::PageHandleSpan = declaration.name;
+    let first: u64 = path.start.arena_index as u64;
+    let start: u64 = match first > 0 {
+        true -> first - 1,
+        false -> 0
+    };
+    let end: u64 = start + (path.count as u64);
+    let generation: u32 = tables.text.sources[0].generation;
+    transition first > 0 && generation != 0 && path.start.generation == generation && start < end && end <= (tables.expressions.path_count as u64)
+            && end <= tables.expressions.path_members.length {
+        false -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            SYMBOL_NONE
+        },
+        true -> publish(source, tables, @tables.expressions.path_members[start..end], declaration, decl_index, generation, resolved)
+    }
+
+    machine publish(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        members: @[|ids|::Identifier],
+        declaration: |decl|::MeasureDefinition,
+        decl_index: u32,
+        generation: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> u32 {
+        transition members.length > 0 {
+            false -> {
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                SYMBOL_NONE
+            },
+            true -> {
+                let leaf: |rel|::SyntaxSpan = members[members.length - 1].source_span.span;
+                let subject: bool = declaration.parameter.arena_index != 0;
+                let result: bool = declaration.return_type.arena_index != 0;
+                transition {
+                    !|auxiliary|::validate_measure_definition(declaration.lexicographic, subject, result) -> {
+                        record_refusal(resolved, |rside|::REFUSAL_INVALID_COMPUTED_MEASURE, leaf.start, leaf.end, 0, 0);
+                        SYMBOL_NONE
+                    },
+                    (declaration.lexicographic && (subject || result)) || (!declaration.lexicographic && (declaration.body.count != 1 || declaration.parameter.generation != generation || declaration.return_type.generation != generation)) || (declaration.body.count != 0 && declaration.body.start.generation != generation) || !valid_span(declaration.body, tables.expressions.handle_count, tables.expressions.expression_handles.length) -> {
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0);
+                        SYMBOL_NONE
+                    },
+                    _ -> {
+                        // File-qualified heads may already own text in this arena.
+                        mutable scratch: |ids|::IdentifierTextArena;
+                        match members[0].kind == |ids|::IDENT_KIND_OWNED {
+                            true -> {
+                                scratch.owned_len = tables.expressions.path_text.owned_len;
+                                scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                            },
+                            false -> {}
+                        };
+                        let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+                        let id: u32 = intern_identifier(source, @scratch, name, resolved);
+                        let parent: u32 = resolved.active_module;
+                        transition id != 0 {
+                            true ->
+                                insert_unique_symbol(resolved, |rside|::KIND_MEASURE, parent, id, |rside|::NS_MEASURE, false, decl_index, leaf.start, leaf.end),
+                            false -> {
+                                record_refusal(resolved, REFUSAL_CAPACITY, leaf.start, leaf.end, 0, 0);
+                                SYMBOL_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// names/clauses/measures.rs assigns component names in the subject scope.
+// Process one component at a time so the list does not consume the work stack.
+public machine resolve_measure(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    declaration: |decl|::MeasureDefinition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    mutable stack: WorkStack;
+    match !declaration.lexicographic {
+        true -> {
+            let parameter: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: declaration.parameter, count: 1u32 };
+            push_work(@mutable stack, WORK_TYPE, declaration.return_type, owner, resolved);
+            enqueue_parameters(source, tables, parameters, parameter, owner, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+        },
+        false -> {}
+    };
+    stack.lexicographic = declaration.lexicographic;
+    components(source, tables, signatures, parameters, declaration.body, owner, @mutable stack, resolved, 0);
+
+    machine components(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
+        body: |rel|::PageHandleSpan,
+        owner: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        offset: u32
+    )
+        requires offset <= body.count
+        terminates by body.count - offset
+    {
+        transition offset < body.count && is_ok(resolved) {
+            false -> {},
+            true -> {
+                let at: u64 = (body.start.arena_index as u64) + (offset as u64);
+                transition at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                    true -> {
+                        let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+                        match handle.arena_index == 0 || handle.generation != body.start.generation {
+                            true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                            false -> {
+                                push_work(stack, WORK_EXPR, handle, owner, resolved);
+                                drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                                components(source, tables, signatures, parameters, body, owner, stack, resolved, offset + 1u32)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2435,6 +2579,7 @@ machine resolve_name_expression(
     name: |ids|::Identifier,
     members: |rel|::PageHandleSpan,
     scope_symbol: u32,
+    lexicographic: bool,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     transition members.count > 0u32 && members.start.arena_index > 0u32 {
@@ -2462,10 +2607,10 @@ machine resolve_name_expression(
                             transition head_name == 0u32 || !is_ok(resolved) {
                                 true -> SYMBOL_NONE,
                                 false -> {
-                                    let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, resolved);
+                                    let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved);
                                     transition base_sym == SYMBOL_NONE {
                                         true -> SYMBOL_NONE,
-                                        false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, resolved)
+                                        false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, lexicographic, resolved)
                                     }
                                 }
                             }
@@ -2479,7 +2624,7 @@ machine resolve_name_expression(
             transition name_id == 0u32 || !is_ok(resolved) {
                 true -> SYMBOL_NONE,
                 false -> {
-                    lookup_head(scope_symbol, name_id, name.source_span, resolved)
+                    lookup_head(scope_symbol, name_id, name.source_span, lexicographic, resolved)
                 }
             }
         }
@@ -2489,6 +2634,7 @@ machine resolve_name_expression(
         scope: u32,
         name: u32,
         at: |rel|::SyntaxSourceSpan,
+        lexicographic: bool,
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32 {
         let span: |rel|::SyntaxSpan = at.span;
@@ -2499,7 +2645,9 @@ machine resolve_name_expression(
                 record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, candidate, 0);
                 SYMBOL_NONE
             },
-            candidate == SYMBOL_NONE -> {
+            // typing_queries/unbound_calls.rs defers record field paths and
+            // builtin view names to the ranking checker.
+            candidate == SYMBOL_NONE && !lexicographic -> {
                 record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0);
                 SYMBOL_NONE
             },
@@ -2514,6 +2662,7 @@ machine resolve_name_expression(
         offset: u64,
         count: u64,
         current_symbol: u32,
+        lexicographic: bool,
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32
         requires offset <= count && start_slot <= tables.expressions.path_members.length && count <= tables.expressions.path_members.length - start_slot
@@ -2532,8 +2681,9 @@ machine resolve_name_expression(
                             member_name,
                             NS_VALUE | NS_TYPE | |rside|::NS_MATHEMATICAL
                         );
-                        transition child_sym == SYMBOL_NONE {
-                            true -> {
+                        transition {
+                            child_sym == SYMBOL_NONE && lexicographic -> SYMBOL_NONE,
+                            child_sym == SYMBOL_NONE -> {
                                 record_refusal(
                                     resolved,
                                     REFUSAL_UNDECLARED_IDENTIFIER,
@@ -2544,7 +2694,7 @@ machine resolve_name_expression(
                                 );
                                 SYMBOL_NONE
                             },
-                            false -> follow_members(source, tables, start_slot, offset + 1u64, count, child_sym, resolved)
+                            _ -> follow_members(source, tables, start_slot, offset + 1u64, count, child_sym, lexicographic, resolved)
                         }
                     }
                 }
@@ -3504,7 +3654,7 @@ machine drain_worklist(
                                 let start: u64 = name.source_span.span.start;
                                 let imported: bool = pattern_head && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
                                 resolved.expr_syms[slot] = match imported {
-                                    false -> resolve_name_expression(source, tables, name, members, scope_symbol, resolved),
+                                    false -> resolve_name_expression(source, tables, name, members, scope_symbol, stack.lexicographic, resolved),
                                     true -> {
                                         let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                                         let selected: u32 = resolve_constructor(resolved, scope_symbol, id, name.source_span.source_id);

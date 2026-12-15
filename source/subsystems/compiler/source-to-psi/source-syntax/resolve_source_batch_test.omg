@@ -346,26 +346,110 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
     }
 }
 
-public machine test_measure_is_not_silently_dropped_during_resolution()
+public machine test_measure_symbols_are_private_and_subjects_stay_local()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "measure Counter::Rank lexicographic { value }";
-    mutable pages: [|batch|::ParsedSource; 1];
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    let bytes: @[u8] = "measure Counter :: Rank(x: u64) -> u64 { x } measure Next(x: u64) -> u64 { x }";
+    mutable file: |syntax|::ParsedText;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
-    pages[0].file = file(7, 0, bytes.length);
-    check(|syntax|::parse_page(bytes, 7u32, 1u32, false, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-    |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
-    check(symbols.refusal.kind == |side|::REFUSAL_UNSUPPORTED_MATHEMATICS);
-    check(symbols.refusal.span_start == 17 && symbols.refusal.span_end == 21);
-    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
-        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 7 && refusal.kind == |side|::REFUSAL_UNSUPPORTED_MATHEMATICS);
-            check(refusal.span_start == 17 && refusal.span_end == 21);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "Counter::Rank");
+    let rank: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MEASURE);
+    let next: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Next"), |side|::NS_MEASURE);
+    check(rank > 0 && (rank as u64) - 1 < symbols.symbol_is_public.length && !symbols.symbol_is_public[(rank as u64) - 1]);
+    check(next != 0 && next != rank);
+    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE | |side|::NS_MATHEMATICAL) == 0);
+    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let a: u32 = |side|::lookup_lexical(@symbols, rank, x, |side|::NS_VALUE);
+    let b: u32 = |side|::lookup_lexical(@symbols, next, x, |side|::NS_VALUE);
+    check(a != 0 && b != 0 && a != b && symbols.expr_syms[0] == a && symbols.expr_syms[1] == b);
+    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, x, |side|::NS_VALUE) == 0);
+    check(symbols.type_syms[0] != 0 && symbols.type_syms[0] == symbols.type_syms[1]);
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+    check(typed.refusal.span_start == 19 && typed.refusal.span_end == 23);
+    file.roots.tables.expressions.expression_handles[0].generation = 2u32;
+    |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    file.roots.tables.expressions.expression_handles[0].generation = 1u32;
+    file.roots.tables.expressions.handle_count = 0;
+    |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_measure_components_and_signature_across_pages()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "measure Counter::Rank(subject: Counter) -> i32 { 0 }data Counter { value: i32; } measure Counter::Order lexicographic { value, inner.remaining, Slice::Length }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 107)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(bindings[0].root_syms[0] != 0 && bindings[1].root_syms[1] != 0 && bindings[0].root_syms[0] != bindings[1].root_syms[1]);
+    check(bindings[0].type_syms[0] != 0 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
+    check(bindings[0].type_syms[1] != 0 && bindings[1].expr_syms[0] == 0);
+}
+
+public machine test_invalid_computed_measures_point_at_the_final_name()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    invalid("measure Counter::Rank() -> i32 { 0 }");
+    invalid("measure Counter::Rank(a: Counter, b: Counter) -> i32 { 0 }");
+    invalid("measure Counter::Rank(subject: Counter) { 0 }");
+
+    machine invalid(
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable pages: [|batch|::ParsedSource; 1];
+        mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        pages[0].file = file(7, 0, bytes.length);
+        check(|syntax|::parse_page(bytes, 7u32, 1u32, false, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
+        check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
+        check(symbols.refusal.span_start == 17 && symbols.refusal.span_end == 21);
+        match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                check(source_id == 7 && refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
+                check(refusal.span_start == 17 && refusal.span_end == 21);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
+public machine test_measure_refusals_do_not_leak_between_declarations()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    refusal("measure M lexicographic { x } measure N(y: u64) -> u64 { x }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    refusal("measure M(x: Missing) -> u64 { 0 }", |side|::REFUSAL_UNDECLARED_TYPE);
+    refusal("measure M(x: u64) -> Missing { 0 }", |side|::REFUSAL_UNDECLARED_TYPE);
+    refusal("measure A::Rank lexicographic {} measure A /*alias*/ :: Rank(x: u64) -> u64 { x }", |side|::REFUSAL_DUPLICATE_DECLARATION);
+
+    machine refusal(
+        bytes: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+        check(symbols.refusal.kind == expected);
+    }
 }

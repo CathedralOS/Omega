@@ -88,6 +88,20 @@ machine type_signatures(
                     let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                     |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
                 },
+                |parser|::Root::Measure { declaration } -> {
+                    // Keep the declaration visible until typed ranking views are supported.
+                    _ = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
+                    let first: u64 = declaration.name.start.arena_index as u64;
+                    let count: u64 = declaration.name.count as u64;
+                    let end: u64 = first + count;
+                    match first > 0 && count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
+                        true -> {
+                            let leaf: |rel|::SyntaxSpan = roots.tables.expressions.path_members[end - 2].source_span.span;
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, leaf.start, leaf.end, 0, 0);
+                        },
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                    };
+                },
                 |parser|::Root::Proposition { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
                     |stage03_type|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
