@@ -63,8 +63,7 @@ machine copy_literal(
     terminates by src.length - idx
 {
     transition idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             pool[dst + idx] = src[idx];
             copy_literal(pool, dst, src, idx + 1u64)
@@ -431,4 +430,102 @@ public machine test_runtime_ledger_resolution_forwarding_and_attempts()
     let rw1: |rla|::CompleteAttemptOutcome = |rla|::refuse_write(a1.state, @mutable attempts[..], 1u64);
     require_true(rw1.status == |rla|::LEDGER_OK && rw1.result_scalar == -1i64 && !rw1.state.has_incomplete_attempt);
     require_true(!attempts[1].has_authorized && attempts[1].has_grant_refusal && attempts[1].refusal_access == |rla|::GRANT_ACCESS_WRITE && attempts[1].post_error == 13i32);
+}
+
+public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
+    satisfies FilesystemRuntimeTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 64];
+    let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
+    let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "out/b.bin");
+
+    // Empty and OOB candidate spans must fail closed in require_output_obligation.
+    mutable obligations: [|obl|::OutputObligationRow; 4];
+    let empty_span: |obl|::TextSpan = |obl|::TextSpan { offset: 0u64, len: 0u64 };
+    let oob_span: |obl|::TextSpan = |obl|::TextSpan { offset: 60u64, len: 10u64 };
+    require_true(|obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, empty_span).status == |obl|::RT_ERR_NAME_COLLISION);
+    require_true(|obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, oob_span).status == |obl|::RT_ERR_NAME_COLLISION);
+
+    // Cross-obligation completion with a different sealed path must fail closed.
+    let r0: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, p_a.span);
+    require_true(r0.status == |obl|::RT_OK);
+    let sealed_b: [|obl|::SealedOutputRow; 1] = [|obl|::SealedOutputRow { name: p_b.span, sealed_at: 2u64 }];
+    let cross_can: |obl|::CanCompleteOutcome = |obl|::can_complete_obligation(@pool[..], @obligations[..], 1u64, @sealed_b[..], 1u64, 0u64, p_b.span);
+    require_true(cross_can.status == |obl|::RT_ERR_NAME_COLLISION && !cross_can.can_complete);
+    mutable receipts: [|obl|::OutputReceiptRow; 2];
+    let cross_comp: |obl|::CompleteOutputOutcome = |obl|::complete_output_obligation(
+        @pool[..],
+        @mutable obligations[..],
+        1u64,
+        @sealed_b[..],
+        1u64,
+        @mutable receipts[..],
+        0u64,
+        3u64,
+        0u64,
+        p_b.span
+    );
+    require_true(cross_comp.status == |obl|::RT_ERR_NAME_COLLISION && obligations[0u64].state == |obl|::OBL_STATE_PENDING);
+
+    // wants_write == true must refuse even when flags == 0; missing mapping with IO_OK or unknown tag must fail closed.
+    require_true(|dms|::classify_open_flags(0i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
+    let m_ok_tag: |dms|::MappedCheckOutcome = |dms|::check_mapped_access(false, false, true, |dms|::IO_OK, false, 0i32);
+    require_true(!m_ok_tag.allowed && m_ok_tag.refuse_access && m_ok_tag.io_kind == |dms|::IO_ERR_PERMISSION_DENIED);
+    let m_bad_tag: |dms|::MappedCheckOutcome = |dms|::check_mapped_access(false, false, true, 99u8, false, 0i32);
+    require_true(!m_bad_tag.allowed && m_bad_tag.refuse_access && m_bad_tag.io_kind == |dms|::IO_ERR_PERMISSION_DENIED);
+
+    // OOB empty span in resolve_view and unknown access in runtime_directory must fail closed.
+    let scope: |rla|::RuntimeScopeConfig = |rla|::RuntimeScopeConfig {
+        has_captured_source: true,
+        has_live_source: false,
+        has_private_staging: true,
+        captured_snapshot_id: 7u64
+    };
+    let oob_empty: |obl|::TextSpan = |obl|::TextSpan { offset: 99u64, len: 0u64 };
+    require_true(|rla|::resolve_view(scope, |obl|::BUILD_SOURCE_ROOT_IDENTITY, @pool[..], oob_empty) == |rla|::LEDGER_ERR_NON_CANONICAL_RELATIVE);
+    require_true(|rla|::runtime_directory(scope, |obl|::BUILD_OUTPUT_ROOT_IDENTITY, @pool[..], p_a.span, 9u8).status != |rla|::LEDGER_OK);
+
+    // Ledger state machine: unknown provider/access tags rejected; completing stale or already-completed ordinals rejected.
+    let acct: |rla|::InvocationBudgetAccount = |rla|::InvocationBudgetAccount {
+        attempts_used: 0u64,
+        attempt_limit: 4u64,
+        storage_rows_used: 0u64,
+        storage_row_limit: 32u64,
+        storage_bytes_used: 0u64,
+        storage_byte_limit: 256u64
+    };
+    let started: |rla|::BeginRuntimeOutcome = |rla|::begin_filesystem_runtime(scope, acct);
+    mutable attempts: [|rla|::OperationAttemptRow; 4];
+    require_true(|rla|::begin_observation(started.state, @mutable attempts[..], 1u8, 9u8, false, 0u8, 0u8, p_a.span, false, 0u64).status != |rla|::LEDGER_OK);
+    let a0: |rla|::BeginAttemptOutcome = |rla|::begin_attempt(
+        started.state,
+        @mutable attempts[..],
+        1u8,
+        |obl|::BUILD_SOURCE_ROOT_IDENTITY,
+        p_a.span,
+        |rla|::GRANT_ACCESS_READ,
+        false,
+        0i32
+    );
+    require_true(a0.status == |rla|::LEDGER_OK);
+    let done0: |rla|::CompleteAttemptOutcome = |rla|::complete_attempt(a0.state, @mutable attempts[..], 0u64, 0i64, 0i32);
+    require_true(done0.status == |rla|::LEDGER_OK && !done0.state.has_incomplete_attempt);
+    // Re-completing already completed attempt 0 must fail closed.
+    require_true(|rla|::complete_attempt(done0.state, @mutable attempts[..], 0u64, 1i64, 0i32).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
+    // Starting attempt 1 and trying to complete stale ordinal 0 (or refuse with invalid access tag) must fail closed.
+    let a1: |rla|::BeginAttemptOutcome = |rla|::begin_attempt(
+        done0.state,
+        @mutable attempts[..],
+        2u8,
+        |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+        p_b.span,
+        |rla|::GRANT_ACCESS_WRITE,
+        false,
+        0i32
+    );
+    require_true(a1.status == |rla|::LEDGER_OK && a1.ordinal == 1u64);
+    require_true(|rla|::complete_attempt(a1.state, @mutable attempts[..], 0u64, 0i64, 0i32).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
+    require_true(|rla|::complete_logical_handle(a1.state, @mutable attempts[..], 0u64, 3i32).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
+    require_true(|rla|::refuse_access(a1.state, @mutable attempts[..], 1u64, 9u8).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
 }
