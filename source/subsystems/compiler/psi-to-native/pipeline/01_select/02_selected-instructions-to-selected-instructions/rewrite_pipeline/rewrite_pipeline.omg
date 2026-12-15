@@ -884,7 +884,10 @@ machine eval_shifted_alu_u64(
         2u8 -> lhs -% shifted_rhs,
         3u8 -> lhs & shifted_rhs,
         4u8 -> lhs | shifted_rhs,
-        _ -> lhs ^ shifted_rhs
+        5u8 -> lhs ^ shifted_rhs,
+        6u8 -> lhs & (shifted_rhs ^ ALL_ONES_U64),
+        7u8 -> lhs | (shifted_rhs ^ ALL_ONES_U64),
+        _ -> lhs ^ (shifted_rhs ^ ALL_ONES_U64)
     }
 }
 
@@ -991,7 +994,7 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst.auxiliary_kind >= 1u8 && inst.auxiliary_kind <= 5u8 && ((inst.shift_amount >> 6u8) & 3u8) <= 2u8 ->
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst.auxiliary_kind >= 1u8 && inst.auxiliary_kind <= 8u8 && ((inst.shift_amount >> 6u8) & 3u8) <= 2u8 ->
             ConstantFoldOutcome {
                 kind: 1u8,
                 value: eval_shifted_alu_u64(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount),
@@ -1977,6 +1980,24 @@ machine rewrite_block_instructions_loop(
                                             program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux;
                                             program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[lhs_vreg] & 63u8);
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64 -> {
+                                            // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` -> single-instruction `BIC`/`ORN`/`EON`.
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
+                                            program.instructions[cursor].auxiliary_kind = alu_aux + 3u8;
+                                            program.instructions[cursor].shift_amount = 0u8;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        alu_aux >= 3u8 && alu_aux <= 5u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64 -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_left_vreg = rhs_vreg;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                                            program.instructions[cursor].auxiliary_kind = alu_aux + 3u8;
+                                            program.instructions[cursor].shift_amount = 0u8;
                                             program.instructions[cursor].immediate_value = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
