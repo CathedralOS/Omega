@@ -8,6 +8,10 @@
 
 [Return checking](check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.
 
+## Quotient and remainder
+
+[Arithmetic checking](check_lowered.omg) requires a nonzero divisor even for wrapping and saturating division. Given a nonnegative dividend and a positive divisor, the smallest quotient uses the least dividend and greatest divisor. The opposite endpoints give the largest quotient. If those quotients agree, the same endpoint pairs also bound the remainder. Otherwise the remainder can be zero and is bounded by both the dividend and the divisor minus one.
+
 ## Projected call invalidation
 
 [Call checking](check_calls.omg) can use a [lowered write footprint](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md) for a matching whole reborrow of the original parameter. The borrow and parent must have exact, unaliased roots. The checker retains only the scalar slots that lowering proved disjoint from all possible writes. Other fields lose their facts.

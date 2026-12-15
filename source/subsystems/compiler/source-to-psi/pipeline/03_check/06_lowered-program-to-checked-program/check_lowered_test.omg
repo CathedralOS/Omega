@@ -56,6 +56,56 @@ public machine test_admits_valid_div_and_discharges_bounds()
     require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 5u64 && verdict.value_max[2] == 5u64);
 }
 
+public machine test_quotient_and_remainder_share_the_operand_ranges()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let first: u32 = |lpir|::append_local(@mutable program, 2, |tside|::TYPE_U64, true, false);
+    let second: u32 = |lpir|::append_local(@mutable program, 3, |tside|::TYPE_U64, true, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let dividend: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, first, 0, 0);
+    let divisor: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, second, 0, 0);
+    let quotient: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_DIV, |tside|::TYPE_U64, dividend, divisor, 0);
+    let remainder: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_MOD, |tside|::TYPE_U64, dividend, divisor, 0);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, remainder, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 2,
+        return_type: |tside|::TYPE_U64,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    require_ok(quotient == 3 && remainder == 4);
+    program.locals[0].entry_range = |lpir|::EntryRange::Unsigned { minimum: 10, maximum: 11 };
+    program.locals[1].entry_range = |lpir|::EntryRange::Unsigned { minimum: 7, maximum: 8 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.discharged_obligations == 2);
+    require_ok(verdict.exact_arithmetic_proved[2] && verdict.exact_arithmetic_proved[3]);
+    require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 1 && verdict.value_max[2] == 1);
+    require_ok(verdict.value_has_bounds[3] && verdict.value_min[3] == 2 && verdict.value_max[3] == 4);
+
+    // A different quotient is possible at each end of the full carrier.
+    program.locals[0].entry_range = |lpir|::EntryRange::Unrestricted;
+    program.locals[1].entry_range = |lpir|::EntryRange::Unsigned { minimum: 2, maximum: 2 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.discharged_obligations == 2);
+    require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 0 && verdict.value_max[2] == 9223372036854775807u64);
+    require_ok(verdict.value_has_bounds[3] && verdict.value_min[3] == 0 && verdict.value_max[3] == 1);
+
+    program.locals[1].entry_range = |lpir|::EntryRange::Unrestricted;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
+}
+
 public machine test_subtraction_needs_operand_order()
     satisfies CheckLoweredTests::run
     crashes? Trap
