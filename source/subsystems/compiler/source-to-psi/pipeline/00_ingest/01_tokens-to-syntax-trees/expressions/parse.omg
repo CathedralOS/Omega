@@ -146,9 +146,11 @@ machine delimiter(
     cursor: |input|::ParserCursor,
     code: u8
 ) -> bool {
+    // A single colon terminates a complete expression before a label or fact separator.
     let compound: |operators|::Infix = |operators|::compound_operator(code);
     compound.precedence > 0 || cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
-        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL || range_separator(code)
+        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON
+        || range_separator(code)
 }
 
 data IndexSite [copy] {
@@ -604,11 +606,9 @@ machine chain_operand(
         _ -> {
             let index: u64 = right.arena_index as u64;
             let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
-            // The fact list owns a stray label separator after a complete operand.
-            let fact_colon: bool = (stack.goal in Goal::ProofFact) && code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
-                || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW) || fact_colon;
+                || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
             // The statement parser diagnoses a missing semicolon at the
             // next name or consumes a nested declaration after a result.
             // A static argument probe also needs the next word intact

@@ -1,0 +1,416 @@
+// assembly/parse.rs. Statements own their written graph, and operands use
+// the same expression parser and handles as the surrounding machine.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/parse.omg as expressions;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_assembly_and_signatures}/assembly_contracts.omg as rules;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/statements/assembly.omg as ir;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case Empty;
+    case Separator;
+    case DuplicateClobbers;
+    case EmptyClobbers;
+    case Registers;
+    case Clause;
+}
+
+public data Result [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case Invalid(issue: Issue, site: |input|::ParserCursor);
+    case Identifier(refusal: |input|::ParseRefusal);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine location(
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    rest: |input|::ParserCursor
+) -> |spans|::SyntaxSourceSpan
+    crashes? Trap
+{
+    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, first, rest);
+    |spans|::SyntaxSourceSpan {
+        source_id: span.source_id as u64,
+        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    }
+}
+
+machine rows(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> |spans|::PageHandleSpan {
+    transition first < end {
+        false -> |spans|::PageHandleSpan { .. },
+        true -> |spans|::PageHandleSpan {
+                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                count: end - first
+            }
+    }
+}
+
+public machine parse_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let first: |ir|::Checkpoint = table.statements.assembly.used;
+    let index: u64 = first.graphs as u64;
+    let slot: u64 = table.statements.count as u64;
+    transition index < table.statements.assembly.graphs.length && slot < table.statements.statements.length {
+        false -> Result::Incomplete,
+        true -> {
+            mutable contract: |ir|::Contract;
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let header: Result = read_contract(source, stream, start, generation, table, @mutable contract, false, |tokens|::COMPACT_MAX_TOKENS);
+            let result: Result = match header {
+                Result::Parsed { rest } -> read_blocks(source, stream, rest, generation, table, |tokens|::COMPACT_MAX_TOKENS),
+                _ -> header
+            };
+            transition result {
+                Result::Parsed { rest } -> {
+                    let blocks: |spans|::PageHandleSpan = rows(first.blocks, table.statements.assembly.used.blocks, generation);
+                    table.statements.assembly.graphs[index] = |ir|::AuthoredAssembly {
+                        source_span: location(stream, cursor, rest),
+                        contract: contract,
+                        blocks: blocks
+                    };
+                    table.statements.assembly.used.graphs = (index + 1) as u32;
+                    table.statements.statements[slot] = |flow|::StatementNode::AuthoredAssembly {
+                        handle: |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation }
+                    };
+                    table.statements.count = (slot + 1) as u32;
+                    result
+                },
+                _ -> {
+                    table.statements.assembly.used = first;
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine skip_semicolon(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |input|::ParserCursor {
+    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_SEMICOLON {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    }
+}
+
+machine read_contract(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    contract: @mutable |ir|::Contract,
+    label: bool,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
+    transition {
+        remaining == 0 -> Result::Incomplete,
+        label && code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Parsed { rest: after },
+        !label && code == |input|::PUNCT_LEFT_BRACE -> Result::Parsed { rest: after },
+        clause == |rules|::ASSEMBLY_CLAUSE_REQUIRES || clause == |rules|::ASSEMBLY_CLAUSE_ENSURES -> {
+            let goal: |expressions|::Goal = match label {
+                true -> |expressions|::Goal::Expression,
+                false -> |expressions|::Goal::NoStructLiteral { logical: false }
+            };
+            transition |refs|::parse_expression_handle(source, stream, after, generation, goal, table) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code as expected, site } -> Result::Expected { code: expected, site: site },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    let slot: u64 = table.statements.assembly.used.facts as u64;
+                    transition slot < table.statements.assembly.facts.length && (contract.facts.count as u64) <= slot {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let first: u32 = table.statements.assembly.used.facts - contract.facts.count;
+                            table.statements.assembly.facts[slot] = |ir|::Fact {
+                                is_ensures: clause == |rules|::ASSEMBLY_CLAUSE_ENSURES,
+                                expression: handle
+                            };
+                            table.statements.assembly.used.facts = (slot + 1) as u32;
+                            contract.facts = rows(first, (slot + 1) as u32, generation);
+                            let next: |input|::ParserCursor = match label {
+                                true -> rest,
+                                false -> skip_semicolon(stream, rest)
+                            };
+                            read_contract(source, stream, next, generation, table, contract, label, remaining - 1)
+                        }
+                    }
+                }
+            }
+        },
+        label -> Result::Expected {
+                code: |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+                site: cursor
+            },
+        clause == |rules|::ASSEMBLY_CLAUSE_REGISTERS -> Result::Invalid { issue: Issue::Registers, site: cursor },
+        clause == |rules|::ASSEMBLY_CLAUSE_TERMINATES -> Result::Incomplete,
+        clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS && contract.has_clobbers -> Result::Invalid { issue: Issue::DuplicateClobbers, site: cursor },
+        clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS -> {
+            let first: u32 = table.statements.assembly.used.clobbers;
+            let result: Result = match |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "none") {
+                true -> Result::Parsed { rest: |input|::cursor_advance(stream, after) },
+                false -> clobbers(source, stream, after, generation, @mutable table.statements.assembly, first, |tokens|::COMPACT_MAX_TOKENS)
+            };
+            transition result {
+                Result::Parsed { rest } -> {
+                    contract.has_clobbers = true;
+                    contract.clobbers = rows(first, table.statements.assembly.used.clobbers, generation);
+                    read_contract(source, stream, skip_semicolon(stream, rest), generation, table, contract, label, remaining - 1)
+                },
+                _ -> result
+            }
+        },
+        _ -> Result::Invalid { issue: Issue::Clause, site: cursor }
+    }
+}
+
+machine
+    clobbers(source: @[u8], stream: @|tokens|::CompactTokenStream, cursor: |input|::ParserCursor, generation: u32, page: @mutable |ir|::Page, first: u32, remaining: u64)
+    -> Result
+    terminates by remaining
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let slot: u64 = page.used.clobbers as u64;
+    transition {
+        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos))) != |rules|::ASSEMBLY_CLAUSE_OTHER -> {
+            transition first == page.used.clobbers {
+                true -> Result::Invalid { issue: Issue::EmptyClobbers, site: cursor },
+                false -> Result::Parsed { rest: cursor }
+            }
+        },
+        remaining == 0 || slot >= page.clobbers.length -> Result::Incomplete,
+        _ -> {
+            transition |input|::take_identifier(stream, cursor, generation) {
+                |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    page.clobbers[slot] = member;
+                    page.used.clobbers = (slot + 1) as u32;
+                    let tail: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
+                        true -> |input|::cursor_advance(stream, rest),
+                        false -> rest
+                    };
+                    clobbers(source, stream, tail, generation, page, first, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Labels delimit instruction ranges. An explicit block always has at
+// least one instruction. The closing brace belongs to the whole graph.
+machine read_blocks(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    crashes? Trap
+{
+    let index: u64 = table.statements.assembly.used.blocks as u64;
+    let first: u32 = table.statements.assembly.used.instructions;
+    transition remaining == 0 || index >= table.statements.assembly.blocks.length {
+        true -> Result::Incomplete,
+        false -> {
+            mutable block: |ir|::Block;
+            let header: Result = match starts_label(source, stream, cursor) {
+                false -> Result::Parsed { rest: cursor },
+                true -> {
+                    match |input|::take_identifier(stream, cursor, generation) {
+                        |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+                        |input|::IdentifierResult::Taken { member, rest } -> {
+                            block.label = member;
+                            read_contract(source, stream, rest, generation, table, @mutable block.contract, true, |tokens|::COMPACT_MAX_TOKENS)
+                        }
+                    }
+                }
+            };
+            let body: Result = match header {
+                Result::Parsed { rest } -> instructions(source, stream, rest, generation, table, |tokens|::COMPACT_MAX_TOKENS),
+                _ -> header
+            };
+            transition body {
+                Result::Parsed { rest } -> {
+                    block.instructions = rows(first, table.statements.assembly.used.instructions, generation);
+                    transition block.instructions.count > 0u32 {
+                        false -> Result::Invalid { issue: Issue::Empty, site: rest },
+                        true -> {
+                            table.statements.assembly.blocks[index] = block;
+                            table.statements.assembly.used.blocks = (index + 1) as u32;
+                            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_RIGHT_BRACE {
+                                true -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                                false -> read_blocks(source, stream, rest, generation, table, remaining - 1)
+                            }
+                        }
+                    }
+                },
+                _ -> body
+            }
+        }
+    }
+}
+
+machine starts_label(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
+    let next: u32 = match {
+        |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> |rules|::ASM_TOK_COLON,
+        |keywords|::lexeme_equals(word, "requires") -> |rules|::ASM_TOK_REQUIRES,
+        |keywords|::lexeme_equals(word, "ensures") -> |rules|::ASM_TOK_ENSURES,
+        _ -> |rules|::ASM_TOK_OTHER
+    };
+    |rules|::assembly_label_starts(|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)), next)
+}
+
+machine instruction_end(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_RIGHT_BRACE
+}
+
+machine instructions(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    crashes? Trap
+{
+    let slot: u64 = table.statements.assembly.used.instructions as u64;
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition {
+        |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE || starts_label(source, stream, cursor) -> Result::Parsed { rest: cursor },
+        remaining == 0 || slot >= table.statements.assembly.instructions.length -> Result::Incomplete,
+        |keywords|::lexeme_equals(word, "asm") || |keywords|::lexeme_equals(word, "transition") -> Result::Incomplete,
+        _ -> {
+            mutable item: |ir|::Instruction;
+            let first: u32 = table.statements.assembly.used.operands;
+            let head: Result = mnemonic(stream, cursor, generation, @mutable item);
+            let result: Result = match head {
+                Result::Parsed { rest } -> {
+                    let single_name: bool = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) && instruction_end(
+                        stream,
+                        |input|::cursor_advance(stream, rest)
+                    );
+                    let transfer: u32 = |rules|::classify_assembly_transfer_operands(word, single_name, instruction_end(stream, rest));
+                    match {
+                        instruction_end(stream, rest) -> head,
+                        item.condition.source_span.span.end == 0 && transfer == |rules|::ASSEMBLY_TRANSFER_TRANSITION_TARGET -> Result::Incomplete,
+                        _ -> operands(source, stream, rest, generation, table, |tokens|::COMPACT_MAX_TOKENS)
+                    }
+                },
+                _ -> head
+            };
+            transition result {
+                Result::Parsed { rest } -> {
+                    transition instruction_end(stream, rest) {
+                        false -> Result::Invalid { issue: Issue::Separator, site: rest },
+                        true -> {
+                            item.source_span = location(stream, cursor, rest);
+                            item.operands = rows(first, table.statements.assembly.used.operands, generation);
+                            table.statements.assembly.instructions[slot] = item;
+                            table.statements.assembly.used.instructions = (slot + 1) as u32;
+                            instructions(source, stream, skip_semicolon(stream, rest), generation, table, remaining - 1)
+                        }
+                    }
+                },
+                _ -> result
+            }
+        }
+    }
+}
+
+machine mnemonic(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    item: @mutable |ir|::Instruction
+) -> Result {
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            item.mnemonic = member;
+            transition |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT {
+                false -> Result::Parsed { rest: rest },
+                true -> {
+                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
+                        |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+                        |input|::IdentifierResult::Taken { member as condition, rest as tail } -> {
+                            item.condition = condition;
+                            Result::Parsed { rest: tail }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine operands(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let slot: u64 = table.statements.assembly.used.operands as u64;
+    transition remaining == 0 || slot >= table.statements.assembly.operands.length {
+        true -> Result::Incomplete,
+        false -> {
+            transition |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::Expression, table) {
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    table.statements.assembly.operands[slot] = handle;
+                    table.statements.assembly.used.operands = (slot + 1) as u32;
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
+                        true -> operands(source, stream, |input|::cursor_advance(stream, rest), generation, table, remaining - 1),
+                        false -> Result::Parsed { rest: rest }
+                    }
+                }
+            }
+        }
+    }
+}

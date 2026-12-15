@@ -72,6 +72,7 @@ public const TYPE_REFUSAL_CAPACITY: u8 = 10u8;
 public const TYPE_REFUSAL_INVALID_HANDLE: u8 = 11u8;
 public const TYPE_REFUSAL_MISSING_ANNOTATION: u8 = 12u8;
 public const TYPE_REFUSAL_INVALID_CAST: u8 = 13u8;
+public const TYPE_REFUSAL_AUTHORED_ASSEMBLY: u8 = 14u8;
 
 public data TypePool {
     kind: [u8; MAX_TYPES];

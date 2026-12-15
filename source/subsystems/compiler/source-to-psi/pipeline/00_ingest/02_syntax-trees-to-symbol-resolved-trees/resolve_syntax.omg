@@ -2012,6 +2012,12 @@ machine drain_worklist(
                             |flow|::StatementNode::Dispatch { handle } -> {
                                 enqueue_dispatch(tables, handle, scope_symbol, stack, resolved);
                             },
+                            |flow|::StatementNode::AuthoredAssembly { handle } -> {
+                                match handle.arena_index == 0u32 || handle.arena_index > tables.statements.assembly.used.graphs || (handle.arena_index as u64) > tables.statements.assembly.graphs.length {
+                                    true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                    false -> {}
+                                };
+                            },
                             |flow|::StatementNode::ProofOutputBindingStatement { value } -> {
                                 push_work(stack, WORK_EXPR, value.call, scope_symbol, resolved);
                             }

@@ -1,3 +1,4 @@
+use statements/assembly.omg;
 use expressions/values.omg;
 use identifiers.omg as ids;
 use relocation.omg as rel;
@@ -135,6 +136,7 @@ public data TableProofOutputBindingStatement [copy] {
 }
 
 public data StatementNode [copy] {
+    case AuthoredAssembly(handle: |rel|::PageHandle);
     case LocalData(value: TableLocalData);
     case ProofOutputBindingStatement(value: TableProofOutputBindingStatement);
     case Dispatch(handle: |rel|::PageHandle);
@@ -149,6 +151,7 @@ public data StatementNode [copy] {
 public const STATEMENT_CAPACITY: u64 = 1024u64;
 
 public data StatementTable {
+    assembly: |assembly|::Page;
     // items/statement handles are contiguous per body. A nested block
     // drains only its own suffix into the separate block statement page.
     handles: [|rel|::PageHandle; STATEMENT_CAPACITY];

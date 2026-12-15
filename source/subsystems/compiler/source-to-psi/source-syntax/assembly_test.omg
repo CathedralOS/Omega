@@ -1,0 +1,72 @@
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+
+public trait AssemblyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_assembly_ranges_and_shared_operands()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f(x: u64) { asm clobbers rax, rflags { mov rax, x; add rax, x + 1; } asm { ret } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 2u32 && file.roots.tables.statements.handle_count == 2u32);
+    check(file.roots.tables.statements.statements[0] in |flow|::StatementNode::AuthoredAssembly);
+    check(file.roots.tables.statements.assembly.used.graphs == 2u32 && file.roots.tables.statements.assembly.used.blocks == 2u32);
+    check(file.roots.tables.statements.assembly.graphs[0].contract.clobbers.count == 2u32);
+    check(file.roots.tables.statements.assembly.graphs[1].blocks.start.arena_index == 2u32);
+    check(file.roots.tables.statements.assembly.blocks[0].instructions.count == 2u32);
+    check(file.roots.tables.statements.assembly.blocks[1].instructions.start.arena_index == 3u32);
+    check(file.roots.tables.statements.assembly.instructions[1].operands.start.arena_index == 3u32);
+    check(file.roots.tables.statements.assembly.instructions[2].operands.count == 0u32);
+    check(file.roots.tables.statements.assembly.used.operands == 4u32);
+    check(file.roots.tables.statements.assembly.operands[3].arena_index > 0u32);
+}
+
+public machine test_labels_and_explicit_empty_clobbers()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f(x: u64) { asm requires x == 3 ensures x == 3 clobbers none { start requires x == 3 ensures x == 3: b.eq done; done: ret } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.assembly.graphs[0].contract.has_clobbers);
+    check(file.roots.tables.statements.assembly.graphs[0].contract.clobbers.count == 0u32);
+    check(file.roots.tables.statements.assembly.graphs[0].contract.facts.count == 2u32);
+    check(!file.roots.tables.statements.assembly.facts[0].is_ensures && file.roots.tables.statements.assembly.facts[1].is_ensures);
+    check(file.roots.tables.statements.assembly.graphs[0].blocks.count == 2u32);
+    check(file.roots.tables.statements.assembly.blocks[0].contract.facts.start.arena_index == 3u32);
+    check(file.roots.tables.statements.assembly.blocks[0].contract.facts.count == 2u32);
+    check(file.roots.tables.statements.assembly.instructions[0].condition.source_span.span.end > 0);
+}
+
+public machine test_invalid_assembly_rewinds_file_pages()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { asm {} }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { asm clobbers { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { asm clobbers none clobbers rax { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { asm { mov a, b } asm { mov c, d ret } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.count == 0u32);
+    check(file.roots.tables.statements.assembly.used.graphs == 0u32 && file.roots.tables.statements.assembly.used.operands == 0u32);
+    check(|syntax|::parse_text("machine f() { asm { nop } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(!file.roots.tables.statements.assembly.graphs[0].contract.has_clobbers);
+}

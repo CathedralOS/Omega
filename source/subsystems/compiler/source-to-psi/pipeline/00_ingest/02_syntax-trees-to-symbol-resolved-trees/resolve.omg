@@ -3040,6 +3040,8 @@ machine step_one_statement(
                         false -> {}
                     };
                 },
+                // Assembly names include target registers and block labels. They cannot be looked up as ordinary locals.
+                |syntax_stmt|::StatementNode::AuthoredAssembly { .. } -> {},
                 |syntax_stmt|::StatementNode::ProofOutputBindingStatement { value } -> {
                     bind_proof_selectors_to_scope(source, value.bindings, tables, generation, scope);
                     push_work(work, WorkItem::Expr { handle: value.call });

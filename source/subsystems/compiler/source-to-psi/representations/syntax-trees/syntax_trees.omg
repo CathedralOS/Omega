@@ -7,6 +7,7 @@ use machine_declarations.omg as machines;
 use expressions/values.omg;
 use types.omg;
 use statements/control_flow.omg as flow;
+use statements/assembly.omg;
 
 // Fields and variants share one page across all declarations. Match the
 // type page size, but keep a separate limit for payload-free variants.
@@ -78,6 +79,7 @@ public machine clear(
     tables.nested_machines.used = 0;
     |values|::rewind(@mutable tables.expressions, |values|::ExpressionCheckpoint { .. });
     tables.statements.count = 0;
+    tables.statements.assembly.used = |assembly|::Checkpoint { .. };
     tables.statements.handle_count = 0;
     tables.statements.block_count = 0;
     tables.statements.target_count = 0;

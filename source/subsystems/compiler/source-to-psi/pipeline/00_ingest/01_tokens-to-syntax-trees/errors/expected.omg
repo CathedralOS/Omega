@@ -17,6 +17,7 @@ use {stage01_machines_and_math_bindings}/facts.omg;
 use {stage01_machines_and_math_bindings}/effects.omg as services;
 use {stage01_contracts}/effects_and_clauses.omg as checks;
 use {stage01_statements_and_transitions}/sequence.omg as body;
+use {stage01_statements_and_transitions}/assembly.omg;
 use {stage01_statements_and_transitions}/transition_blocks.omg as blocks;
 use {stage01_statements_and_transitions}/pattern_fields.omg as fields;
 use {stage01_parameters_and_properties}/callable.omg;
@@ -119,6 +120,7 @@ data Reason [copy] {
     case InvalidCompoundTarget;
     case BareArrow;
     case BlockStatement;
+    case Assembly(issue: |assembly|::Issue);
     case Dispatch(error: |blocks|::Issue);
     case RetiredTrap;
     case RetiredRelax;
@@ -532,6 +534,7 @@ machine expected_name(
 ) -> @[u8] {
     match reason {
         Reason::StableIdentity -> "stable identity",
+        Reason::Assembly { .. } -> "one of `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`",
         Reason::Identifier -> "identifier",
         Reason::Domain { issue } ->
             match issue {
@@ -617,6 +620,11 @@ machine expected_token(
     ensures result <= out.length
 {
     transition {
+        error.found == |tokens|::TAG_INVALID && error.reason in Reason::Assembly -> {
+            let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
+            let expected: u64 = append_expected(out, prefix, error.reason);
+            |src|::append_bytes(out, expected, ", found EOF")
+        },
         error.found == |tokens|::TAG_INVALID -> |src|::append_bytes(out, 0, "expected token, found EOF"),
         error.start <= error.end && error.end <= source.length -> {
             let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
@@ -1140,6 +1148,17 @@ public machine error_message(
             }
         },
         Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
+        Reason::Assembly { issue } -> {
+            transition issue {
+                |assembly|::Issue::Empty -> |src|::append_bytes(out, 0, "an asm block must contain at least one instruction"),
+                |assembly|::Issue::Separator -> |src|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
+                |assembly|::Issue::DuplicateClobbers -> |src|::append_bytes(out, 0, "an asm block may declare `clobbers` only once"),
+                |assembly|::Issue::EmptyClobbers -> |src|::append_bytes(out, 0, "an empty asm clobber contract must be explicit: spell `clobbers none`"),
+                |assembly|::Issue::Registers ->
+                    |src|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),
+                |assembly|::Issue::Clause -> expected_token(source, error, out)
+            }
+        },
         Reason::BlockStatement ->
             |src|::append_bytes(
                 out,
@@ -1520,6 +1539,8 @@ public machine statement_error(
         |body|::Issue::Expression { error } -> expression_error(stream, cursor, error),
         |body|::Issue::InvalidCompoundTarget -> here(stream, cursor, Reason::InvalidCompoundTarget),
         |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::DiscardNonCall),
+        |body|::Issue::Identifier { refusal } -> identifier(refusal),
+        |body|::Issue::Assembly { issue as problem } -> here(stream, cursor, Reason::Assembly { issue: problem }),
         |body|::Issue::BlockStatement -> here(stream, cursor, Reason::BlockStatement),
         |body|::Issue::Dispatch { error } -> here(stream, cursor, Reason::Dispatch { error: error }),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
