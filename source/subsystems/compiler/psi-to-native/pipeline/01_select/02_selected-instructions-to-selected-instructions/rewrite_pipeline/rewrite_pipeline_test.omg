@@ -1605,8 +1605,11 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     };
     let status_direct: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status_direct == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
-    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && bufs.selected_program.terminators[0u64].branch_condition_kind == 5u64);
+    // Dead MAT_BOOL swept, CMP_RR + COND_BRANCH fused (ILT=5) and if-converted into branchless CSEL (1 block).
+    require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR
+        && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].auxiliary_kind == 5u8
+        && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE);
 
     // 2. Inverted fusion: CMP_RI(v0, 10) + MAT_BOOL(v2, ULT=2) + COND_BRANCH(v2, EQ=3)
     //    -> FUSED_CMP_BRANCH(UGE=6), dead MAT_BOOL swept by DCE -> 1 instruction remains in B0!
@@ -1670,8 +1673,11 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     };
     let status_inverted: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status_inverted == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RI);
-    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && bufs.selected_program.terminators[0u64].branch_condition_kind == 6u64);
+    // Dead MAT_BOOL swept, CMP_RI + inverted COND_BRANCH fused (UGE=6) and if-converted into branchless CSEL (1 block).
+    require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RI
+        && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].auxiliary_kind == 6u8
+        && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE);
 
     // 3. Signed ILE/IGT fusion: CMP_RI(v0, 5) + MAT_BOOL(v2, ILE=3) + COND_BRANCH(v2, EQ=3)
     //    -> FUSED_CMP_BRANCH(IGT=11), dead MAT_BOOL swept by DCE -> 1 instruction remains in B0!
@@ -1735,8 +1741,11 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     };
     let status_ile: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status_ile == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RI);
-    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && bufs.selected_program.terminators[0u64].branch_condition_kind == 11u64);
+    // Dead MAT_BOOL swept, CMP_RI + inverted ILE COND_BRANCH fused (IGT=11) and if-converted into branchless CSEL (1 block).
+    require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RI
+        && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].auxiliary_kind == 11u8
+        && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE);
 }
 
 public machine test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02(
@@ -2615,7 +2624,10 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
     let status_ri: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status_ri == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_TEST_RI && bufs.selected_program.instructions[0u64].destination_vreg == 0u64);
-    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && bufs.selected_program.terminators[0u64].branch_condition_kind == 3u64);
+    // Fused TEST_RI + return diamond if-converts into branchless CSEL(EQ=3) in 1 block!
+    require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL
+        && bufs.selected_program.instructions[1u64].auxiliary_kind == 3u8 && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE);
 
     // 2. Negative check: when `v2 = AND_RR(v0, v1)` IS live-out (returned by B1), do NOT fuse to TEST_RR!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
@@ -3107,4 +3119,74 @@ public machine test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits(
     require_ok(status_cf == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // v4 copy-propagated to v2 (MOV_IMM64 42); CSEL eliminated!
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 2u64);
+}
+
+public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // Branchy `min(v0, v1)`:
+    //   B0: CMP_RR(v0, v1); FUSED_CMP_BRANCH(ILT=5, taken=B1, fallthrough=B2)
+    //   B1: RETURN_VALUE(v0)
+    //   B2: RETURN_VALUE(v1)
+    // If-converts into 1 branchless block:
+    //   B0: CMP_RR(v0, v1); CSEL(v2, v0, v1, ILT=5); RETURN_VALUE(v2)
+    //   (B1 and B2 pruned as unreachable!)
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.block_count = 3u64;
+    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.instruction_count = 1u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 0u64,
+        ..
+    };
+    bufs.selected_program.blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 3u64,
+        instructions_start: 1u64,
+        instructions_len: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 0u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 5u64, // I64_LT
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1u64,
+        ..
+    };
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
+        && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].source_left_vreg == 0u64
+        && bufs.selected_program.instructions[1u64].source_right_vreg == 1u64 && bufs.selected_program.instructions[1u64].auxiliary_kind == 5u8
+        && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && bufs.selected_program.terminators[0u64].condition_vreg == bufs.selected_program.instructions[1u64].destination_vreg);
 }

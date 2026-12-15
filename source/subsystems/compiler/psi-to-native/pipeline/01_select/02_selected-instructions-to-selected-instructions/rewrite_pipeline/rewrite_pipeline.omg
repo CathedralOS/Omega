@@ -3616,6 +3616,298 @@ machine thread_empty_jump_trampolines_all(
     }
 }
 
+machine max_vreg_in_block_range(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    block_start: u64,
+    block_end: u64
+) -> u64
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    scan_blocks(program, block_start, block_end, 0u64)
+
+    machine max_u64(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        match left >= right {
+            true -> left,
+            false -> right
+        }
+    }
+
+    machine scan_insts(
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        cursor: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by limit - cursor
+    {
+        transition cursor < limit {
+            false -> acc,
+            true -> {
+                let inst: |selected_ir|::SelectedInstructionEntry = prog.instructions[cursor];
+                let next_acc: u64 = max_u64(max_u64(acc, inst.destination_vreg), max_u64(inst.source_left_vreg, inst.source_right_vreg));
+                scan_insts(prog, cursor + 1u64, limit, next_acc)
+            }
+        }
+    }
+
+    machine scan_blocks(
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        cursor: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by limit - cursor
+    {
+        transition cursor < limit {
+            false -> acc,
+            true -> {
+                let blk: |selected_ir|::SelectedBlockEntry = prog.blocks[cursor];
+                let term: |selected_ir|::SelectedTerminatorEntry = prog.terminators[cursor];
+                let with_term: u64 = max_u64(acc, term.condition_vreg);
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
+                    true -> scan_blocks(prog, cursor + 1u64, limit, scan_insts(prog, istart, istart + ilen, with_term)),
+                    false -> scan_blocks(prog, cursor + 1u64, limit, with_term)
+                }
+            }
+        }
+    }
+}
+
+machine insert_instruction_at_block_end(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    insert_pos: u64,
+    new_inst: |selected_ir|::SelectedInstructionEntry
+) -> bool
+    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let total_insts: u64 = program.instruction_count;
+    let total_blocks: u64 = program.block_count;
+    transition total_insts < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && insert_pos <= total_insts && total_blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
+        false -> false,
+        true -> {
+            shift_right(program, total_insts, insert_pos);
+            program.instructions[insert_pos] = new_inst;
+            program.instruction_count = total_insts + 1u64;
+            program.blocks[block_cursor].instructions_len = program.blocks[block_cursor].instructions_len +% 1u64;
+            adjust_block_starts(program, 0u64, total_blocks, block_cursor, insert_pos);
+            true
+        }
+    }
+
+    machine shift_right(
+        prog: @mutable |selected_ir|::SelectedInstructionProgram,
+        dst_idx: u64,
+        stop_pos: u64
+    )
+        requires stop_pos <= dst_idx && dst_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by dst_idx - stop_pos
+    {
+        transition dst_idx > stop_pos {
+            false -> {},
+            true -> {
+                prog.instructions[dst_idx] = prog.instructions[dst_idx - 1u64];
+                shift_right(prog, dst_idx - 1u64, stop_pos)
+            }
+        }
+    }
+
+    machine adjust_block_starts(
+        prog: @mutable |selected_ir|::SelectedInstructionProgram,
+        cursor: u64,
+        limit: u64,
+        owner_block: u64,
+        pos: u64
+    )
+        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by limit - cursor
+    {
+        transition cursor < limit {
+            false -> {},
+            true -> {
+                match cursor != owner_block && prog.blocks[cursor].instructions_start >= pos {
+                    true -> {
+                        prog.blocks[cursor].instructions_start = prog.blocks[cursor].instructions_start +% 1u64;
+                    },
+                    false -> {}
+                };
+                adjust_block_starts(prog, cursor + 1u64, limit, owner_block, pos)
+            }
+        }
+    }
+}
+
+machine if_convert_return_branches_in_range(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_start: u64,
+    block_end: u64
+)
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    convert_loop(program, block_start, block_start, block_end);
+
+    machine try_if_convert_block(
+        target: @mutable |selected_ir|::SelectedInstructionProgram,
+        range_start: u64,
+        block_cursor: u64,
+        range_end: u64
+    )
+        requires range_start <= block_cursor && block_cursor < range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    {
+        let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
+        transition term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && term.branch_condition_kind >= 2u64 && term.branch_condition_kind <= 11u64 {
+            false -> {},
+            true -> {
+                let taken_slot: u64 = find_block_slot_by_id(target, range_start, range_end, term.taken_target_block);
+                let fall_slot: u64 = find_block_slot_by_id(target, range_start, range_end, term.fallthrough_target_block);
+                transition taken_slot >= range_start && taken_slot < range_end && fall_slot >= range_start && fall_slot < range_end && taken_slot != block_cursor
+                        && fall_slot != block_cursor {
+                    false -> {},
+                    true -> {
+                        let taken_blk: |selected_ir|::SelectedBlockEntry = target.blocks[taken_slot];
+                        let fall_blk: |selected_ir|::SelectedBlockEntry = target.blocks[fall_slot];
+                        let taken_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[taken_slot];
+                        let fall_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[fall_slot];
+                        transition taken_blk.instructions_len == 0u64 && fall_blk.instructions_len == 0u64 && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+                                && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
+                            false -> {},
+                            true -> {
+                                let true_vreg: u64 = taken_term.condition_vreg;
+                                let false_vreg: u64 = fall_term.condition_vreg;
+                                transition true_vreg == false_vreg {
+                                    true -> {
+                                        target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                            condition_vreg: true_vreg,
+                                            branch_condition_kind: 0u64,
+                                            taken_target_block: 0u64,
+                                            fallthrough_target_block: 0u64,
+                                            inverted_condition_code: 0u8
+                                        };
+                                        target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                    },
+                                    false -> {
+                                        let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
+                                        let istart: u64 = cur_blk.instructions_start;
+                                        let ilen: u64 = cur_blk.instructions_len;
+                                        transition ilen > 0u64 && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
+                                            false -> {},
+                                            true -> {
+                                                let last_idx: u64 = istart + ilen - 1u64;
+                                                transition last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && target.instructions[last_idx].writes_flags {
+                                                    false -> {},
+                                                    true -> {
+                                                        let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
+                                                        let fresh_vreg: u64 = max_v +% 1u64;
+                                                        match fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
+                                                            true -> {
+                                                                let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                                                    opcode: |selected_ir|::SEL_OP_CSEL,
+                                                                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                    destination_vreg: fresh_vreg,
+                                                                    source_left_vreg: true_vreg,
+                                                                    source_right_vreg: false_vreg,
+                                                                    auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
+                                                                    reads_flags: true,
+                                                                    ..
+                                                                };
+                                                                match insert_instruction_at_block_end(target, block_cursor, istart + ilen, csel_inst) {
+                                                                    true -> {
+                                                                        target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                                                            condition_vreg: fresh_vreg,
+                                                                            branch_condition_kind: 0u64,
+                                                                            taken_target_block: 0u64,
+                                                                            fallthrough_target_block: 0u64,
+                                                                            inverted_condition_code: 0u8
+                                                                        };
+                                                                        target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine convert_loop(
+        target: @mutable |selected_ir|::SelectedInstructionProgram,
+        range_start: u64,
+        block_cursor: u64,
+        range_end: u64
+    )
+        requires range_start <= block_cursor && block_cursor <= range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by range_end - block_cursor
+    {
+        transition block_cursor < range_end {
+            false -> {},
+            true -> {
+                try_if_convert_block(target, range_start, block_cursor, range_end);
+                convert_loop(target, range_start, block_cursor + 1u64, range_end)
+            }
+        }
+    }
+}
+
+machine if_convert_return_branches_all(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_limit: u64
+)
+    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let func_count: u64 = program.function_count;
+    let has_function_spans: bool = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
+    transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
+        true -> convert_funcs_loop(program, 0u64, func_count, block_limit),
+        false -> if_convert_return_branches_in_range(program, 0u64, block_limit)
+    }
+
+    machine convert_funcs_loop(
+        target: @mutable |selected_ir|::SelectedInstructionProgram,
+        func_cursor: u64,
+        func_limit: u64,
+        limit: u64
+    )
+        requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by func_limit - func_cursor
+    {
+        transition func_cursor < func_limit {
+            false -> {},
+            true -> {
+                let func_entry: |selected_ir|::SelectedFunctionEntry = target.functions[func_cursor];
+                let block_start: u64 = func_entry.blocks_start;
+                let block_len: u64 = func_entry.blocks_len;
+                transition block_start <= limit && block_len <= limit - block_start {
+                    true -> {
+                        if_convert_return_branches_in_range(target, block_start, block_start + block_len);
+                        convert_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
+                    },
+                    false -> convert_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
+                }
+            }
+        }
+    }
+}
+
 public machine rewrite_selected_instructions(
     program: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
@@ -3643,6 +3935,7 @@ public machine rewrite_selected_instructions(
                                         true -> dce_status,
                                         false -> {
                                             thread_empty_jump_trampolines_all(program, block_limit);
+                                            if_convert_return_branches_all(program, block_limit);
                                             prune_unreachable_blocks_all(program, block_limit);
                                             |selected_ir|::REWRITE_OK
                                         }
