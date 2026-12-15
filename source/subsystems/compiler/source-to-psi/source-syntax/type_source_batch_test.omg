@@ -181,6 +181,96 @@ public machine test_type_applied_constructor_slots_per_file()
     check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
 }
 
+public machine test_implicit_records_use_their_declared_destinations()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: a, second: b } }",
+        true,
+        @mutable workspace
+    );
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= workspace.typed.expr_types.length && end <= workspace.resolved.expr_syms.length);
+    let pair: u32 = workspace.typed.expr_types[end - 1];
+    check(|types|::type_kind(@workspace.typed.pool, pair) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@workspace.typed.pool, pair) == workspace.resolved.expr_syms[end - 1]);
+    check(|types|::type_data_c(@workspace.typed.pool, pair) == 2);
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair::<bool, u64> { first: a, second: b } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: b, second: b } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } data Other<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Other { first: a, second: b } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair::<u64, bool> { first: b, second: a } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { let x: Pair<bool, u64> = Pair { first: a, second: b }; x }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { let x: Pair<bool, u64> = Pair { first: b, second: b }; x }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool, T>) -> Pair<bool, T> { transition m { Moved::Ready { item as a, other } -> Pair { first: a, second: other } } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool, T>) -> Pair<bool, T> { transition m { Moved::Ready { item as a, other } -> Pair::<bool, T> { first: a, second: other } } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { transition a { true -> Pair { first: a, second: b }, false -> Pair { first: b, second: b } } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { transition a { true -> { let x: bool = a; Pair { first: x, second: b } }, false -> Pair { first: a, second: b } } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { match a { true -> Pair { first: a, second: b }, false -> Pair { first: a, second: b } } }",
+        true,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            }
+        }
+    }
+}
+
 public machine test_address_is_a_distinct_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
