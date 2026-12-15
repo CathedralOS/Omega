@@ -828,7 +828,7 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
                                     let start: u64 = byte_start as u64;
                                     let end: u64 = byte_end as u64;
-                                    transition {
+                                    match {
                                         start > end || end > decoded.length -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
                                             |lpir|::VALUE_NONE
