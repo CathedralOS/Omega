@@ -41,6 +41,38 @@ machine to_addr_arch(
     }
 }
 
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match right <= 18446744073709551615u64 - left {
+        true -> left + right,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine saturating_inc_u64(
+    value: u64
+) -> u64 {
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine opcode_writes_destination(
+    opcode: u8
+) -> bool {
+    opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_STORE_MEM && opcode != |selected_ir|::SEL_OP_CMP_RR && opcode != |selected_ir|::SEL_OP_CMP_RI
+        && opcode != |selected_ir|::SEL_OP_CMP_ZERO
+}
+
+machine is_valid_ccmp_cond(
+    branch_cond: u64
+) -> bool {
+    branch_cond >= 2u64 && branch_cond <= 9u64
+}
+
 machine to_ccmp_cond(
     branch_cond: u64
 ) -> u8 {
@@ -98,7 +130,7 @@ machine rewrite_block_instructions_loop(
     transition cursor < block_end {
         false -> {
             let published: u64 = |dead_cmp|::count_published_flag_units(@flag_defs[0u64..flag_def_count], @flag_clobbers[0u64..flag_clobber_count]);
-            program.published_flag_units = program.published_flag_units +% published;
+            program.published_flag_units = saturating_add_u64(program.published_flag_units, published);
             |selected_ir|::REWRITE_OK
         },
         true -> {
@@ -121,21 +153,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> flag_clobber_count
                     };
-                    // 1. Track materialized integer constants and their unsigned bit widths.
-                    match inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
-                        true -> {
-                            match inst.destination_vreg < MAX_REWRITE_VREGS {
-                                true -> {
-                                    constants.known[inst.destination_vreg] = true;
-                                    constants.values[inst.destination_vreg] = inst.immediate_value;
-                                    constants.clean_bits[inst.destination_vreg] = |clean_pass|::unsigned_bits_of_u64(inst.immediate_value);
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    // 2. Strength-reduce constant multiplications (`decompose_mul_constant`).
+                    // 1. Strength-reduce constant multiplications (`decompose_mul_constant`).
                     match inst.opcode == |selected_ir|::SEL_OP_MUL_RR {
                         true -> {
                             mutable has_mul_const: bool = false;
@@ -178,14 +196,14 @@ machine rewrite_block_instructions_loop(
                                         true -> {
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
                                             program.instructions[cursor].immediate_value = 0u64;
-                                            program.strength_reductions = program.strength_reductions +% 1u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         false ->
                                             match decomp.kind == 2u8 {
                                                 true -> {
                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
                                                     program.instructions[cursor].source_left_vreg = var_vreg;
-                                                    program.strength_reductions = program.strength_reductions +% 1u64;
+                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                                 },
                                                 false ->
                                                     match decomp.kind == 3u8 {
@@ -194,7 +212,7 @@ machine rewrite_block_instructions_loop(
                                                             program.instructions[cursor].source_left_vreg = var_vreg;
                                                             program.instructions[cursor].immediate_value = decomp.b as u64;
                                                             program.instructions[cursor].shift_amount = decomp.b;
-                                                            program.strength_reductions = program.strength_reductions +% 1u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                                         },
                                                         false ->
                                                             match decomp.kind == 4u8 {
@@ -203,7 +221,7 @@ machine rewrite_block_instructions_loop(
                                                                     program.instructions[cursor].source_left_vreg = var_vreg;
                                                                     program.instructions[cursor].auxiliary_kind = decomp.a;
                                                                     program.instructions[cursor].shift_amount = decomp.b;
-                                                                    program.strength_reductions = program.strength_reductions +% 1u64;
+                                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                                                 },
                                                                 false -> {}
                                                             }
@@ -216,7 +234,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    // 3. Fold bitwise-AND with constant mask into zero-extend / logical immediate (`fold_bitwise_and_with_constant`).
+                    // 2. Fold bitwise-AND with constant mask into zero-extend / logical immediate (`fold_bitwise_and_with_constant`).
                     match inst.opcode == |selected_ir|::SEL_OP_AND_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK {
                         true -> {
                             let use_imm_field: bool = inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK;
@@ -251,33 +269,33 @@ machine rewrite_block_instructions_loop(
                                             match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U8 {
                                                 true -> {
                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U8;
-                                                    program.immediate_folds = program.immediate_folds +% 1u64;
+                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                 },
                                                 false ->
                                                     match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U16 {
                                                         true -> {
                                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U16;
-                                                            program.immediate_folds = program.immediate_folds +% 1u64;
+                                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                         },
                                                         false ->
                                                             match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U32 {
                                                                 true -> {
                                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U32;
-                                                                    program.immediate_folds = program.immediate_folds +% 1u64;
+                                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                 },
                                                                 false ->
                                                                     match decision.target_op == |scalar_imm|::BIT_OP_MAT_I64 {
                                                                         true -> {
                                                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
                                                                             program.instructions[cursor].immediate_value = decision.constant_result;
-                                                                            program.immediate_folds = program.immediate_folds +% 1u64;
+                                                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                         },
                                                                         false ->
                                                                             match decision.target_op == |scalar_imm|::BIT_OP_AND_IMM {
                                                                                 true -> {
                                                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_AND_RI;
                                                                                     program.instructions[cursor].immediate_value = mask_val;
-                                                                                    program.immediate_folds = program.immediate_folds +% 1u64;
+                                                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                                 },
                                                                                 false -> {}
                                                                             }
@@ -294,7 +312,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    // 4. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
+                    // 3. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
                     mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
                     match inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM {
                         true -> {
@@ -307,7 +325,7 @@ machine rewrite_block_instructions_loop(
                             match mode_admitted && fold_admitted {
                                 true -> {
                                     program.instructions[cursor].memory_offset_folded = true;
-                                    program.address_mode_folds = program.address_mode_folds +% 1u64;
+                                    program.address_mode_folds = saturating_inc_u64(program.address_mode_folds);
                                 },
                                 false -> {
                                     program.instructions[cursor].memory_offset_folded = false;
@@ -325,13 +343,35 @@ machine rewrite_block_instructions_loop(
                     match mem_status != |selected_ir|::REWRITE_OK {
                         true -> record_rewrite_refusal(program, mem_status, cursor),
                         false -> {
-                            // 5. Mark trivial self-copies (`COPY_I64 dst == src`) as NOPs for compaction.
+                            // 4. Mark trivial self-copies (`COPY_I64 dst == src`) as NOPs for compaction.
                             let updated: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                             match updated.opcode == |selected_ir|::SEL_OP_COPY_I64 && updated.destination_vreg == updated.source_left_vreg {
                                 true -> {
                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
-                                    program.redundant_copies_removed = program.redundant_copies_removed +% 1u64;
+                                    program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
                                 },
+                                false -> {}
+                            };
+                            // 5. Update or invalidate tracked destination constant AFTER reading old operands.
+                            let final_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            match final_inst.destination_vreg < MAX_REWRITE_VREGS {
+                                true ->
+                                    match final_inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
+                                        true -> {
+                                            constants.known[final_inst.destination_vreg] = true;
+                                            constants.values[final_inst.destination_vreg] = final_inst.immediate_value;
+                                            constants.clean_bits[final_inst.destination_vreg] = |clean_pass|::unsigned_bits_of_u64(final_inst.immediate_value);
+                                        },
+                                        false ->
+                                            match opcode_writes_destination(final_inst.opcode) {
+                                                true -> {
+                                                    constants.known[final_inst.destination_vreg] = false;
+                                                    constants.values[final_inst.destination_vreg] = 0u64;
+                                                    constants.clean_bits[final_inst.destination_vreg] = 64u8;
+                                                },
+                                                false -> {}
+                                            }
+                                    },
                                 false -> {}
                             };
                             rewrite_block_instructions_loop(
@@ -422,14 +462,20 @@ machine rewrite_blocks_loop(
                             };
                             // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`.
                             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
-                            match term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
-                                true -> {
-                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
-                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
-                                },
-                                false -> {}
-                            };
-                            rewrite_blocks_loop(program, addr_arch, block_cursor + 1u64, block_limit, constants)
+                            let is_cond_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                            transition is_cond_branch && !is_valid_ccmp_cond(term.branch_condition_kind) {
+                                true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION, block_cursor),
+                                false -> {
+                                    match is_cond_branch {
+                                        true -> {
+                                            let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
+                                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                        },
+                                        false -> {}
+                                    };
+                                    rewrite_blocks_loop(program, addr_arch, block_cursor + 1u64, block_limit, constants)
+                                }
+                            }
                         }
                     }
                 }
