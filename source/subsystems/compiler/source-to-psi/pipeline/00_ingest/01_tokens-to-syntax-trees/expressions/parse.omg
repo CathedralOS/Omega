@@ -1692,7 +1692,7 @@ machine begin_match(
 ) -> Step {
     let frame: |arms|::Frame = |arms|::Frame {
         match_start_token: start.pos,
-        arm_base: stack.matches.used,
+        arm_base: table.pending_arms,
         phase: |arms|::Phase::Subject,
         ..
     };
@@ -1759,9 +1759,9 @@ machine match_arms(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
-        code == |input|::PUNCT_RIGHT_BRACE && frame.arm_base == stack.matches.used -> refuse(ExpressionError::EmptyMatch, after),
+        code == |input|::PUNCT_RIGHT_BRACE && frame.arm_base == table.pending_arms -> refuse(ExpressionError::EmptyMatch, after),
         code == |input|::PUNCT_RIGHT_BRACE -> {
-            let rows: |rel|::PageHandleSpan = |arms|::publish(table, @mutable stack.matches, frame.arm_base, generation);
+            let rows: |rel|::PageHandleSpan = |arms|::publish(table, frame.arm_base, generation);
             transition rows.count == 0u32 {
                 true -> Step::Stop { result: ExpressionResult::Incomplete },
                 false -> {

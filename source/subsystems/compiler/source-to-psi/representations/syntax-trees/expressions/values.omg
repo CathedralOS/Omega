@@ -145,11 +145,11 @@ public const EXPRESSION_CAPACITY: u64 = 8192u64;
 const PATH_MEMBER_CAPACITY: u64 = 6144u64;
 const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
-public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
+public const SUBJECT_CAPTURE_CAPACITY: u64 = 512u64;
 public const STRUCT_FIELD_CAPACITY: u64 = 1024u64;
 // A match in the compiler can have hundreds of arms on one subject.
-// The unfinished arm list and the published patterns use this same bound.
-public const MATCH_ARM_CAPACITY: u64 = 512u64;
+// Published arms grow from the front and pending arms from the back.
+public const MATCH_ARM_CAPACITY: u64 = 1024u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
@@ -179,6 +179,7 @@ public data ExpressionTable {
     subject_count: u32;
     pattern_count: u32;
     arm_count: u32;
+    pending_arms: u64;
     lifetime_count: u32;
 }
 
@@ -211,6 +212,7 @@ public data ExpressionCheckpoint [copy] {
     subject_count: u32;
     pattern_count: u32;
     arm_count: u32;
+    pending_arms: u64;
     lifetime_count: u32;
     owned_len: u64;
 }
@@ -230,6 +232,7 @@ public machine checkpoint(
         subject_count: table.subject_count,
         pattern_count: table.pattern_count,
         arm_count: table.arm_count,
+        pending_arms: table.pending_arms,
         lifetime_count: table.lifetime_count,
         owned_len: table.path_text.owned_len
     }
@@ -250,6 +253,7 @@ public machine rewind(
     table.subject_count = saved.subject_count;
     table.pattern_count = saved.pattern_count;
     table.arm_count = saved.arm_count;
+    table.pending_arms = saved.pending_arms;
     table.lifetime_count = saved.lifetime_count;
     table.path_text.owned_len = saved.owned_len;
 }

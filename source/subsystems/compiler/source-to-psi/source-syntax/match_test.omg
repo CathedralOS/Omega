@@ -755,12 +755,14 @@ public machine test_nested_match_arms_fill_the_last_slots_in_source_order()
     check(capacity >= 5 && capacity <= 4294967295);
     file.roots.tables.expressions.arm_count = (capacity - 4) as u32;
     check(|sequence|::parse_statements(source, @file.tokens, cursor, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.expressions.arm_(count as u64) == capacity - 4 && file.roots.tables.expressions.pattern_count == 0);
+    check(file.roots.tables.expressions.pending_arms == 0);
+    check((file.roots.tables.expressions.arm_count as u64) == capacity - 4 && file.roots.tables.expressions.pattern_count == 0);
 
     file.roots.tables.expressions.arm_count = (capacity - 5) as u32;
     check(|sequence|::parse_statements(source, @file.tokens, cursor, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
-    check(table.arm_(count as u64) == capacity && table.pattern_count == 5);
+    check(table.pending_arms == 0);
+    check((table.arm_count as u64) == capacity && table.pattern_count == 5);
     // The inner pair closes while the first outer arm is still pending.
     check(table.arms[capacity - 5].patterns.start.arena_index == 2);
     check(table.arms[capacity - 4].patterns.start.arena_index == 3);

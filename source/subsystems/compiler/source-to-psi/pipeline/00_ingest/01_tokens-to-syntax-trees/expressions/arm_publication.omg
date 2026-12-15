@@ -1,0 +1,44 @@
+// Closed frames own a prefix in source order. Pending arms grow backwards
+// from the other end. A frame can only publish its own part of that suffix.
+public machine publish<Arm [copy]>(
+    page: @mutable [Arm],
+    published: u64,
+    pending: u64,
+    base: u64
+) -> bool {
+    transition base < pending && pending <= page.length && published <= page.length - pending {
+        false -> false,
+        true -> {
+            place(@mutable page[published..page.length - base], pending - base);
+            true
+        }
+    }
+}
+
+machine place<Arm [copy]>(
+    slots: @mutable [Arm],
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining > 0 && slots.length > 1 {
+        false -> {},
+        true -> {
+            let last: u64 = slots.length - 1;
+            // When the gap closes, both ends are live. Swap them so the
+            // last arm survives the write of the first. A middle row stays put.
+            transition remaining == slots.length && remaining > 1 {
+                true -> {
+                    let saved: Arm = slots[0];
+                    slots[0] = slots[last];
+                    slots[last] = saved;
+                    place(@mutable slots[1..last], remaining - 2)
+                },
+                false -> {
+                    slots[0] = slots[last];
+                    place(@mutable slots[1..last], remaining - 1)
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 // expressions/parse.rs::MatchFrame. A nested match finishes before its
-// parent. Only complete arms are copied into the syntax page.
+// parent. Its pending arms occupy the free end of the syntax page.
+use arm_publication.omg;
 use paths.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use {source_parser_token_input}/token_input.omg as input;
@@ -34,8 +35,6 @@ public data Pending {
     // arm restores binding_base so the next arm can reuse its slots.
     bindings: [|bindings|::BoundFieldDescriptor; 384];
     bound: u64;
-    arms: [|values|::TableMatchArm; |values|::MATCH_ARM_CAPACITY];
-    used: u64;
 }
 
 // patterns/rows.rs::parse_decomposition. The pattern keeps the written
@@ -250,12 +249,12 @@ public machine push(
     value: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> bool {
-    let next: u64 = pending.used;
+    let next: u64 = table.pending_arms;
     let slot: u32 = table.pattern_count;
     let destructure: bool = frame.decomposition.subject_binding.arena_index != 0 || frame.decomposition.head.arena_index != 0;
     let has_pattern: bool = destructure || frame.pattern.arena_index != 0u32;
     transition {
-        next >= pending.arms.length -> false,
+        next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
         has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
         _ -> {
             mutable patterns: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
@@ -270,7 +269,7 @@ public machine push(
                 },
                 false -> {}
             };
-            pending.arms[next] = |values|::TableMatchArm {
+            table.arms[table.arms.length - next - 1] = |values|::TableMatchArm {
                 patterns: patterns,
                 guard: frame.guard,
                 value: value,
@@ -283,7 +282,7 @@ public machine push(
                 }
             };
             pending.bound = frame.binding_base;
-            pending.used = next + 1;
+            table.pending_arms = next + 1;
             true
         }
     }
@@ -304,37 +303,18 @@ machine arm_end(
 
 public machine publish(
     table: @mutable |values|::ExpressionTable,
-    pending: @mutable Pending,
     base: u64,
     generation: u32
 ) -> |rel|::PageHandleSpan {
-    let end: u64 = pending.used;
+    let end: u64 = table.pending_arms;
     let used: u64 = table.arm_count as u64;
-    transition base < end && end <= pending.arms.length && used <= table.arms.length && end - base <= table.arms.length - used && end - base <= 4294967295u64 - used {
+    transition base < end && end - base <= 4294967295u64 - used && |arm_publication|::publish(@mutable table.arms[..], used, end, base) {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
-            append(@mutable table.arms[used..], @pending.arms[base..end], 0);
-            let result_span: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);
+            let rows: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);
             table.arm_count = (used + (end - base)) as u32;
-            pending.used = base;
-            result_span
-        }
-    }
-
-    machine append(
-        output: @mutable [|values|::TableMatchArm],
-        arms: @[|values|::TableMatchArm],
-        index: u64
-    )
-        requires index <= arms.length, arms.length <= output.length
-        terminates by arms.length - index
-    {
-        transition index < arms.length {
-            true -> {
-                output[index] = arms[index];
-                append(output, arms, index + 1)
-            },
-            false -> {}
+            table.pending_arms = base;
+            rows
         }
     }
 }

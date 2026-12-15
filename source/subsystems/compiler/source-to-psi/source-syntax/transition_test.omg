@@ -561,16 +561,18 @@ public machine test_nested_dispatch_arms_share_the_remaining_slots()
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    let capacity: u64 = |flow|::DISPATCH_CAPACITY;
+    let capacity: u64 = |flow|::STATEMENT_CAPACITY;
     check(capacity >= 5 && capacity <= 4294967295);
     file.roots.tables.statements.dispatches.used.arms = (capacity - 4) as u32;
     check(|sequence|::parse_statements(source, @file.tokens, cursor, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.statements.dispatches.used.pending_arms == 0);
     check((file.roots.tables.statements.dispatches.used.arms as u64) == capacity - 4);
     check(file.roots.tables.statements.dispatches.used.count == 0 && file.roots.tables.statements.target_count == 0);
 
     file.roots.tables.statements.dispatches.used.arms = (capacity - 5) as u32;
     check(|sequence|::parse_statements(source, @file.tokens, cursor, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
     let page: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
+    check(page.used.pending_arms == 0);
     check((page.used.arms as u64) == capacity && page.used.count == 2);
     check(page.arms[capacity - 5].target.arena_index == 2 && page.arms[capacity - 4].target.arena_index == 3);
     check(page.arms[capacity - 3].target.arena_index == 1 && page.arms[capacity - 2].target.arena_index == 5);
