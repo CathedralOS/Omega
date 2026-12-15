@@ -1399,4 +1399,49 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
         propagated.emitted_count
     );
     assert_true(broken_result.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN);
+
+    // Negative: undersized pending_stack on seed_positions returns PAYLOAD_STATUS_BUFFER_TOO_SMALL.
+    mutable empty_stack: [u64; 0];
+    let seed_overflow: |backing_and_writes|::EscapingPropagationResult = |backing_and_writes|::propagate_exposed_backing_to_targets(
+        4u64,
+        @successor_offsets[..],
+        @successor_edges[..],
+        @relevant[..],
+        @target_slots[..],
+        @seed_positions[..],
+        555u64,
+        3u64,
+        @mutable visited_stamp[..],
+        @mutable empty_stack[..],
+        @mutable exposed_writes[..],
+        propagated.emitted_count
+    );
+    assert_true(seed_overflow.status == |backing_and_writes|::PAYLOAD_STATUS_BUFFER_TOO_SMALL);
+
+    // Negative: mark_relevant_flow_positions returns non-zero on empty pending_stack or malformed predecessor offsets.
+    let bad_pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 9u64, 9u64];
+    let pred_sources: [u64; 1] = [0u64];
+    let target_seeds: [u64; 1] = [2u64];
+    let no_missing: [u64; 0] = [];
+    mutable tmp_rel: [bool; 4];
+    let ov_rel: u64 = |backing_and_writes|::mark_relevant_flow_positions(
+        4u64,
+        @bad_pred_offsets[..],
+        @pred_sources[..],
+        @target_seeds[..],
+        @no_missing[..],
+        @mutable tmp_rel[..],
+        @mutable empty_stack[..]
+    );
+    assert_true(ov_rel != 0u64);
+    let bad_csr_rel: u64 = |backing_and_writes|::mark_relevant_flow_positions(
+        4u64,
+        @bad_pred_offsets[..],
+        @pred_sources[..],
+        @target_seeds[..],
+        @no_missing[..],
+        @mutable tmp_rel[..],
+        @mutable stack[..]
+    );
+    assert_true(bad_csr_rel != 0u64);
 }

@@ -3466,6 +3466,11 @@ machine zero_bool_slice_step(
     }
 }
 
+data FlowPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine seed_relevant_indices_step(
     seed_indices: @[u64],
     flow_count: u64,
@@ -3473,25 +3478,29 @@ machine seed_relevant_indices_step(
     relevant: @mutable [bool],
     pending_stack: @mutable [u64],
     pending_count: u64
-) -> u64
+) -> FlowPushResult
     requires flow_count <= relevant.length && step_index <= seed_indices.length && pending_count <= pending_stack.length
-    ensures result <= pending_stack.length
+    ensures result.len <= pending_stack.length
     terminates by seed_indices.length - step_index
 {
     match step_index < seed_indices.length {
-        false -> pending_count,
+        false -> FlowPushResult { ok: true, len: pending_count },
         true -> {
             let flow_index: u64 = seed_indices[step_index];
-            match flow_index < flow_count && flow_index < relevant.length && pending_count < pending_stack.length {
-                false -> seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count),
+            match flow_index < flow_count && flow_index < relevant.length {
+                false -> FlowPushResult { ok: false, len: pending_count },
                 true ->
                     match relevant[flow_index] {
                         true -> seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count),
-                        false -> {
-                            relevant[flow_index] = true;
-                            pending_stack[pending_count] = flow_index;
-                            seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count + 1u64)
-                        }
+                        false ->
+                            match pending_count < pending_stack.length {
+                                false -> FlowPushResult { ok: false, len: pending_count },
+                                true -> {
+                                    relevant[flow_index] = true;
+                                    pending_stack[pending_count] = flow_index;
+                                    seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count + 1u64)
+                                }
+                            }
                     }
             }
         }
@@ -3507,28 +3516,18 @@ machine push_predecessor_neighbors_step(
     relevant: @mutable [bool],
     pending_stack: @mutable [u64],
     pending_count: u64
-) -> u64
+) -> FlowPushResult
     requires edge_start <= edge_end && edge_end <= predecessor_sources.length && edge_cursor <= edge_end
     requires flow_count <= relevant.length && pending_count <= pending_stack.length
-    ensures result <= pending_stack.length
+    ensures result.len <= pending_stack.length
     terminates by edge_end - edge_cursor
 {
     match edge_cursor < edge_end {
-        false -> pending_count,
+        false -> FlowPushResult { ok: true, len: pending_count },
         true -> {
             let predecessor_index: u64 = predecessor_sources[edge_cursor];
-            match predecessor_index < flow_count && predecessor_index < relevant.length && pending_count < pending_stack.length {
-                false ->
-                    push_predecessor_neighbors_step(
-                        predecessor_sources,
-                        edge_start,
-                        edge_end,
-                        edge_cursor + 1u64,
-                        flow_count,
-                        relevant,
-                        pending_stack,
-                        pending_count
-                    ),
+            match predecessor_index < flow_count && predecessor_index < relevant.length {
+                false -> FlowPushResult { ok: false, len: pending_count },
                 true ->
                     match relevant[predecessor_index] {
                         true ->
@@ -3542,20 +3541,24 @@ machine push_predecessor_neighbors_step(
                                 pending_stack,
                                 pending_count
                             ),
-                        false -> {
-                            relevant[predecessor_index] = true;
-                            pending_stack[pending_count] = predecessor_index;
-                            push_predecessor_neighbors_step(
-                                predecessor_sources,
-                                edge_start,
-                                edge_end,
-                                edge_cursor + 1u64,
-                                flow_count,
-                                relevant,
-                                pending_stack,
-                                pending_count + 1u64
-                            )
-                        }
+                        false ->
+                            match pending_count < pending_stack.length {
+                                false -> FlowPushResult { ok: false, len: pending_count },
+                                true -> {
+                                    relevant[predecessor_index] = true;
+                                    pending_stack[pending_count] = predecessor_index;
+                                    push_predecessor_neighbors_step(
+                                        predecessor_sources,
+                                        edge_start,
+                                        edge_end,
+                                        edge_cursor + 1u64,
+                                        flow_count,
+                                        relevant,
+                                        pending_stack,
+                                        pending_count + 1u64
+                                    )
+                                }
+                            }
                     }
             }
         }
@@ -3581,32 +3584,14 @@ machine mark_relevant_backward_step(
             let top_index: u64 = pending_count - 1u64;
             let position_index: u64 = pending_stack[top_index];
             match position_index < flow_count {
-                false ->
-                    mark_relevant_backward_step(
-                        flow_count,
-                        predecessor_offsets,
-                        predecessor_sources,
-                        relevant,
-                        pending_stack,
-                        top_index,
-                        steps_remaining - 1u64
-                    ),
+                false -> 1u64,
                 true -> {
                     let edge_start: u64 = predecessor_offsets[position_index];
                     let edge_end: u64 = predecessor_offsets[position_index + 1u64];
                     match edge_start <= edge_end && edge_end <= predecessor_sources.length {
-                        false ->
-                            mark_relevant_backward_step(
-                                flow_count,
-                                predecessor_offsets,
-                                predecessor_sources,
-                                relevant,
-                                pending_stack,
-                                top_index,
-                                steps_remaining - 1u64
-                            ),
+                        false -> 1u64,
                         true -> {
-                            let next_pending_count: u64 = push_predecessor_neighbors_step(
+                            let pushed: FlowPushResult = push_predecessor_neighbors_step(
                                 predecessor_sources,
                                 edge_start,
                                 edge_end,
@@ -3616,15 +3601,19 @@ machine mark_relevant_backward_step(
                                 pending_stack,
                                 top_index
                             );
-                            mark_relevant_backward_step(
-                                flow_count,
-                                predecessor_offsets,
-                                predecessor_sources,
-                                relevant,
-                                pending_stack,
-                                next_pending_count,
-                                steps_remaining - 1u64
-                            )
+                            match pushed.ok {
+                                false -> 1u64,
+                                true ->
+                                    mark_relevant_backward_step(
+                                        flow_count,
+                                        predecessor_offsets,
+                                        predecessor_sources,
+                                        relevant,
+                                        pending_stack,
+                                        pushed.len,
+                                        steps_remaining - 1u64
+                                    )
+                            }
                         }
                     }
                 }
@@ -3634,6 +3623,7 @@ machine mark_relevant_backward_step(
 }
 
 // 1:1 port of `view_writes.rs::escaping_payload_backings` backward relevance traversal.
+// Returns 0 only when seeding and traversal complete without stack overflow or invalid CSR bounds.
 public machine mark_relevant_flow_positions(
     flow_count: u64,
     predecessor_offsets: @[u64],
@@ -3646,10 +3636,27 @@ public machine mark_relevant_flow_positions(
     requires flow_count <= relevant.length && flow_count < predecessor_offsets.length
 {
     let _cleared: u64 = zero_bool_slice_step(relevant, flow_count, 0u64);
-    let seeded_targets: u64 = seed_relevant_indices_step(target_flow_indices, flow_count, 0u64, relevant, pending_stack, 0u64);
-    let seeded_all: u64 = seed_relevant_indices_step(missing_target_predecessors, flow_count, 0u64, relevant, pending_stack, seeded_targets);
-    let step_budget: u64 = saturating_add_u64(saturating_add_u64(flow_count, predecessor_sources.length), 1u64);
-    mark_relevant_backward_step(flow_count, predecessor_offsets, predecessor_sources, relevant, pending_stack, seeded_all, step_budget)
+    let seeded_targets: FlowPushResult = seed_relevant_indices_step(target_flow_indices, flow_count, 0u64, relevant, pending_stack, 0u64);
+    match seeded_targets.ok {
+        false -> 1u64,
+        true -> {
+            let seeded_all: FlowPushResult = seed_relevant_indices_step(
+                missing_target_predecessors,
+                flow_count,
+                0u64,
+                relevant,
+                pending_stack,
+                seeded_targets.len
+            );
+            match seeded_all.ok {
+                false -> 1u64,
+                true -> {
+                    let step_budget: u64 = saturating_add_u64(saturating_add_u64(flow_count, predecessor_sources.length), 1u64);
+                    mark_relevant_backward_step(flow_count, predecessor_offsets, predecessor_sources, relevant, pending_stack, seeded_all.len, step_budget)
+                }
+            }
+        }
+    }
 }
 
 machine seed_propagation_indices_step(
@@ -3658,21 +3665,28 @@ machine seed_propagation_indices_step(
     step_index: u64,
     pending_stack: @mutable [u64],
     pending_count: u64
-) -> u64
+) -> EscapingPropagationResult
     requires step_index <= seed_positions.length && pending_count <= pending_stack.length
-    ensures result <= pending_stack.length
+    ensures result.emitted_count <= pending_stack.length
     terminates by seed_positions.length - step_index
 {
     match step_index < seed_positions.length {
-        false -> pending_count,
+        false -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: pending_count },
         true -> {
             let flow_index: u64 = seed_positions[step_index];
-            match flow_index < flow_count && pending_count < pending_stack.length {
-                false -> seed_propagation_indices_step(seed_positions, flow_count, step_index + 1u64, pending_stack, pending_count),
-                true -> {
-                    pending_stack[pending_count] = flow_index;
-                    seed_propagation_indices_step(seed_positions, flow_count, step_index + 1u64, pending_stack, pending_count + 1u64)
-                }
+            match flow_index < flow_count {
+                false -> EscapingPropagationResult { status: PAYLOAD_STATUS_FOREIGN, emitted_count: pending_count },
+                true ->
+                    match pending_count < pending_stack.length {
+                        false -> EscapingPropagationResult {
+                                status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                                emitted_count: pending_count
+                            },
+                        true -> {
+                            pending_stack[pending_count] = flow_index;
+                            seed_propagation_indices_step(seed_positions, flow_count, step_index + 1u64, pending_stack, pending_count + 1u64)
+                        }
+                    }
             }
         }
     }
@@ -3939,21 +3953,26 @@ public machine propagate_exposed_backing_to_targets(
     requires flow_count < successor_offsets.length && initial_emitted_count <= output_writes.length
     ensures result.emitted_count <= output_writes.length
 {
-    let seeded_count: u64 = seed_propagation_indices_step(seed_positions, flow_count, 0u64, pending_stack, 0u64);
-    let step_budget: u64 = saturating_add_u64(saturating_add_u64(flow_count, successor_edges.length), saturating_add_u64(seed_positions.length, 1u64));
-    propagate_exposed_backing_step(
-        flow_count,
-        successor_offsets,
-        successor_edges,
-        relevant,
-        target_slots,
-        lineage_id,
-        current_stamp,
-        visited_stamp,
-        pending_stack,
-        seeded_count,
-        output_writes,
-        initial_emitted_count,
-        step_budget
-    )
+    let seeded: EscapingPropagationResult = seed_propagation_indices_step(seed_positions, flow_count, 0u64, pending_stack, 0u64);
+    match seeded.status == PAYLOAD_STATUS_OK {
+        false -> EscapingPropagationResult { status: seeded.status, emitted_count: initial_emitted_count },
+        true -> {
+            let step_budget: u64 = saturating_add_u64(saturating_add_u64(flow_count, successor_edges.length), saturating_add_u64(seed_positions.length, 1u64));
+            propagate_exposed_backing_step(
+                flow_count,
+                successor_offsets,
+                successor_edges,
+                relevant,
+                target_slots,
+                lineage_id,
+                current_stamp,
+                visited_stamp,
+                pending_stack,
+                seeded.emitted_count,
+                output_writes,
+                initial_emitted_count,
+                step_budget
+            )
+        }
+    }
 }
