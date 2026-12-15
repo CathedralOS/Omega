@@ -20,6 +20,7 @@ machine build(
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/manifest-planner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bounded-process" }));
@@ -31,6 +32,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection_and_diagnostics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build_and_compile_flags" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "run_and_saved_program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
     let source_to_psi: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })

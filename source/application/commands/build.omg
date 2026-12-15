@@ -1,15 +1,6 @@
-// Hosted console adapter for `omega build <root.omg>`.
-// Reads the Build manifest (or `<dir>/build.omg` for a directory root),
-// validates source encoding via `{omega_source}`, parses via canonical Stage
-// 00/01 (`{compiler_source_to_psi}/source-syntax/source_syntax.omg`), extracts
-// the AST manifest via `{build_manifest_extraction}`, and runs canonical
-// build-manifest planning via `{compiler_build}/manifest_planner.omg`.
-// All large parser and planner tables live off-stack in OS virtual memory
-// (`VirtualMemoryHost`) to stay within Linux's default 8 MiB stack limit.
-
-use commands/compile.omg as compile_cmd;
+// Read and parse the selected entry once. The extracted manifest owns its
+// text, so the file and parser pages can be released before planning targets.
 use commands/read_file.omg as input;
-use {backend_target}/explicit_target_set.omg as sets;
 use {build_manifest_extraction}/build_manifest_extraction.omg as extract;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
@@ -18,22 +9,17 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {omega}/language/core/process/process_exit.omg;
 use {omega_source}/source.omg as src;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
-use {system}/arguments.omg as argv;
 use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vm;
 
-public data BuildWorkspace {
-    parsed: |syntax|::ParsedText;
+public data Project {
+    loaded: bool;
     manifest: |planner|::ParsedBuildManifest;
-    plan: |planner|::ValidatedBuildPlan;
 }
 
 machine report_fs_error(
@@ -71,143 +57,7 @@ machine report_source_error(
     mutable message: [u8; 1152];
     let length: u64 = |src|::format_source_diagnostic("", source_bytes, start_pos, end_pos, reason, @mutable message[..]);
     |err|::ErrorConsole::write(path);
-    match length <= message.length {
-        true -> |err|::ErrorConsole::write_line(@message[0u64..length]),
-        false -> |err|::ErrorConsole::write_line(": source error")
-    };
-}
-
-machine copy_bytes_loop(
-    source_bytes: @[u8],
-    destination: @mutable [u8],
-    destination_offset: u64,
-    byte_index: u64
-)
-    requires destination_offset <= destination.length
-    requires source_bytes.length <= destination.length - destination_offset
-    requires byte_index <= source_bytes.length
-    terminates by source_bytes.length - byte_index
-{
-    transition byte_index < source_bytes.length {
-        false -> {},
-        true -> {
-            destination[destination_offset + byte_index] = source_bytes[byte_index];
-            copy_bytes_loop(source_bytes, destination, destination_offset, byte_index + 1u64)
-        }
-    }
-}
-
-machine append_suffix_at(
-    suffix: @[u8],
-    output_buffer: @mutable [u8],
-    offset: u64
-) -> u64
-    requires offset <= output_buffer.length
-{
-    transition suffix.length <= output_buffer.length - offset {
-        false -> 0u64,
-        true -> {
-            copy_bytes_loop(suffix, output_buffer, offset, 0u64);
-            offset + suffix.length
-        }
-    }
-}
-
-machine join_build_omg(
-    dir_path: @[u8],
-    output_buffer: @mutable [u8]
-) -> u64 {
-    let suffix: @[u8] = "build.omg";
-    let has_trailing_sep: bool = dir_path.length > 0u64 && (dir_path[dir_path.length - 1u64] == 47u8 || dir_path[dir_path.length - 1u64] == 92u8);
-    let needs_sep: bool = dir_path.length > 0u64 && !has_trailing_sep;
-    transition dir_path.length <= output_buffer.length {
-        false -> 0u64,
-        true -> {
-            copy_bytes_loop(dir_path, output_buffer, 0u64, 0u64);
-            transition needs_sep {
-                true -> {
-                    transition dir_path.length < output_buffer.length {
-                        false -> 0u64,
-                        true -> {
-                            output_buffer[dir_path.length] = 47u8;
-                            append_suffix_at(suffix, output_buffer, dir_path.length + 1u64)
-                        }
-                    }
-                },
-                false -> append_suffix_at(suffix, output_buffer, dir_path.length)
-            }
-        }
-    }
-}
-
-// Normalizes a host path (which may contain backslashes, `./`, or a drive/root
-// prefix) into a canonical forward-slash relative path for manifest planning.
-machine normalize_logical_manifest_path(
-    host_path: @[u8],
-    output_buffer: @mutable [u8]
-) -> u64 {
-    let start_offset: u64 = strip_leading_prefix(host_path, 0u64);
-    rewrite_slashes(host_path, start_offset, output_buffer, 0u64)
-
-    machine strip_leading_prefix(
-        path_bytes: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= path_bytes.length
-        ensures result <= path_bytes.length
-        terminates by path_bytes.length - byte_index
-    {
-        let remaining: u64 = path_bytes.length - byte_index;
-        transition remaining >= 2u64 && path_bytes[byte_index + 1u64] == 58u8 {
-            true -> strip_leading_prefix(path_bytes, byte_index + 2u64),
-            false -> {
-                transition remaining >= 1u64 && (path_bytes[byte_index] == 47u8 || path_bytes[byte_index] == 92u8) {
-                    true -> strip_leading_prefix(path_bytes, byte_index + 1u64),
-                    false -> {
-                        transition remaining >= 2u64 && path_bytes[byte_index] == 46u8 && (path_bytes[byte_index + 1u64] == 47u8 || path_bytes[byte_index + 1u64] == 92u8) {
-                            true -> strip_leading_prefix(path_bytes, byte_index + 2u64),
-                            false -> byte_index
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine rewrite_slashes(
-        path_bytes: @[u8],
-        read_index: u64,
-        destination: @mutable [u8],
-        write_index: u64
-    ) -> u64
-        requires read_index <= path_bytes.length && write_index <= destination.length
-        ensures result <= destination.length
-        terminates by path_bytes.length - read_index
-    {
-        transition read_index < path_bytes.length {
-            false -> write_index,
-            true -> {
-                let raw_byte: u8 = path_bytes[read_index];
-                let mapped: u8 = match raw_byte == 92u8 {
-                    true -> 47u8,
-                    false -> raw_byte
-                };
-                let dup_slash: bool = mapped == 47u8 && write_index > 0u64 && destination[write_index - 1u64] == 47u8;
-                transition dup_slash {
-                    true -> rewrite_slashes(path_bytes, read_index + 1u64, destination, write_index),
-                    false -> {
-                        transition write_index < destination.length {
-                            false -> 0u64,
-                            true -> {
-                                destination[write_index] = mapped;
-                                rewrite_slashes(path_bytes, read_index + 1u64, destination, write_index + 1u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    |err|::ErrorConsole::write_line(@message[0u64..length]);
 }
 
 machine extract_all_root_machines(
@@ -264,15 +114,11 @@ machine extract_all_root_machines(
     }
 }
 
-machine plan_source_bytes(
+machine parse_source(
     display_path: @[u8],
     source_bytes: @[u8],
-    root_is_dir: bool,
-    requested_target_name: @[u8],
-    offline: bool,
-    tests: bool,
-    compare_tests: bool,
-    workspace: @mutable BuildWorkspace
+    parsed: @mutable |syntax|::ParsedText,
+    manifest: @mutable |planner|::ParsedBuildManifest
 ) -> bool
     reaches |process|::StandardError
     crashes? Trap
@@ -282,32 +128,21 @@ machine plan_source_bytes(
         |src|::SourceEncoding::Invalid { diagnostic } -> {
             let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
             |err|::ErrorConsole::write(display_path);
-            match length <= message.length {
-                true -> |err|::ErrorConsole::write_line(@message[0u64..length]),
-                false -> |err|::ErrorConsole::write_line(": invalid source encoding")
-            };
+            |err|::ErrorConsole::write_line(@message[0u64..length]);
             false
         },
         |src|::SourceEncoding::Valid -> {
-            transition |syntax|::parse_text(source_bytes, @mutable workspace.parsed) {
+            transition |syntax|::parse_text(source_bytes, parsed) {
                 |syntax|::ParseResult::Lex { error } -> {
                     mutable reason: [u8; 128];
                     let count: u64 = |lexer|::error_message(source_bytes, error, @mutable reason[..]);
-                    let safe_count: u64 = match count <= reason.length {
-                        true -> count,
-                        false -> reason.length
-                    };
-                    report_source_error(display_path, source_bytes, error.span_start, error.span_end, @reason[0u64..safe_count]);
+                    report_source_error(display_path, source_bytes, error.span_start, error.span_end, @reason[0u64..count]);
                     false
                 },
                 |syntax|::ParseResult::Parse { error } -> {
                     mutable reason: [u8; 1024];
                     let count: u64 = |expected|::error_message(source_bytes, error, @mutable reason[..]);
-                    let safe_count: u64 = match count <= reason.length {
-                        true -> count,
-                        false -> reason.length
-                    };
-                    report_source_error(display_path, source_bytes, error.start, error.end, @reason[0u64..safe_count]);
+                    report_source_error(display_path, source_bytes, error.start, error.end, @reason[0u64..count]);
                     false
                 },
                 |syntax|::ParseResult::TokenCapacity -> {
@@ -319,61 +154,19 @@ machine plan_source_bytes(
                     false
                 },
                 |syntax|::ParseResult::Complete -> {
-                    extract_all_root_machines(source_bytes, @workspace.parsed, @mutable workspace.manifest);
-                    mutable logical_path_buf: [u8; 4096];
-                    let logical_len: u64 = normalize_logical_manifest_path(display_path, @mutable logical_path_buf[..]);
-                    let logical_path: @[u8] = match logical_len <= logical_path_buf.length {
-                        true -> @logical_path_buf[0u64..logical_len],
-                        false -> @logical_path_buf[0u64..0u64]
-                    };
-                    let plan_request: |planner|::BuildPlanRequest = |planner|::BuildPlanRequest {
-                        is_successor: false,
-                        root_is_dir: root_is_dir,
-                        dir_has_build_omg: true,
-                        offline: offline,
-                        check_only: false,
-                        run_tests: tests,
-                        compare_tests: compare_tests,
-                        disable_all_optimizations: false,
-                        base_directory_depth: 0u64
-                    };
-                    |planner|::plan_build_manifest(@workspace.manifest, logical_path, requested_target_name, plan_request, @mutable workspace.plan);
-                    transition workspace.plan.status != |planner|::PLAN_OK {
-                        true -> {
-                            |err|::ErrorConsole::write(display_path);
-                            |err|::ErrorConsole::write(": build planning failed: ");
-                            |err|::ErrorConsole::write_line(|planner|::plan_status_message(workspace.plan.status));
-                            false
-                        },
-                        false -> {
-                            |err|::ErrorConsole::write("omega: build plan accepted for `");
-                            let name_span: |planner|::ManifestTextSpan = match workspace.plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
-                                true -> workspace.plan.entry_path,
-                                false -> workspace.plan.product_name
-                            };
-                            match name_span.offset <= workspace.plan.normalized_pool_len && name_span.length <= workspace.plan.normalized_pool_len - name_span.offset
-                                    && workspace.plan.normalized_pool_len <= |planner|::MAX_MANIFEST_TEXT_BYTES {
-                                true -> |err|::ErrorConsole::write(@workspace.plan.normalized_pool[name_span.offset..name_span.offset + name_span.length]),
-                                false -> |err|::ErrorConsole::write(display_path)
-                            };
-                            |err|::ErrorConsole::write_line("`; downstream product compilation is not yet available in the hosted compiler");
-                            false
-                        }
-                    }
+                    extract_all_root_machines(source_bytes, parsed, manifest);
+                    (true)
                 }
             }
         }
     }
 }
 
-machine run_build_on_path(
+machine read_source(
     manifest_path: @[u8],
-    root_is_dir: bool,
-    requested_target_name: @[u8],
-    offline: bool,
-    tests: bool,
-    compare_tests: bool,
-    workspace: @mutable BuildWorkspace
+    display_path: @[u8],
+    slots: @mutable [|syntax|::ParsedText],
+    manifest: @mutable |planner|::ParsedBuildManifest
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -384,7 +177,7 @@ machine run_build_on_path(
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
     transition loaded {
         |input|::Result::Failed { kind } -> {
-            report_fs_error(manifest_path, kind);
+            report_fs_error(display_path, kind);
             false
         },
         |input|::Result::OutOfMemory -> {
@@ -393,10 +186,10 @@ machine run_build_on_path(
         },
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            let ok: bool = match length <= storage.length {
-                true -> plan_source_bytes(manifest_path, @storage[0u64..length], root_is_dir, requested_target_name, offline, tests, compare_tests, workspace),
+            let ok: bool = match length <= storage.length && slots.length > 0 {
+                true -> parse_source(display_path, @storage[..length], @mutable slots[0], manifest),
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: invalid build manifest length");
+                    |err|::ErrorConsole::write_line("omega: invalid build manifest storage");
                     false
                 }
             };
@@ -406,172 +199,74 @@ machine run_build_on_path(
     }
 }
 
-machine resolve_and_run_valid_path(
-    root_path: @[u8],
-    requested_target_name: @[u8],
-    offline: bool,
-    tests: bool,
-    compare_tests: bool,
-    workspace: @mutable BuildWorkspace
-) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    requires |bytes|::no_nul(root_path)
-{
-    match blocks? |fs|::Filesystem::metadata_path(root_path as + |paths|::Path) {
-        |fs|::MetadataResult::Error { kind } -> {
-            report_fs_error(root_path, kind);
-            false
-        },
-        |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_dir(@meta) {
-                true -> {
-                    mutable joined_buf: [u8; 4096];
-                    let joined_len: u64 = join_build_omg(root_path, @mutable joined_buf[..]);
-                    transition joined_len > 0u64 && joined_len <= joined_buf.length {
-                        false -> {
-                            |err|::ErrorConsole::write_line("omega: build directory path exceeds hosted path buffer");
-                            false
-                        },
-                        true -> blocks? run_build_on_path(@joined_buf[0u64..joined_len], true, requested_target_name, offline, tests, compare_tests, workspace)
-                    }
-                },
-                false -> blocks? run_build_on_path(root_path, false, requested_target_name, offline, tests, compare_tests, workspace)
-            }
-    }
-}
-
-machine run_build_in_slots(
-    root_path: @[u8],
-    requested_target_name: @[u8],
-    offline: bool,
-    tests: bool,
-    compare_tests: bool,
-    slots: @mutable [BuildWorkspace]
-) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    transition slots.length > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("omega: build planner workspace initialization failed");
-            false
-        },
-        true -> {
-            transition |bytes|::no_nul(root_path) {
-                false -> {
-                    |err|::ErrorConsole::write_line("omega: build path contains a NUL byte");
-                    false
-                },
-                true -> blocks? resolve_and_run_valid_path(root_path, requested_target_name, offline, tests, compare_tests, @mutable slots[0u64])
-            }
-        }
-    }
-}
-
-public machine run_build(
-    request: |compile|::ProjectBuildRequest,
-    names: @|compile|::TargetNames
+public machine load(
+    path: @[u8],
+    display_path: @[u8],
+    project: @mutable Project
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    transition |compile|::resolve_targets(names) {
-        |compile|::RequestedTargets::Refused { .. } -> {
-            blocks? |compile_cmd|::run_build(request, names);
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        |compile|::RequestedTargets::Unavailable -> {
-            |err|::ErrorConsole::write_line("omega: target selection exceeds hosted storage");
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        _ -> {
-            mutable root_buf: [u8; 4096];
-            transition |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable root_buf[..]) {
-                |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= root_buf.length {
-                        false -> {
-                            |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
-                            |process_exit|::ProcessExit::exit_process(1);
-                        },
-                        true -> {
-                            mutable target_buf: [u8; 256];
-                            let target_len: u64 = copy_first_target_name(names, @mutable target_buf[..]);
-                            let target_slice: @[u8] = @target_buf[0u64..target_len];
-                            let raw_size: u64 = size_of::<BuildWorkspace>();
-                            let alloc_bytes: u64 = |vm|::page_round_up_4k(raw_size);
-                            transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-                                false -> {
-                                    |err|::ErrorConsole::write_line("omega: failed to size build planner workspace");
-                                    |process_exit|::ProcessExit::exit_process(1);
-                                },
-                                true -> {
-                                    transition |vm|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                                        |vm|::VirtualMemoryResult::Ok { extent } -> {
-                                            mutable storage: |run|::Run<BuildWorkspace in |input|::Placement, BuildWorkspace> in |run|::Run::Live<BuildWorkspace in |input|::Placement, BuildWorkspace> = |run|::Run::initialize_zeroed::<BuildWorkspace in |input|::Placement, BuildWorkspace>(move extent);
-                                            let ok: bool = blocks? run_build_in_slots(
-                                                @root_buf[0u64..length],
-                                                target_slice,
-                                                request.offline,
-                                                request.tests,
-                                                request.compare_tests,
-                                                |run|::Run::as_mut_slice::<BuildWorkspace in |input|::Placement, BuildWorkspace>(@mutable storage)
-                                            );
-                                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<BuildWorkspace in |input|::Placement, BuildWorkspace>(move storage);
-                                            |vm|::VirtualMemoryHost::deallocate(move retired);
-                                            match ok {
-                                                true -> {},
-                                                false -> {
-                                                    |process_exit|::ProcessExit::exit_process(1);
-                                                }
-                                            };
-                                        },
-                                        |vm|::VirtualMemoryResult::Failed { code } -> {
-                                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                                            |process_exit|::ProcessExit::exit_process(1);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
-                    |process_exit|::ProcessExit::exit_process(1);
+    project.loaded = false;
+    let size: u64 = size_of::<|syntax|::ParsedText>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0 {
+        false -> |err|::ErrorConsole::write_line("omega: failed to size build parser workspace"),
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> |err|::ErrorConsole::write_line("omega: virtual memory allocation failed"),
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
+                    let loaded: bool = blocks? read_source(
+                        path,
+                        display_path,
+                        |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage),
+                        @mutable project.manifest
+                    );
+                    project.loaded = loaded;
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
                 }
             }
         }
     }
+}
 
-    machine copy_first_target_name(
-        target_names: @|compile|::TargetNames,
-        destination: @mutable [u8]
-    ) -> u64
-        ensures result <= destination.length
-    {
-        transition target_names.count > 0u64 && target_names.ranges.length > 0u64 {
-            false -> 0u64,
-            true -> {
-                let first_range: |sets|::NameRange = target_names.ranges[0u64];
-                transition first_range.start <= target_names.bytes.length && first_range.len <= target_names.bytes.length - first_range.start
-                        && first_range.len <= destination.length {
-                    false -> 0u64,
-                    true -> {
-                        copy_bytes_loop(@target_names.bytes[first_range.start..first_range.start + first_range.len], destination, 0u64, 0u64);
-                        first_range.len
-                    }
-                }
-            }
+public machine plan_target(
+    project: @Project,
+    display_path: @[u8],
+    logical_path: @[u8],
+    requested_target_name: @[u8],
+    request: |compile|::ProjectBuildRequest
+)
+    reaches |process|::StandardError
+{
+    mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    plan_request.offline = request.offline;
+    plan_request.run_tests = request.tests;
+    plan_request.compare_tests = request.compare_tests;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    |planner|::plan_build_manifest(@project.manifest, logical_path, requested_target_name, plan_request, @mutable plan);
+    match plan.status != |planner|::PLAN_OK {
+        true -> {
+            |err|::ErrorConsole::write(display_path);
+            |err|::ErrorConsole::write(": build planning failed: ");
+            |err|::ErrorConsole::write_line(|planner|::plan_status_message(plan.status));
+        },
+        false -> {
+            |err|::ErrorConsole::write("omega: build plan accepted for `");
+            let name_span: |planner|::ManifestTextSpan = match plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
+                true -> plan.entry_path,
+                false -> plan.product_name
+            };
+            match name_span.offset <= plan.normalized_pool_len && name_span.length <= plan.normalized_pool_len - name_span.offset && plan.normalized_pool_len <= |planner|::MAX_MANIFEST_TEXT_BYTES {
+                true -> |err|::ErrorConsole::write(@plan.normalized_pool[name_span.offset..name_span.offset + name_span.length]),
+                false -> |err|::ErrorConsole::write(display_path)
+            };
+            |err|::ErrorConsole::write_line("`; downstream product compilation is not yet available in the hosted compiler");
         }
     }
 }
