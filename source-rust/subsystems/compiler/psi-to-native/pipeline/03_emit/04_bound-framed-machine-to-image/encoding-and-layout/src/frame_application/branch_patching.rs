@@ -29,7 +29,7 @@ fn lookup_block_offset(
         .map(|pos| block_offsets[pos].1)
 }
 
-/// Identify internal blocks (`index > 0`) on x86-64 that are targets of a
+/// Select alignment candidates among internal blocks (`index > 0`) on x86-64 that are targets of a
 /// backward branch (`target_index <= source_index`) within the same function.
 pub(super) fn x86_64_loop_header_blocks(
     function: &FunctionFragment,
@@ -83,6 +83,19 @@ pub(super) fn x86_64_loop_header_blocks(
             {
                 headers[dst] = true;
             }
+        }
+    }
+    // A zero-byte jump to the next block executes any intervening padding.
+    // Use the final physical predecessor, independent of block numbering.
+    #[cfg(feature = "compact-loop-entry")]
+    for (header, adjacent) in headers[1..].iter_mut().zip(function.blocks.windows(2)) {
+        if *header
+            && let Some(last) = adjacent[0].instructions.last()
+            && last.bytes.is_empty()
+            && let Some(FunctionFragmentBranchEvidence::Jump(jump)) = last.branch.as_deref()
+            && jump.target_block == adjacent[1].block
+        {
+            *header = false;
         }
     }
     headers
