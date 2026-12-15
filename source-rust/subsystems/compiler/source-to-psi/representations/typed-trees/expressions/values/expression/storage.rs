@@ -353,6 +353,32 @@ impl ExpressionTable {
             })
     }
 
+    /// Retain the substituted arguments and the original declaration selections.
+    /// Lifetime bindings can be overwritten in place, so each application
+    /// needs its own span even when no lifetime was substituted.
+    pub fn retain_applied_static_machine_application(
+        &mut self,
+        original: StaticMachineApplicationHandle,
+        lexical_owner: SymbolHandle,
+        arguments: impl IntoIterator<Item = StaticMachineArgument>,
+    ) -> StaticMachineApplicationHandle {
+        let source = self.static_machine_applications.get(original);
+        let lifetime_bindings = self
+            .static_machine_lifetime_bindings
+            .copy_span_pair(source.lifetime_bindings, HandleSpan::empty());
+        let applied = StaticMachineApplication {
+            registration_operation: source.registration_operation,
+            target: source.target.clone(),
+            lexical_owner,
+            arguments: self.static_machine_arguments.insert_many(arguments),
+            binding_declaration: source.binding_declaration,
+            lifetime_binding_declaration: source.lifetime_binding_declaration,
+            lifetime_bindings,
+            ..Default::default()
+        };
+        self.static_machine_applications.insert(applied)
+    }
+
     /// Fill an inferred argument tuple without losing the application's
     /// retained source selections and supplying scope.
     pub fn set_static_machine_application_arguments(
