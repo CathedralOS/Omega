@@ -159,6 +159,50 @@ public machine whole(
     }
 }
 
+// Stage 06 assigns a unique call argument to the field read. Capture
+// the owned field when evaluated, before subsequent sibling borrows.
+public machine transfer(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    values: @[Place],
+    slot: u64,
+    producer: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Place {
+    mutable path: Projection;
+    let valid: bool = trace(typed, program, map, input, slot, @mutable path);
+    let root: u64 = path.root;
+    let invalid: Place = Place { .. };
+    transition {
+        !valid || path.count != 1 || root >= values.length || root >= program.insts.length || slot >= program.insts.length -> invalid,
+        _ -> {
+            let parent: Place = values[root];
+            let base: |ir|::LoweredInst = program.insts[root];
+            let local: u64 = (base.arg_a as u64) -| 1;
+            let key: u64 = (program.insts[slot].type_id as u64) -| 1;
+            let first: u64 = input.path_seg_count;
+            transition {
+                base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
+                base.arg_a == 0 || local >= program.locals.length || !program.locals[local].is_param -> invalid,
+                parent.access != |tags|::ACCESS_OWNED || whole(parent) == 0 || key >= map.ids.length -> invalid,
+                _ -> {
+                    let id: u64 = map.ids[key];
+                    transition id != 0 && append_path(@path, input, path.count, false) {
+                        false -> invalid,
+                        true -> Place {
+                                id: |codec|::push_projected_move(input, producer, id, parent.id, first),
+                                access: |tags|::ACCESS_OWNED,
+                                storage: id,
+                                ..
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine borrow_access(
     access: u32
 ) -> u8 {
