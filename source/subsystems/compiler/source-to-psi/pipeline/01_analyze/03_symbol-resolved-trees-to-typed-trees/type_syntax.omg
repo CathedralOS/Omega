@@ -74,6 +74,8 @@ data ExprWorkItem [copy] {
     handle: |rel|::PageHandle;
     expected_type: u32;
     // Index in the statement, arm or pattern page selected by kind.
+    // Expression expansion and finish carry the selected contract embed
+    // symbol instead, only down binary operators of a machine fact.
     index: u32;
 }
 
@@ -407,6 +409,7 @@ machine comparison_result(
     right: u32,
     expression: |exprs|::TableBinaryExpression,
     has_scoped_operator: bool,
+    mathematical: bool,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -416,7 +419,7 @@ machine comparison_result(
     let compatible: bool = |tside|::types_compatible(@typed.pool, left, right);
     let accepted: bool = match {
         // Ordinary equality must not turn a shared proof type into a runtime carrier.
-        lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
+        lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> mathematical,
         // Comparisons on a policy domain require its selected operator.
         lhs == |tside|::TY_KIND_POLICY_INTEGER || rhs == |tside|::TY_KIND_POLICY_INTEGER -> false,
         !compatible && lhs == |tside|::TY_KIND_INT && rhs == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, left) != 0 && |tside|::type_data_b(@typed.pool, right) != 0 ->
@@ -1950,6 +1953,7 @@ machine check_pattern(
                                 actual,
                                 equality,
                                 false,
+                                false,
                                 expr_span_start(tables, value),
                                 expr_span_end(tables, value),
                                 typed
@@ -2744,12 +2748,14 @@ machine finish_expression_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
-    handle: |rel|::PageHandle,
-    expected_type: u32,
+    work: ExprWorkItem,
     local_ctx: @LocalTypeContext,
     expr_index_ctx: @mutable LoweredExprIndexContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let handle: |rel|::PageHandle = work.handle;
+    let expected_type: u32 = work.expected_type;
+    let contract_embed: u32 = work.index;
     transition handle.arena_index == 0u32 {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         false -> {
@@ -2890,6 +2896,11 @@ machine finish_expression_type(
                             let left_ty: u32 = get_expr_type(typed, expression.left);
                             let right_ty: u32 = get_expr_type(typed, expression.right);
                             let scoped: bool = resolved.expr_syms[slot] != |rside|::SYMBOL_NONE;
+                            let term: u32 = match contract_embed != 0 && !scoped {
+                                true -> |projections|::contract_operands(tables, typed, expression, left_ty, right_ty),
+                                false -> 0
+                            };
+                            let math: bool = term != 0;
                             match expression.operator {
                                 |exprs|::BinaryOperator::And ->
                                     match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
@@ -2922,17 +2933,17 @@ machine finish_expression_type(
                                         }
                                     },
                                 |exprs|::BinaryOperator::Equal ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::NotEqual ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::Less ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::LessOrEqual ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::Greater ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::GreaterOrEqual ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 _ if left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
                                     address_arithmetic(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::ShiftLeft ->
@@ -3018,6 +3029,7 @@ machine finish_expression_type(
                                     };
                                     let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
                                     match {
+                                        math && |projections|::integer_arithmetic(expression.operator) -> term,
                                         |projections|::sum(typed, expression, left_ty, right_ty) -> left_ty,
                                         selected != 0 -> selected,
                                         |tside|::is_numeric_type(@typed.pool, unified) -> unified,
@@ -3053,8 +3065,8 @@ machine finish_expression_type(
                             match {
                                 |rside|::is_selection(resolved.call_routes[slot]) ->
                                     type_build_selection(@tables.expressions, resolved, value, slot, span_start, span_end, typed),
-                                |projections|::selected(typed, resolved.expr_syms[slot]) ->
-                                    |projections|::embedding(tables, resolved, value, slot, span_start, span_end, typed),
+                                |projections|::selected(typed, resolved.expr_syms[slot]) || (contract_embed != 0 && resolved.expr_syms[slot] == contract_embed) ->
+                                    |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
                                 _ -> {
                                     let group: u32 = resolved.expr_syms[slot];
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
@@ -3300,7 +3312,7 @@ machine drain_expr_worklist(
                                     match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                         true -> {
-                                            push_expr_work(stack, WORK_EXPR_FINISH, work.handle, work.expected_type, 0u32, typed);
+                                            push_expr_work(stack, WORK_EXPR_FINISH, work.handle, work.expected_type, work.index, typed);
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             match node {
                                                 |exprs|::ExpressionNode::Unary { expression } ->
@@ -3308,8 +3320,8 @@ machine drain_expr_worklist(
                                                 |exprs|::ExpressionNode::Borrow { expression } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, 0u32, typed),
                                                 |exprs|::ExpressionNode::Binary { expression } -> {
-                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, 0u32, typed);
-                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, work.index, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, work.index, typed);
                                                 },
                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
@@ -3348,7 +3360,8 @@ machine drain_expr_worklist(
                                                         },
                                                         _ -> {
                                                             push_expr_handle_span(tables, value.arguments, stack, typed);
-                                                            match |rside|::overloaded(resolved, resolved.expr_syms[slot]) || |projections|::selected(
+                                                            match |rside|::overloaded(resolved, resolved.expr_syms[slot]) || (work.index != 0
+                                                                    && resolved.expr_syms[slot] == work.index) || |projections|::selected(
                                                                     typed,
                                                                     resolved.expr_syms[slot]
                                                                 ) {
@@ -3396,8 +3409,7 @@ machine drain_expr_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_EXPR_FINISH ->
-                            finish_expression_type(source, tables, resolved, parameters, work.handle, work.expected_type, local_ctx, expr_index_ctx, typed),
+                        work.kind == WORK_EXPR_FINISH -> finish_expression_type(source, tables, resolved, parameters, work, local_ctx, expr_index_ctx, typed),
                         work.kind == WORK_STMT || work.kind == WORK_TAIL_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
@@ -3910,7 +3922,19 @@ machine type_predicate_facts(
                                 false -> {}
                             };
                             match value.arena_index != previous {
-                                true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                                true -> {
+                                    let embed_symbol: u32 = match machine_contract && fact in |machines|::ProofFact::Expression {
+                                        true ->
+                                            |rside|::find_direct_child_in_namespace(
+                                                resolved,
+                                                |rside|::ROOT_SYMBOL,
+                                                |rside|::lookup_name_id(@resolved.names, "embed"),
+                                                |rside|::NS_BUILTIN_FUNCTION
+                                            ),
+                                        false -> 0
+                                    };
+                                    push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, embed_symbol, typed);
+                                },
                                 false -> {}
                             };
                         },

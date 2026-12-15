@@ -115,6 +115,7 @@ public machine embedding(
     slot: u64,
     start: u64,
     end: u64,
+    contract_embed: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
     let first: u64 = call.arguments.start.arena_index as u64;
@@ -122,21 +123,115 @@ public machine embedding(
         call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
             false,
         first == 0 || first > tables.expressions.expression_handles.length || first >(tables.expressions.handle_count as u64) -> false,
+        contract_embed != 0 -> integer_carrier(tables.expressions.expression_handles[first - 1], typed),
         _ -> subject_field(tables, resolved, tables.expressions.expression_handles[first - 1], typed)
     };
     transition {
-        !ok || slot >= typed.call_targets.length -> {
+        !ok || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> {
             |side|::record_refusal(typed, |side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0);
             0
         },
         _ -> {
-            typed.call_targets[slot] = typed.projection.embed;
+            typed.call_targets[slot] = resolved.expr_syms[slot];
             let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
             match result == 0 {
                 true -> |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                 false -> {}
             };
             result
+        }
+    }
+}
+
+// Clause terms read a carrier scalar inside embed. The expression worklist
+// has already checked its ordinary type, independently of its proof use.
+machine integer_carrier(
+    handle: |spans|::PageHandle,
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0 && id <= typed.expr_types.length {
+        false -> false,
+        true -> {
+            let ty: u32 = typed.expr_types[id - 1];
+            ty == |side|::TYPE_ADDRESS || |side|::type_kind(@typed.pool, ty) == |side|::TY_KIND_INT
+        }
+    }
+}
+
+// read/clauses/contracts/bytes_and_comparisons.rs selects mathematical
+// comparisons by an embedded term. A bare literal can join that term,
+// but an explicitly typed literal or a runtime value needs its own embed.
+public machine contract_operands(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|side|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32
+) -> u32 {
+    transition {
+        expression.policy != |numeric|::ARITH_EXACT || expression.negation -> 0,
+        |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER && (left == right || literals(tables, expression.right)) -> left,
+        |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_MATHEMATICAL_INTEGER && literals(tables, expression.left) -> right,
+        _ -> 0
+    }
+}
+
+public machine integer_arithmetic(
+    op: |exprs|::BinaryOperator
+) -> bool {
+    op in |exprs|::BinaryOperator::Add || op in |exprs|::BinaryOperator::Subtract || op in |exprs|::BinaryOperator::Multiply
+}
+
+// A literal calculation on the other side need not contain an embed.
+// Check its operators as well, before accepting its anonymous result.
+machine literals(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |spans|::PageHandle
+) -> bool {
+    mutable pending: [u32; 512];
+    pending[0] = handle.arena_index;
+    visit(@tables.expressions, @mutable pending[..], 1, tables.expressions.count)
+
+    machine visit(
+        table: @|exprs|::ExpressionTable,
+        pending: @mutable [u32],
+        top: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition {
+            top == 0 -> true,
+            top > pending.length || fuel == 0 -> false,
+            _ -> {
+                let id: u64 = pending[top - 1] as u64;
+                transition id > 0 && id <= table.count && id <= table.nodes.length {
+                    false -> false,
+                    true -> {
+                        let node: |exprs|::ExpressionNode = table.nodes[id - 1];
+                        transition node {
+                            |exprs|::ExpressionNode::Integer { value,.. } -> {
+                                transition value.has_landing {
+                                    true -> false,
+                                    false -> visit(table, pending, top - 1, fuel - 1)
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                transition top < pending.length && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && integer_arithmetic(expression.operator) {
+                                    false -> false,
+                                    true -> {
+                                        pending[top - 1] = expression.right.arena_index;
+                                        pending[top] = expression.left.arena_index;
+                                        visit(table, pending, top + 1, fuel - 1)
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
         }
     }
 }

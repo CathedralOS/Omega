@@ -407,6 +407,53 @@ public machine test_record_additions_match_the_receiving_field()
     }
 }
 
+public machine test_contract_embeddings_keep_the_selected_builtin_until_preparation()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "data Block { base: address; length: u64; } machine merge(left: Block, right: Block) requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0 || right.length == 0 || embed(right.base) == embed(left.base) + embed(left.length) {}";
+    let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
+    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "embed");
+    let target: u32 = |side|::find_direct_child_in_namespace(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
+    check(target != 0 && workspace.prepared.refusal.related_symbol == target);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
+
+public machine test_embedded_carriers_and_math_operands_are_distinct()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect("machine require_order(x: i64) requires 1 + embed(x) == embed(4u64), embed(x) * 2 - 1 <= 100 {}", true, @mutable workspace);
+    expect("machine compare(x: u64) requires (1 + 2) * 3 >= embed(x) - 1 {}", true, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == 1 +% 2 {}", false, @mutable workspace);
+    expect("machine wrong(x: bool) requires embed(x) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x, x) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == 1u64 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == x {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) +% embed(x) <= 10 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(embed(x)) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) -> bool { embed(x) == 1 }", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == 0 { let y: u64 = embed(x); }", false, @mutable workspace);
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
+}
+
 public machine test_address_is_a_distinct_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
