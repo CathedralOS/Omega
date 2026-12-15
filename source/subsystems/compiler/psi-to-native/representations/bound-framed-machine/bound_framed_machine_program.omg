@@ -88,10 +88,18 @@ public data BoundInstructionEntry [copy] {
     call_arg_1_preg: u8;
     call_arg_2_preg: u8;
     call_arg_3_preg: u8;
+    call_arg_4_preg: u8;
+    call_arg_5_preg: u8;
+    call_arg_6_preg: u8;
+    call_arg_7_preg: u8;
     call_arg_0_spill_slot: u16;
     call_arg_1_spill_slot: u16;
     call_arg_2_spill_slot: u16;
     call_arg_3_spill_slot: u16;
+    call_arg_4_spill_slot: u16;
+    call_arg_5_spill_slot: u16;
+    call_arg_6_spill_slot: u16;
+    call_arg_7_spill_slot: u16;
     reads_flags: bool;
     writes_flags: bool;
 }

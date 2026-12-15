@@ -59,6 +59,20 @@ machine arch_for_profile(
     }
 }
 
+machine max_reg_args_for_profile(
+    selected_profile: u8
+) -> u64 {
+    match selected_profile {
+        |target_profile_mod|::PROFILE_LINUX_X64 -> 6u64,
+        |target_profile_mod|::PROFILE_MACOS_X64 -> 6u64,
+        |target_profile_mod|::PROFILE_WINDOWS_X64 -> 4u64,
+        |target_profile_mod|::PROFILE_LINUX_ARM64 -> 8u64,
+        |target_profile_mod|::PROFILE_MACOS_ARM64 -> 8u64,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64 -> 8u64,
+        _ -> 0u64
+    }
+}
+
 machine find_machine_index(
     summary: @|scalar_inspection|::ScalarProgram,
     wanted_id: u64
@@ -1292,7 +1306,7 @@ machine lower_one_scalar_op(
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = op.argument_start;
             let arg_count: u64 = op.argument_count;
-            match dest_cursor < 64u64 && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
+            match dest_cursor < 64u64 && arg_count <= 8u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
                     let arg0: u64 = match arg_count > 0u64 && arg_start < 64u64 {
@@ -1309,6 +1323,22 @@ machine lower_one_scalar_op(
                     };
                     let arg3: u64 = match arg_count > 3u64 && arg_start < 61u64 {
                         true -> arguments[arg_start + 3u64],
+                        false -> 0u64
+                    };
+                    let arg4: u64 = match arg_count > 4u64 && arg_start < 60u64 {
+                        true -> arguments[arg_start + 4u64],
+                        false -> 0u64
+                    };
+                    let arg5: u64 = match arg_count > 5u64 && arg_start < 59u64 {
+                        true -> arguments[arg_start + 5u64],
+                        false -> 0u64
+                    };
+                    let arg6: u64 = match arg_count > 6u64 && arg_start < 58u64 {
+                        true -> arguments[arg_start + 6u64],
+                        false -> 0u64
+                    };
+                    let arg7: u64 = match arg_count > 7u64 && arg_start < 57u64 {
+                        true -> arguments[arg_start + 7u64],
                         false -> 0u64
                     };
                     let res_id: u64 = match op_kind == |scalar_body|::SCALAR_CALL {
@@ -1330,6 +1360,10 @@ machine lower_one_scalar_op(
                         call_arg_1: arg1,
                         call_arg_2: arg2,
                         call_arg_3: arg3,
+                        call_arg_4: arg4,
+                        call_arg_5: arg5,
+                        call_arg_6: arg6,
+                        call_arg_7: arg7,
                         scalar_application_kind: 1u8,
                         carrier_matches_result: true,
                         ..
@@ -2347,6 +2381,7 @@ machine translate_machines(
     ops: @[|scalar_body|::ScalarOperation; 64],
     arguments: @[u64; 64],
     entry_machine_id: u64,
+    max_reg_args: u64,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -2375,7 +2410,7 @@ machine translate_machines(
             let first_block: u64 = machine_summary.body.first_block;
             let block_count: u64 = machine_summary.body.block_count;
             let param_count: u64 = machine_summary.body.parameter_count;
-            let bad_params: bool = param_count > 4u64 || (machine_summary.id == entry_machine_id && param_count != 0u64);
+            let bad_params: bool = param_count > max_reg_args || (machine_summary.id == entry_machine_id && param_count != 0u64);
             transition !machine_summary.body.ok || bad_params || machine_param_base > 64u64 || param_count > 64u64 - machine_param_base || machine_op_base > 64u64
                     || machine_op_count > 64u64 - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
                     || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
@@ -2452,6 +2487,7 @@ machine translate_machines(
                                         ops,
                                         arguments,
                                         entry_machine_id,
+                                        max_reg_args,
                                         machine_index + 1u64,
                                         machine_count,
                                         translated.total_blocks,
@@ -2476,6 +2512,7 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
     let target_arch: u8 = arch_for_profile(selected_profile);
+    let max_reg_args: u64 = max_reg_args_for_profile(selected_profile);
     transition target_arch == 255u8 {
         true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
         false -> {
@@ -2505,6 +2542,7 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
                                                 @workspace.operations,
                                                 @workspace.arguments,
                                                 id,
+                                                max_reg_args,
                                                 0u64,
                                                 machine_count,
                                                 0u64,

@@ -236,7 +236,7 @@ machine lower_operation_entry(
                                         true -> record_refusal(out_program, storage_verdict, operation_index),
                                         false -> {
                                             let call_ok: bool = match is_call {
-                                                true -> source_op.call_target_id > 0u64 && source_op.call_arg_count <= 4u64,
+                                                true -> source_op.call_target_id > 0u64 && source_op.call_arg_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS,
                                                 false -> true
                                             };
                                             match call_ok {
@@ -261,6 +261,10 @@ machine lower_operation_entry(
                                                         call_arg_1: source_op.call_arg_1,
                                                         call_arg_2: source_op.call_arg_2,
                                                         call_arg_3: source_op.call_arg_3,
+                                                        call_arg_4: source_op.call_arg_4,
+                                                        call_arg_5: source_op.call_arg_5,
+                                                        call_arg_6: source_op.call_arg_6,
+                                                        call_arg_7: source_op.call_arg_7,
                                                         storage_byte_offset: source_op.storage_byte_offset,
                                                         storage_access_bytes: source_op.storage_access_bytes,
                                                         storage_direct_offset_required: source_op.storage_direct_offset_required,

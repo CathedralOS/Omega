@@ -185,6 +185,10 @@ public data AdmittedOpInput [copy] {
     call_arg_1: u64;
     call_arg_2: u64;
     call_arg_3: u64;
+    call_arg_4: u64;
+    call_arg_5: u64;
+    call_arg_6: u64;
+    call_arg_7: u64;
     storage_required_access: u8;
     storage_actual_access: u8;
     storage_multiplicity: u8;
@@ -251,6 +255,10 @@ public data AbstractOperationEntry [copy] {
     call_arg_1: u64;
     call_arg_2: u64;
     call_arg_3: u64;
+    call_arg_4: u64;
+    call_arg_5: u64;
+    call_arg_6: u64;
+    call_arg_7: u64;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool;

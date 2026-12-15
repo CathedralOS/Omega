@@ -122,6 +122,17 @@ machine param_preg_for_abi(
     }
 }
 
+machine max_call_args_for_abi(
+    abi: u8
+) -> u64 {
+    match {
+        abi == |frame_proto|::ABI_SYSV_AMD64 -> 6u64,
+        abi == |frame_proto|::ABI_MICROSOFT_X64 -> 4u64,
+        abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 -> 8u64,
+        _ -> 0u64
+    }
+}
+
 machine init_vreg_state(
     abi: u8,
     state: @mutable VregAllocationState
@@ -867,6 +878,18 @@ machine scan_reverse(
                         inst.call_arg_3_vreg,
                         3u64,
                         inst.call_arg_count
+                    ) | call_operand(state, word, inst.call_arg_4_vreg, 4u64, inst.call_arg_count) | call_operand(
+                        state,
+                        word,
+                        inst.call_arg_5_vreg,
+                        5u64,
+                        inst.call_arg_count
+                    ) | call_operand(state, word, inst.call_arg_6_vreg, 6u64, inst.call_arg_count) | call_operand(
+                        state,
+                        word,
+                        inst.call_arg_7_vreg,
+                        7u64,
+                        inst.call_arg_count
                     ),
                 false -> 0u64
             };
@@ -1457,6 +1480,7 @@ public machine allocate_selected_instructions(
         bstart: u64,
         boffset: u64,
         blen: u64,
+        max_call_args: u64,
         state: @mutable VregAllocationState
     ) -> AllocStepResult
         requires boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
@@ -1473,7 +1497,7 @@ public machine allocate_selected_instructions(
                         && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && istart <= src.instruction_count && ilen <= src.instruction_count - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
-                        collect_definitions(src, istart, 0u64, ilen, state);
+                        collect_definitions(src, istart, 0u64, ilen, max_call_args, state);
                         let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
 
                         match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
@@ -1486,7 +1510,7 @@ public machine allocate_selected_instructions(
                             },
                             false -> {}
                         };
-                        collect_function_domains(src, bstart, boffset + 1u64, blen, state)
+                        collect_function_domains(src, bstart, boffset + 1u64, blen, max_call_args, state)
                     }
                 }
             }
@@ -1497,6 +1521,7 @@ public machine allocate_selected_instructions(
             istart: u64,
             ioffset: u64,
             ilen: u64,
+            max_args: u64,
             vstate: @mutable VregAllocationState
         )
             requires ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
@@ -1510,7 +1535,7 @@ public machine allocate_selected_instructions(
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.has_calls = true;
-                            match inst.call_arg_count > 4u64 {
+                            match inst.call_arg_count > max_args {
                                 true -> {
                                     vstate.problem.domain_count = 1025u64;
                                 },
@@ -1519,7 +1544,7 @@ public machine allocate_selected_instructions(
                         },
                         false -> {}
                     };
-                    collect_definitions(src_prog, istart, ioffset + 1u64, ilen, vstate)
+                    collect_definitions(src_prog, istart, ioffset + 1u64, ilen, max_args, vstate)
                 },
                 false -> {}
             }
@@ -1583,7 +1608,40 @@ public machine allocate_selected_instructions(
                                             spill_slot: |bound_ir|::SPILL_SLOT_NONE
                                         }
                                 };
-                                transition !arg0_bind.ok || !arg1_bind.ok || !arg2_bind.ok || !arg3_bind.ok {
+                                let arg4_bind: OperandBinding = match is_call_op && inst.call_arg_count > 4u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_4_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                let arg5_bind: OperandBinding = match is_call_op && inst.call_arg_count > 5u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_5_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                let arg6_bind: OperandBinding = match is_call_op && inst.call_arg_count > 6u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_6_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                let arg7_bind: OperandBinding = match is_call_op && inst.call_arg_count > 7u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_7_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                transition !arg0_bind.ok || !arg1_bind.ok || !arg2_bind.ok || !arg3_bind.ok || !arg4_bind.ok || !arg5_bind.ok
+                                        || !arg6_bind.ok || !arg7_bind.ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
                                         let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);
@@ -1620,10 +1678,18 @@ public machine allocate_selected_instructions(
                                                     call_arg_1_preg: arg1_bind.preg,
                                                     call_arg_2_preg: arg2_bind.preg,
                                                     call_arg_3_preg: arg3_bind.preg,
+                                                    call_arg_4_preg: arg4_bind.preg,
+                                                    call_arg_5_preg: arg5_bind.preg,
+                                                    call_arg_6_preg: arg6_bind.preg,
+                                                    call_arg_7_preg: arg7_bind.preg,
                                                     call_arg_0_spill_slot: arg0_bind.spill_slot,
                                                     call_arg_1_spill_slot: arg1_bind.spill_slot,
                                                     call_arg_2_spill_slot: arg2_bind.spill_slot,
                                                     call_arg_3_spill_slot: arg3_bind.spill_slot,
+                                                    call_arg_4_spill_slot: arg4_bind.spill_slot,
+                                                    call_arg_5_spill_slot: arg5_bind.spill_slot,
+                                                    call_arg_6_spill_slot: arg6_bind.spill_slot,
+                                                    call_arg_7_spill_slot: arg7_bind.spill_slot,
                                                     reads_flags: inst.reads_flags,
                                                     writes_flags: inst.writes_flags
                                                 };
@@ -1731,7 +1797,14 @@ public machine allocate_selected_instructions(
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
-                                let live_res: AllocStepResult = collect_function_domains(src, func.blocks_start, 0u64, func.blocks_len, state);
+                                let live_res: AllocStepResult = collect_function_domains(
+                                    src,
+                                    func.blocks_start,
+                                    0u64,
+                                    func.blocks_len,
+                                    max_call_args_for_abi(selected_abi),
+                                    state
+                                );
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {

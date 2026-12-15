@@ -1203,6 +1203,8 @@ machine x86_call_arg_preg(
                 1u64 -> 6u8, // rsi
                 2u64 -> 2u8, // rdx
                 3u64 -> 1u8, // rcx
+                4u64 -> 8u8, // r8
+                5u64 -> 9u8, // r9
                 _ -> |bound_ir|::PHYS_REG_NONE
             }
     }
@@ -1244,6 +1246,10 @@ machine call_arg_preg_at(
         1u64 -> inst.call_arg_1_preg,
         2u64 -> inst.call_arg_2_preg,
         3u64 -> inst.call_arg_3_preg,
+        4u64 -> inst.call_arg_4_preg,
+        5u64 -> inst.call_arg_5_preg,
+        6u64 -> inst.call_arg_6_preg,
+        7u64 -> inst.call_arg_7_preg,
         _ -> |bound_ir|::PHYS_REG_NONE
     }
 }
@@ -1257,6 +1263,10 @@ machine call_arg_spill_at(
         1u64 -> inst.call_arg_1_spill_slot,
         2u64 -> inst.call_arg_2_spill_slot,
         3u64 -> inst.call_arg_3_spill_slot,
+        4u64 -> inst.call_arg_4_spill_slot,
+        5u64 -> inst.call_arg_5_spill_slot,
+        6u64 -> inst.call_arg_6_spill_slot,
+        7u64 -> inst.call_arg_7_spill_slot,
         _ -> |bound_ir|::SPILL_SLOT_NONE
     }
 }
@@ -1269,7 +1279,7 @@ machine x86_push_call_args_loop(
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 4u64
+    requires arg_index <= arg_count && arg_count <= 6u64
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > MAX_TEXT_BYTES {
@@ -1281,7 +1291,7 @@ machine x86_push_call_args_loop(
                 true -> append_x86_push_pop_reg(src_preg, false, text_len, workspace),
                 false ->
                     match src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count
-                            && src_spill <= 4090u16 {
+                            && src_spill <= 4088u16 {
                         true -> {
                             // Account for `arg_index` prior pushes shifting `rsp` down by `arg_index * 8` bytes.
                             let after_load: u64 = emit_spill_load(|bound_ir|::BOUND_ARCH_X86_64, 10u8, src_spill + (arg_index as u16), text_len, workspace);
@@ -1301,7 +1311,7 @@ machine x86_pop_call_args_loop(
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
-    requires remaining <= 4u64
+    requires remaining <= 6u64
     terminates by remaining
 {
     transition remaining == 0u64 || text_len > MAX_TEXT_BYTES {
@@ -1318,12 +1328,13 @@ machine x86_pop_call_args_loop(
 machine arm64_store_call_args_loop(
     inst: |bound_ir|::BoundInstructionEntry,
     spill_slot_count: u64,
+    scratch_slots: u16,
     arg_index: u64,
     arg_count: u64,
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 4u64
+    requires arg_index <= arg_count && arg_count <= 8u64 && scratch_slots <= 8u16
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > MAX_TEXT_BYTES {
@@ -1338,17 +1349,17 @@ machine arm64_store_call_args_loop(
                 },
                 false ->
                     match src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count
-                            && src_spill <= 4090u16 {
+                            && src_spill <= 4086u16 {
                         true -> {
-                            // Account for `sub sp, sp, #32` shifting `sp` down by 4 8-byte slots.
-                            let after_load: u64 = emit_spill_load(|bound_ir|::BOUND_ARCH_AARCH64, 14u8, src_spill + 4u16, text_len, workspace);
+                            // Account for `sub sp, sp, #(scratch_slots * 8)` shifting `sp` down.
+                            let after_load: u64 = emit_spill_load(|bound_ir|::BOUND_ARCH_AARCH64, 14u8, src_spill + scratch_slots, text_len, workspace);
                             let str_word: u32 = ARM64_OPC_STR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | 14u32;
                             append_u32_le_text(str_word, after_load, @mutable workspace.text_bytes)
                         },
                         false -> MAX_TEXT_BYTES + 1u64
                     }
             };
-            arm64_store_call_args_loop(inst, spill_slot_count, arg_index + 1u64, arg_count, next_len, workspace)
+            arm64_store_call_args_loop(inst, spill_slot_count, scratch_slots, arg_index + 1u64, arg_count, next_len, workspace)
         }
     }
 }
@@ -1359,7 +1370,7 @@ machine arm64_load_call_args_loop(
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 4u64
+    requires arg_index <= arg_count && arg_count <= 8u64
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > MAX_TEXT_BYTES {
@@ -1384,7 +1395,15 @@ machine emit_call_arg_marshaling(
     transition arg_count == 0u64 {
         true -> text_len,
         false -> {
-            transition arg_count > 4u64 || text_len > MAX_TEXT_BYTES {
+            let max_args: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true ->
+                    match abi == 2u8 {
+                        true -> 4u64,
+                        false -> 6u64
+                    },
+                false -> 8u64
+            };
+            transition arg_count > max_args || text_len > MAX_TEXT_BYTES {
                 true -> MAX_TEXT_BYTES + 1u64,
                 false ->
                     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
@@ -1393,11 +1412,23 @@ machine emit_call_arg_marshaling(
                             x86_pop_call_args_loop(abi, arg_count, after_push, workspace)
                         },
                         false -> {
-                            // Allocate 32-byte 16-byte-aligned scratch area on SP for cycle-free arg transfer.
-                            let after_sub: u64 = append_u32_le_text(3506471935u32, text_len, @mutable workspace.text_bytes);
-                            let after_store: u64 = arm64_store_call_args_loop(inst, spill_slot_count, 0u64, arg_count, after_sub, workspace);
+                            // Allocate 32-byte (<= 4 args) or 64-byte (5..8 args) 16-byte-aligned SP scratch for cycle-free arg transfer.
+                            let scratch_slots: u16 = match arg_count <= 4u64 {
+                                true -> 4u16,
+                                false -> 8u16
+                            };
+                            let sub_word: u32 = match arg_count <= 4u64 {
+                                true -> 3506471935u32, // sub sp, sp, #32
+                                false -> 3506504703u32 // sub sp, sp, #64
+                            };
+                            let add_word: u32 = match arg_count <= 4u64 {
+                                true -> 2432730111u32, // add sp, sp, #32
+                                false -> 2432762879u32 // add sp, sp, #64
+                            };
+                            let after_sub: u64 = append_u32_le_text(sub_word, text_len, @mutable workspace.text_bytes);
+                            let after_store: u64 = arm64_store_call_args_loop(inst, spill_slot_count, scratch_slots, 0u64, arg_count, after_sub, workspace);
                             let after_load: u64 = arm64_load_call_args_loop(0u64, arg_count, after_store, workspace);
-                            append_u32_le_text(2432730111u32, after_load, @mutable workspace.text_bytes)
+                            append_u32_le_text(add_word, after_load, @mutable workspace.text_bytes)
                         }
                     }
             }
