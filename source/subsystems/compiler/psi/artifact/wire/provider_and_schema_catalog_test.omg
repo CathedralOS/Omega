@@ -2,7 +2,7 @@
 // 9 sections of `module_wire.rs` lines 208-216.
 
 use provider_and_schema_catalog.omg as catalog;
-use declaration_foundations/entry_contracts.omg as contracts;
+use foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
 use semantic_prefix.omg as prefix;
 use module_catalog.omg as module;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema_wire;

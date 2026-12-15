@@ -7,7 +7,7 @@
 
 use {wire}/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
-use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection_records.omg;

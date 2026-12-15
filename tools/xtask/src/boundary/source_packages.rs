@@ -293,8 +293,8 @@ impl Packages<'_> {
                         "source/subsystems/compiler/psi/artifact/codec"
                             | "source/subsystems/compiler/psi/artifact/wire"
                             | "source/subsystems/compiler/psi/artifact/declaration-encoding"
-                            | "source/subsystems/compiler/psi/artifact/wire/structural_field_wire"
-                            | "source/subsystems/compiler/psi/artifact/wire/structural_type_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire"
                     )
             }
             // The interpreter facade composes canonical interpreter subpackages without pulling

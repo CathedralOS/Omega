@@ -1,4 +1,4 @@
-use declaration_foundations/declaration_foundations.omg as df;
+use foundation_validation/declarations/declaration_foundations/declaration_foundations.omg as df;
 use foundation_validation/foundation_validation.omg as fv;
 use service_reach_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
