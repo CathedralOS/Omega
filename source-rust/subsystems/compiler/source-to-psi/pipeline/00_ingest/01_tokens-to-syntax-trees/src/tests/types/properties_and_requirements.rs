@@ -1279,6 +1279,53 @@ fn contextual_clause_names_retain_their_first_contract_proposition() {
 }
 
 #[test]
+fn effect_rows_preserve_interleaved_signature_order() {
+    use syntax_trees::types::TypeReferenceNode;
+
+    let parsed = crate::tests::parse_source(
+        "trait Router { machine forward() reaches Read<Header> invokes Decode<Payload> reaches Write<Footer> invokes Check<Packet> invokes Flush<Output>; machine reset() reaches none; }",
+    );
+    let router = crate::tests::root_trait(&parsed, "Router");
+    let [forward, reset] = parsed.items.state_signatures(router.machines) else {
+        panic!("expected forward and reset");
+    };
+    let forward = parsed.items.state_signature(*forward);
+    let references = &parsed.type_references;
+    let reaches = references.type_reference_handles(forward.service_reaches);
+    let invokes = references.type_reference_handles(forward.invokes);
+    assert_eq!(reaches.len(), 2);
+    assert_eq!(invokes.len(), 3);
+    let expected = [
+        ("Read", "Header"),
+        ("Write", "Footer"),
+        ("Decode", "Payload"),
+        ("Check", "Packet"),
+        ("Flush", "Output"),
+    ];
+    for (handle, (service, argument)) in reaches.iter().chain(invokes).zip(expected) {
+        let TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } = references.type_reference(*handle)
+        else {
+            panic!("expected {service} application");
+        };
+        assert_eq!(base_name.as_str(&parsed), service);
+        let [parameter] = references.type_reference_handles(*arguments) else {
+            panic!("expected one {service} argument");
+        };
+        let TypeReferenceNode::Named(name) = references.type_reference(*parameter) else {
+            panic!("expected {argument}");
+        };
+        assert_eq!(name.as_str(&parsed), argument);
+    }
+    let reset = parsed.items.state_signature(*reset);
+    assert!(!reset.service_reaches.start().is_valid());
+    assert!(!reset.invokes.start().is_valid());
+}
+
+#[test]
 fn effect_rows_preserve_static_service_arguments_in_reaches_and_invokes() {
     use syntax_trees::types::TypeReferenceNode;
 

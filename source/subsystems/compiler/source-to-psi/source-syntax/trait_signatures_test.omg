@@ -135,6 +135,25 @@ public machine test_trait_signatures_share_the_file_tables()
     check(file.roots.signatures.items[2].path.start.arena_index == 4);
 }
 
+public machine test_effect_rows_preserve_interleaved_signature_order()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "trait Router { machine forward() reaches Read<Header> invokes Decode<Payload> reaches Write<Footer> invokes Check<Packet> invokes Flush<Output>; machine reset() reaches none; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 2 && file.roots.tables.type_references.argument_count == 10);
+    let forward: |declarations|::Machine = file.roots.signatures.items[0];
+    check(forward.service_reaches.start.arena_index == 6 && forward.service_reaches.count == 2);
+    check(forward.invokes.start.arena_index == 8 && forward.invokes.count == 3);
+    check(file.roots.tables.type_references.arguments[5].arena_index == 2 && file.roots.tables.type_references.arguments[6].arena_index == 6);
+    check(file.roots.tables.type_references.arguments[7].arena_index == 4 && file.roots.tables.type_references.arguments[8].arena_index == 8);
+    check(file.roots.tables.type_references.arguments[9].arena_index == 10);
+    let reset: |declarations|::Machine = file.roots.signatures.items[1];
+    check(reset.service_reaches.start.arena_index == 0 && reset.service_reaches.count == 0);
+    check(reset.invokes.start.arena_index == 0 && reset.invokes.count == 0);
+}
+
 public machine test_trait_boundary_reach_and_rollback()
     satisfies TraitTests::run
     crashes? Trap
