@@ -13,6 +13,7 @@ public const CLEANUP_ERR_BAD_TARGET: u64 = 1u64;
 public const CLEANUP_ERR_ERASED_PARAM: u64 = 2u64;
 public const CLEANUP_ERR_DUP_SITE: u64 = 3u64;
 public const CLEANUP_ERR_ORPHAN_REQS: u64 = 4u64;
+public const CLEANUP_ERR_CAPACITY: u64 = 5u64;
 
 public data CleanupTypeTarget [copy] {
     type_id: u64;
@@ -66,7 +67,7 @@ machine any_invoke_owned_loop(
     match index < action_count {
         false -> false,
         true ->
-            match actions[index].kind == ACTION_INVOKE_OWNED {
+            match actions[index].kind != ACTION_OTHER {
                 true -> true,
                 false -> any_invoke_owned_loop(actions, action_count, index + 1u64)
             }
@@ -223,7 +224,7 @@ machine materialize_actions_loop(
         false -> MaterializeCleanupsOut { status: CLEANUP_OK, materialized_count: written },
         true -> {
             let act: CleanupActionRow = actions[index];
-            match act.kind != ACTION_INVOKE_OWNED {
+            match act.kind == ACTION_OTHER {
                 true ->
                     materialize_actions_loop(
                         actions,
@@ -238,73 +239,47 @@ machine materialize_actions_loop(
                         out_rows,
                         written
                     ),
-                false -> {
-                    let ty_slot: u64 = find_type_target(types, type_count, act.structural_type);
-                    let m_slot: u64 = find_machine_meta(machines, machine_count, act.cleanup_machine);
-                    match ty_slot < type_count && m_slot < machine_count {
-                        false -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
-                        true -> {
-                            let ty: CleanupTypeTarget = types[ty_slot];
-                            let target: CleanupMachineMeta = machines[m_slot];
-                            match !ty.has_nominal_cleanup || ty.cleanup_machine != act.cleanup_machine {
-                                true -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
-                                false ->
-                                    match target.has_erased_formals {
-                                        true -> MaterializeCleanupsOut {
-                                                status: CLEANUP_ERR_ERASED_PARAM,
-                                                materialized_count: written
-                                            },
-                                        false -> {
-                                            let existing: u64 = count_existing_site_loop(
-                                                existing_sites,
-                                                site_count,
-                                                act.caller_machine,
-                                                act.edge_id,
-                                                act.action_ordinal,
-                                                0u64,
-                                                0u64
-                                            );
-                                            match existing > 1u64 {
-                                                true -> MaterializeCleanupsOut { status: CLEANUP_ERR_DUP_SITE, materialized_count: written },
-                                                false ->
-                                                    match existing == 1u64 || already_materialized_site_loop(
-                                                            out_rows,
-                                                            written,
-                                                            act.caller_machine,
-                                                            act.edge_id,
-                                                            act.action_ordinal,
-                                                            0u64
-                                                        ) {
-                                                        true ->
-                                                            materialize_actions_loop(
-                                                                actions,
-                                                                action_count,
-                                                                types,
-                                                                type_count,
-                                                                machines,
-                                                                machine_count,
-                                                                existing_sites,
-                                                                site_count,
-                                                                index + 1u64,
-                                                                out_rows,
-                                                                written
-                                                            ),
+                false ->
+                    match act.kind != ACTION_INVOKE_OWNED {
+                        true -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
+                        false -> {
+                            let ty_slot: u64 = find_type_target(types, type_count, act.structural_type);
+                            let m_slot: u64 = find_machine_meta(machines, machine_count, act.cleanup_machine);
+                            match ty_slot < type_count && m_slot < machine_count {
+                                false -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
+                                true -> {
+                                    let ty: CleanupTypeTarget = types[ty_slot];
+                                    let target: CleanupMachineMeta = machines[m_slot];
+                                    match !ty.has_nominal_cleanup || ty.cleanup_machine != act.cleanup_machine {
+                                        true -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
+                                        false ->
+                                            match target.has_erased_formals {
+                                                true -> MaterializeCleanupsOut {
+                                                        status: CLEANUP_ERR_ERASED_PARAM,
+                                                        materialized_count: written
+                                                    },
+                                                false -> {
+                                                    let existing: u64 = count_existing_site_loop(
+                                                        existing_sites,
+                                                        site_count,
+                                                        act.caller_machine,
+                                                        act.edge_id,
+                                                        act.action_ordinal,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match existing > 1u64 {
+                                                        true -> MaterializeCleanupsOut { status: CLEANUP_ERR_DUP_SITE, materialized_count: written },
                                                         false ->
-                                                            match act.has_req_obligations {
-                                                                true -> MaterializeCleanupsOut { status: CLEANUP_ERR_ORPHAN_REQS, materialized_count: written },
-                                                                false -> {
-                                                                    let next_written: u64 = match written < out_rows.length {
-                                                                        true -> {
-                                                                            out_rows[written] = MaterializedCleanupRow {
-                                                                                caller_machine: act.caller_machine,
-                                                                                edge_id: act.edge_id,
-                                                                                action_ordinal: act.action_ordinal,
-                                                                                requires_count: target.requires_count
-                                                                            };
-                                                                            written + 1u64
-                                                                        },
-                                                                        false -> written
-                                                                    };
+                                                            match existing == 1u64 || already_materialized_site_loop(
+                                                                    out_rows,
+                                                                    written,
+                                                                    act.caller_machine,
+                                                                    act.edge_id,
+                                                                    act.action_ordinal,
+                                                                    0u64
+                                                                ) {
+                                                                true ->
                                                                     materialize_actions_loop(
                                                                         actions,
                                                                         action_count,
@@ -316,18 +291,54 @@ machine materialize_actions_loop(
                                                                         site_count,
                                                                         index + 1u64,
                                                                         out_rows,
-                                                                        next_written
-                                                                    )
-                                                                }
+                                                                        written
+                                                                    ),
+                                                                false ->
+                                                                    match act.has_req_obligations {
+                                                                        true ->
+                                                                            MaterializeCleanupsOut {
+                                                                                status: CLEANUP_ERR_ORPHAN_REQS,
+                                                                                materialized_count: written
+                                                                            },
+                                                                        false ->
+                                                                            match written < out_rows.length {
+                                                                                false ->
+                                                                                    MaterializeCleanupsOut {
+                                                                                        status: CLEANUP_ERR_CAPACITY,
+                                                                                        materialized_count: written
+                                                                                    },
+                                                                                true -> {
+                                                                                    out_rows[written] = MaterializedCleanupRow {
+                                                                                        caller_machine: act.caller_machine,
+                                                                                        edge_id: act.edge_id,
+                                                                                        action_ordinal: act.action_ordinal,
+                                                                                        requires_count: target.requires_count
+                                                                                    };
+                                                                                    materialize_actions_loop(
+                                                                                        actions,
+                                                                                        action_count,
+                                                                                        types,
+                                                                                        type_count,
+                                                                                        machines,
+                                                                                        machine_count,
+                                                                                        existing_sites,
+                                                                                        site_count,
+                                                                                        index + 1u64,
+                                                                                        out_rows,
+                                                                                        written + 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
                                                             }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
         }
     }

@@ -20,8 +20,7 @@ machine fail_if(
         true -> {
             crash Trap;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -127,6 +126,23 @@ public machine test_ceiling_axis_excess_checking()
         @mutable outside[..]
     );
     fail_if(!blk_ok.ok || blk_ok.outside_count != 0u64);
+
+    // Negative twin: zero-length out_outside buffer MUST still report ok = false on ceiling violation.
+    let zero_buf_err: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_ENTRIES,
+        false,
+        false,
+        @ceiling[..],
+        3u64,
+        @excess[..],
+        3u64,
+        @mutable outside[0u64..0u64]
+    );
+    fail_if(zero_buf_err.ok || zero_buf_err.outside_count != 0u64);
+
+    // Negative twin: unknown axis MUST fail closed even with empty contribution.
+    let unknown_axis: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(99u64, true, false, @ceiling[..], 3u64, @within[..], 0u64, @mutable outside[..]);
+    fail_if(unknown_axis.ok);
 }
 
 public machine test_crash_goal_composition_and_route_lookup()
@@ -156,6 +172,10 @@ public machine test_crash_goal_composition_and_route_lookup()
     fail_if(r_t.kind != |crsh|::PROP_CLAUSE || r_t.left_id != 33u64);
     let r_i: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_ROUTE, |crsh|::PROP_CLAUSE, 12u64, 0u64, |crsh|::PROP_CLAUSE, 33u64);
     fail_if(r_i.kind != |crsh|::PROP_IMPLICATION || r_i.left_id != 12u64 || r_i.right_id != 33u64);
+
+    // Negative twin: unknown guard_kind MUST fail closed as PROP_FALSEHOOD even with PROP_TRUTH coverage.
+    let r_unk: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(99u64, |crsh|::PROP_FALSEHOOD, 0u64, 0u64, |crsh|::PROP_TRUTH, 0u64);
+    fail_if(r_unk.kind != |crsh|::PROP_FALSEHOOD);
 
     // Route lookup short-circuits on unconditional bucket.
     let routes: [|crsh|::CrashRouteRow; 3] = [

@@ -114,26 +114,35 @@ public machine compose_crash_goal(
                     }
                 },
                 false ->
-                    match guard_prop_kind == PROP_FALSEHOOD || coverage_kind == PROP_TRUTH {
-                        true -> ComposedGoal {
-                                kind: PROP_TRUTH,
+                    match guard_kind == GUARD_ROUTE {
+                        false -> ComposedGoal {
+                                kind: PROP_FALSEHOOD,
                                 left_id: 0u64,
                                 right_id: 0u64,
                                 part_count: 0u64
                             },
-                        false ->
-                            match guard_prop_kind == PROP_TRUTH {
+                        true ->
+                            match guard_prop_kind == PROP_FALSEHOOD || coverage_kind == PROP_TRUTH {
                                 true -> ComposedGoal {
-                                        kind: coverage_kind,
-                                        left_id: coverage_id,
+                                        kind: PROP_TRUTH,
+                                        left_id: 0u64,
                                         right_id: 0u64,
-                                        part_count: 1u64
+                                        part_count: 0u64
                                     },
-                                false -> ComposedGoal {
-                                        kind: PROP_IMPLICATION,
-                                        left_id: guard_prop_id,
-                                        right_id: coverage_id,
-                                        part_count: 2u64
+                                false ->
+                                    match guard_prop_kind == PROP_TRUTH {
+                                        true -> ComposedGoal {
+                                                kind: coverage_kind,
+                                                left_id: coverage_id,
+                                                right_id: 0u64,
+                                                part_count: 1u64
+                                            },
+                                        false -> ComposedGoal {
+                                                kind: PROP_IMPLICATION,
+                                                left_id: guard_prop_id,
+                                                right_id: coverage_id,
+                                                part_count: 2u64
+                                            }
                                     }
                             }
                     }
