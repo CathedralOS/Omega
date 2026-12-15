@@ -668,10 +668,23 @@ distinct stored payloads, payload bytes excluding padding and addresses in
 ordered runs. Each payload needs at least as many references as selections.
 Rematerialization can raise the count. Consecutive selections must match a
 unique consecutive sequence of LEAs with distinct destination registers.
-Single selections have content and count checks only. This comparison
-cannot prove subsequent register uses, the provenance of every extra
-reference, trace-to-image build identity or the rest of the executable.
-It does not change the semantic correspondence totals.
+For each payload the test requires one consumer shape. For indexed
+loads it checks the selected base operand and element width, then decodes
+the load base, displacement and scale. It recognizes a direct load, a
+stack reload or a biased and sign-extended index. A byte load requires
+a matching unsigned bound and a forward branch past the load. For a
+borrowed byte sequence it compares the length with Psi and checks the
+pointer store, adjacent length store and resulting stack address.
+Each live count must match the selections for that payload. Only a
+full overwrite before use earns an extra reference in `overwritten`.
+
+The `indexed` and `descriptors` counters cover local instruction shapes.
+Grouped byte-array addresses with copies or unlabelled uses receive
+only content and ordering checks and appear in `address_only`. Other
+unsupported shapes fail. These checks do not establish the value of an
+arbitrary index, map every physical register to its selected origin,
+verify all control-flow paths or establish trace-to-image build identity.
+They do not change the semantic correspondence totals.
 
 ### Final call operands
 

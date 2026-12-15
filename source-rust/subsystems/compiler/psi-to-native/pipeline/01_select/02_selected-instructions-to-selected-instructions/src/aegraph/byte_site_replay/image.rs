@@ -3,7 +3,17 @@
 //! attributing physical registers to individual selected instructions.
 use iced_x86::{Code, Decoder, DecoderOptions, Register};
 
+mod consumers;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Consumer {
+    Indexed(usize),
+    Descriptor(usize),
+    AddressOnly,
+}
+
 pub(super) struct Literal {
+    pub(super) consumer: Consumer,
     pub(super) follows: bool,
     pub(super) bytes: Vec<u8>,
     pub(super) alignment: usize,
@@ -152,6 +162,11 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     references.sort_unstable_by_key(|reference| reference.offset);
     let mut covered = vec![false; literals.len()];
     let mut cursor = references[0].offset;
+    let code = &text[..cursor];
+    let mut indexed = 0;
+    let mut descriptors = 0;
+    let mut overwritten = 0;
+    let mut address_only = 0;
     let mut unique = 0;
     let mut bytes = 0;
     for group in references.chunk_by(|left, right| left.offset == right.offset) {
@@ -169,11 +184,31 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
         let mut alignment = first.alignment;
         for (other, literal) in matches {
             assert_eq!(literal.bytes, first.bytes, "ambiguous literal prefix");
+            assert_eq!(literal.consumer, first.consumer, "mixed literal consumers");
             covered[other] = true;
             alignment = alignment.max(literal.alignment);
             required += 1;
         }
         assert!(count >= required, "missing selected literal use");
+        match first.consumer {
+            Consumer::AddressOnly => {
+                assert_eq!(count, required, "unexplained address-only reference");
+                address_only += required;
+            }
+            Consumer::Indexed(_) | Consumer::Descriptor(_) => {
+                let live = group
+                    .iter()
+                    .filter(|address| consumers::check(code, address, first))
+                    .count();
+                assert_eq!(live, required, "wrong live literal count at {offset}");
+                overwritten += count - live;
+                if matches!(first.consumer, Consumer::Indexed(_)) {
+                    indexed += live;
+                } else {
+                    descriptors += live;
+                }
+            }
+        }
         assert_eq!(
             cursor.next_multiple_of(alignment),
             offset,
@@ -191,7 +226,7 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     assert_eq!(cursor.next_multiple_of(16), text.len());
     assert!(text[cursor..].iter().all(|&byte| byte == 0));
     eprintln!(
-        "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered}",
+        "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered} indexed={indexed} descriptors={descriptors} overwritten={overwritten} address_only={address_only}",
         literals.len()
     );
 }
@@ -234,11 +269,13 @@ mod tests {
     fn byte_pool_requires_decoded_addresses_and_complete_contents() {
         let literals = [
             Literal {
+                consumer: Consumer::AddressOnly,
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
                 alignment: 4,
             },
             Literal {
+                consumer: Consumer::AddressOnly,
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
                 alignment: 4,
@@ -260,11 +297,13 @@ mod tests {
         ordered[212..216].copy_from_slice(&[8, 7, 6, 5]);
         let sequence = [
             Literal {
+                consumer: Consumer::AddressOnly,
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
                 alignment: 4,
             },
             Literal {
+                consumer: Consumer::AddressOnly,
                 follows: true,
                 bytes: vec![8, 7, 6, 5],
                 alignment: 4,
