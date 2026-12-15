@@ -220,9 +220,9 @@ public machine own_view_root(
     slot_kind: u64,
     slot_id: u64
 ) -> u64 {
-    match slot_kind == SLOT_KIND_BLOCK_PARAM {
-        true -> NO_ID,
-        false -> slot_id
+    match slot_kind == SLOT_KIND_PARAM || slot_kind == SLOT_KIND_LITERAL || slot_kind == SLOT_KIND_OP_RESULT || slot_kind == SLOT_KIND_OTHER {
+        true -> slot_id,
+        false -> NO_ID
     }
 }
 
@@ -301,23 +301,29 @@ machine contains_root_loop(
     }
 }
 
+data RootPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine push_unique_root(
     roots: @mutable [BackingRootEntry],
     root_len: u64,
     slot_id: u64,
     extent_val: u64
-) -> u64
+) -> RootPushResult
     requires root_len <= roots.length
+    ensures result.len <= roots.length
 {
     match contains_root_loop(roots, root_len, 0u64, slot_id, extent_val) {
-        true -> root_len,
+        true -> RootPushResult { ok: true, len: root_len },
         false ->
             match root_len < roots.length {
                 true -> {
                     roots[root_len] = BackingRootEntry { root_slot: slot_id, extent_val: extent_val };
-                    root_len + 1u64
+                    RootPushResult { ok: true, len: root_len + 1u64 }
                 },
-                false -> root_len
+                false -> RootPushResult { ok: false, len: root_len }
             }
     }
 }
@@ -448,8 +454,8 @@ machine enqueue_edges_for_param_loop(
                                             let dk: u64 = decls[d_idx].kind;
                                             match dk == SLOT_KIND_PARAM || dk == SLOT_KIND_LITERAL || dk == SLOT_KIND_OP_RESULT {
                                                 true -> {
-                                                    let next_rlen: u64 = push_unique_root(roots, root_len, e.arg_slot, extent_val);
-                                                    match next_rlen <= roots.length {
+                                                    let pushed: RootPushResult = push_unique_root(roots, root_len, e.arg_slot, extent_val);
+                                                    match pushed.ok && pushed.len <= roots.length {
                                                         true ->
                                                             enqueue_edges_for_param_loop(
                                                                 edges,
@@ -460,7 +466,7 @@ machine enqueue_edges_for_param_loop(
                                                                 views,
                                                                 decls,
                                                                 roots,
-                                                                next_rlen,
+                                                                pushed.len,
                                                                 work_slots,
                                                                 work_extents,
                                                                 work_len,
@@ -559,15 +565,15 @@ machine resolve_worklist_loop(
                                     let v: ByteViewHome = views[v_idx];
                                     match v.root_slot != NO_ID {
                                         true -> {
-                                            let next_rlen: u64 = push_unique_root(roots, root_len, v.root_slot, v.root_length);
-                                            match next_rlen <= roots.length {
+                                            let pushed: RootPushResult = push_unique_root(roots, root_len, v.root_slot, v.root_length);
+                                            match pushed.ok && pushed.len <= roots.length {
                                                 true ->
                                                     resolve_worklist_loop(
                                                         views,
                                                         decls,
                                                         edges,
                                                         roots,
-                                                        next_rlen,
+                                                        pushed.len,
                                                         work_slots,
                                                         work_extents,
                                                         top,
@@ -682,12 +688,16 @@ public machine access_covers(
     available: u64,
     requested: u64
 ) -> bool {
-    match available == STRUCT_ACCESS_OWNED {
-        true -> requested <= STRUCT_ACCESS_OWNED,
+    match available > STRUCT_ACCESS_WRITE_ONLY || requested > STRUCT_ACCESS_WRITE_ONLY {
+        true -> false,
         false ->
-            match available == STRUCT_ACCESS_MUTABLE {
-                true -> requested == STRUCT_ACCESS_SHARED || requested == STRUCT_ACCESS_MUTABLE,
-                false -> available == requested
+            match available == STRUCT_ACCESS_OWNED {
+                true -> requested <= STRUCT_ACCESS_OWNED,
+                false ->
+                    match available == STRUCT_ACCESS_MUTABLE {
+                        true -> requested == STRUCT_ACCESS_SHARED || requested == STRUCT_ACCESS_MUTABLE,
+                        false -> available == requested
+                    }
             }
     }
 }
@@ -729,6 +739,36 @@ public machine resolve_field_bytes(
 public data ViewPlaceHome [copy] {
     place_id: u64;
     backing_register: u32;
+}
+
+machine view_homes_non_decreasing_loop(
+    homes: @[ViewPlaceHome],
+    home_count: u64,
+    idx: u64
+) -> bool
+    requires home_count <= homes.length && idx >= 1u64 && idx <= home_count
+    terminates by home_count - idx
+{
+    transition (idx >= home_count) {
+        true -> true,
+        false ->
+            match homes[idx - 1u64].place_id <= homes[idx].place_id {
+                false -> false,
+                true -> view_homes_non_decreasing_loop(homes, home_count, idx + 1u64)
+            }
+    }
+}
+
+machine view_homes_non_decreasing(
+    homes: @[ViewPlaceHome],
+    home_count: u64
+) -> bool
+    requires home_count <= homes.length
+{
+    match home_count <= 1u64 {
+        true -> true,
+        false -> view_homes_non_decreasing_loop(homes, home_count, 1u64)
+    }
 }
 
 machine lower_bound_view_home_span(
@@ -831,7 +871,7 @@ public machine insert_view_home_sorted(
     requires home_count <= homes.length
     ensures result <= homes.length
 {
-    match home_count >= homes.length {
+    match home_count >= homes.length || !view_homes_non_decreasing(homes, home_count) {
         true -> home_count,
         false -> {
             match home_count == 0u64 || homes[home_count - 1u64].place_id <= entry.place_id {
@@ -859,9 +899,14 @@ public machine find_view_home_sorted(
     requires home_count <= homes.length
     ensures result <= home_count
 {
-    let start_index: u64 = lower_bound_view_home_span(homes, home_count, place_id, 0u64, home_count);
-    match start_index < home_count && homes[start_index].place_id == place_id {
-        true -> start_index,
-        false -> home_count
+    match view_homes_non_decreasing(homes, home_count) {
+        false -> home_count,
+        true -> {
+            let start_index: u64 = lower_bound_view_home_span(homes, home_count, place_id, 0u64, home_count);
+            match start_index < home_count && homes[start_index].place_id == place_id {
+                true -> start_index,
+                false -> home_count
+            }
+        }
     }
 }

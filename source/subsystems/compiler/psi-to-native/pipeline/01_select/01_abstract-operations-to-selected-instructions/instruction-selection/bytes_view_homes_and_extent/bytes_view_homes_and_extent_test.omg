@@ -219,4 +219,56 @@ public machine test_view_backing_roots_and_field_bytes()
     assert_true(idx12 == 1u64 && homes[idx12].backing_register == 3u32);
     assert_true(idx20 == 2u64 && homes[idx20].backing_register == 2u32);
     assert_true(idx99 == 4u64);
+
+    // Unknown slot kinds and access tags fail closed.
+    assert_true(|bve|::own_view_root(99u64, 5u64) == |bve|::NO_ID);
+    assert_true(!|bve|::access_covers(99u64, 99u64));
+    assert_true(!|bve|::access_covers(|bve|::STRUCT_ACCESS_OWNED, 99u64));
+
+    // Roots buffer overflow on a second distinct backing root fails closed.
+    let overflow_decls: [|bve|::SlotDecl; 3] = [
+        |bve|::SlotDecl { slot_id: 1u64, kind: |bve|::SLOT_KIND_PARAM, block_id: 0u64 },
+        |bve|::SlotDecl { slot_id: 2u64, kind: |bve|::SLOT_KIND_PARAM, block_id: 0u64 },
+        |bve|::SlotDecl {
+            slot_id: 20u64,
+            kind: |bve|::SLOT_KIND_BLOCK_PARAM,
+            block_id: 2u64
+        }
+    ];
+    let overflow_edges: [|bve|::EdgeSlotBinding; 2] = [
+        |bve|::EdgeSlotBinding {
+            target_block: 2u64,
+            param_slot: 20u64,
+            arg_slot: 1u64,
+            empty_steps: true
+        },
+        |bve|::EdgeSlotBinding {
+            target_block: 2u64,
+            param_slot: 20u64,
+            arg_slot: 2u64,
+            empty_steps: true
+        }
+    ];
+    mutable tiny_roots: [|bve|::BackingRootEntry; 1] = [zr];
+    let overflow_res: |bve|::RootResolveResult = |bve|::resolve_view_backing_roots(
+        30u64,
+        50u64,
+        @views[..],
+        @overflow_decls[..],
+        @overflow_edges[..],
+        @mutable tiny_roots[..],
+        @mutable work_slots[..],
+        @mutable work_extents[..],
+        @mutable explored[..]
+    );
+    assert_true(!overflow_res.ok && overflow_res.count == 0u64);
+
+    // Unsorted ViewPlaceHome tables fail closed on both lookup and insertion.
+    mutable unsorted_homes: [|bve|::ViewPlaceHome; 3] = [
+        |bve|::ViewPlaceHome { place_id: 20u64, backing_register: 2u32 },
+        |bve|::ViewPlaceHome { place_id: 5u64, backing_register: 1u32 },
+        |bve|::ViewPlaceHome { place_id: 0u64, backing_register: 0u32 }
+    ];
+    assert_true(|bve|::find_view_home_sorted(@unsorted_homes[..], 2u64, 5u64) == 2u64);
+    assert_true(|bve|::insert_view_home_sorted(@mutable unsorted_homes[..], 2u64, |bve|::ViewPlaceHome { place_id: 10u64, backing_register: 3u32 }) == 2u64);
 }
