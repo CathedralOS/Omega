@@ -171,17 +171,26 @@ public machine orchestrate_build_compilation(
             },
         false -> {
             mutable subject_files: |compile_build|::BuildIdList;
-            |compile_build|::collect_build_subject_files(selected_build_files, input.entry_source_id, input.check_entry_file, @mutable subject_files);
-            mutable conformances: |compile_build|::BuildIdList;
-            |compile_build|::collect_build_provider_conformances(override_choices, default_choices, @mutable conformances);
-            mutable invocation_roots: |compile_build|::BuildIdList;
-            let invocation_status: u8 = |compile_build|::collect_build_invocation_roots(
-                input.entry_has_source_span,
-                input.entry_symbol_id,
-                override_provider_ids,
-                default_provider_ids,
-                @mutable invocation_roots
+            let subjects_ok: bool = |compile_build|::collect_build_subject_files(
+                selected_build_files,
+                input.entry_source_id,
+                input.check_entry_file,
+                @mutable subject_files
             );
+            mutable conformances: |compile_build|::BuildIdList;
+            let conformances_ok: bool = |compile_build|::collect_build_provider_conformances(override_choices, default_choices, @mutable conformances);
+            mutable invocation_roots: |compile_build|::BuildIdList;
+            let invocation_status: u8 = match subjects_ok && conformances_ok {
+                false -> |compile_build|::BUILD_INVOCATION_CAPACITY,
+                true ->
+                    |compile_build|::collect_build_invocation_roots(
+                        input.entry_has_source_span,
+                        input.entry_symbol_id,
+                        override_provider_ids,
+                        default_provider_ids,
+                        @mutable invocation_roots
+                    )
+            };
             match invocation_status != |compile_build|::BUILD_INVOCATION_OK {
                 true -> BuildOrchestrationOutcome {
                         status: COMPILE_HANDOFF_ERR_BUILD_INPUTS,
@@ -304,22 +313,30 @@ public machine orchestrate_compile_judge_and_handoff(
         true -> failure_outcome(COMPILE_HANDOFF_ERR_BUILD_INPUTS, build_provider_status as u64),
         false -> {
             mutable build_subjects: |compile_build|::BuildIdList;
-            |compile_build|::collect_build_subject_files(
+            let subjects_ok: bool = |compile_build|::collect_build_subject_files(
                 build_selected_files,
                 summary.build_entry_source_id,
                 summary.build_check_entry_file,
                 @mutable build_subjects
             );
             mutable build_conformances: |compile_build|::BuildIdList;
-            |compile_build|::collect_build_provider_conformances(build_override_choices, build_default_choices, @mutable build_conformances);
-            mutable build_roots: |compile_build|::BuildIdList;
-            let build_roots_status: u8 = |compile_build|::collect_build_invocation_roots(
-                summary.build_entry_has_source_span,
-                summary.build_entry_symbol_id,
-                build_override_provider_ids,
-                build_default_provider_ids,
-                @mutable build_roots
+            let conformances_ok: bool = |compile_build|::collect_build_provider_conformances(
+                build_override_choices,
+                build_default_choices,
+                @mutable build_conformances
             );
+            mutable build_roots: |compile_build|::BuildIdList;
+            let build_roots_status: u8 = match subjects_ok && conformances_ok {
+                false -> |compile_build|::BUILD_INVOCATION_CAPACITY,
+                true ->
+                    |compile_build|::collect_build_invocation_roots(
+                        summary.build_entry_has_source_span,
+                        summary.build_entry_symbol_id,
+                        build_override_provider_ids,
+                        build_default_provider_ids,
+                        @mutable build_roots
+                    )
+            };
             match build_roots_status != |compile_build|::BUILD_INVOCATION_OK {
                 true -> failure_outcome(COMPILE_HANDOFF_ERR_BUILD_INPUTS, 100u64 + (build_roots_status as u64)),
                 false -> {

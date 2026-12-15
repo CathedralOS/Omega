@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -51,13 +50,13 @@ public machine test_build_subject_files_provider_conformances_and_frontier()
         }
     ];
     mutable checked_subjects: |build_mod|::BuildIdList;
-    |build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, true, @mutable checked_subjects);
+    require_true(|build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, true, @mutable checked_subjects));
     require_true(checked_subjects.count == 2u64);
     require_true(checked_subjects.ids[0u64] == 1u64 && checked_subjects.ids[1u64] == 3u64);
 
     // Dependency activation (`check_entry_file == false`) only includes Build prelude
     mutable dep_subjects: |build_mod|::BuildIdList;
-    |build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, false, @mutable dep_subjects);
+    require_true(|build_mod|::collect_build_subject_files(selected[0u64..4u64], 1u64, false, @mutable dep_subjects));
     require_true(dep_subjects.count == 1u64 && dep_subjects.ids[0u64] == 3u64);
 
     // Override suppresses default with same subject_id
@@ -67,7 +66,7 @@ public machine test_build_subject_files_provider_conformances_and_frontier()
         |build_mod|::BuildProviderChoice { subject_id: 20u64, provider_symbol_id: 200u64 }
     ];
     mutable conformances: |build_mod|::BuildIdList;
-    |build_mod|::collect_build_provider_conformances(overrides[0u64..1u64], defaults[0u64..2u64], @mutable conformances);
+    require_true(|build_mod|::collect_build_provider_conformances(overrides[0u64..1u64], defaults[0u64..2u64], @mutable conformances));
     require_true(conformances.count == 2u64);
     require_true(conformances.ids[0u64] == 100u64 && conformances.ids[1u64] == 200u64);
 
@@ -96,4 +95,74 @@ public machine test_build_invocation_roots_and_provider_production_guards()
     require_true(|build_mod|::validate_build_provider_production_inputs(false, targets[0u64..2u64], 1u64) == |build_mod|::BUILD_PROVIDER_MISSING_PACKAGE);
     require_true(|build_mod|::validate_build_provider_production_inputs(true, targets[0u64..2u64], 9u64) == |build_mod|::BUILD_PROVIDER_UNSELECTED_TARGET);
     require_true(|build_mod|::validate_build_provider_production_inputs(true, targets[0u64..2u64], 2u64) == |build_mod|::BUILD_PROVIDER_OK);
+}
+
+public machine test_build_lists_refuse_overflow_after_filtering()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    let ids: [u64; 16] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64
+    ];
+    mutable output: |build_mod|::BuildIdList;
+    require_true(|build_mod|::collect_build_invocation_roots(true, 81, @ids[..8], @ids[8..15], @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 16 && output.ids[15] == 15);
+    require_true(|build_mod|::collect_build_invocation_roots(true, 81, @ids[..8], @ids[8..], @mutable output) == |build_mod|::BUILD_INVOCATION_CAPACITY);
+    require_true(output.count == 0);
+
+    mutable files: [|build_mod|::BuildSelectedFile; 17];
+    mutable choices: [|build_mod|::BuildProviderChoice; 17];
+    fill(@mutable files, @mutable choices, 0);
+    files[16].dependency_scope = |build_mod|::BUILD_SCOPE_PRODUCT;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], 1, true, @mutable output));
+    require_true(output.count == 16 && output.ids[15] == 16);
+    files[16].dependency_scope = |build_mod|::BUILD_SCOPE_BUILD;
+    require_true(!|build_mod|::collect_build_subject_files(@files[..], 1, true, @mutable output));
+    require_true(output.count == 0);
+    choices[16].subject_id = 1;
+    require_true(|build_mod|::collect_build_provider_conformances(@choices[..1], @choices[1..], @mutable output));
+    require_true(output.count == 16 && output.ids[15] == 16);
+    choices[16].subject_id = 17;
+    require_true(!|build_mod|::collect_build_provider_conformances(@choices[..1], @choices[1..], @mutable output));
+    require_true(output.count == 0);
+    require_true(!|build_mod|::collect_build_provider_conformances(@choices[..], @choices[..0], @mutable output));
+    require_true(output.count == 0);
+
+    machine fill(
+        files: @mutable [|build_mod|::BuildSelectedFile; 17],
+        choices: @mutable [|build_mod|::BuildProviderChoice; 17],
+        index: u64
+    )
+        requires index <= 17
+        terminates by 17u64 - index
+    {
+        match index < 17 {
+            false -> {},
+            true -> {
+                files[index] = |build_mod|::BuildSelectedFile {
+                    source_id: index + 1,
+                    dependency_scope: |build_mod|::BUILD_SCOPE_BUILD,
+                    origin: |build_mod|::BUILD_ORIGIN_TOOLCHAIN,
+                    is_build_prelude: true
+                };
+                choices[index] = |build_mod|::BuildProviderChoice { subject_id: index + 1, provider_symbol_id: index + 1 };
+                fill(files, choices, index + 1)
+            }
+        }
+    }
 }

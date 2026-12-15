@@ -1306,6 +1306,38 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
     );
     require_ok(build_ok.status == |compile_phase|::COMPILE_HANDOFF_OK);
     require_ok(build_ok.build_invocation_root_count == 1u64);
+    let provider_ids: [u64; 16] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64
+    ];
+    let oversized: |compile_phase|::BuildOrchestrationOutcome = |compile_phase|::orchestrate_build_compilation(
+        build_input_ok,
+        @calling_targets[..],
+        @build_files[..],
+        @empty_choices[..],
+        @empty_choices[..],
+        @provider_ids[..],
+        @empty_u64[..],
+        @frontier_sources[..],
+        @empty_handoff[..],
+        @empty_handoff[..],
+        @empty_u64[..]
+    );
+    require_ok(oversized.status == |compile_phase|::COMPILE_HANDOFF_ERR_BUILD_INPUTS && oversized.build_invocation_root_count == 0);
 
     mutable build_input_missing_span: |compile_phase|::BuildOrchestrationInput = build_input_ok;
     build_input_missing_span.entry_has_source_span = false;
