@@ -29,8 +29,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -98,6 +97,58 @@ public machine test_vreg_and_local_slot_compaction(
     require_ok(kept_slots == 2u64);
     require_ok(bufs.slots[0u64].slot_id == 10u64);
     require_ok(bufs.slots[1u64].slot_id == 30u64);
+
+    // Unknown origin_kind fails closed (pruned even when both vreg and owner_inst are live),
+    // dead SpillAddress does not resurrect its target, and reused ws.remap is cleared to REMAP_ABSENT.
+    bufs.ws.remap[20u64] = 42u32;
+    bufs.vregs[0u64] = |cc|::VregMeta {
+        id: 1u32,
+        origin_kind: 99u8,
+        owner_inst: 3u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vregs[1u64] = |cc|::VregMeta {
+        id: 2u32,
+        origin_kind: |cc|::ORIGIN_SPILL_ADDRESS,
+        owner_inst: 3u32,
+        spill_target_vreg: 21u32
+    };
+    bufs.vregs[2u64] = |cc|::VregMeta {
+        id: 20u32,
+        origin_kind: |cc|::ORIGIN_ACTIVATION_OWNER,
+        owner_inst: 0u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vregs[3u64] = |cc|::VregMeta {
+        id: 4u32,
+        origin_kind: |cc|::ORIGIN_SPILL_ADDRESS,
+        owner_inst: 3u32,
+        spill_target_vreg: 20u32
+    };
+    bufs.vregs[4u64] = |cc|::VregMeta {
+        id: 21u32,
+        origin_kind: |cc|::ORIGIN_ACTIVATION_OWNER,
+        owner_inst: 0u32,
+        spill_target_vreg: 0u32
+    };
+    let used2: [u32; 2] = [1u32, 4u32];
+    let kept2: u64 = |cc|::prune_and_renumber_vregs(@used2[..], @live_insts[..], @mutable bufs.vregs[..], 5u64, @mutable bufs.ws);
+    // Only vreg 20 (kept via live SpillAddress vreg 4 -> id 0) and vreg 4 (-> id 1, target 0) survive;
+    // unknown origin_kind vreg 1, unused SpillAddress vreg 2, and its target vreg 21 are pruned.
+    require_ok(kept2 == 2u64);
+    require_ok(bufs.vregs[0u64].id == 0u32 && bufs.vregs[0u64].origin_kind == |cc|::ORIGIN_ACTIVATION_OWNER);
+    require_ok(bufs.vregs[1u64].id == 1u32 && bufs.vregs[1u64].spill_target_vreg == 0u32);
+    // Now run a compaction where SpillAddress vreg 4 is live but its target (20) is absent from vregs;
+    // pre-poisoned ws.remap[20] must be cleared to REMAP_ABSENT instead of leaking 0 or 42.
+    bufs.ws.remap[20u64] = 42u32;
+    bufs.vregs[0u64] = |cc|::VregMeta {
+        id: 4u32,
+        origin_kind: |cc|::ORIGIN_SPILL_ADDRESS,
+        owner_inst: 3u32,
+        spill_target_vreg: 20u32
+    };
+    let kept3: u64 = |cc|::prune_and_renumber_vregs(@used2[..], @live_insts[..], @mutable bufs.vregs[..], 1u64, @mutable bufs.ws);
+    require_ok(kept3 == 1u64 && bufs.vregs[0u64].spill_target_vreg == |cc|::REMAP_ABSENT);
 }
 
 public machine test_effect_catalog_roster_validation(
