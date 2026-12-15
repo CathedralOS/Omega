@@ -12341,9 +12341,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine pooled_state(continuation: i32, explicit: i32) {
-        transition self.machine_state_count < 16384 {
+        transition self.machine_state_count < 32768 {
             true -> state_kind(continuation, explicit)
-            _ -> resource_failure(OmegaParserResource::States, 16384, self.machine_state_count + 1)
+            _ -> resource_failure(OmegaParserResource::States, 32768, self.machine_state_count + 1)
         }
     }
     machine state_kind(continuation: i32, explicit: i32) {

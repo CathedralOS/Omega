@@ -10,6 +10,7 @@
 //   non-boolean conditions, non-callable/non-indexable targets, invalid operators, or capacity overflow.
 
 use field_types.omg;
+use {compiler_foundation}/language-core/build_ops.omg;
 use mathematical_predicates.omg as predicates;
 use saved_subjects.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -322,6 +323,8 @@ machine comparison_result(
     let rhs: u8 = |tside|::type_kind(@typed.pool, right);
     let compatible: bool = |tside|::types_compatible(@typed.pool, left, right);
     let accepted: bool = match {
+        // Ordinary equality must not turn a shared proof type into a runtime carrier.
+        lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
         !compatible && lhs == |tside|::TY_KIND_INT && rhs == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, left) != 0 && |tside|::type_data_b(@typed.pool, right) != 0 ->
             |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
                 policy_is_exact: expression.policy == |numeric|::ARITH_EXACT,
@@ -459,6 +462,13 @@ machine fixed_integer_type(
         true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, sign, integer.width as u32, 0),
         false -> |tside|::TYPE_NONE
     };
+    checked_integer_type(id, typed)
+}
+
+machine checked_integer_type(
+    id: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
     match id == |tside|::TYPE_NONE {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         false -> {}
@@ -478,6 +488,16 @@ machine builtin_type_id_for_name(
         |rside|::name_equals(names, name_id, "address") -> |tside|::TYPE_ADDRESS,
         |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
         |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
+        // BuiltinTypeAtom::Int is the proof type of embed, already interned
+        // with zero payload. UInt has its own identity. Neither has a width.
+        |rside|::name_equals(names, name_id, "Int") -> {
+            let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+            checked_integer_type(id, typed)
+        },
+        |rside|::name_equals(names, name_id, "UInt") -> {
+            let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
+            checked_integer_type(id, typed)
+        },
         name_id > 0 && name_id <= names.count && (name_id as u64) <= |rside|::MAX_NAMES -> {
             let slot: u64 = (name_id - 1) as u64;
             let start: u64 = names.starts[slot] as u64;
@@ -3486,6 +3506,106 @@ machine classify_expr_meaning_and_route(
     typed.expr_result_routes[slot] = clamp_u32_to_u8(result_route);
 }
 
+// Root bindings leave the Product names on the syntax page. The runtime
+// values flow through the installed receiver, prepare and commit signatures.
+machine type_root_binding(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    args: |rel|::PageHandleSpan,
+    slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < resolved.call_routes.length && slot < typed.call_targets.length
+{
+    let at: u64 = args.start.arena_index as u64;
+    let description: bool = resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION;
+    let operation: u8 = match description {
+        true -> |build_ops|::SEL_PROTO_BIND_DESCRIPTION,
+        false -> |build_ops|::SEL_PROTO_BIND
+    };
+    let prepare: u32 = requirement(resolved, |build_ops|::SEL_PROTO_PREPARE);
+    let commit: u32 = requirement(resolved, operation);
+    let receiver: u32 = get_sym_type(typed, resolved.selection_receiver);
+    let setup: u32 = get_sym_type(typed, prepare);
+    let call: u32 = get_sym_type(typed, commit);
+    let input: u32 = parameter(@typed.pool, receiver, 0);
+    let shared: u32 = parameter(@typed.pool, setup, 0);
+    let activation: u32 = |tside|::type_data_c(@typed.pool, setup);
+    let arity: u32 = match description {
+        true -> 2,
+        false -> 1
+    };
+    transition {
+        at == 0 || args.count != 3 || at + 2 >(expressions.handle_count as u64) || at + 2 > expressions.expression_handles.length ->
+            refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        !signature(@typed.pool, receiver, 1, input) || !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, |tside|::TYPE_UNIT) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
+        _ -> {
+            let builder: u32 = get_expr_type(typed, expressions.expression_handles[at - 1]);
+            let expected: u32 = parameter(@typed.pool, call, 1);
+            let value: u32 = match description {
+                true -> get_expr_type(typed, expressions.expression_handles[at + 1]),
+                false -> |tside|::TYPE_NONE
+            };
+            transition {
+                !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
+                description && !|tside|::types_compatible(@typed.pool, expected, value) ->
+                    refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, expected, value),
+                _ -> {
+                    typed.call_targets[slot] = commit;
+                    |tside|::TYPE_UNIT
+                }
+            }
+        }
+    }
+
+    machine requirement(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        operation: u8
+    ) -> u32 {
+        let name: u32 = |rside|::lookup_name_id(@resolved.names, |build_ops|::selection_protocol_requirement_name(operation));
+        transition resolved.selection_protocol == 0 || name == 0 {
+            true -> |rside|::SYMBOL_NONE,
+            false -> |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_STATE)
+        }
+    }
+
+    machine signature(
+        pool: @|tside|::TypePool,
+        ty: u32,
+        arity: u32,
+        output: u32
+    ) -> bool {
+        |tside|::type_kind(pool, ty) == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, ty) == arity && |tside|::type_data_c(pool, ty) == output
+    }
+
+    machine parameter(
+        pool: @|tside|::TypePool,
+        ty: u32,
+        index: u32
+    ) -> u32 {
+        let slot: u64 = (|tside|::type_data_a(pool, ty) as u64) + (index as u64);
+        transition index < |tside|::type_data_b(pool, ty) && slot < (pool.args_count as u64) && slot < pool.args.length {
+            true -> pool.args[slot],
+            false -> |tside|::TYPE_NONE
+        }
+    }
+
+    machine refuse(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        kind: u8,
+        start: u64,
+        end: u64,
+        expected: u32,
+        actual: u32
+    ) -> u32 {
+        |tside|::record_refusal(typed, kind, start, end, expected, actual);
+        |tside|::TYPE_NONE
+    }
+}
+
 machine finish_expression_type(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3778,54 +3898,59 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
-                            let group: u32 = resolved.expr_syms[slot];
-                            let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
-                                true -> select_direct_call(tables, resolved, group, value, slot, span_start, span_end, typed),
-                                false -> group
-                            };
-                            let callee_sym_kind: u8 = lookup_symbol_kind(resolved, callee_sym);
-                            _ = |tq_call|::classify_declared_call_target_probe(
-                                callee_sym != |rside|::SYMBOL_NONE,
-                                map_symbol_kind_to_call_probe_kind(callee_sym_kind)
-                            );
-                            let callee_ty: u32 = match value.callee.arena_index != 0u32 {
-                                true -> get_expr_type(typed, value.callee),
-                                false -> get_sym_type(typed, callee_sym)
-                            };
-                            match |tside|::type_kind(@typed.pool, callee_ty) == |tside|::TY_KIND_MACHINE {
+                            match resolved.call_routes[slot] == |rside|::CALL_ROOT_PATH || resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                                true -> type_root_binding(@tables.expressions, resolved, value.arguments, slot, span_start, span_end, typed),
                                 false -> {
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, callee_ty);
-                                    |tside|::TYPE_NONE
-                                },
-                                true -> {
-                                    let empty_inv: |inv_doms|::InvocationClassificationInput = |inv_doms|::InvocationClassificationInput { .. };
-                                    _ = |call_item|::validate_callable_contract_and_lifetimes(
-                                        true,
-                                        false,
-                                        false,
-                                        0u32,
-                                        callee_ty,
-                                        |sig_life|::MP_CONTRACT_STRUCTURAL,
-                                        0u64,
-                                        false,
+                                    let group: u32 = resolved.expr_syms[slot];
+                                    let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
+                                        true -> select_direct_call(tables, resolved, group, value, slot, span_start, span_end, typed),
+                                        false -> group
+                                    };
+                                    let callee_sym_kind: u8 = lookup_symbol_kind(resolved, callee_sym);
+                                    _ = |tq_call|::classify_declared_call_target_probe(
                                         callee_sym != |rside|::SYMBOL_NONE,
-                                        callee_sym,
-                                        callee_sym_kind == |rside|::KIND_STATE,
-                                        0u32,
-                                        false,
-                                        0u64,
-                                        0u64,
-                                        empty_inv,
-                                        false,
-                                        span_start,
-                                        span_end,
-                                        typed
+                                        map_symbol_kind_to_call_probe_kind(callee_sym_kind)
                                     );
-                                    let param_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
-                                    let param_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
-                                    let return_ty: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
-                                    check_call_arguments(tables, value.arguments, param_start, param_count, span_start, span_end, typed);
-                                    return_ty
+                                    let callee_ty: u32 = match value.callee.arena_index != 0u32 {
+                                        true -> get_expr_type(typed, value.callee),
+                                        false -> get_sym_type(typed, callee_sym)
+                                    };
+                                    match |tside|::type_kind(@typed.pool, callee_ty) == |tside|::TY_KIND_MACHINE {
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, callee_ty);
+                                            |tside|::TYPE_NONE
+                                        },
+                                        true -> {
+                                            let empty_inv: |inv_doms|::InvocationClassificationInput = |inv_doms|::InvocationClassificationInput { .. };
+                                            _ = |call_item|::validate_callable_contract_and_lifetimes(
+                                                true,
+                                                false,
+                                                false,
+                                                0u32,
+                                                callee_ty,
+                                                |sig_life|::MP_CONTRACT_STRUCTURAL,
+                                                0u64,
+                                                false,
+                                                callee_sym != |rside|::SYMBOL_NONE,
+                                                callee_sym,
+                                                callee_sym_kind == |rside|::KIND_STATE,
+                                                0u32,
+                                                false,
+                                                0u64,
+                                                0u64,
+                                                empty_inv,
+                                                false,
+                                                span_start,
+                                                span_end,
+                                                typed
+                                            );
+                                            let param_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
+                                            let param_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
+                                            let return_ty: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
+                                            check_call_arguments(tables, value.arguments, param_start, param_count, span_start, span_end, typed);
+                                            return_ty
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -4026,15 +4151,48 @@ machine drain_expr_worklist(
                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
                                                 |exprs|::ExpressionNode::Call { value } -> {
-                                                    push_expr_handle_span(tables, value.arguments, stack, typed);
-                                                    match |rside|::overloaded(resolved, resolved.expr_syms[slot]) {
-                                                        true -> {},
-                                                        false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed)
-                                                    };
-                                                    match value.target_is_static && resolved.expr_syms[slot] != |rside|::SYMBOL_NONE {
-                                                        true -> {},
-                                                        false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed)
-                                                    };
+                                                    match resolved.call_routes[slot] == |rside|::CALL_ROOT_PATH || resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                                                        true -> {
+                                                            let at: u64 = value.arguments.start.arena_index as u64;
+                                                            match at > 0 && value.arguments.count == 3 && at + 2 <= (tables.expressions.handle_count as u64)
+                                                                    && at + 2 <= tables.expressions.expression_handles.length {
+                                                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                                                true -> {
+                                                                    match resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                                                                        true ->
+                                                                            push_expr_work(
+                                                                                stack,
+                                                                                WORK_EXPR_EXPAND,
+                                                                                tables.expressions.expression_handles[at + 1],
+                                                                                0,
+                                                                                0,
+                                                                                typed
+                                                                            ),
+                                                                        false -> {}
+                                                                    };
+                                                                    push_expr_work(
+                                                                        stack,
+                                                                        WORK_EXPR_EXPAND,
+                                                                        tables.expressions.expression_handles[at - 1],
+                                                                        0,
+                                                                        0,
+                                                                        typed
+                                                                    );
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            push_expr_handle_span(tables, value.arguments, stack, typed);
+                                                            match |rside|::overloaded(resolved, resolved.expr_syms[slot]) {
+                                                                true -> {},
+                                                                false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed)
+                                                            };
+                                                            match value.target_is_static && resolved.expr_syms[slot] != |rside|::SYMBOL_NONE {
+                                                                true -> {},
+                                                                false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed)
+                                                            };
+                                                        }
+                                                    }
                                                 },
                                                 |exprs|::ExpressionNode::Member { value } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed),

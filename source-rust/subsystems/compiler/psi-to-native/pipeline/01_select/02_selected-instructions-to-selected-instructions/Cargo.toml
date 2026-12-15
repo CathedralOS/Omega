@@ -8,6 +8,7 @@ version.workspace = true
 path = "optimize_selected_instructions.rs"
 
 [features]
+schedule-research = []
 dag-bytes = []
 dag-profile = []
 dag-trial = []

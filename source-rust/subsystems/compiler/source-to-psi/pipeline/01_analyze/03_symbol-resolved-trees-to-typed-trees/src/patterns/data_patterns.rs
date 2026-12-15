@@ -452,8 +452,67 @@ fn no_rest(
     .with_source_span(at)
 }
 
-/// The rows of a case-headed `let` pattern (`let Shape::Circle { radius } = s;`),
-/// each naming one declared payload field of that case.
+/// Resolve an already selected variant to the payload roster shared by
+/// local decomposition, match arms and transition dispatch.
+pub(crate) fn selected_case<'program>(
+    program: &'program resolved::SymbolResolvedTrees,
+    symbol: symbols::SymbolHandle,
+    name: &str,
+    at: SourceSpan,
+) -> Result<CasePattern<'program>, Diagnostic> {
+    let refused = |kind: TypingRefusalKind, message: String| {
+        Err(Diagnostic::error(message)
+            .with_refusal_kind(kind)
+            .with_source_span(at))
+    };
+    let mut found = None;
+    let parent = program.symbols.get(symbol).parent;
+    if let Some(definition) = program.data_definitions.unique_by_symbol(parent) {
+        for member in program.data_members(definition.members) {
+            if let DataMember::Variant(variant) = member
+                && variant.symbol == symbol
+                && found.replace((definition, variant)).is_some()
+            {
+                return refused(
+                    TypingRefusalKind::PatternHeadNotRecord,
+                    format!("`{name}` resolves to more than one case declaration"),
+                );
+            }
+        }
+    }
+    if found.is_none() {
+        for definition in &program.data_definitions {
+            for member in program.data_members(definition.members) {
+                if let DataMember::Variant(variant) = member
+                    && variant.symbol == symbol
+                    && found.replace((definition, variant)).is_some()
+                {
+                    return refused(
+                        TypingRefusalKind::PatternHeadNotRecord,
+                        format!("`{name}` resolves to more than one case declaration"),
+                    );
+                }
+            }
+        }
+    }
+    let Some((sum, variant)) = found else {
+        return refused(
+            TypingRefusalKind::PatternHeadNotRecord,
+            format!("`{name}` does not name a declared sum case"),
+        );
+    };
+    let fields = program
+        .data_payload_fields(variant.payload)
+        .iter()
+        .collect();
+    Ok(CasePattern {
+        sum,
+        variant,
+        fields,
+    })
+}
+
+/// Resolve each written field within the selected case only.
 pub(crate) fn case_field_rows<'program>(
     expressions: &ExpressionTable,
     subject: ExpressionHandle,
@@ -563,53 +622,11 @@ pub(crate) fn check_head<'program>(
             .with_source_span(at))
     };
     if symbol.is_valid() && program.symbols.get(symbol).kind == symbols::SymbolKind::Variant {
-        let mut found = None;
-        let parent = program.symbols.get(symbol).parent;
-        if let Some(definition) = program.data_definitions.unique_by_symbol(parent) {
-            for member in program.data_members(definition.members) {
-                if let DataMember::Variant(variant) = member
-                    && variant.symbol == symbol
-                    && found.replace((definition, variant)).is_some()
-                {
-                    return refused(
-                        TypingRefusalKind::PatternHeadNotRecord,
-                        format!("`{name}` resolves to more than one case declaration"),
-                    );
-                }
-            }
-        }
-        if found.is_none() {
-            for definition in &program.data_definitions {
-                for member in program.data_members(definition.members) {
-                    if let DataMember::Variant(variant) = member
-                        && variant.symbol == symbol
-                        && found.replace((definition, variant)).is_some()
-                    {
-                        return refused(
-                            TypingRefusalKind::PatternHeadNotRecord,
-                            format!("`{name}` resolves to more than one case declaration"),
-                        );
-                    }
-                }
-            }
-        }
-        let Some((sum, variant)) = found else {
-            return refused(
-                TypingRefusalKind::PatternHeadNotRecord,
-                format!("`{name}` does not name a declared sum case"),
-            );
-        };
-        let fields = program
-            .data_payload_fields(variant.payload)
-            .iter()
-            .collect();
+        let case = selected_case(program, symbol, name, at)?;
+        let sum = case.sum;
         return match subject_record(program, expressions, subject) {
             Err(NoRecord::Sum(actual)) if actual.symbol == sum.symbol => {
-                Ok(PatternHead::Case(CasePattern {
-                    sum,
-                    variant,
-                    fields,
-                }))
+                Ok(PatternHead::Case(case))
             }
             Err(NoRecord::Sum(actual)) => {
                 let shown = shown(expressions, subject);
@@ -644,11 +661,7 @@ pub(crate) fn check_head<'program>(
                     ),
                 )
             }
-            Err(NoRecord::UnknownType) => Ok(PatternHead::Case(CasePattern {
-                sum,
-                variant,
-                fields,
-            })),
+            Err(NoRecord::UnknownType) => Ok(PatternHead::Case(case)),
         };
     }
     let definition = program.data_definitions.by_symbol(symbol);

@@ -306,6 +306,26 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::UnsupportedEntry);
 }
 
+public machine test_checked_signed_order_after_wrapping_update(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    let invalid: @[u8] = "machine below(value: i8, limit: bool) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, false) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(invalid, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::TypeRefused);
+}
+
 public machine test_checked_local_store_reaches_native_publication(
     buffers: @mutable SourceToNativeTestBuffers
 )

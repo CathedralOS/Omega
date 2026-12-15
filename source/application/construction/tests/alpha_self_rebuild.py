@@ -692,6 +692,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
             assert nat_code == val and nat_out == b""
 
         verify_entry_units(binary, gen2_exe)
+        verify_file_calls(binary, gen2_exe)
         verify_expression_types(binary, gen2_exe)
 
         bad_type_pkt = encode_packet(
@@ -935,6 +936,123 @@ public machine main() -> u8 {
     )
 
 
+def check_resolution(
+    native: Path, rebuilt: Path, packet: bytes, status: int, value: int | None, case: str
+) -> None:
+    tapes = []
+    for compiler in (native, rebuilt):
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
+        assert not result.stderr and result.returncode == status, (case, compiler, result.returncode)
+        if status:
+            assert not result.stdout, (case, compiler)
+        else:
+            assert run_alpha_native(result.stdout) == (value, b""), (case, compiler)
+            tapes.append(result.stdout)
+    if tapes:
+        assert tapes[0] == tapes[1], case
+
+
+def verify_file_calls(native: Path, rebuilt: Path) -> None:
+    """Bind qualified calls to the named file in the caller's package scope."""
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
+    for suite in ("directory_aliases", "directory_members", "directory_layouts"):
+        for name, packet, outcome, expected in fixture_rows(directory / suite):
+            # These cases also require record literals or borrowed fixed arrays.
+            if name in ("copy-stem", "copy-alias", "shared-array-forward", "shared-array-wrong-extent"):
+                continue
+            status = 248 if outcome == "refuse" else 0
+            check_resolution(native, rebuilt, packet, status, expected if not status else None, name)
+
+    private = b"machine value() -> u8 { 42 }"
+    for imports, expression, status in (
+        ("use dir/api.omg;", "|api|::value()", 0),
+        ("use dir/api.omg as one; use dir/api.omg as two;",
+         "match |one|::value() == 42 { true -> |two|::value(), _ -> 0 }", 0),
+        ("use dir/api.omg;", "value()", 248),
+        ("use dir/api.omg;", "|wrong|::value()", 248),
+        ("use api.omg;", "|api|::value()", 248),
+        ("use dir/api.omg; use dir/api.omg;", "42", 248),
+        ("use dir/../api.omg;", "42", 250),
+        ("use dir/api;", "42", 250),
+        ("public use dir/api.omg;", "42", 250),
+        ("use dir/api. omg;", "42", 250),
+        ("use dir/a pi.omg as api;", "42", 250),
+        ("use dir/my-api.omg;", "42", 250),
+    ):
+        source = f"{imports} machine main() -> u8 {{ {expression} }}"
+        packet = encode_packet([("app", 0)], [], [
+            (0, "src/main.omg", source.encode()), (0, "dir/api.omg", private)
+        ], 0, "main")
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+    for path in ("dir/18446744073709551616.omg", "18446744073709551616/api.omg"):
+        source = f"use {path} as api; machine main() -> u8 {{ |api|::value() }}"
+        packet = encode_packet([("app", 0)], [], [
+            (0, "main.omg", source.encode()), (0, path, private)
+        ], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, path)
+
+    for count in (512, 513):
+        imports = "".join(f"use api.omg as file{i};\n" for i in range(count))
+        source = imports + "machine main() -> u8 { |file511|::value() }"
+        packet = encode_packet([("app", 0)], [], [
+            (0, "main.omg", source.encode()), (0, "api.omg", private)
+        ], 0, "main")
+        status = 0 if count == 512 else 252
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, f"{count} aliases")
+
+    packages = [("app", 0), ("vendor", 0)]
+    public = b"public " + private
+    # Moving the edge to the bridge package must hide it from the application.
+    for root, requester, provider, status in (
+        ("lib", 0, public, 0),
+        ("vendor", 0, public, 248),
+        ("lib", 2, public, 248),
+        ("lib", 0, private, 248),
+    ):
+        source = f"use {{{root}}}/dir/my-api.omg as api; machine main() -> u8 {{ |api|::value() }}".encode()
+        edges = [(0, 2, "bridge"), (requester, 1, "lib")]
+        packet = encode_packet(packages + [("bridge", 0)], edges, [
+            (0, "main.omg", source), (1, "dir/my-api.omg", provider),
+            (2, "bridge.omg", b"machine other() -> u8 { 7 }")
+        ], 0, "main")
+        case = f"root={root} requester={requester} provider={provider!r}"
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, case)
+
+    for target, root in ((0, "lib"), (1, "app"), (1, "1lib"), (1, "bad-root")):
+        source = b"machine main() -> u8 { 42 }"
+        if root in ("lib", "app"):
+            source = f"use {{{root}}}/api.omg; machine main() -> u8 {{ |api|::value() }}".encode()
+        packet = encode_packet(packages, [(0, target, root)], [
+            (0, "main.omg", source), (0, "api.omg", private), (1, "api.omg", public)
+        ], 0, "main")
+        check_resolution(native, rebuilt, packet, 248, None, f"target={target} root={root}")
+
+    for first, second in ((1, 2), (2, 1), (1, 1)):
+        source = b"use {lib}/api.omg; machine main() -> u8 { |api|::value() }"
+        packet = encode_packet(packages + [("other", 0)], [(0, first, "lib"), (0, second, "lib")], [
+            (0, "main.omg", source), (1, "api.omg", public),
+            (2, "api.omg", b"public machine value() -> u8 { 7 }")
+        ], 0, "main")
+        check_resolution(native, rebuilt, packet, 248, None, f"duplicate dependency root {first} {second}")
+
+    # The two imports use identical logical paths under different package roots.
+    source = b"""
+use dir/api.omg as sibling;
+use {lib}/dir/api.omg as external;
+machine main() -> u8 {
+    match |sibling|::value() == 7 { true -> |external|::value(), _ -> 1 }
+}
+"""
+    local = (0, "dir/api.omg", b"machine value() -> u8 { 7 }")
+    foreign = (1, "dir/api.omg", public)
+    for first, second in ((local, foreign), (foreign, local)):
+        packet = encode_packet(packages, [(0, 1, "lib")], [
+            (0, "main.omg", source), first, second
+        ], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, f"first owner={first[0]}")
+
+
 def verify_entry_units(native: Path, rebuilt: Path) -> None:
     """The selected packet row must define the top-level entry itself."""
     seven = b"machine main() -> u8 { 7 }"
@@ -952,22 +1070,12 @@ def verify_entry_units(native: Path, rebuilt: Path) -> None:
         (nested, answer, 0, 248, None),
         (seven + answer, helper, 0, 248, None),
         (parameter, helper, 0, 249, None),
-        (seven + b" machine caller() -> u8 { main() }", answer, 0, 248, None),
+        (seven + b" machine caller() -> u8 { main() }", answer, 0, 0, 7),
     ):
         packet = encode_packet([("app", 0)], [], [
             (0, "main.omg", first), (0, "other.omg", second)
         ], entry, "main")
-        tapes = []
-        for compiler in (native, rebuilt):
-            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
-            assert not result.stderr and result.returncode == status, (compiler, first, entry, result)
-            if status:
-                assert not result.stdout
-            else:
-                assert run_alpha_native(result.stdout) == (value, b"")
-                tapes.append(result.stdout)
-        if tapes:
-            assert tapes[0] == tapes[1]
+        check_resolution(native, rebuilt, packet, status, value, f"entry={entry} first={first!r}")
 
 
 def verify_shared_offsets(native: Path, rebuilt: Path) -> None:
@@ -1262,6 +1370,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         assert nat_code == 42 and nat_out == b""
 
         verify_entry_units(binary, g2_exe)
+        verify_file_calls(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)

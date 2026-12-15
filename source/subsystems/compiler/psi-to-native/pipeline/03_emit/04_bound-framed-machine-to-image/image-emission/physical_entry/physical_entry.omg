@@ -11,6 +11,7 @@ public const ERR_UNSUPPORTED_ARCH: u64 = 4u64;
 public const ERR_MISSING_PARENT_EXECUTION: u64 = 5u64;
 public const ERR_INVALID_TRANSITION_PROTOCOL: u64 = 6u64;
 public const ERR_MISSING_TRANSITION: u64 = 7u64;
+public const ERR_INVALID_SCOPES: u64 = 8u64;
 
 public const DEST_SAVED_STACK: u64 = 0u64;
 public const DEST_SAVED_ACCUMULATOR: u64 = 1u64;
@@ -231,10 +232,16 @@ machine is_aligned_offset(
     match alignment == 0u64 {
         true -> false,
         false -> {
-            let addr: U64Result = checked_add_u64(bss_address, offset);
-            match !addr.ok {
+            let mask: u64 = alignment - 1u64;
+            match (alignment & mask) != 0u64 {
                 true -> false,
-                false -> (addr.value % alignment) == 0u64
+                false -> {
+                    let addr: U64Result = checked_add_u64(bss_address, offset);
+                    match !addr.ok {
+                        true -> false,
+                        false -> (addr.value & mask) == 0u64
+                    }
+                }
             }
         }
     }
@@ -246,7 +253,11 @@ public machine validate_bss_alignment(
     partitions: PhysicalEntryPartitions,
     emitted_bss_bytes: u64
 ) -> bool {
-    partitions.end_offset == emitted_bss_bytes && is_aligned_offset(bss_address, partitions.saved_state_offset, alignment) && is_aligned_offset(
+    let saved_end: U64Result = checked_add_u64(partitions.saved_state_offset, 24u64);
+    let computed_end: U64Result = checked_add_u64(partitions.stack_offset, partitions.stack_byte_count);
+    let monotonic: bool = partitions.retained_start_offset <= partitions.saved_state_offset && saved_end.ok && saved_end.value <= partitions.stack_offset
+        && computed_end.ok && computed_end.value == partitions.end_offset;
+    monotonic && partitions.end_offset == emitted_bss_bytes && is_aligned_offset(bss_address, partitions.saved_state_offset, alignment) && is_aligned_offset(
         bss_address,
         partitions.stack_offset,
         alignment
@@ -458,6 +469,27 @@ machine verify_cpu_entries_loop(
     }
 }
 
+machine scopes_strictly_sorted(
+    scopes: @[ScopePair],
+    idx: u64
+) -> bool
+    requires idx <= scopes.length
+    terminates by scopes.length - idx
+{
+    match idx < scopes.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> scopes_strictly_sorted(scopes, 1u64),
+                false ->
+                    match scope_less(scopes[idx - 1u64], scopes[idx]) {
+                        false -> false,
+                        true -> scopes_strictly_sorted(scopes, idx + 1u64)
+                    }
+            }
+    }
+}
+
 public machine verify_installed_cpu_requirements(
     is_x86_64: bool,
     scopes: @[ScopePair],
@@ -468,29 +500,37 @@ public machine verify_installed_cpu_requirements(
         false ->
             match !is_x86_64 {
                 true -> CpuRequirementResult { status: ERR_UNSUPPORTED_ARCH, requirement: CPU_NONE },
-                false -> {
-                    let final_state: CpuScanState = verify_cpu_entries_loop(
-                        scopes,
-                        entries,
-                        0u64,
-                        CpuScanState {
-                            status: STATUS_OK,
-                            observed_mask: 0u64,
-                            remaining: scopes.length
-                        }
-                    );
-                    match final_state.status != STATUS_OK {
-                        true -> CpuRequirementResult { status: final_state.status, requirement: CPU_NONE },
+                false ->
+                    match scopes.length > 64u64 {
+                        true -> CpuRequirementResult { status: ERR_OVERFLOW, requirement: CPU_NONE },
                         false ->
-                            match final_state.remaining != 0u64 {
-                                true -> CpuRequirementResult { status: ERR_MISSING_TRANSITION, requirement: CPU_NONE },
-                                false -> CpuRequirementResult {
-                                        status: STATUS_OK,
-                                        requirement: CPU_X86_LONG_MODE_CPL0_WITHOUT_CET
+                            match !scopes_strictly_sorted(scopes, 0u64) {
+                                true -> CpuRequirementResult { status: ERR_INVALID_SCOPES, requirement: CPU_NONE },
+                                false -> {
+                                    let final_state: CpuScanState = verify_cpu_entries_loop(
+                                        scopes,
+                                        entries,
+                                        0u64,
+                                        CpuScanState {
+                                            status: STATUS_OK,
+                                            observed_mask: 0u64,
+                                            remaining: scopes.length
+                                        }
+                                    );
+                                    match final_state.status != STATUS_OK {
+                                        true -> CpuRequirementResult { status: final_state.status, requirement: CPU_NONE },
+                                        false ->
+                                            match final_state.remaining != 0u64 {
+                                                true -> CpuRequirementResult { status: ERR_MISSING_TRANSITION, requirement: CPU_NONE },
+                                                false -> CpuRequirementResult {
+                                                        status: STATUS_OK,
+                                                        requirement: CPU_X86_LONG_MODE_CPL0_WITHOUT_CET
+                                                    }
+                                            }
                                     }
+                                }
                             }
                     }
-                }
             }
     }
 }

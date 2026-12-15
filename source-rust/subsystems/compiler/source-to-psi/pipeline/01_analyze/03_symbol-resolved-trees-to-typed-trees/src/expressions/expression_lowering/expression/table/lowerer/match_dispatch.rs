@@ -118,18 +118,37 @@ impl ExpressionTableLowerer<'_, '_> {
         let application_type =
             self.lower_application_type(pattern.application_type, pattern.head)?;
         let head = self.lower_value(pattern.head)?;
+        let case = expression_table(self.target_trees)
+            .name_path_node(head)
+            .map(|name| name.symbol)
+            .filter(|symbol| {
+                symbol.is_valid()
+                    && program.symbols.get(*symbol).kind == symbols::SymbolKind::Variant
+            });
         let written = self.source.match_fields(pattern.fields);
         let fields = if written.is_empty() {
             Vec::new()
         } else {
             let mut fields = Vec::with_capacity(written.len());
-            // A positional pattern's rows name no field. The
-            // subject's record gives each place its field here.
-            // The arm keeps its own `has_rest`, so a field only
-            // `..` covers gets no row.
-            let record = self.types_at(program, subject).record(subject)?;
-            let placed =
-                crate::patterns::data_patterns::field_rows(self.source, subject, written, record)?;
+            // A sum has no record roster. Its selected case owns the
+            // fields, even if an arm never reads the bound names.
+            let placed = if let Some(symbol) = case {
+                let payload = crate::patterns::data_patterns::selected_case(
+                    program,
+                    symbol,
+                    program.symbols.name(symbol),
+                    self.source.source_span(pattern.head),
+                )?;
+                Some(crate::patterns::data_patterns::case_field_rows(
+                    self.source,
+                    subject,
+                    written,
+                    &payload,
+                )?)
+            } else {
+                let record = self.types_at(program, subject).record(subject)?;
+                crate::patterns::data_patterns::field_rows(self.source, subject, written, record)?
+            };
             let written = if placed.is_some() { &[][..] } else { written };
             for row in placed
                 .into_iter()
@@ -186,13 +205,6 @@ impl ExpressionTableLowerer<'_, '_> {
                     pattern_head: head,
                 }))
         });
-        let case = expression_table(self.target_trees)
-            .name_path_node(head)
-            .map(|name| name.symbol)
-            .filter(|symbol| {
-                symbol.is_valid()
-                    && program.symbols.get(*symbol).kind == symbols::SymbolKind::Variant
-            });
         // structural_access.md: a case identity "must belong to the exact
         // selected sum type; matching case spellings in another type supply
         // no authority."

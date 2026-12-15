@@ -1,3 +1,4 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/type_source_batch.omg as type_batch;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
@@ -42,7 +43,10 @@ public machine test_namespace_calls_select_members_and_share_only_the_prelude()
     satisfies ModuleNamespaceTests::run
     crashes? Trap
 {
-    check(resolve("machine f() -> u32 { Kit :: value() } machine value() -> bool { false }data Shared {}public machine value() -> u32 { Kit::helper() } machine helper() -> u32 { 1u32 } machine accept(x: Shared) {}Kit", 71) in Result::Typed);
+    check(resolve(
+        "machine f() -> u32 { Kit :: value() } machine value() -> bool { false }data Shared {}public machine value() -> u32 { Kit::helper() } machine helper() -> u32 { 1u32 } machine accept(x: Shared) {}Kit",
+        71
+    ) in Result::Typed);
     check(resolve("machine f() -> u32 { Kit::value() }data Shared {}machine value() -> u32 { 1u32 }Kit", 35) in Result::Hidden);
     check(resolve("machine f() -> u32 { Kit::value() } machine value() -> u32 { 1u32 }data Shared {}public machine other() -> u32 { 1u32 }Kit", 67) in Result::Hidden);
     check(resolve("machine f() -> u32 { value() }data Shared {}public machine value() -> u32 { 1u32 }Kit", 30) in Result::Hidden);
@@ -68,7 +72,11 @@ machine resolve(
     let end: u64 = bytes.length - 3;
     let code: u64 = split +| 14;
     check(split <= code && code - split == 14 && code <= end);
-    let files: [|custody|::SourceFile; 3] = [file(0, 0, split), file(1, split, 14), file(2, code, end - code)];
+    let files: [|custody|::SourceFile; 3] = [
+        file(0, 0, split),
+        file(1, split, 14),
+        file(2, code, end - code)
+    ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, namespace_count: 1, .. };
     selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: end, name_end: bytes.length };
@@ -107,16 +115,16 @@ machine resolve(
         },
         |resolve_batch|::ModuleResult::Complete -> {
             transition |type_batch|::type_with_entry(
-                entry,
-                @pages[0].parsed.roots,
-                @first,
-                bytes,
-                @pages[1..],
-                @bindings[..],
-                @mutable symbols,
-                @mutable typed,
-                @mutable output[..]
-            ) {
+                    entry,
+                    @pages[0].parsed.roots,
+                    @first,
+                    bytes,
+                    @pages[1..],
+                    @bindings[..],
+                    @mutable symbols,
+                    @mutable typed,
+                    @mutable output[..]
+                ) {
                 |type_batch|::ModuleResult::Complete -> Result::Typed,
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
                     check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
@@ -131,4 +139,84 @@ machine resolve(
             crash Trap;
         }
     }
+}
+
+// A file alias gives the caller a route to a declaration. The imported
+// page itself receives the shared vocabulary only in the Build scope.
+public machine test_build_imports_see_prelude_declarations_but_not_entry_names()
+    satisfies ModuleNamespaceTests::run
+    crashes? Trap
+{
+    let selected: @[u8] = "use {omega}/build/dependency.omg; data Secret {} machine invoke(value: Source) { |dependency|::from_source(value); }public data Source {}public machine from_source(value: Source) {}";
+    check_import(selected, |provenance|::DEP_SCOPE_BUILD, true);
+    check_import(selected, |provenance|::DEP_SCOPE_PRODUCT, false);
+    check_import(
+        "use {omega}/build/dependency.omg; data Secret {} machine invoke(value: Source) { |dependency|::from_source(value); }public data Source {}public machine from_source(value: Secret) {}",
+        |provenance|::DEP_SCOPE_BUILD,
+        false
+    );
+}
+
+machine check_import(
+    bytes: @[u8],
+    scope: u8,
+    accepted: bool
+)
+    requires bytes.length >= 116
+    crashes? Trap
+{
+    check(bytes.length == 181);
+    let entry: @[u8] = @bytes[..116];
+    mutable files: [|custody|::SourceFile; 3] = [
+        file(0, 0, entry.length),
+        file(1, entry.length, 21),
+        file(2, 137, 44)
+    ];
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = scope;
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[2].dependency_scope = scope;
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 2 }];
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            |sources|::SourceRoots { shared_count: 1, .. },
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Complete -> {
+            check(accepted && bindings[1].module_scope > |side|::ROOT_SYMBOL);
+            check(bindings[0].root_syms[0] != 0 && bindings[1].type_syms[0] == bindings[0].root_syms[0]);
+            mutable typed: |types|::TypedSyntaxSideTable;
+            mutable output: [|type_batch|::TypedPage; 3];
+            check(|type_batch|::type_with_entry(
+                entry,
+                @pages[0].parsed.roots,
+                @first,
+                bytes,
+                @pages[1..],
+                @bindings[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output[..]
+            ) in |type_batch|::ModuleResult::Complete);
+        },
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(!accepted && source_id == 2 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+        _ -> {
+            crash Trap;
+        }
+    };
 }

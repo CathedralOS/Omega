@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -50,6 +49,26 @@ public machine test_partitions_and_rel32_fixups()
     assert_true(|pe|::validate_bss_alignment(0x40000u64, 16u64, res.partitions, 1072u64));
     assert_true(!|pe|::validate_bss_alignment(0x40008u64, 16u64, res.partitions, 1072u64));
     assert_true(!|pe|::validate_bss_alignment(0x40000u64, 16u64, res.partitions, 1088u64));
+
+    // Non-power-of-two alignment rejects even when offsets are multiples of alignment.
+    let non_pow2_parts: |pe|::PhysicalEntryPartitions = |pe|::PhysicalEntryPartitions {
+        retained_start_offset: 0u64,
+        saved_state_offset: 12u64,
+        stack_offset: 36u64,
+        stack_byte_count: 24u64,
+        end_offset: 60u64
+    };
+    assert_true(!|pe|::validate_bss_alignment(120u64, 12u64, non_pow2_parts, 60u64));
+
+    // Overlapping saved_state and stack partitions reject even when aligned.
+    let overlapping_parts: |pe|::PhysicalEntryPartitions = |pe|::PhysicalEntryPartitions {
+        retained_start_offset: 0u64,
+        saved_state_offset: 16u64,
+        stack_offset: 32u64,
+        stack_byte_count: 64u64,
+        end_offset: 96u64
+    };
+    assert_true(!|pe|::validate_bss_alignment(0x40000u64, 16u64, overlapping_parts, 96u64));
 
     // Non-power-of-two alignment rejects.
     let bad_align: |pe|::PartitionsResult = |pe|::derive_physical_entry_partitions(0u64, 12u64, 64u64, 64u64);
@@ -145,4 +164,22 @@ public machine test_installed_cpu_scope_coverage()
     ];
     let proto_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_bad_proto[..]);
     assert_true(proto_res.status == |pe|::ERR_INVALID_TRANSITION_PROTOCOL);
+
+    // Unsorted or duplicate scopes fail closed with ERR_INVALID_SCOPES.
+    let unsorted_scopes: [|pe|::ScopePair; 2] = [
+        |pe|::ScopePair { machine_id: 3u64, operation_id: 2u64 },
+        |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 }
+    ];
+    assert_true(|pe|::verify_installed_cpu_requirements(true, @unsorted_scopes[..], @entries_ok[..]).status == |pe|::ERR_INVALID_SCOPES);
+
+    let dup_scopes: [|pe|::ScopePair; 2] = [
+        |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
+        |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 }
+    ];
+    assert_true(|pe|::verify_installed_cpu_requirements(true, @dup_scopes[..], @entries_ok[..]).status == |pe|::ERR_INVALID_SCOPES);
+
+    // More than 64 scopes fail closed upfront with ERR_OVERFLOW.
+    mutable too_many_scopes: [|pe|::ScopePair; 65];
+    let overflow_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @too_many_scopes[..], @entries_ok[..]);
+    assert_true(overflow_res.status == |pe|::ERR_OVERFLOW);
 }

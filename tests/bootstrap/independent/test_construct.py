@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import posixpath
+import re
 import subprocess
 import tempfile
 import struct
@@ -170,6 +172,7 @@ class ConstructionInputTests(unittest.TestCase):
                 self.assertNotIn('source/application/ocreq/main.omg', members)
                 self.assertEqual('source/foundation/wire/codec.omg' in members, product_cli)
                 if product_cli:
+                    self.check_hosted_path_edges(packet, manifest, buffer)
                     self.assertNotIn('source/application/product.omg', members)
                     # A nested build.omg would hide the command handlers from the CLI package.
                     self.assertIn('source/application/commands/build_command.omg', members)
@@ -196,6 +199,31 @@ class ConstructionInputTests(unittest.TestCase):
                         (construct.ROOT / supplier['root'] / path).read_bytes()).hexdigest())
                     self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
                                     (supplier['role'] == 1 and path == 'defaults/build.omg'))
+
+    def check_hosted_path_edges(self, packet, manifest, buffer):
+        # The hosted graph is explicit. Check the literal registrations in
+        # the captured Build files without evaluating a Build on the host.
+        registration = re.compile(
+            rb'(?m)^[ \t]*(?:_|let\s+\w+\s*:\s*DependencyRegistration)\s*=\s*'
+            rb'Build::dependency\(\s*builder,\s*\|dependency\|::from_source\(\s*'
+            rb'Source::Path\s*\{\s*location:\s*"([^"]+)"')
+        packages = manifest['packages']
+        roots = {package['root']: index for index, package in enumerate(packages)}
+        package_count, edge_count = struct.unpack_from('<II', packet, 8)
+        first = 40 + 12 * package_count
+        rows = struct.iter_unpack('<4I', packet[first:first + 16 * edge_count])
+        edges = {(owner, target, buffer[start:end].decode()) for owner, target, start, end in rows}
+        for row in manifest['build_units']:
+            owner = row['supplier']
+            root = packages[owner]['root']
+            source = buffer[row['source_start']:row['source_end']]
+            for location in registration.findall(source):
+                path = posixpath.normpath(posixpath.join(root, location.decode()))
+                with self.subTest(requester=root, dependency=path):
+                    self.assertTrue(path in roots, f'{root} missing dependency package {path}')
+                    target = roots[path]
+                    name = packages[target]['name']
+                    self.assertTrue((owner, target, name) in edges, f'{root} missing direct edge to {name}')
 
     def test_replay_checks_the_encoded_package_and_edge_rows(self):
         packet, manifest = construct.compiler_input(True)

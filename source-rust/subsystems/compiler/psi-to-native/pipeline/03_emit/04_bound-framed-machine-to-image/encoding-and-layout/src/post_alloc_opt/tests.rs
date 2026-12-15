@@ -2328,6 +2328,14 @@ fn forward_stack_lanes_crosses_only_disjoint_copy_stores() {
         assert_eq!(rows[7].bytes, store);
         if forward {
             assert_eq!(rows[8].bytes, [0xc4, 0xe3, 0x6d, 0x18, 0xc3, 1]);
+        } else if base == 0x40 {
+            // Unknown destination: both halves must still come from memory.
+            assert_eq!(
+                rows[8].bytes,
+                [
+                    0xc5, 0xf8, 0x10, 0x42, 32, 0xc4, 0xe3, 0x7d, 0x18, 0x42, 48, 1
+                ]
+            );
         } else {
             assert_eq!(rows[8].bytes, original[8]);
         }
@@ -2341,5 +2349,106 @@ fn forward_stack_lanes_crosses_only_disjoint_copy_stores() {
         assert!(!super::x86_peephole::forward_stack_lanes(
             &mut fragment.blocks[0].instructions
         ));
+    }
+}
+
+#[test]
+fn stack_lane_setup_may_cross_simd_only_before_the_first_store() {
+    let lea = &[0x48, 0x8d, 0x14, 0x24][..]; // rdx = rsp
+    let extract = &[0xc4, 0xe3, 0x7d, 0x19, 0xc0, 1][..]; // vextractf128 xmm0,ymm0,1
+    let low = &[0xc5, 0xf8, 0x11, 4, 0x24][..];
+    let high = &[0xc5, 0xf8, 0x11, 0x4c, 0x24, 16][..];
+    let load = &[0xc5, 0xfc, 0x10, 2][..];
+    let mut fragment = make_x86_single_block_fragment(&[lea, extract, low, high, load]);
+    let rows = &mut fragment.blocks[0].instructions;
+    assert!(super::x86_peephole::forward_stack_lanes(rows));
+    assert_eq!(rows[1].bytes, extract);
+    assert_eq!(rows[4].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
+
+    for insns in [
+        [lea, low, extract, high, load],
+        [lea, low, high, extract, load],
+        [lea, &[0xc5, 0xf9, 0x7e, 0xc2], low, high, load], // vmovd edx,xmm0
+        [lea, &[0x48, 0x89, 0xca], low, high, load],       // mov rdx,rcx
+        [lea, &[0x48, 0x83, 0xec, 0x10], low, high, load], // sub rsp,16
+        [lea, &[0xc5, 0xf8, 0x10, 0xc0, 0x90], low, high, load], // compound span
+    ] {
+        let mut fragment = make_x86_single_block_fragment(&insns);
+        assert!(!super::x86_peephole::forward_stack_lanes(
+            &mut fragment.blocks[0].instructions
+        ));
+    }
+}
+
+#[test]
+fn split_stack_reload_keeps_extended_registers_and_checks_disp8() {
+    let mut insns: Vec<&[u8]> = vec![&[0x4c, 0x8d, 0x24, 0x24]]; // lea r12,[rsp]
+    let stores: Vec<_> = (0..10)
+        .map(|i| [0xc5, 0xf8, 0x11, 0x84, 0x24, i * 16, 0, 0, 0])
+        .collect();
+    for store in &stores {
+        insns.push(store);
+    }
+    insns.extend_from_slice(&[
+        &[0xc4, 0xc1, 0x7c, 0x10, 0x0c, 0x24], // ymm1 <- [r12]
+        &[0xc5, 0xfc, 0x11, 0x08],             // [rax] <- ymm1, unknown alias
+    ]);
+    for disp in [32, 112] {
+        let load = [0xc4, 0x41, 0x7c, 0x10, 0x54, 0x24, disp]; // ymm10 <- [r12+disp]
+        let mut sequence = insns.clone();
+        sequence.push(&load);
+        let mut fragment = make_x86_single_block_fragment(&sequence);
+        let rows = &mut fragment.blocks[0].instructions;
+        assert!(super::x86_peephole::forward_stack_lanes(rows));
+        let reload = &rows.last().unwrap().bytes;
+        if disp == 32 {
+            assert_eq!(
+                reload.as_slice(),
+                [
+                    0xc4, 0x41, 0x78, 0x10, 0x54, 0x24, 32, 0xc4, 0x43, 0x2d, 0x18, 0x54, 0x24, 48,
+                    1,
+                ]
+            );
+        } else {
+            assert_eq!(reload.as_slice(), load);
+        }
+    }
+}
+
+#[test]
+fn stack_copies_with_interleaved_addresses_split_both_reloads() {
+    let mut insns: Vec<&[u8]> = vec![
+        &[0x48, 0x8d, 0x14, 0x24],     // rdx = rsp
+        &[0x48, 0x8d, 0x4c, 0x24, 64], // rcx = rsp+64
+    ];
+    let stores: Vec<_> = (0..8)
+        .map(|i| [0xc5, 0xf8, 0x11, 0x44, 0x24, i * 16])
+        .collect();
+    for (group, base) in [2, 1].into_iter().enumerate() {
+        for store in &stores[group * 4..group * 4 + 4] {
+            insns.push(store);
+        }
+        insns.push(if base == 2 {
+            &[0xc5, 0xfc, 0x10, 2]
+        } else {
+            &[0xc5, 0xfc, 0x10, 1]
+        });
+        insns.push(&[0xc5, 0xfc, 0x11, 0]);
+        insns.push(if base == 2 {
+            &[0xc5, 0xfc, 0x10, 0x42, 32]
+        } else {
+            &[0xc5, 0xfc, 0x10, 0x41, 32]
+        });
+    }
+    let mut fragment = make_x86_single_block_fragment(&insns);
+    let rows = &mut fragment.blocks[0].instructions;
+    assert!(super::x86_peephole::forward_stack_lanes(rows));
+    for (index, operand) in [(8, 0x42), (15, 0x41)] {
+        assert_eq!(
+            rows[index].bytes,
+            [
+                0xc5, 0xf8, 0x10, operand, 32, 0xc4, 0xe3, 0x7d, 0x18, operand, 48, 1
+            ]
+        );
     }
 }

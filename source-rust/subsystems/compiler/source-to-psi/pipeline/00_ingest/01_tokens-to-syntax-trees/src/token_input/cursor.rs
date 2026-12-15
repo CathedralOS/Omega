@@ -180,7 +180,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     /// Borrow exactly the first `count` raw tokens, without trailing trivia.
     pub(crate) fn raw_prefix_text(self, count: usize) -> &'tokens str {
         assert!(count <= self.len());
-        self.text_before(self.start + count as u32)
+        let span = self.raw_span_before(self.start + count as u32);
+        &self.stream.source_text()[span.start..span.end]
     }
 
     pub(crate) fn after_raw_prefix(self, count: usize) -> Self {
@@ -188,17 +189,21 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         self.advanced_range(self.start + count as u32, self.end)
     }
 
-    fn text_before(self, end: u32) -> &'tokens str {
+    fn raw_span_before(self, end: u32) -> Span {
         debug_assert!(end >= self.start && end <= self.end);
         let starts = self.stream.starts();
         let byte_start = starts[self.start as usize] as usize;
         let byte_end = starts[end as usize] as usize;
-        &self.stream.source_text()[byte_start..byte_end]
+        Span::new(byte_start, byte_end)
     }
 
-    #[inline(always)]
-    pub(crate) fn consumed_text_until(self, rest: Self) -> String {
-        self.text_before(rest.start).to_owned()
+    /// Cast labels include all consumed trivia up to the next grammar token.
+    pub(crate) fn cast_label_until(self, rest: Self) -> Identifier {
+        debug_assert_eq!(self.source_id, rest.source_id);
+        self.identifier_at(SourceSpan::new(
+            self.source_id,
+            self.raw_span_before(rest.start),
+        ))
     }
 
     #[inline(always)]

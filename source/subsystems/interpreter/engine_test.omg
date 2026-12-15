@@ -1955,6 +1955,12 @@ machine write_word_suffix(
     _ = |wire|::write_id(writer, buffer, 4u64);
     _ = |wire|::write_id(writer, buffer, 981u64);
     write_op_trailer(writer, buffer);
+    // Bind the narrowed view to a local before converting its representation.
+    write_op_header_struct(writer, buffer, 615u64, 8u64, 33u64);
+    _ = |wire|::write_u8(writer, buffer, 84u8);
+    _ = |wire|::write_id(writer, buffer, 3u64);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    write_op_trailer(writer, buffer);
 }
 
 machine write_word_field(
@@ -2170,8 +2176,8 @@ machine run_scalar_representation(
         10u64,
         match {
             wrapped -> 13u32,
-            copy_element -> 12u32,
-            suffix || nested -> 11u32,
+            copy_element || suffix -> 12u32,
+            nested -> 11u32,
             _ -> 9u32
         }
     );
@@ -2229,9 +2235,10 @@ machine run_scalar_representation(
     write_whole_struct_arg(
         @mutable writer,
         @mutable bufs.semantic[..],
-        match suffix || nested {
-            true -> 3u64,
-            false -> 1u64
+        match {
+            suffix -> 8u64,
+            nested -> 3u64,
+            _ -> 1u64
         },
         2u8
     );
@@ -2327,13 +2334,19 @@ public machine test_projected_representation(
     require_ok(is_malformed(run_scalar_representation(bufs, absent, scalar_u32_type(), 1u64, scalar_u32_type())));
     require_ok(is_malformed(run_scalar_representation(bufs, past_end, scalar_u32_type(), 0u64, scalar_u32_type())));
     let copied: WordSource = WordSource::Projected { array: false, member: 2u32, copy_element: true };
-    let event: |eng|::RunEvent = run_scalar_representation(bufs, copied, scalar_u32_type(), 1u64, scalar_u32_type());
-    require_ok(
-        match event {
-            |eng|::RunEvent::Unavailable -> true,
-            _ -> false
-        }
-    );
+    require_ok(is_complete_unit(run_scalar_representation(bufs, copied, scalar_u32_type(), 1u64, scalar_u32_type())));
+    let record: |st|::PlaceBinding = bufs.vm.place_bindings[4u64];
+    require_ok(record.root_id != bufs.vm.place_bindings[3u64].root_id);
+    let low: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, record.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9u64));
+    let high: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, record.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2u64));
+    require_ok(low.found && low.val.lo == 0x01234567u64 && high.found && high.val.lo == 0x89abcdefu64);
+    let pair: WordSource = WordSource::Projected { array: true, member: 1u32, copy_element: true };
+    require_ok(is_complete_unit(run_scalar_representation(bufs, pair, scalar_u32_type(), 0u64, scalar_u32_type())));
+    let array: |st|::PlaceBinding = bufs.vm.place_bindings[4u64];
+    let second: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, array.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1u64));
+    require_ok(array.len == 2u64 && second.found && second.val.lo == 0x01234567u64);
+    require_ok(is_malformed(run_scalar_representation(bufs, copied, scalar_u32_type(), 2u64, scalar_u32_type())));
+    require_ok(!|st|::frame_get_place(@bufs.vm, 7u64).found);
 }
 
 public machine test_nested_field_representation(

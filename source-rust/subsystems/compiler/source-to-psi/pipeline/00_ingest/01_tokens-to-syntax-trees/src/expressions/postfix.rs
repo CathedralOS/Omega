@@ -121,13 +121,12 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     }
     let target_start = input;
     let (target_type, rest) = parse_cast_target_type_reference_handle(syntax_trees, input)?;
-    let target_label_text = target_start.consumed_text_until(rest);
     let mut target_label = HandleSpan::empty();
     syntax_trees
         .expressions
         .append_identifier_path_member_to_span(
             &mut target_label,
-            Identifier::generated(target_label_text),
+            target_start.cast_label_until(rest),
         );
     input = rest;
     let mut semantic_domain = arena::HandleSpan::empty();
@@ -224,13 +223,12 @@ fn parse_cast_entries<'tokens, 'source>(
             .append_identifier_path_member_to_span(&mut semantic_domain, domain_name);
         let (semantic_domain_arguments, rest) = parse_domain_argument_handles(syntax_trees, rest)?;
         input = rest;
-        let label_text = entry_start.consumed_text_until(input);
         let mut target_label = HandleSpan::empty();
         syntax_trees
             .expressions
             .append_identifier_path_member_to_span(
                 &mut target_label,
-                Identifier::generated(label_text),
+                entry_start.cast_label_until(input),
             );
         // Typing replaces this placeholder with the operand's carrier.
         let target_type = syntax_trees.type_references.insert_unit();
