@@ -112,11 +112,12 @@ pub(super) fn substitute_widths(
     Ok(())
 }
 
-/// Declaration copying and value substitution share the original operand slice.
+/// Declaration copying, call forwarding and value substitution share one lookup.
 /// Repeated parameters keep their first binding, even when its value is open.
 pub(super) struct ParameterBindings<'application> {
     operands: &'application [Operand],
     strictly_ordered: bool,
+    has_machine_parameters: bool,
 }
 
 impl<'application> ParameterBindings<'application> {
@@ -127,6 +128,19 @@ impl<'application> ParameterBindings<'application> {
         Self {
             operands,
             strictly_ordered,
+            has_machine_parameters: operands
+                .iter()
+                .any(|operand| matches!(operand.value, StaticMachineBindingValue::Machine(_))),
+        }
+    }
+
+    fn selected_machine(&self, parameter: SymbolHandle) -> Option<SymbolHandle> {
+        if !self.has_machine_parameters {
+            return None;
+        }
+        match &self.get(parameter)?.value {
+            StaticMachineBindingValue::Machine(machine) => Some(machine.symbol),
+            _ => None,
         }
     }
 
@@ -1060,13 +1074,11 @@ pub(super) fn substitute_record_receivers(
 fn static_arguments_need_replacement(
     program: &TypedTrees,
     arguments: &[StaticMachineArgument],
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
 ) -> bool {
     arguments.iter().any(|argument| {
         argument.authored_machine_application.is_valid()
-            || operands
-                .iter()
-                .any(|operand| operand.parameter == argument.symbol)
+            || bindings.get(argument.symbol).is_some()
             || (argument.type_reference.is_valid()
                 && matches!(
                     program
@@ -1090,15 +1102,12 @@ fn static_arguments_need_replacement(
 fn replace_static_arguments(
     program: &mut TypedTrees,
     arguments: &mut [StaticMachineArgument],
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
     substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
     for argument in arguments {
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
-        if let Some(operand) = operands
-            .iter()
-            .find(|operand| operand.parameter == argument.symbol)
-        {
+        if let Some(operand) = bindings.get(argument.symbol) {
             if matches!(
                 operand.value,
                 StaticMachineBindingValue::RuntimeValue { .. }
@@ -1143,7 +1152,7 @@ fn replace_static_arguments(
                 .type_reference_table
                 .type_reference(argument.type_reference)
         {
-            if let Some(literal) = substituted_const_int(program, expression, operands)? {
+            if let Some(literal) = substituted_const_int(program, expression, bindings.operands)? {
                 argument.type_reference = TypeReferenceHandle::invalid();
                 argument.const_literal = Some(literal);
                 argument.symbol = SymbolHandle::invalid();
@@ -1153,7 +1162,9 @@ fn replace_static_arguments(
                     .map_err(Stop::Defect)?;
                 continue;
             }
-            if let Some(folded) = substituted_const_aggregate(program, expression, operands)? {
+            if let Some(folded) =
+                substituted_const_aggregate(program, expression, bindings.operands)?
+            {
                 argument.symbol = SymbolHandle::invalid();
                 argument.path = Box::default();
                 argument.const_literal = None;
@@ -1164,7 +1175,7 @@ fn replace_static_arguments(
             }
         }
         if let Some(application) = &mut argument.application {
-            replace_static_arguments(program, &mut application.arguments, operands, substitutions)?;
+            replace_static_arguments(program, &mut application.arguments, bindings, substitutions)?;
             if application.member.is_valid() {
                 let mut member = std::mem::take(
                     program
@@ -1177,7 +1188,7 @@ fn replace_static_arguments(
                 let result = replace_static_arguments(
                     program,
                     std::slice::from_mut(&mut member),
-                    operands,
+                    bindings,
                     substitutions,
                 );
                 *program
@@ -1205,39 +1216,15 @@ pub(super) fn substitute_arguments(
     program: &mut TypedTrees,
     body: &CopiedCallableBody,
     holder: SymbolHandle,
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
     substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
-    let mut callables = operands
-        .iter()
-        .filter_map(|operand| match &operand.value {
-            StaticMachineBindingValue::Machine(argument) => {
-                Some((operand.parameter, argument.symbol))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if callables.len() > 1 && !callables.is_sorted_by_key(|(binder, _)| symbol_order(*binder)) {
-        callables.sort_unstable_by_key(|(binder, _)| symbol_order(*binder));
-    }
-    let selected_callable = |target| {
-        if callables.is_empty() {
-            return None;
-        }
-        if callables.len() == 1 {
-            return (callables[0].0 == target).then_some(callables[0].1);
-        }
-        callables
-            .binary_search_by_key(&symbol_order(target), |(binder, _)| symbol_order(*binder))
-            .ok()
-            .map(|position| callables[position].1)
-    };
     let mut applications = Vec::new();
     let mut substitute_call = |program: &mut TypedTrees, site: Site| -> Served<()> {
         let Some(call) = site.call(program) else {
             return Ok(());
         };
-        let (orig_target, call_application, raw_arguments, has_interrupt, callback_relation) =
+        let (original_target, call_application, raw_arguments, has_interrupt, callback_relation) =
             match call {
                 StaticArgumentCall::Expression(_, call) => (
                     call.target_symbol,
@@ -1254,21 +1241,20 @@ pub(super) fn substitute_arguments(
                     SymbolHandle::invalid(),
                 ),
             };
-        let replaced_arguments = if !raw_arguments.is_empty()
-            && static_arguments_need_replacement(program, raw_arguments, operands)
-        {
-            let mut arguments = raw_arguments.to_vec().into_boxed_slice();
-            replace_static_arguments(program, &mut arguments, operands, substitutions)?;
-            Some(arguments)
-        } else {
-            None
-        };
-        let target = if orig_target.is_valid() {
+        let replaced_arguments =
+            if static_arguments_need_replacement(program, raw_arguments, bindings) {
+                let mut arguments = raw_arguments.to_vec().into_boxed_slice();
+                replace_static_arguments(program, &mut arguments, bindings, substitutions)?;
+                Some(arguments)
+            } else {
+                None
+            };
+        let target = if original_target.is_valid() {
             program
-                .closed_requirement_application(orig_target)
-                .map_or(orig_target, |closed| closed.template)
+                .closed_requirement_application(original_target)
+                .map_or(original_target, |closed| closed.template)
         } else {
-            orig_target
+            original_target
         };
         let mut interrupt = if has_interrupt {
             match site {
@@ -1290,20 +1276,20 @@ pub(super) fn substitute_arguments(
             replace_static_arguments(
                 program,
                 std::slice::from_mut(&mut request.registrar),
-                operands,
+                bindings,
                 substitutions,
             )?;
             replace_static_arguments(
                 program,
                 std::slice::from_mut(&mut request.timer_slot),
-                operands,
+                bindings,
                 substitutions,
             )?;
         }
         if let Site::Expression(handle) = site
             && callback_relation.is_valid()
         {
-            if let Some(selected) = selected_callable(callback_relation) {
+            if let Some(selected) = bindings.selected_machine(callback_relation) {
                 let declaration = program
                     .unique_machine_by_entry_state_symbol(selected)
                     .map_or(selected, |(machine, _)| machine.symbol);
@@ -1315,8 +1301,8 @@ pub(super) fn substitute_arguments(
             }
             return Ok(());
         }
-        let rebound = selected_callable(target);
-        if replaced_arguments.is_some() || target != orig_target || rebound.is_some() {
+        let rebound = bindings.selected_machine(target);
+        if replaced_arguments.is_some() || target != original_target || rebound.is_some() {
             let call = site
                 .static_fields_mut(program)
                 .ok_or(Stop::Defect("a copied call lost its source occurrence"))?;
@@ -1375,7 +1361,7 @@ pub(super) fn substitute_arguments(
                         static_machine_parameter,
                         ..
                     } = program.statement_table.transition_target_mut(handle)
-                        && let Some(target) = selected_callable(path.symbol)
+                        && let Some(target) = bindings.selected_machine(path.symbol)
                     {
                         *static_machine_parameter = path.symbol;
                         path.symbol = target;
@@ -1386,35 +1372,30 @@ pub(super) fn substitute_arguments(
         }
     }
     for (application, rebound) in applications {
-        let app_args = program
+        let original_arguments = program
             .expression_table
             .static_machine_application_arguments(application);
-        let forwarded = if app_args.is_empty() {
-            Box::default()
+        // Save the caller's binder and position before replacing the arguments.
+        let forwarded = if bindings.has_machine_parameters {
+            original_arguments
+                .iter()
+                .enumerate()
+                .filter_map(|(position, argument)| {
+                    bindings.selected_machine(argument.symbol)?;
+                    Some((u32::try_from(position).ok()?, argument.symbol))
+                })
+                .collect::<Box<[_]>>()
         } else {
-            let forwarded = if callables.is_empty() {
-                Box::default()
-            } else {
-                app_args
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, argument)| {
-                        selected_callable(argument.symbol)?;
-                        Some((u32::try_from(position).ok()?, argument.symbol))
-                    })
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice()
-            };
-            if static_arguments_need_replacement(program, app_args, operands) {
-                let mut arguments = app_args.to_vec();
-                replace_static_arguments(program, &mut arguments, operands, substitutions)?;
-                program
-                    .expression_table
-                    .static_machine_application_arguments_mut(application)
-                    .swap_with_slice(&mut arguments);
-            }
-            forwarded
+            Box::default()
         };
+        if static_arguments_need_replacement(program, original_arguments, bindings) {
+            let mut arguments = original_arguments.to_vec();
+            replace_static_arguments(program, &mut arguments, bindings, substitutions)?;
+            program
+                .expression_table
+                .static_machine_application_arguments_mut(application)
+                .swap_with_slice(&mut arguments);
+        }
         let table = &mut program.expression_table;
         table.set_static_machine_application_bindings(application, &[]);
         let entry = table.static_machine_application_mut(application);
