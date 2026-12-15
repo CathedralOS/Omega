@@ -1,0 +1,123 @@
+use {syntax_trees_text}/identifiers.omg as ids;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/parse_source_batch.omg as batch;
+
+public trait ParseSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_selected_pages_keep_source_coordinates()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
+    let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
+    mutable selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
+    selected.flags[1] = true;
+    selected.flags[2] = true;
+    mutable pages: [|batch|::ParsedSource; 2];
+    match |batch|::parse_selected(@files[..], bytes, @selected, 9u32, @mutable pages[..]) {
+        |batch|::BatchResult::Complete { count } -> {
+            check(count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(pages[0].file.source_id.index == 1 && pages[1].file.source_id.index == 2);
+    check(pages[0].parsed.roots.count == 1 && pages[1].parsed.roots.count == 1);
+    match pages[0].parsed.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.path.count == 1 && declaration.path.start.arena_index == 1);
+            let entry: |ids|::Identifier = pages[0].parsed.roots.members[0];
+            check(entry.source_span.source_id == 1 && entry.source_span.span.start == 8 && entry.source_span.span.end == 13);
+            check(declaration.path.start.generation == 9);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match pages[1].parsed.roots.items[0] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Alias { definition } -> {
+                    check(definition.name.source_span.source_id == 2 && definition.name.source_span.span.start == 5);
+                    check(definition.name.source_gen == 10);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|batch|::parse_selected(@files[..], bytes, @selected, 1u32, @mutable pages[0..1]) in |batch|::BatchResult::PageCapacity);
+    check(|batch|::parse_selected(@files[..], bytes, @selected, 4294967295u32, @mutable pages[..]) in |batch|::BatchResult::PageCapacity);
+    selected.flag_len = 2;
+    check(|batch|::parse_selected(@files[..], bytes, @selected, 1u32, @mutable pages[..]) in |batch|::BatchResult::InvalidSource);
+}
+
+public machine test_batch_error_precedence_and_storage()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "module old/*";
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 10), file(1, 10, 2)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) {
+        |batch|::BatchResult::Refused { source_id, error } -> {
+            check(source_id == 1 && error in |syntax|::ParseResult::Lex);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    files[1] = file(1, 0, 10);
+    match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) {
+        |batch|::BatchResult::Refused { source_id, error } -> {
+            check(source_id == 0 && error in |syntax|::ParseResult::Parse);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    files[1] = file(1, 11, 2);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::InvalidSource);
+    files[1] = file(4294967296, 0, 1);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::InvalidSource);
+    check(|batch|::parse_selected(@files[0..0], bytes, @all, 0u32, @mutable pages[..]) in |batch|::BatchResult::PageCapacity);
+}
