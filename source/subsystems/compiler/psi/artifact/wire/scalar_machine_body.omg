@@ -1616,12 +1616,14 @@ machine owner(
     }
 }
 
+// Walk from the checked slot of the use. Only wire references to other
+// blocks need an ID lookup. The current slot already includes first_block.
 // Machine parameters are visible everywhere. In the use block, only
 // preceding operations are visible. In a strict dominator the entire block
 // has executed, including its block arguments and final operation.
 machine visible_type(
     table: @ScalarBlocks,
-    row: ScalarBlock,
+    block_slot: u64,
     params: @[ScalarValue],
     body: @ScalarBodyResult,
     ops: @[ScalarOperation],
@@ -1632,7 +1634,7 @@ machine visible_type(
     transition {
         id == 0 -> unknown_type(),
         input.tag != 0 -> input,
-        _ -> lookup(table, block_index(table, body, row.id, body.block_count), ops, at, id, body.block_count)
+        _ -> lookup(table, block_slot, ops, at, id, body.block_count)
     }
 
     machine lookup(
@@ -1683,7 +1685,7 @@ machine visible_type(
 machine check_transfer(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
-    row: ScalarBlock,
+    block_slot: u64,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
     arguments: @[u64],
@@ -1698,7 +1700,7 @@ machine check_transfer(
             target.param_count == successor.argument_count && target.first_param <= MAX_BLOCK_PARAMS && target.param_count <= MAX_BLOCK_PARAMS - target.first_param
                 && argument_types(
                 table,
-                row,
+                block_slot,
                 params,
                 body,
                 ops,
@@ -1819,19 +1821,21 @@ machine normalize_guard(
 
 machine valid_guards(
     table: @ScalarBlocks,
-    row: ScalarBlock,
+    block_slot: u64,
     params: @[ScalarValue],
     body: @ScalarBodyResult,
     ops: @[ScalarOperation],
     at: u64,
     guards: CrashGuards
-) -> bool {
-    let branch: BooleanGuard = branch_fact(table, body, row.id, body.block_count);
+) -> bool
+    requires block_slot < MAX_BLOCKS
+{
+    let branch: BooleanGuard = branch_fact(table, body, table.rows[block_slot].id, body.block_count);
     let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
-    branch.value != 0 && fact.value != 0 && is_boolean(visible_type(table, row, params, body, ops, at, guards.first.value)) && follows(
+    branch.value != 0 && fact.value != 0 && is_boolean(visible_type(table, block_slot, params, body, ops, at, guards.first.value)) && follows(
         fact,
         normalize_guard(ops, body.operation_count, guards.first)
-    ) && (guards.second.value == 0 || (is_boolean(visible_type(table, row, params, body, ops, at, guards.second.value)) && follows(
+    ) && (guards.second.value == 0 || (is_boolean(visible_type(table, block_slot, params, body, ops, at, guards.second.value)) && follows(
         fact,
         normalize_guard(ops, body.operation_count, guards.second)
     )))
@@ -1860,7 +1864,8 @@ machine check_values(
         index == body.block_count -> true,
         body.first_block >= MAX_BLOCKS || index >= MAX_BLOCKS - body.first_block -> false,
         _ -> {
-            let row: ScalarBlock = table.rows[body.first_block + index];
+            let block_slot: u64 = body.first_block + index;
+            let row: ScalarBlock = table.rows[block_slot];
             let start: u64 = row.first_op;
             let size: u64 = row.op_count;
             transition start <= ops.length && size <= ops.length - start {
@@ -1868,34 +1873,35 @@ machine check_values(
                 _ -> {
                     let at: u64 = start + size;
                     let unique: bool = block_index(table, body, row.id, index) == MAX_BLOCKS;
-                    let valid_rows: bool = valid_parameters(table, body, params, ops, row, row.param_count) && valid_ops(
+                    let valid_rows: bool = valid_parameters(table, body, params, ops, row.first_param, row.param_count) && valid_ops(
                         table,
                         body,
                         params,
                         ops,
-                        row,
+                        block_slot,
                         row.first_op,
                         row.op_count
                     );
-                    let guards: CrashGuards = table.guards[body.first_block + index];
+                    let guards: CrashGuards = table.guards[block_slot];
                     let valid: bool = match row.exit {
                         ScalarExit::ReturnUnit { edge as _ } -> body.result.id == 0,
-                        ScalarExit::Return { edge as _, value } -> same_type(visible_type(table, row, params, body, ops, at, value), body.result.scalar_type),
-                        ScalarExit::Jump { successor } -> check_transfer(table, body, row, params, ops, arguments, at, successor),
+                        ScalarExit::Return { edge as _, value } ->
+                            same_type(visible_type(table, block_slot, params, body, ops, at, value), body.result.scalar_type),
+                        ScalarExit::Jump { successor } -> check_transfer(table, body, block_slot, params, ops, arguments, at, successor),
                         ScalarExit::Conditional { condition, when_true, when_false } ->
-                            is_boolean(visible_type(table, row, params, body, ops, at, condition)) && check_transfer(
+                            is_boolean(visible_type(table, block_slot, params, body, ops, at, condition)) && check_transfer(
                                 table,
                                 body,
-                                row,
+                                block_slot,
                                 params,
                                 ops,
                                 arguments,
                                 at,
                                 when_true
-                            ) && check_transfer(table, body, row, params, ops, arguments, at, when_false),
+                            ) && check_transfer(table, body, block_slot, params, ops, arguments, at, when_false),
                         ScalarExit::Crash { edge as _, cause } ->
                             ((cause == 1u8 && (body.crash_mask & CRASH_MASK_TRAP) != 0u8) || (cause == 2u8 && (body.crash_mask & CRASH_MASK_ABORT) != 0u8))
-                                && (guards.first.value == 0 || (native_admission && valid_guards(table, row, params, body, ops, at, guards)))
+                                && (guards.first.value == 0 || (native_admission && valid_guards(table, block_slot, params, body, ops, at, guards)))
                     };
                     transition unique && valid_rows && valid && index < body.block_count {
                         true -> check_values(table, body, params, ops, arguments, native_admission, index + 1),
@@ -1912,17 +1918,17 @@ machine valid_parameters(
     body: @ScalarBodyResult,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
-    row: ScalarBlock,
+    first_param: u64,
     remaining: u64
 ) -> bool
     terminates by remaining
 {
     transition {
         remaining == 0 -> true,
-        body.first_block >= MAX_BLOCKS || row.first_param >= MAX_BLOCK_PARAMS || remaining > MAX_BLOCK_PARAMS - row.first_param -> false,
+        body.first_block >= MAX_BLOCKS || first_param >= MAX_BLOCK_PARAMS || remaining > MAX_BLOCK_PARAMS - first_param -> false,
         _ -> {
             let base: u64 = table.rows[body.first_block].first_param;
-            let here: u64 = row.first_param + remaining - 1;
+            let here: u64 = first_param + remaining - 1;
             let id: u64 = table.params[here].id;
             transition base <= here && parameter_type(@table.params[base..here], here - base, id).tag == 0 && value_type(
                     params,
@@ -1931,7 +1937,7 @@ machine valid_parameters(
                     body.operation_count,
                     id
                 ).tag == 0 {
-                true -> valid_parameters(table, body, params, ops, row, remaining - 1),
+                true -> valid_parameters(table, body, params, ops, first_param, remaining - 1),
                 _ -> false
             }
         }
@@ -1943,7 +1949,7 @@ machine valid_ops(
     body: @ScalarBodyResult,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
-    row: ScalarBlock,
+    block_slot: u64,
     index: u64,
     remaining: u64
 ) -> bool
@@ -1956,9 +1962,9 @@ machine valid_ops(
             let op: ScalarOperation = ops[index];
             transition {
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
-                !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, row, params, body, ops, index, op.left), visible_type(table, row, params, body, ops, index, op.right)) ->
+                !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, block_slot, params, body, ops, index, op.left), visible_type(table, block_slot, params, body, ops, index, op.right)) ->
                     false,
-                _ -> valid_ops(table, body, params, ops, row, index + 1, remaining - 1)
+                _ -> valid_ops(table, body, params, ops, block_slot, index + 1, remaining - 1)
             }
         }
     }
@@ -2435,7 +2441,7 @@ public machine call_at(
         _ ->
             argument_types(
                 table,
-                table.rows[block],
+                block,
                 params,
                 @caller,
                 ops,
@@ -2449,7 +2455,7 @@ public machine call_at(
 }
 machine argument_types(
     table: @ScalarBlocks,
-    row: ScalarBlock,
+    block_slot: u64,
     params: @[ScalarValue],
     body: @ScalarBodyResult,
     ops: @[ScalarOperation],
@@ -2464,8 +2470,8 @@ machine argument_types(
 {
     transition {
         arg_index == count -> true,
-        arg_index >= expected.length || arg_index >= arguments.length || !same_type(visible_type(table, row, params, body, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
+        arg_index >= expected.length || arg_index >= arguments.length || !same_type(visible_type(table, block_slot, params, body, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
             false,
-        _ -> argument_types(table, row, params, body, ops, at, expected, arguments, count, arg_index + 1)
+        _ -> argument_types(table, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1)
     }
 }
