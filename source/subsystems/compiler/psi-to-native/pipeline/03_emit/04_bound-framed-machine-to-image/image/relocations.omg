@@ -353,7 +353,7 @@ machine bytes_range_eq(
     }
 }
 
-data SpanEntry [copy] {
+public data SpanEntry [copy] {
     offset: u64;
     end: u64;
     mask: u64;
@@ -370,11 +370,11 @@ machine span_less_than(
 }
 
 machine is_sorted_spans(
-    spans: @[SpanEntry; 64],
+    spans: @[SpanEntry],
     span_count: u64,
     span_index: u64
 ) -> bool
-    requires span_count <= MAX_ENVELOPE_RELOCS
+    requires span_count <= spans.length
     requires span_index >= 1u64 && span_index <= span_count
     terminates by span_count - span_index
 {
@@ -389,12 +389,12 @@ machine is_sorted_spans(
 }
 
 machine sift_down_span(
-    spans: @mutable [SpanEntry; 64],
+    spans: @mutable [SpanEntry],
     heap_count: u64,
     root_index: u64,
     steps_remaining: u64
 )
-    requires heap_count <= MAX_ENVELOPE_RELOCS
+    requires heap_count <= spans.length
     requires root_index < heap_count
     terminates by steps_remaining
 {
@@ -402,11 +402,11 @@ machine sift_down_span(
         false -> {},
         true -> {
             let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < MAX_ENVELOPE_RELOCS {
+            match left_child < heap_count && left_child < spans.length {
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < MAX_ENVELOPE_RELOCS {
+                    let best_child: u64 = match right_child < heap_count && right_child < spans.length {
                         true ->
                             match span_less_than(spans[left_child], spans[right_child]) {
                                 true -> right_child,
@@ -430,11 +430,11 @@ machine sift_down_span(
 }
 
 machine heapify_spans(
-    spans: @mutable [SpanEntry; 64],
+    spans: @mutable [SpanEntry],
     span_count: u64,
     next_cursor: u64
 )
-    requires span_count <= MAX_ENVELOPE_RELOCS
+    requires span_count <= spans.length
     requires next_cursor <= span_count
     terminates by next_cursor
 {
@@ -449,10 +449,10 @@ machine heapify_spans(
 }
 
 machine extract_spans(
-    spans: @mutable [SpanEntry; 64],
+    spans: @mutable [SpanEntry],
     heap_count: u64
 )
-    requires heap_count <= MAX_ENVELOPE_RELOCS
+    requires heap_count <= spans.length
     terminates by heap_count
 {
     match heap_count <= 1u64 {
@@ -469,10 +469,10 @@ machine extract_spans(
 }
 
 machine sort_spans_heapsort(
-    spans: @mutable [SpanEntry; 64],
+    spans: @mutable [SpanEntry],
     span_count: u64
 )
-    requires span_count <= MAX_ENVELOPE_RELOCS
+    requires span_count <= spans.length
 {
     match span_count <= 1u64 {
         true -> {},
@@ -487,40 +487,30 @@ machine sort_spans_heapsort(
     }
 }
 
-machine append_span(
-    spans: @mutable [SpanEntry; 64],
-    count: u64,
-    entry: SpanEntry
-) -> u64
-    requires count <= MAX_ENVELOPE_RELOCS
-{
-    match count < MAX_ENVELOPE_RELOCS {
-        false -> MAX_ENVELOPE_RELOCS + 1u64,
-        true -> {
-            spans[count] = entry;
-            count + 1u64
-        }
-    }
+data CollectRes [copy] {
+    status: u8;
+    count: u64;
 }
 
-// Sorted-span initialized-data relocation envelope verifier (zero full-section mask buffer).
-public machine validate_final_initialized_data_relocation_envelope(
+// Sorted-span initialized-data relocation envelope verifier over caller-supplied
+// reusable span scratch (fails closed with `REL_ERR_RANGE` if `spans` is too small).
+public machine validate_final_initialized_data_relocation_envelope_with_scratch(
     encoded: @[u8],
     final_bytes: @[u8],
-    relocations: @[RelocationRecord]
+    relocations: @[RelocationRecord],
+    spans: @mutable [SpanEntry]
 ) -> u8 {
     match final_bytes.length != encoded.length {
         true -> REL_ERR_LENGTH_MISMATCH,
         _ -> {
-            mutable spans: [SpanEntry; 64];
-            let col: CollectRes = collect_data(encoded.length, relocations, 0u64, @mutable spans, 0u64);
+            let col: CollectRes = collect_data(encoded.length, relocations, 0u64, spans, 0u64);
             match col.status != REL_OK {
                 true -> col.status,
                 _ ->
-                    match col.count <= MAX_ENVELOPE_RELOCS {
+                    match col.count <= spans.length {
                         true -> {
-                            sort_spans_heapsort(@mutable spans, col.count);
-                            verify_data_spans(encoded, final_bytes, @spans, 0u64, col.count, 0u64)
+                            sort_spans_heapsort(spans, col.count);
+                            verify_data_spans(encoded, final_bytes, spans, 0u64, col.count, 0u64)
                         },
                         _ -> REL_ERR_RANGE
                     }
@@ -532,10 +522,10 @@ public machine validate_final_initialized_data_relocation_envelope(
         sec_len: u64,
         relocs: @[RelocationRecord],
         i: u64,
-        spans: @mutable [SpanEntry; 64],
+        spans: @mutable [SpanEntry],
         count: u64
     ) -> CollectRes
-        requires i <= relocs.length && count <= MAX_ENVELOPE_RELOCS
+        requires i <= relocs.length && count <= spans.length
         terminates by relocs.length - i
     {
         transition i < relocs.length {
@@ -552,21 +542,18 @@ public machine validate_final_initialized_data_relocation_envelope(
                                     _ ->
                                         match r.offset <= sec_len && sec_len - r.offset >= 8u64 {
                                             false -> CollectRes { status: REL_ERR_OOB, count: count },
-                                            _ -> {
-                                                let next_c: u64 = append_span(
-                                                    spans,
-                                                    count,
-                                                    SpanEntry {
-                                                        offset: r.offset,
-                                                        end: r.offset + 8u64,
-                                                        mask: 18446744073709551615u64
+                                            _ ->
+                                                match count < spans.length {
+                                                    false -> CollectRes { status: REL_ERR_RANGE, count: count },
+                                                    true -> {
+                                                        spans[count] = SpanEntry {
+                                                            offset: r.offset,
+                                                            end: r.offset + 8u64,
+                                                            mask: 18446744073709551615u64
+                                                        };
+                                                        collect_data(sec_len, relocs, i + 1u64, spans, count + 1u64)
                                                     }
-                                                );
-                                                match next_c <= MAX_ENVELOPE_RELOCS {
-                                                    true -> collect_data(sec_len, relocs, i + 1u64, spans, next_c),
-                                                    _ -> CollectRes { status: REL_ERR_RANGE, count: count }
                                                 }
-                                            }
                                         }
                                 }
                         }
@@ -579,12 +566,12 @@ public machine validate_final_initialized_data_relocation_envelope(
     machine verify_data_spans(
         encoded: @[u8],
         final_bytes: @[u8],
-        spans: @[SpanEntry; 64],
+        spans: @[SpanEntry],
         i: u64,
         n: u64,
         cursor: u64
     ) -> u8
-        requires encoded.length == final_bytes.length && n <= MAX_ENVELOPE_RELOCS && i <= n && cursor <= encoded.length
+        requires encoded.length == final_bytes.length && n <= spans.length && i <= n && cursor <= encoded.length
         terminates by n - i
     {
         transition i < n {
@@ -612,30 +599,36 @@ public machine validate_final_initialized_data_relocation_envelope(
     }
 }
 
-data CollectRes [copy] {
-    status: u8;
-    count: u64;
-}
-
-// Sorted-span `.text` relocation envelope verifier (zero full-section mask buffer).
-public machine validate_final_text_relocation_envelope(
+// Sorted-span initialized-data relocation envelope verifier (zero full-section mask buffer).
+public machine validate_final_initialized_data_relocation_envelope(
     encoded: @[u8],
     final_bytes: @[u8],
     relocations: @[RelocationRecord]
+) -> u8 {
+    mutable spans: [SpanEntry; 64];
+    validate_final_initialized_data_relocation_envelope_with_scratch(encoded, final_bytes, relocations, @mutable spans[..])
+}
+
+// Sorted-span `.text` relocation envelope verifier over caller-supplied
+// reusable span scratch (fails closed with `REL_ERR_RANGE` if `spans` is too small).
+public machine validate_final_text_relocation_envelope_with_scratch(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[RelocationRecord],
+    spans: @mutable [SpanEntry]
 ) -> u8 {
     match final_bytes.length < encoded.length {
         true -> REL_ERR_LENGTH_MISMATCH,
         _ -> {
             let final_prefix: @[u8] = @final_bytes[0u64..encoded.length];
-            mutable spans: [SpanEntry; 64];
-            let col: CollectRes = collect_text(encoded.length, relocations, 0u64, @mutable spans, 0u64);
+            let col: CollectRes = collect_text(encoded.length, relocations, 0u64, spans, 0u64);
             match col.status != REL_OK {
                 true -> col.status,
                 _ ->
-                    match col.count <= MAX_ENVELOPE_RELOCS {
+                    match col.count <= spans.length {
                         true -> {
-                            sort_spans_heapsort(@mutable spans, col.count);
-                            verify_text_spans(encoded, final_prefix, @spans, 0u64, col.count, 0u64)
+                            sort_spans_heapsort(spans, col.count);
+                            verify_text_spans(encoded, final_prefix, spans, 0u64, col.count, 0u64)
                         },
                         _ -> REL_ERR_RANGE
                     }
@@ -647,10 +640,10 @@ public machine validate_final_text_relocation_envelope(
         sec_len: u64,
         relocs: @[RelocationRecord],
         i: u64,
-        spans: @mutable [SpanEntry; 64],
+        spans: @mutable [SpanEntry],
         count: u64
     ) -> CollectRes
-        requires i <= relocs.length && count <= MAX_ENVELOPE_RELOCS
+        requires i <= relocs.length && count <= spans.length
         terminates by relocs.length - i
     {
         transition i < relocs.length {
@@ -668,21 +661,18 @@ public machine validate_final_text_relocation_envelope(
                                     _ ->
                                         match r.offset <= sec_len && sec_len - r.offset >= geom.byte_width {
                                             false -> CollectRes { status: REL_ERR_OOB, count: count },
-                                            _ -> {
-                                                let next_c: u64 = append_span(
-                                                    spans,
-                                                    count,
-                                                    SpanEntry {
-                                                        offset: r.offset,
-                                                        end: r.offset + geom.byte_width,
-                                                        mask: geom.mask
+                                            _ ->
+                                                match count < spans.length {
+                                                    false -> CollectRes { status: REL_ERR_RANGE, count: count },
+                                                    true -> {
+                                                        spans[count] = SpanEntry {
+                                                            offset: r.offset,
+                                                            end: r.offset + geom.byte_width,
+                                                            mask: geom.mask
+                                                        };
+                                                        collect_text(sec_len, relocs, i + 1u64, spans, count + 1u64)
                                                     }
-                                                );
-                                                match next_c <= MAX_ENVELOPE_RELOCS {
-                                                    true -> collect_text(sec_len, relocs, i + 1u64, spans, next_c),
-                                                    _ -> CollectRes { status: REL_ERR_RANGE, count: count }
                                                 }
-                                            }
                                         }
                                 }
                         }
@@ -696,11 +686,11 @@ public machine validate_final_text_relocation_envelope(
     machine check_masked_field(
         encoded: @[u8],
         final_prefix: @[u8],
-        mask_bytes: @[u8; 8],
+        mask_bytes: @[u8],
         i: u64,
         width: u64
     ) -> bool
-        requires encoded.length == final_prefix.length && width <= 8u64 && width <= encoded.length && i <= width
+        requires encoded.length == final_prefix.length && width <= mask_bytes.length && width <= encoded.length && i <= width
         terminates by width - i
     {
         transition i < width {
@@ -718,12 +708,12 @@ public machine validate_final_text_relocation_envelope(
     machine verify_text_spans(
         encoded: @[u8],
         final_prefix: @[u8],
-        spans: @[SpanEntry; 64],
+        spans: @[SpanEntry],
         i: u64,
         n: u64,
         cursor: u64
     ) -> u8
-        requires encoded.length == final_prefix.length && n <= MAX_ENVELOPE_RELOCS && i <= n && cursor <= encoded.length
+        requires encoded.length == final_prefix.length && n <= spans.length && i <= n && cursor <= encoded.length
         terminates by n - i
     {
         transition i < n {
@@ -740,7 +730,7 @@ public machine validate_final_text_relocation_envelope(
                                     _ -> {
                                         let mask_bytes: [u8; 8] = |cb|::u64_to_le_bytes(sp.mask);
                                         let w: u64 = sp.end - sp.offset;
-                                        match !check_masked_field(@encoded[sp.offset..sp.end], @final_prefix[sp.offset..sp.end], @mask_bytes, 0u64, w) {
+                                        match !check_masked_field(@encoded[sp.offset..sp.end], @final_prefix[sp.offset..sp.end], @mask_bytes[..], 0u64, w) {
                                             true -> REL_ERR_OUTSIDE_ENVELOPE,
                                             _ -> verify_text_spans(encoded, final_prefix, spans, i + 1u64, n, sp.end)
                                         }
@@ -756,4 +746,14 @@ public machine validate_final_text_relocation_envelope(
                 }
         }
     }
+}
+
+// Sorted-span `.text` relocation envelope verifier (zero full-section mask buffer).
+public machine validate_final_text_relocation_envelope(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[RelocationRecord]
+) -> u8 {
+    mutable spans: [SpanEntry; 64];
+    validate_final_text_relocation_envelope_with_scratch(encoded, final_bytes, relocations, @mutable spans[..])
 }
