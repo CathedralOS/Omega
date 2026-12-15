@@ -20,6 +20,7 @@ public const STAGE_ALLOC_OK: u64 = 0u64;
 public const STAGE_ALLOC_ERR_IO: u64 = 1u64;
 public const STAGE_ALLOC_ERR_CHANGED: u64 = 2u64;
 public const STAGE_ALLOC_ERR_EXHAUSTED: u64 = 3u64;
+public const STAGE_ALLOC_ERR_INVALID_INPUT: u64 = 4u64;
 
 public const PUB_OK: u64 = 0u64;
 public const PUB_ERR_STAGE_DRIFT: u64 = 1u64;
@@ -40,6 +41,7 @@ public const FLOW_ERR_VERIFY: u64 = 4u64;
 public const FLOW_ERR_STAGED_MISMATCH: u64 = 5u64;
 public const FLOW_ERR_LIVE_CHANGED: u64 = 6u64;
 public const FLOW_ERR_PUBLISH: u64 = 7u64;
+public const FLOW_ERR_INVALID_EXISTING_KIND: u64 = 8u64;
 
 public data SourceIdentitySummary [copy] {
     file_count: u64;
@@ -86,7 +88,12 @@ public machine validate_snapshot_topology(
         true -> TopologyOutcome { status: TOPOLOGY_ERR_OVERLAP, joined_collection_path: false },
         false -> {
             transition (live_under_store) {
-                false -> TopologyOutcome { status: TOPOLOGY_OK, joined_collection_path: false },
+                false -> {
+                    transition (live_under_snapshots) {
+                        true -> TopologyOutcome { status: TOPOLOGY_ERR_OVERLAP, joined_collection_path: false },
+                        false -> TopologyOutcome { status: TOPOLOGY_OK, joined_collection_path: false }
+                    }
+                },
                 true -> {
                     transition (live_under_snapshots) {
                         true -> TopologyOutcome { status: TOPOLOGY_ERR_OVERLAP, joined_collection_path: true },
@@ -158,17 +165,26 @@ machine stage_alloc_loop(
                                 path_joins: 1u64
                             },
                         false -> {
-                            transition (classified_is_dir && identity_matches) {
+                            transition (outcome != CREATE_DIR_OK) {
                                 true -> StageAllocationPlan {
-                                        status: STAGE_ALLOC_OK,
+                                        status: STAGE_ALLOC_ERR_INVALID_INPUT,
                                         attempts: idx + 1u64,
-                                        path_joins: 1u64
+                                        path_joins: 0u64
                                     },
-                                false -> StageAllocationPlan {
-                                        status: STAGE_ALLOC_ERR_CHANGED,
-                                        attempts: idx + 1u64,
-                                        path_joins: 1u64
+                                false -> {
+                                    transition (classified_is_dir && identity_matches) {
+                                        true -> StageAllocationPlan {
+                                                status: STAGE_ALLOC_OK,
+                                                attempts: idx + 1u64,
+                                                path_joins: 1u64
+                                            },
+                                        false -> StageAllocationPlan {
+                                                status: STAGE_ALLOC_ERR_CHANGED,
+                                                attempts: idx + 1u64,
+                                                path_joins: 1u64
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -178,26 +194,20 @@ machine stage_alloc_loop(
     }
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
-{
-    transition (value > limit) {
-        true -> limit,
-        false -> value
-    }
-}
-
 public machine plan_pending_stage_allocation(
     outcomes: @[u64; 8],
     count: u64,
     classified_is_dir: bool,
     identity_matches: bool
 ) -> StageAllocationPlan {
-    let capped: u64 = cap_u64(count, 8u64);
-    stage_alloc_loop(outcomes, capped, 0u64, classified_is_dir, identity_matches)
+    transition (count > 8u64) {
+        true -> StageAllocationPlan {
+                status: STAGE_ALLOC_ERR_INVALID_INPUT,
+                attempts: 0u64,
+                path_joins: 0u64
+            },
+        false -> stage_alloc_loop(outcomes, count, 0u64, classified_is_dir, identity_matches)
+    }
 }
 
 public machine plan_snapshot_publication(
@@ -299,18 +309,23 @@ public machine plan_local_snapshot_flow(
                             }
                         },
                         false -> {
-                            transition (staged_matches_captured) {
-                                false -> FLOW_ERR_STAGED_MISMATCH,
-                                true -> {
-                                    transition (live_unchanged) {
-                                        false -> FLOW_ERR_LIVE_CHANGED,
+                            transition (existing_kind != EXISTING_ABSENT) {
+                                true -> FLOW_ERR_INVALID_EXISTING_KIND,
+                                false -> {
+                                    transition (staged_matches_captured) {
+                                        false -> FLOW_ERR_STAGED_MISMATCH,
                                         true -> {
-                                            transition (publish_ok) {
-                                                false -> FLOW_ERR_PUBLISH,
+                                            transition (live_unchanged) {
+                                                false -> FLOW_ERR_LIVE_CHANGED,
                                                 true -> {
-                                                    transition (verify_ok) {
-                                                        true -> FLOW_MATERIALIZED,
-                                                        false -> FLOW_ERR_VERIFY
+                                                    transition (publish_ok) {
+                                                        false -> FLOW_ERR_PUBLISH,
+                                                        true -> {
+                                                            transition (verify_ok) {
+                                                                true -> FLOW_MATERIALIZED,
+                                                                false -> FLOW_ERR_VERIFY
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

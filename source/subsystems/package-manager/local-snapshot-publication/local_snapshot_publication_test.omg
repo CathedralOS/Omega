@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -26,8 +25,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -149,4 +147,29 @@ public machine test_publication_lifecycle_and_snapshot_flow()
     assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_ABSENT, true, false, true, true), |lsp|::FLOW_ERR_STAGED_MISMATCH);
     assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_ABSENT, true, true, false, true), |lsp|::FLOW_ERR_LIVE_CHANGED);
     assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_ABSENT, true, true, true, true), |lsp|::FLOW_MATERIALIZED);
+}
+
+public machine test_fail_closed_topology_stage_inputs_and_existing_kind()
+    satisfies LocalSnapshotPublicationTests::run
+    crashes? Trap
+{
+    // Contradictory topology (live_under_snapshots without live_under_store) fails closed.
+    let contradictory: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, false, true);
+    assert_eq_u64(contradictory.status, |lsp|::TOPOLOGY_ERR_OVERLAP);
+    assert_true(!contradictory.joined_collection_path);
+
+    // Stage allocation rejects > 8 counts and unknown create_dir outcome tags.
+    let ok_outcomes: [u64; 8] = [|lsp|::CREATE_DIR_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let over_count: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@ok_outcomes, 9u64, true, true);
+    assert_eq_u64(over_count.status, |lsp|::STAGE_ALLOC_ERR_INVALID_INPUT);
+    assert_eq_u64(over_count.attempts, 0u64);
+
+    let bad_outcome: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let bad_tag: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@bad_outcome, 1u64, true, true);
+    assert_eq_u64(bad_tag.status, |lsp|::STAGE_ALLOC_ERR_INVALID_INPUT);
+    assert_eq_u64(bad_tag.attempts, 1u64);
+    assert_eq_u64(bad_tag.path_joins, 0u64);
+
+    // Local snapshot flow rejects unknown existing_kind tags.
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, 99u64, true, true, true, true), |lsp|::FLOW_ERR_INVALID_EXISTING_KIND);
 }
