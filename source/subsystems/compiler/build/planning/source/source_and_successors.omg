@@ -246,21 +246,29 @@ public machine select_provider_handoff_agreement(
         match idx < count {
             true -> {
                 let row: ProviderHandoffCandidate = rows[idx];
-                let matches_owner: bool = row.owner_identity == owner && (row.from_supplied_library || row.purpose == PURPOSE_BUILD);
-                match !matches_owner {
-                    true -> scan(owner, rows, count, idx + 1u64, found_first, first_digest),
-                    false ->
-                        match !found_first {
-                            true -> scan(owner, rows, count, idx + 1u64, true, row.handoff_digest),
+                match row.purpose > PURPOSE_BUILD {
+                    true -> ProviderHandoffSelection {
+                            status: PROVIDE_ERR_HANDOFF_DISAGREEMENT,
+                            selected_digest: 0u64
+                        },
+                    false -> {
+                        let matches_owner: bool = row.owner_identity == owner && (row.from_supplied_library || row.purpose == PURPOSE_BUILD);
+                        match !matches_owner {
+                            true -> scan(owner, rows, count, idx + 1u64, found_first, first_digest),
                             false ->
-                                match row.handoff_digest != first_digest {
-                                    true -> ProviderHandoffSelection {
-                                            status: PROVIDE_ERR_HANDOFF_DISAGREEMENT,
-                                            selected_digest: 0u64
-                                        },
-                                    false -> scan(owner, rows, count, idx + 1u64, true, first_digest)
+                                match !found_first {
+                                    true -> scan(owner, rows, count, idx + 1u64, true, row.handoff_digest),
+                                    false ->
+                                        match row.handoff_digest != first_digest {
+                                            true -> ProviderHandoffSelection {
+                                                    status: PROVIDE_ERR_HANDOFF_DISAGREEMENT,
+                                                    selected_digest: 0u64
+                                                },
+                                            false -> scan(owner, rows, count, idx + 1u64, true, first_digest)
+                                        }
                                 }
                         }
+                    }
                 }
             },
             false ->
@@ -301,7 +309,8 @@ public machine validate_named_source_declaration(
             match declaration_kind == BUILD_DECL_WORKSPACE {
                 true -> NAMED_ERR_WORKSPACE_NO_ROOT,
                 false ->
-                    match !graph_has_root_name || graph_root_name_hash != declaration_name_hash || graph_root_role != declaration_kind {
+                    match declaration_kind > BUILD_DECL_WORKSPACE || graph_root_role > BUILD_DECL_WORKSPACE || !graph_has_root_name || graph_root_name_hash != declaration_name_hash
+                            || graph_root_role != declaration_kind {
                         true -> NAMED_ERR_ACQUIRED_MISMATCH,
                         false -> NAMED_OK
                     }
@@ -351,7 +360,8 @@ machine push_unique_entry_file(
 
 // Mirrors `PlanningSource::successor_provider_selections` (`successor_providers.rs:11-120`):
 // filters interpreter-targeted events, verifies operand authors and span rejoining,
-// and deduplicates entry files starting from the Build activation declaration.
+// and deduplicates entry files starting from the Build activation declaration without
+// mutating `entry_files` if any validation or capacity check fails.
 public machine plan_successor_provider_selections(
     events: @[SuccessorSelectionEvent],
     event_count: u64,
@@ -362,43 +372,108 @@ public machine plan_successor_provider_selections(
 ) -> SuccessorResolutionOutcome
     requires event_count <= events.length
 {
-    let active_count: u64 = count_interpreter_events(events, event_count, 0u64, 0u64);
-    match active_count == 0u64 {
+    match !all_target_kinds_valid(events, event_count, 0u64) {
         true -> SuccessorResolutionOutcome {
-                status: SUCCESSOR_OK,
+                status: SUCCESSOR_ERR_LOST_SELECTION_SOURCE,
                 active_event_count: 0u64,
                 entry_file_count: 0u64
             },
-        false ->
-            match !has_query_authors {
+        false -> {
+            let active_count: u64 = count_interpreter_events(events, event_count, 0u64, 0u64);
+            match active_count == 0u64 {
                 true -> SuccessorResolutionOutcome {
-                        status: SUCCESSOR_ERR_NO_QUERY_AUTHORS,
-                        active_event_count: active_count,
+                        status: SUCCESSOR_OK,
+                        active_event_count: 0u64,
                         entry_file_count: 0u64
                     },
-                false -> {
-                    let initial_entries: u64 = match has_activation_source {
-                        true ->
-                            match entry_files.length > 0u64 {
-                                true -> {
-                                    entry_files[0u64] = activation_source_id;
-                                    1u64
-                                },
-                                false -> 0u64
-                            },
-                        false -> 0u64
-                    };
-                    match has_activation_source && initial_entries == 0u64 {
-                        true ->
-                            SuccessorResolutionOutcome {
-                                status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
+                false ->
+                    match !has_query_authors {
+                        true -> SuccessorResolutionOutcome {
+                                status: SUCCESSOR_ERR_NO_QUERY_AUTHORS,
                                 active_event_count: active_count,
                                 entry_file_count: 0u64
                             },
-                        false -> process_events(events, event_count, 0u64, active_count, entry_files, initial_entries)
+                        false -> {
+                            let check_status: u8 = validate_active_events(events, event_count, 0u64);
+                            match check_status != SUCCESSOR_OK {
+                                true -> SuccessorResolutionOutcome {
+                                        status: check_status,
+                                        active_event_count: active_count,
+                                        entry_file_count: 0u64
+                                    },
+                                false -> {
+                                    let initial_needed: u64 = match has_activation_source {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    match initial_needed > entry_files.length {
+                                        true ->
+                                            SuccessorResolutionOutcome {
+                                                status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
+                                                active_event_count: active_count,
+                                                entry_file_count: 0u64
+                                            },
+                                        false -> {
+                                            let fits: bool = check_distinct_capacity(
+                                                events,
+                                                event_count,
+                                                0u64,
+                                                has_activation_source,
+                                                activation_source_id,
+                                                initial_needed,
+                                                entry_files.length
+                                            );
+                                            match !fits {
+                                                true ->
+                                                    SuccessorResolutionOutcome {
+                                                        status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
+                                                        active_event_count: active_count,
+                                                        entry_file_count: 0u64
+                                                    },
+                                                false -> {
+                                                    let initial_entries: u64 = match has_activation_source && entry_files.length > 0u64 {
+                                                        true -> {
+                                                            entry_files[0u64] = activation_source_id;
+                                                            1u64
+                                                        },
+                                                        false -> 0u64
+                                                    };
+                                                    let final_count: u64 = write_entry_files(events, event_count, 0u64, entry_files, initial_entries);
+                                                    SuccessorResolutionOutcome {
+                                                        status: SUCCESSOR_OK,
+                                                        active_event_count: active_count,
+                                                        entry_file_count: final_count
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+            }
+        }
+    }
+
+    machine all_target_kinds_valid(
+        rows: @[SuccessorSelectionEvent],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= rows.length && idx <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> true,
+            true -> {
+                let ev: SuccessorSelectionEvent = rows[idx];
+                match ev.has_target && ev.target_kind > TARGET_OTHER {
+                    true -> false,
+                    false -> all_target_kinds_valid(rows, count, idx + 1u64)
                 }
             }
+        }
     }
 
     machine count_interpreter_events(
@@ -425,87 +500,135 @@ public machine plan_successor_provider_selections(
         }
     }
 
-    machine process_events(
+    machine validate_active_events(
         rows: @[SuccessorSelectionEvent],
         count: u64,
-        idx: u64,
-        active_count: u64,
-        out_entries: @mutable [u64],
-        entry_count: u64
-    ) -> SuccessorResolutionOutcome
-        requires count <= rows.length && idx <= count && entry_count <= out_entries.length
+        idx: u64
+    ) -> u8
+        requires count <= rows.length && idx <= count
         terminates by count - idx
     {
         match idx < count {
+            false -> SUCCESSOR_OK,
             true -> {
                 let ev: SuccessorSelectionEvent = rows[idx];
                 let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
                 match !keep {
-                    true -> process_events(rows, count, idx + 1u64, active_count, out_entries, entry_count),
+                    true -> validate_active_events(rows, count, idx + 1u64),
                     false ->
                         match ev.operand_count > 0u64 && !ev.all_operands_have_author {
-                            true ->
-                                SuccessorResolutionOutcome {
-                                    status: SUCCESSOR_ERR_LOST_OPERAND_AUTHOR,
-                                    active_event_count: active_count,
-                                    entry_file_count: entry_count
-                                },
+                            true -> SUCCESSOR_ERR_LOST_OPERAND_AUTHOR,
                             false -> {
                                 let spans_ok: bool = ev.has_request_rejoin && (!ev.has_selecting_machine || ev.has_selecting_rejoin) && (!ev.has_static_environment
                                     || ev.all_env_spans_rejoin);
                                 match !spans_ok {
-                                    true ->
-                                        SuccessorResolutionOutcome {
-                                            status: SUCCESSOR_ERR_LOST_SELECTION_SOURCE,
-                                            active_event_count: active_count,
-                                            entry_file_count: entry_count
-                                        },
-                                    false -> {
-                                        let need_req: bool = !contains_u64(out_entries, entry_count, ev.rejoined_request_source_id, 0u64);
-                                        match need_req && entry_count >= out_entries.length {
-                                            true ->
-                                                SuccessorResolutionOutcome {
-                                                    status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
-                                                    active_event_count: active_count,
-                                                    entry_file_count: entry_count
-                                                },
-                                            false -> {
-                                                let after_req: u64 = push_unique_entry_file(out_entries, entry_count, ev.rejoined_request_source_id);
-                                                match ev.has_selecting_machine {
-                                                    true -> {
-                                                        let need_sel: bool = !contains_u64(out_entries, after_req, ev.rejoined_selecting_source_id, 0u64);
-                                                        match need_sel && after_req >= out_entries.length {
-                                                            true ->
-                                                                SuccessorResolutionOutcome {
-                                                                    status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
-                                                                    active_event_count: active_count,
-                                                                    entry_file_count: after_req
-                                                                },
-                                                            false -> {
-                                                                let after_sel: u64 = push_unique_entry_file(
-                                                                    out_entries,
-                                                                    after_req,
-                                                                    ev.rejoined_selecting_source_id
-                                                                );
-                                                                process_events(rows, count, idx + 1u64, active_count, out_entries, after_sel)
-                                                            }
-                                                        }
-                                                    },
-                                                    false -> process_events(rows, count, idx + 1u64, active_count, out_entries, after_req)
-                                                }
-                                            }
-                                        }
-                                    }
+                                    true -> SUCCESSOR_ERR_LOST_SELECTION_SOURCE,
+                                    false -> validate_active_events(rows, count, idx + 1u64)
                                 }
                             }
                         }
                 }
-            },
-            false -> SuccessorResolutionOutcome {
-                    status: SUCCESSOR_OK,
-                    active_event_count: active_count,
-                    entry_file_count: entry_count
+            }
+        }
+    }
+
+    machine seen_in_prior_events(
+        rows: @[SuccessorSelectionEvent],
+        limit: u64,
+        idx: u64,
+        source_id: u64
+    ) -> bool
+        requires limit <= rows.length && idx <= limit
+        terminates by limit - idx
+    {
+        match idx < limit {
+            false -> false,
+            true -> {
+                let ev: SuccessorSelectionEvent = rows[idx];
+                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                match keep && (ev.rejoined_request_source_id == source_id || (ev.has_selecting_machine && ev.rejoined_selecting_source_id == source_id)) {
+                    true -> true,
+                    false -> seen_in_prior_events(rows, limit, idx + 1u64, source_id)
                 }
+            }
+        }
+    }
+
+    machine check_distinct_capacity(
+        rows: @[SuccessorSelectionEvent],
+        count: u64,
+        idx: u64,
+        has_act: bool,
+        act_id: u64,
+        used: u64,
+        cap: u64
+    ) -> bool
+        requires count <= rows.length && idx <= count && used <= cap
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> true,
+            true -> {
+                let ev: SuccessorSelectionEvent = rows[idx];
+                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                match !keep {
+                    true -> check_distinct_capacity(rows, count, idx + 1u64, has_act, act_id, used, cap),
+                    false -> {
+                        let req_seen: bool = (has_act && act_id == ev.rejoined_request_source_id) || seen_in_prior_events(
+                            rows,
+                            idx,
+                            0u64,
+                            ev.rejoined_request_source_id
+                        );
+                        let req_inc: u64 = match req_seen {
+                            true -> 0u64,
+                            false -> 1u64
+                        };
+                        let sel_seen: bool = !ev.has_selecting_machine || ev.rejoined_selecting_source_id == ev.rejoined_request_source_id || (has_act
+                            && act_id == ev.rejoined_selecting_source_id) || seen_in_prior_events(rows, idx, 0u64, ev.rejoined_selecting_source_id);
+                        let sel_inc: u64 = match sel_seen {
+                            true -> 0u64,
+                            false -> 1u64
+                        };
+                        let inc: u64 = req_inc + sel_inc;
+                        match inc <= cap - used {
+                            false -> false,
+                            true -> check_distinct_capacity(rows, count, idx + 1u64, has_act, act_id, used + inc, cap)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_entry_files(
+        rows: @[SuccessorSelectionEvent],
+        count: u64,
+        idx: u64,
+        out_entries: @mutable [u64],
+        entry_count: u64
+    ) -> u64
+        requires count <= rows.length && idx <= count && entry_count <= out_entries.length
+        ensures result <= out_entries.length
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> entry_count,
+            true -> {
+                let ev: SuccessorSelectionEvent = rows[idx];
+                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                match !keep {
+                    true -> write_entry_files(rows, count, idx + 1u64, out_entries, entry_count),
+                    false -> {
+                        let after_req: u64 = push_unique_entry_file(out_entries, entry_count, ev.rejoined_request_source_id);
+                        let after_sel: u64 = match ev.has_selecting_machine {
+                            true -> push_unique_entry_file(out_entries, after_req, ev.rejoined_selecting_source_id),
+                            false -> after_req
+                        };
+                        write_entry_files(rows, count, idx + 1u64, out_entries, after_sel)
+                    }
+                }
+            }
         }
     }
 }
