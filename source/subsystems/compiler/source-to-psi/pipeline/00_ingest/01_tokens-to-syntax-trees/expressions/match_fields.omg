@@ -176,8 +176,15 @@ public machine publish(
             let expression_count: u64 = table.count;
             let bound: u64 = bindings.bound;
             let duplicate: |tokens|::TokenSpan = frame.duplicate;
-            let saved: |rel|::PageHandle = |arms|::save_subject(table, frame.subjects.start, head);
-            transition saved.arena_index != 0 && copy_fields(
+            // Tuple field names are checked locally for duplicates. Restore
+            // the enclosing scope before parsing the next component. The
+            // completed row creates each saved subject at its own offset.
+            let tuple: bool = frame.phase in |arms|::Phase::TuplePattern;
+            let saved: |rel|::PageHandle = match tuple {
+                true -> |rel|::PageHandle { .. },
+                false -> |arms|::save_subject(table, frame.subjects.start, head)
+            };
+            transition (tuple || saved.arena_index != 0) && copy_fields(
                     source,
                     @mutable table.match_fields[used..],
                     bindings,
@@ -195,6 +202,12 @@ public machine publish(
                     false
                 },
                 true -> {
+                    match tuple {
+                        true -> {
+                            bindings.bound = bound;
+                        },
+                        false -> {}
+                    };
                     frame.decomposition.fields = |values|::appended_span(base, head.generation, end - first);
                     table.match_field_count = (used + (end - first)) as u32;
                     pending.used = first;
@@ -223,26 +236,54 @@ machine copy_fields(
         _ -> {
             let member_id: u32 = base + 1u32;
             output[0] = items[0];
-            let action: |values|::MatchFieldAction = items[0].action;
-            let ok: bool = match action {
-                |values|::MatchFieldAction::Bind { binding } -> {
-                    let span: |rel|::SyntaxSpan = binding.source_span.span;
-                    span.end <= 4294967295 && span.start <= span.end && bind_name(
-                        source,
-                        bindings,
-                        frame,
-                        saved,
-                        member_id,
-                        |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
-                    )
-                },
-                _ -> true
-            };
-            transition ok {
+            transition bind_field(source, bindings, frame, saved, member_id, items[0].action) {
                 true -> copy_fields(source, @mutable output[1..], bindings, frame, saved, member_id, @items[1..]),
                 false -> false
             }
         }
+    }
+}
+
+machine bind_field(
+    source: @[u8],
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    member_id: u32,
+    action: |values|::MatchFieldAction
+) -> bool {
+    transition action {
+        |values|::MatchFieldAction::Bind { binding } -> {
+            let span: |rel|::SyntaxSpan = binding.source_span.span;
+            span.end <= 4294967295 && span.start <= span.end && bind_name(
+                source,
+                bindings,
+                frame,
+                saved,
+                member_id,
+                |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
+            )
+        },
+        _ -> true
+    }
+}
+
+machine bind_tuple_fields(
+    source: @[u8],
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    fields: @[|values|::TableMatchField],
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        first == 0 || first > fields.length || first > 4294967295 -> false,
+        !bind_field(source, bindings, frame, saved, first as u32, fields[first - 1].action) -> false,
+        _ -> bind_tuple_fields(source, bindings, frame, saved, fields, first + 1, count - 1)
     }
 }
 
@@ -262,37 +303,64 @@ public machine bind_tuple(
     let subject: u64 = frame.subjects.start.arena_index as u64;
     transition {
         offset == (frame.subjects.count as u64) -> true,
-        offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || first + offset - 1 >= table.patterns.length -> false,
+        offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
         _ -> {
             let component: |values|::MatchPattern = table.patterns[first + offset - 1];
             let bound: bool = match component {
                 |values|::MatchPattern::Destructure { pattern } -> {
-                    let binding: u64 = pattern.subject_binding.arena_index as u64;
-                    match binding > 0 && binding <= table.spans.length && subject + offset <= 4294967295 {
-                        false -> false,
-                        true -> {
-                            let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
-                            let capture: |rel|::PageHandle = |rel|::PageHandle {
-                                arena_index: (subject + offset) as u32,
-                                generation: frame.subjects.start.generation
-                            };
-                            let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
-                            saved.arena_index != 0 && name.start <= name.end && name.end <= 4294967295 && bind_name(
-                                source,
-                                pending,
-                                frame,
-                                saved,
-                                0,
-                                |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
-                            )
-                        }
-                    }
+                    bind_component(source, table, pending, frame, pattern, subject + offset)
                 },
                 _ -> true
             };
             transition bound {
                 false -> false,
                 true -> bind_tuple(source, table, pending, frame, offset + 1)
+            }
+        }
+    }
+}
+
+machine bind_component(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    pattern: |values|::TableDestructurePattern,
+    subject: u64
+) -> bool {
+    let binding: u64 = pattern.subject_binding.arena_index as u64;
+    transition subject <= 4294967295 {
+        false -> false,
+        true -> {
+            let capture: |rel|::PageHandle = |rel|::PageHandle {
+                arena_index: subject as u32,
+                generation: frame.subjects.start.generation
+            };
+            let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
+            transition {
+                saved.arena_index == 0 -> false,
+                binding == 0 ->
+                    bind_tuple_fields(
+                        source,
+                        pending,
+                        frame,
+                        saved,
+                        @table.match_fields[..],
+                        pattern.fields.start.arena_index as u64,
+                        pattern.fields.count as u64
+                    ),
+                binding <= table.spans.length -> {
+                    let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
+                    name.start <= name.end && name.end <= 4294967295 && bind_name(
+                        source,
+                        pending,
+                        frame,
+                        saved,
+                        0,
+                        |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
+                    )
+                },
+                _ -> false
             }
         }
     }
@@ -310,10 +378,11 @@ public machine bind_name(
 ) -> bool {
     let count: u64 = pending.bound;
     let base: u64 = frame.binding_base;
+    let evidence: bool = saved.arena_index == 0 && member_id == 0;
     transition {
         base > count || count > pending.bindings.length -> false,
         // An enclosing binding may be shadowed. Only this arm can conflict.
-        base == count -> (saved.arena_index == 0 && base == 0) || |arms|::introduce(pending, name, saved, member_id),
+        base == count -> (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id),
         _ -> {
             let start: u64 = pending.bindings.length - count;
             let end: u64 = pending.bindings.length - base;
@@ -323,7 +392,7 @@ public machine bind_name(
                     let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
                     // patterns/rows.rs::into_pattern reports conflicts in field
                     // order, even if the selectors name those fields in reverse.
-                    let conflict: |tokens|::TokenSpan = match saved.arena_index == 0 {
+                    let conflict: |tokens|::TokenSpan = match evidence {
                         true -> prior,
                         false -> name
                     };
@@ -334,7 +403,7 @@ public machine bind_name(
                         false -> {}
                     };
                     // Evidence names hide outer captures but have no projection.
-                    (saved.arena_index == 0 && base == 0) || |arms|::introduce(pending, name, saved, member_id)
+                    (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id)
                 }
             }
         }
