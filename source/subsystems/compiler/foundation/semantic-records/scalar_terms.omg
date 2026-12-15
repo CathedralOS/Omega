@@ -2077,7 +2077,7 @@ public machine eval_full_scalar_arena(
                 };
             },
             kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
-            (kind == SCALAR_KIND_EXACT_ADD || kind == SCALAR_KIND_EXACT_SUBTRACT || kind == SCALAR_KIND_EXACT_MULTIPLY) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
+            kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_EXACT_REMAINDER && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
                 eval_wide_arithmetic(arena, output, node_index),
             _ -> {}
         }
@@ -2151,16 +2151,32 @@ public machine eval_full_scalar_arena(
                 let left_limbs: @[u64] = evaluated_limbs(output, left);
                 let right_limbs: @[u64] = evaluated_limbs(output, right);
                 mutable limbs: [u64; 128];
-                let result: |integer_types|::MagnitudeResult = match kind == SCALAR_KIND_EXACT_MULTIPLY {
-                    true -> |integer_types|::multiply_signed_magnitudes(left_negative, left_limbs, right_negative, right_limbs, @mutable limbs[..]),
-                    false ->
-                        |integer_types|::add_signed_magnitudes(
+                let result: |integer_types|::MagnitudeResult = match kind == SCALAR_KIND_EXACT_DIVIDE || kind == SCALAR_KIND_EXACT_REMAINDER {
+                    true -> {
+                        mutable scratch: [u64; 128];
+                        |integer_types|::divide_signed_magnitudes(
+                            arena.nodes[node_index].primary_int_type,
                             left_negative,
                             left_limbs,
-                            right_negative != (kind == SCALAR_KIND_EXACT_SUBTRACT),
+                            right_negative,
                             right_limbs,
-                            @mutable limbs[..]
+                            kind == SCALAR_KIND_EXACT_REMAINDER,
+                            @mutable limbs[..],
+                            @mutable scratch[..]
                         )
+                    },
+                    false ->
+                        match kind == SCALAR_KIND_EXACT_MULTIPLY {
+                            true -> |integer_types|::multiply_signed_magnitudes(left_negative, left_limbs, right_negative, right_limbs, @mutable limbs[..]),
+                            false ->
+                                |integer_types|::add_signed_magnitudes(
+                                    left_negative,
+                                    left_limbs,
+                                    right_negative != (kind == SCALAR_KIND_EXACT_SUBTRACT),
+                                    right_limbs,
+                                    @mutable limbs[..]
+                                )
+                        }
                 };
                 match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
                     false -> {},

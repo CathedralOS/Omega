@@ -669,6 +669,62 @@ public machine test_exact_wide_division_preserves_the_dividend_sign_on_remainder
     require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, remainder, @buffers.scalars_a, residual, @mutable buffers.expr_scratch));
 }
 
+public machine test_exact_wide_remainder_requires_a_defined_quotient(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
+    let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
+    let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
+    let minus_one: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(-1i64));
+    let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
+    let overflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, signed, minimum, minus_one);
+    let undefined: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, signed, minimum, minus_one);
+    let division_by_zero: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, signed, minimum, zero);
+    let remainder_by_zero: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, signed, minimum, zero);
+    check_unknown(buffers, signed, overflow);
+    check_unknown(buffers, signed, undefined);
+    check_unknown(buffers, signed, division_by_zero);
+    check_unknown(buffers, signed, remainder_by_zero);
+
+    let unbounded: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
+    let lifted: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, signed, unbounded, minimum);
+    let divisor: u16 = push_compact(buffers, unbounded, |integer_types|::int_val_s(-1i64));
+    let expected: u16 = push_limbs(@mutable buffers.scalars_a, unbounded, false, @power[..]);
+    let quotient: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, unbounded, lifted, divisor);
+    let remainder: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, unbounded, lifted, divisor);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, quotient, expected, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, remainder, zero, true);
+}
+
+public machine test_exact_wide_division_retains_the_shift_carry(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 128u16).value;
+    // (2^127 + 7) = (2^64 - 2) * (2^63 + 1) + 9. Before the
+    // first low-word bit enters, the residual is exactly 2^63.
+    let dividend: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0x8000000000000000u64, 7u64);
+    let divisor: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(0x8000000000000001u64));
+    let whole: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(0xfffffffffffffffeu64));
+    let residual: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(9u64));
+    let zero: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(0u64));
+    let quotient: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, divisor);
+    let remainder: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, divisor);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, quotient, whole, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, remainder, residual, true);
+    let smaller: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, divisor, dividend);
+    let unchanged: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, divisor, dividend);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, smaller, zero, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, unchanged, divisor, true);
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )

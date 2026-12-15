@@ -668,6 +668,199 @@ public machine multiply_signed_magnitudes(
     }
 }
 
+// Binary long division. The other output is scratch, so the caller can
+// consume either a quotient or a remainder without copying the result.
+public machine divide_signed_magnitudes(
+    carrier: IntegerType,
+    dividend_negative: bool,
+    dividend: @[u64],
+    divisor_negative: bool,
+    divisor: @[u64],
+    want_remainder: bool,
+    destination: @mutable [u64],
+    scratch: @mutable [u64]
+) -> MagnitudeResult {
+    let quotient_negative: bool = dividend_negative != divisor_negative;
+    transition {
+        dividend.length == 0u64 || divisor.length == 0u64 || divisor[divisor.length - 1u64] == 0u64 -> unavailable(),
+        want_remainder -> divide(carrier, quotient_negative, dividend_negative, dividend, divisor, scratch, destination, true),
+        _ -> divide(carrier, quotient_negative, dividend_negative, dividend, divisor, destination, scratch, false)
+    }
+
+    machine unavailable(
+    ) -> MagnitudeResult {
+        MagnitudeResult { negative: false, length: 0u64 }
+    }
+
+    machine divide(
+        carrier: IntegerType,
+        quotient_negative: bool,
+        dividend_negative: bool,
+        dividend: @[u64],
+        divisor: @[u64],
+        quotient: @mutable [u64],
+        residual: @mutable [u64],
+        want_remainder: bool
+    ) -> MagnitudeResult
+        requires dividend.length > 0u64 && divisor.length > 0u64
+    {
+        // The top divisor.length - 1 words already form a prefix smaller
+        // than the divisor. Start there instead of shifting through zeros.
+        let prefix: u64 = divisor.length - 1u64;
+        let count: u64 = match dividend.length > prefix {
+            true -> dividend.length - prefix,
+            false -> 0u64
+        };
+        transition {
+            quotient.length == 0u64 || count > dividend.length || count > quotient.length || divisor.length > residual.length -> unavailable(),
+            _ -> {
+                quotient[0u64] = 0u64;
+                seed(dividend, count, @mutable residual[0u64..divisor.length], 0u64);
+                divide_words(dividend, divisor, quotient, @mutable residual[0u64..divisor.length], count);
+                let whole: MagnitudeResult = trimmed(quotient, count, quotient_negative);
+                transition {
+                    whole.length > quotient.length -> unavailable(),
+                    // MIN % -1 is undefined because the quotient does not fit.
+                    !compact_from_magnitude(carrier, whole.negative, @quotient[0u64..whole.length]).some && !int_type_admits_wide(carrier, whole.negative, @quotient[0u64..whole.length]) ->
+                        unavailable(),
+                    !want_remainder -> whole,
+                    _ -> trimmed(residual, divisor.length, dividend_negative)
+                }
+            }
+        }
+    }
+
+    machine seed(
+        dividend: @[u64],
+        start: u64,
+        residual: @mutable [u64],
+        position: u64
+    )
+        requires start <= dividend.length && position <= residual.length
+        terminates by residual.length - position
+    {
+        match position < residual.length {
+            false -> {},
+            true -> {
+                residual[position] = match position < dividend.length - start {
+                    true -> dividend[start + position],
+                    false -> 0u64
+                };
+                seed(dividend, start, residual, position + 1u64)
+            }
+        }
+    }
+
+    machine divide_words(
+        dividend: @[u64],
+        divisor: @[u64],
+        quotient: @mutable [u64],
+        residual: @mutable [u64],
+        remaining: u64
+    )
+        requires remaining <= dividend.length && remaining <= quotient.length && residual.length == divisor.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> {},
+            _ -> {
+                let position: u64 = remaining - 1u64;
+                quotient[position] = divide_word(dividend[position], divisor, residual, 64u64, 0u64);
+                divide_words(dividend, divisor, quotient, residual, position)
+            }
+        }
+    }
+
+    machine divide_word(
+        word: u64,
+        divisor: @[u64],
+        residual: @mutable [u64],
+        remaining: u64,
+        quotient: u64
+    ) -> u64
+        requires remaining <= 64u64 && residual.length == divisor.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> quotient,
+            _ -> {
+                let position: u64 = remaining - 1u64;
+                let incoming: u64 = (word >> position) & 1u64;
+                let carry: bool = shift_in(residual, 0u64, incoming);
+                // Before the shift the residual is less than the divisor.
+                // One subtraction suffices, including when the shift carries
+                // out of the fixed-width residual. Both views have equal width.
+                let subtract: bool = carry || compare_signed_magnitudes(false, residual, false, divisor) != INT_CMP_LT;
+                let next: u64 = match subtract {
+                    false -> quotient,
+                    true -> {
+                        subtract_divisor(residual, divisor, 0u64, false);
+                        quotient | (1u64 << position)
+                    }
+                };
+                divide_word(word, divisor, residual, position, next)
+            }
+        }
+    }
+
+    machine shift_in(
+        words: @mutable [u64],
+        position: u64,
+        bit: u64
+    ) -> bool
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        transition {
+            position == words.length -> bit != 0u64,
+            _ -> {
+                let word: u64 = words[position];
+                words[position] = (word +% word) | bit;
+                shift_in(words, position + 1u64, word >> 63u64)
+            }
+        }
+    }
+
+    machine subtract_divisor(
+        residual: @mutable [u64],
+        divisor: @[u64],
+        position: u64,
+        borrow: bool
+    )
+        requires position <= divisor.length && residual.length == divisor.length
+        terminates by divisor.length - position
+    {
+        match position < divisor.length {
+            false -> {},
+            true -> {
+                let left: u64 = residual[position];
+                let right: u64 = divisor[position];
+                let incoming: u64 = match borrow {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                residual[position] = (left -% right) -% incoming;
+                subtract_divisor(residual, divisor, position + 1u64, left < right || (borrow && left == right))
+            }
+        }
+    }
+
+    machine trimmed(
+        words: @[u64],
+        count: u64,
+        negative: bool
+    ) -> MagnitudeResult
+        requires count <= words.length
+        terminates by count
+    {
+        transition {
+            count == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
+            words[count - 1u64] != 0u64 -> MagnitudeResult { negative: negative, length: count },
+            _ -> trimmed(words, count - 1u64, negative)
+        }
+    }
+}
+
 public machine compact_from_magnitude(
     carrier: IntegerType,
     negative: bool,
