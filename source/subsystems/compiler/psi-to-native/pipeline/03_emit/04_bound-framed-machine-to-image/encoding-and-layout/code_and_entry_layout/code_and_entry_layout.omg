@@ -475,72 +475,87 @@ public data LoopHeadersResult [copy] {
     used_identity_fast_path: bool;
 }
 
-machine is_identity_indexed_loop(
-    block_ids: [u64; 16],
+machine clear_bools_loop(
+    out: @mutable [bool],
     idx: u64,
-    remaining: u64
-) -> bool
-    requires idx <= 16u64
-    requires remaining <= 16u64
-    requires idx + remaining <= 16u64
-    terminates by remaining
+    count: u64
+)
+    requires idx <= count
+    requires count <= out.length
+    terminates by count - idx
 {
-    match remaining == 0u64 {
-        true -> true,
-        false ->
+    match idx < count {
+        false -> {},
+        true -> {
+            out[idx] = false;
+            clear_bools_loop(out, idx + 1u64, count)
+        }
+    }
+}
+
+machine is_identity_indexed_loop(
+    block_ids: @[u64],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count
+    requires count <= block_ids.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
             match block_ids[idx] == idx {
-                true -> is_identity_indexed_loop(block_ids, idx + 1u64, remaining - 1u64),
+                true -> is_identity_indexed_loop(block_ids, idx + 1u64, count),
                 false -> false
             }
     }
 }
 
 machine find_block_index_loop(
-    block_ids: [u64; 16],
+    block_ids: @[u64],
     target: u64,
     idx: u64,
-    remaining: u64
+    count: u64
 ) -> u64
-    requires idx <= 16u64
-    requires remaining <= 16u64
-    requires idx + remaining <= 16u64
-    ensures result <= 16u64
-    terminates by remaining
+    requires idx <= count
+    requires count <= block_ids.length
+    terminates by count - idx
 {
-    match remaining == 0u64 {
-        true -> 16u64,
-        false ->
+    match idx < count {
+        false -> count,
+        true ->
             match block_ids[idx] == target {
                 true -> idx,
-                false -> find_block_index_loop(block_ids, target, idx + 1u64, remaining - 1u64)
+                false -> find_block_index_loop(block_ids, target, idx + 1u64, count)
             }
     }
 }
 
 machine mark_loop_headers_loop(
-    block_ids: [u64; 16],
+    block_ids: @[u64],
     block_count: u64,
     identity_indexed: bool,
-    edges: [BranchEdge; 16],
+    edges: @[BranchEdge],
     idx: u64,
-    remaining: u64,
-    headers: @mutable [bool; 16]
+    edge_count: u64,
+    headers: @mutable [bool]
 )
-    requires block_count <= 16u64
-    requires idx <= 16u64
-    requires remaining <= 16u64
-    requires idx + remaining <= 16u64
-    terminates by remaining
+    requires block_count <= block_ids.length
+    requires block_count <= headers.length
+    requires idx <= edge_count
+    requires edge_count <= edges.length
+    terminates by edge_count - idx
 {
-    match remaining == 0u64 {
-        true -> {},
-        false -> {
+    match idx < edge_count {
+        false -> {},
+        true -> {
             let e: BranchEdge = edges[idx];
             let dst: u64 = match identity_indexed {
                 true ->
                     match e.target_block_id < block_count {
                         true -> e.target_block_id,
-                        false -> 16u64
+                        false -> block_count
                     },
                 false -> find_block_index_loop(block_ids, e.target_block_id, 0u64, block_count)
             };
@@ -550,7 +565,31 @@ machine mark_loop_headers_loop(
                 },
                 false -> {}
             };
-            mark_loop_headers_loop(block_ids, block_count, identity_indexed, edges, idx + 1u64, remaining - 1u64, headers)
+            mark_loop_headers_loop(block_ids, block_count, identity_indexed, edges, idx + 1u64, edge_count, headers)
+        }
+    }
+}
+
+// 1:1 port of `frame_application/branch_patching.rs::x86_64_loop_header_blocks` into caller-provided scratch.
+public machine detect_x86_64_loop_headers_into(
+    arch: u64,
+    block_ids: @[u64],
+    block_count: u64,
+    edges: @[BranchEdge],
+    edge_count: u64,
+    headers: @mutable [bool]
+) -> bool
+    requires block_count <= block_ids.length
+    requires block_count <= headers.length
+    requires edge_count <= edges.length
+{
+    clear_bools_loop(headers, 0u64, block_count);
+    match arch != ARCH_X86_64 || block_count <= 1u64 {
+        true -> false,
+        false -> {
+            let identity: bool = is_identity_indexed_loop(block_ids, 0u64, block_count);
+            mark_loop_headers_loop(block_ids, block_count, identity, edges, 0u64, edge_count, headers);
+            identity
         }
     }
 }
@@ -558,23 +597,18 @@ machine mark_loop_headers_loop(
 // 1:1 port of `frame_application/branch_patching.rs::x86_64_loop_header_blocks`.
 public machine detect_x86_64_loop_headers(
     arch: u64,
-    block_ids: [u64; 16],
+    block_ids: @[u64],
     block_count: u64,
-    edges: [BranchEdge; 16],
+    edges: @[BranchEdge],
     edge_count: u64
 ) -> LoopHeadersResult
     requires block_count <= 16u64
-    requires edge_count <= 16u64
+    requires block_count <= block_ids.length
+    requires edge_count <= edges.length
 {
     mutable headers: [bool; 16];
-    match arch != ARCH_X86_64 || block_count <= 1u64 {
-        true -> LoopHeadersResult { headers: headers, used_identity_fast_path: false },
-        false -> {
-            let identity: bool = is_identity_indexed_loop(block_ids, 0u64, block_count);
-            mark_loop_headers_loop(block_ids, block_count, identity, edges, 0u64, edge_count, @mutable headers);
-            LoopHeadersResult { headers: headers, used_identity_fast_path: identity }
-        }
-    }
+    let identity: bool = detect_x86_64_loop_headers_into(arch, block_ids, block_count, edges, edge_count, @mutable headers[..]);
+    LoopHeadersResult { headers: headers, used_identity_fast_path: identity }
 }
 
 machine clear_elided_fallthrough_loop_headers_loop(
