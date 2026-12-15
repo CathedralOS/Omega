@@ -24,7 +24,7 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         }
     }
     machine classify(offset: i32, selected: i32, kind: i32) {
-        transition (kind > 0) && (kind < 100000) {
+        transition (kind > 0) && (kind < 400000) {
             true -> parameter(offset + 1, selected)
             _ -> reference(offset, selected, kind)
         }
@@ -199,6 +199,7 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         OmegaCheckedValueKind::QuotedBytes -> return 1
         OmegaCheckedValueKind::Call -> application(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
+        OmegaCheckedValueKind::CaseMatch -> case_choose(self.parser.expressions[expression])
         OmegaCheckedValueKind::ForwardedReference -> incoming(self.value_payloads[expression])
         OmegaCheckedValueKind::Borrow -> backed_place(self.value_payloads[expression])
         OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
@@ -216,6 +217,12 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
     }
     machine choose(row: OmegaExpressionSyntax) {
         transition self.view_backed_by(row.payload1, permitted) { 1 -> arms(row.payload0) _ -> return 0 }
+    }
+    machine case_choose(row: OmegaExpressionSyntax) {
+        transition (row.payload1 < 0) || (self.view_backed_by(row.payload1, permitted) == 1) {
+            true -> arms(row.payload0)
+            _ -> return 0
+        }
     }
     machine arms(handle: i32) {
         transition handle >= 0 { true -> arm(self.parser.match_arms[handle]) _ -> return 1 }

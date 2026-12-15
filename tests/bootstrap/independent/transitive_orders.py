@@ -15149,6 +15149,293 @@ machine main() -> u8 {
     )
 
 
+def const_field_upper_radix_ne_case_views_call_match_and_eq_index_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data DfsOut [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
+data Tier [copy] {
+    case Fast;
+    case Medium;
+    case Slow;
+}
+
+machine fail_out() -> DfsOut
+    ensures result.out_len == 0u64
+{
+    DfsOut { ok: false, out_len: 0u64 }
+}
+
+machine run_dfs(jobs: @[u64], flag: bool) -> DfsOut
+    ensures result.out_len <= jobs.length
+{
+    match flag {
+        true -> DfsOut { ok: true, out_len: jobs.length },
+        false -> fail_out()
+    }
+}
+
+machine parse_u64_step(value: u64, byte: u8) -> u64 {
+    match byte >= 48u8 && byte <= 57u8 {
+        false -> 0u64,
+        true -> {
+            let digit: u64 = (byte - 48u8) as u64;
+            let max_div: u64 = 1844674407370955161u64;
+            let max_rem: u64 = 5u64;
+            match value > max_div {
+                true -> 0u64,
+                false ->
+                    match value == max_div && digit > max_rem {
+                        true -> 0u64,
+                        false -> value * 10u64 + digit
+                    }
+            }
+        }
+    }
+}
+
+machine tier_label(t: Tier) -> @[u8] {
+    match t {
+        Tier::Fast -> "fast",
+        Tier::Medium -> "med",
+        Tier::Slow -> "slow"
+    }
+}
+
+machine find_le(hi: u64) -> u64
+    ensures result <= hi
+{
+    hi
+}
+
+machine match_call_read(items: @[u64], hi: u64, pick_zero: bool) -> u64
+    requires hi < items.length
+{
+    let idx: u64 = match pick_zero {
+        true -> 0u64,
+        false -> find_le(hi)
+    };
+    items[idx]
+}
+
+machine copy_eq(dst: @mutable [u8], src: @[u8]) -> u64
+    requires dst.length == src.length
+{
+    src.length
+}
+
+machine append_subrange(buf: @mutable [u8], chunk: @[u8], cur_len: u64) -> u64 {
+    let c_len: u64 = chunk.length;
+    let buf_len: u64 = buf.length;
+    match cur_len > buf_len {
+        true -> 0u64,
+        false -> {
+            let rem: u64 = buf_len - cur_len;
+            match c_len > rem {
+                true -> 0u64,
+                false -> {
+                    let after_chunk: u64 = cur_len + c_len;
+                    copy_eq(@mutable buf[cur_len..after_chunk], chunk)
+                }
+            }
+        }
+    }
+}
+
+machine make_count(s: @[u64]) -> DfsOut
+    ensures result.out_len <= s.length
+{
+    DfsOut { ok: true, out_len: s.length }
+}
+
+machine need_both(a: @[u64], b: @[u64], n: u64) -> u64
+    requires n <= a.length && n <= b.length
+{
+    n
+}
+
+machine check_equal_counts(a: @[u64], b: @[u64]) -> u64 {
+    let r1: DfsOut = make_count(a);
+    let r2: DfsOut = make_count(b);
+    match r1.out_len != r2.out_len {
+        true -> 0u64,
+        _ -> need_both(a, b, r1.out_len)
+    }
+}
+
+machine main() -> u8 {
+    let jobs: [u64; 3] = [10u64, 20u64, 30u64];
+    let other: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let chunk: [u8; 3] = [1u8, 2u8, 3u8];
+    let d: DfsOut = run_dfs(@jobs[..], false);
+    let d2: DfsOut = run_dfs(@jobs[..], true);
+    let p1: u64 = parse_u64_step(1844674407370955161u64, 53u8);
+    let p2: u64 = parse_u64_step(12u64, 51u8);
+    let lbl: @[u8] = tier_label(Tier::Fast);
+    let mc: u64 = match_call_read(@jobs[..], 2u64, false);
+    let ap: u64 = append_subrange(@mutable buf[..], @chunk[..], 2u64);
+    let eq: u64 = check_equal_counts(@jobs[..], @other[..]);
+    transition (d.out_len == 0u64) && (d2.out_len == 3u64) && (p1 == 18446744073709551615u64) &&
+        (p2 == 123u64) && (lbl.length == 4u64) && (mc == 30u64) && (ap == 3u64) && (eq == 3u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "const-field-upper-nonzero-without-slice-floor-refused",
+            rb"data D [copy] { out_len: u64; }" + b"\n"
+            + rb"machine two() -> D ensures result.out_len == 2u64 { D { out_len: 2u64 } }" + b"\n"
+            + rb"machine bad(jobs: @[u64]) -> D ensures result.out_len <= jobs.length { two() }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.out_len <= jobs.length",
+        ),
+        neg_case(
+            "const-field-upper-zero-strict-without-pos-refused",
+            rb"data D [copy] { out_len: u64; }" + b"\n"
+            + rb"machine zero() -> D ensures result.out_len == 0u64 { D { out_len: 0u64 } }" + b"\n"
+            + rb"machine bad(jobs: @[u64]) -> D ensures result.out_len < jobs.length { zero() }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.out_len < jobs.length",
+        ),
+        neg_case(
+            "radix-ne-wrong-max-rem-refused",
+            rb"machine bad(value: u64, byte: u8) -> u64 {" + b"\n"
+            + rb"    match byte >= 48u8 && byte <= 57u8 { false -> 0u64, true -> {" + b"\n"
+            + rb"        let digit: u64 = (byte - 48u8) as u64;" + b"\n"
+            + rb"        let max_div: u64 = 1844674407370955161u64; let max_rem: u64 = 6u64;" + b"\n"
+            + rb"        match value > max_div { true -> 0u64, false -> match value == max_div && digit > max_rem { true -> 0u64, false -> value * 10u64 + digit } }" + b"\n"
+            + rb"    } }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ digit }",
+        ),
+        neg_case(
+            "radix-ne-mut-max-div-refused",
+            rb"machine bad(value: u64) -> u64 {" + b"\n"
+            + rb"    mutable max_div: u64 = 1844674407370955161u64;" + b"\n"
+            + rb"    match value > max_div { true -> 0u64, false -> value * 10u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"* 10u64 }",
+        ),
+        neg_case(
+            "case-match-view-local-array-escape-refused",
+            rb"data Tier [copy] { case A; case B; }" + b"\n"
+            + rb"machine bad(t: Tier) -> @[u8] {" + b"\n"
+            + rb"    let loc: [u8; 2] = [1u8, 2u8];" + b"\n"
+            + rb"    match t { Tier::A -> \"ok\", Tier::B -> @loc[..] }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"\n}\nmachine main()",
+        ),
+        neg_case(
+            "view-input-two-slices-ambiguous-refused",
+            rb"machine bad(a: @[u8], b: @[u8]) -> @[u8] { a }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "match-call-param-upper-oob-refused",
+            rb"machine find_le(hi: u64) -> u64 ensures result <= hi { hi }" + b"\n"
+            + rb"machine bad(items: @[u64], hi: u64, f: bool) -> u64 requires hi <= items.length {" + b"\n"
+            + rb"    let idx: u64 = match f { true -> 0u64, false -> find_le(hi) };" + b"\n"
+            + rb"    items[idx]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"items[idx]",
+        ),
+        neg_case(
+            "match-call-param-upper-no-ensures-refused",
+            rb"machine find_raw(hi: u64) -> u64 { hi }" + b"\n"
+            + rb"machine bad(items: @[u64], hi: u64, f: bool) -> u64 requires hi < items.length {" + b"\n"
+            + rb"    let idx: u64 = match f { true -> 0u64, false -> find_raw(hi) };" + b"\n"
+            + rb"    items[idx]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"items[idx]",
+        ),
+        neg_case(
+            "slice-len-alias-mut-local-refused",
+            rb"machine copy_eq(dst: @mutable [u8], src: @[u8]) -> u64 requires dst.length == src.length { src.length }" + b"\n"
+            + rb"machine bad(buf: @mutable [u8], chunk: @[u8]) -> u64 requires chunk.length <= buf.length {" + b"\n"
+            + rb"    mutable c_len: u64 = chunk.length;" + b"\n"
+            + rb"    copy_eq(@mutable buf[0u64..c_len], chunk)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"..c_len]",
+        ),
+        neg_case(
+            "slice-len-alias-wrong-slice-refused",
+            rb"machine copy_eq(dst: @mutable [u8], src: @[u8]) -> u64 requires dst.length == src.length { src.length }" + b"\n"
+            + rb"machine bad(buf: @mutable [u8], chunk: @[u8], other: @[u8]) -> u64 requires other.length <= buf.length {" + b"\n"
+            + rb"    let c_len: u64 = other.length;" + b"\n"
+            + rb"    copy_eq(@mutable buf[0u64..c_len], chunk)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"..c_len]",
+        ),
+        neg_case(
+            "eq-index-peer-wrong-polarity-refused",
+            rb"data D [copy] { out_len: u64; }" + b"\n"
+            + rb"machine make_c(s: @[u64]) -> D ensures result.out_len <= s.length { D { out_len: s.length } }" + b"\n"
+            + rb"machine need_both(a: @[u64], b: @[u64], n: u64) -> u64 requires n <= a.length && n <= b.length { n }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64]) -> u64 {" + b"\n"
+            + rb"    let r1: D = make_c(a); let r2: D = make_c(b);" + b"\n"
+            + rb"    match r1.out_len != r2.out_len { true -> need_both(a, b, r1.out_len), _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_both(a, b, r1.out_len)",
+        ),
+        neg_case(
+            "eq-index-peer-mut-local-refused",
+            rb"data D [copy] { out_len: u64; }" + b"\n"
+            + rb"machine make_c(s: @[u64]) -> D ensures result.out_len <= s.length { D { out_len: s.length } }" + b"\n"
+            + rb"machine need_both(a: @[u64], b: @[u64], n: u64) -> u64 requires n <= a.length && n <= b.length { n }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64]) -> u64 {" + b"\n"
+            + rb"    let r1: D = make_c(a); mutable r2: D = make_c(b);" + b"\n"
+            + rb"    match r1.out_len != r2.out_len { true -> 0u64, _ -> need_both(a, b, r1.out_len) }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_both(a, b, r1.out_len)",
+        ),
+    ]
+
+    return (
+        [
+            ("const-field-upper-radix-ne-case-views-call-match-and-eq-index",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -15428,6 +15715,9 @@ if __name__ == "__main__":
     qo_pr92_pos, qo_pr92_neg = quotient_order_slice_floor_offset_extent_call_neq_and_wrap_match_cases()
     programs.extend(qo_pr92_pos)
     refusals.extend(qo_pr92_neg)
+    cf_pr93_pos, cf_pr93_neg = const_field_upper_radix_ne_case_views_call_match_and_eq_index_cases()
+    programs.extend(cf_pr93_pos)
+    refusals.extend(cf_pr93_neg)
     run_cases(__doc__, programs, refusals)
 
 

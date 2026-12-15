@@ -2725,7 +2725,12 @@ machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
         }
     }
     machine forwarded(slot: i32) {
-        let cell: i32 = self.ordered_scalar_cell(source, state_index, before, scalar, 1, 1);
+        transition (strict == 0) && (self.slice_length_operand(scalar, slot) == 1) {
+            true -> return 1
+            _ -> forwarded_cell(slot, self.ordered_scalar_cell(source, state_index, before, scalar, 1, 1))
+        }
+    }
+    machine forwarded_cell(slot: i32, cell: i32) {
         transition cell >= 0 {
             true -> return self.parameter_order(source, state_index, before, slot, 8, cell, 0, guard, truth, strict)
             _ -> literal(slot, self.interval_literal(scalar))
@@ -3462,7 +3467,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
                  (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
                  (omega_slice_element(self.view_cell_type(slot)) > 0))) {
             true -> rf_len_kind()
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_kind() {
@@ -3470,7 +3475,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             OmegaCheckedValueKind::Call -> rf_len_call(index, -1, self.value_payloads[index],
                 self.parser.call_expressions[self.parser.expressions[index].payload0])
             OmegaCheckedValueKind::Place -> rf_len_place(self.place_roots[index], self.place_fields[index])
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_place(root: i32, fld: i32) {
@@ -3482,26 +3487,26 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine rf_len_field_place(root: i32, fld: i32) {
         transition (fld >= 0) && (self.place_indirect[index] == 0) && (root >= 65536) && (root < 81920) {
             true -> rf_len_local(fld, self.parser.local_data_statements[root - 65536])
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_local(fld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> rf_len_init(fld, decl.initial_value)
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_init(fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> rf_len_call(init_expr, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_call(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> rf_len_scan(origin, fld, callee, crow, 0)
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_scan(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
@@ -3539,13 +3544,164 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.result_param_upper[callee] < crow.argument_count) {
             true -> rf_len_param_arg(origin, callee,
                 self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
-            _ -> return 0
+            _ -> equal_peer()
         }
     }
     machine rf_len_param_arg(origin: i32, callee: i32, arg: i32) {
         let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
-        return ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
-            (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1);
+        transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
+            true -> return 1
+            _ -> equal_peer()
+        }
+    }
+    machine equal_peer() {
+        return self.equal_index_peer_at_length(source, state_index, before, index, slot, guard, truth, strict);
+    }
+}
+
+// Transfer an index-at-length proof across any active pure stable equality
+// `a == b` (or `!(a != b)`) in the current guard scope or enclosing arms.
+machine OmegaScalarCompiler::equal_index_peer_at_length(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition (self.derived_order_depth < 4) && (self.stable_predicate(state_index, index) == 1) {
+        true -> try_guard()
+        _ -> return 0
+    }
+    machine try_guard() {
+        transition (guard >= 0) && (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict, guard, truth, 8) == 1) {
+            true -> return 1
+            _ -> active_facts()
+        }
+    }
+    machine active_facts() {
+        transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> next_fact(self.operand_fact_count)
+            _ -> stmt_start()
+        }
+    }
+    machine next_fact(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> stmt_start()
+        }
+    }
+    machine check_fact(idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) &&
+            (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict, row.condition, row.truth, 8) == 1) {
+            true -> return 1
+            _ -> next_fact(idx)
+        }
+    }
+    machine stmt_start() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next_edge(self.enclosing_match_edges[body.first_statement + before])
+            _ -> return 0
+        }
+    }
+    machine next_edge(edge: i32) {
+        transition edge > 0 {
+            true -> check_edge(edge - 1, 1)
+            _ -> neg_edge(edge)
+        }
+    }
+    machine neg_edge(edge: i32) {
+        transition edge < 0 {
+            true -> check_edge(-1 - edge, 0)
+            _ -> return 0
+        }
+    }
+    machine check_edge(test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(cond) == 1) &&
+            (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict, cond, ctruth, 8) == 1) {
+            true -> return 1
+            _ -> next_edge(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::equal_peer_in_pred(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32, strict: i32,
+    pred: i32, ptruth: i32, pdepth: i32
+) -> i32 {
+    transition (pred >= 0) && (pdepth > 0) {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[pred] {
+            OmegaCheckedValueKind::Place -> snapshot(self.stable_boolean_initializer(state_index, pred))
+            OmegaCheckedValueKind::LogicalNot -> return self.equal_peer_in_pred(
+                source, state_index, before, index, slot, guard, truth, strict,
+                self.value_payloads[pred], 1 - ptruth, pdepth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[pred]])
+            _ -> return 0
+        }
+    }
+    machine snapshot(origin: i32) {
+        transition origin >= 0 {
+            true -> return self.equal_peer_in_pred(
+                source, state_index, before, index, slot, guard, truth, strict, origin, ptruth, pdepth - 1)
+            _ -> return 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row, ptruth == 1)
+            OmegaBinaryOperatorKind::Or -> conj(row, ptruth == 0)
+            OmegaBinaryOperatorKind::Equal -> eq_check(row, ptruth == 1)
+            OmegaBinaryOperatorKind::NotEqual -> eq_check(row, ptruth == 0)
+            _ -> return 0
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax, active: i32) {
+        transition active == 1 {
+            true -> return (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict,
+                    row.left, ptruth, pdepth - 1) == 1) ||
+                (self.equal_peer_in_pred(source, state_index, before, index, slot, guard, truth, strict,
+                    row.right, ptruth, pdepth - 1) == 1)
+            _ -> return 0
+        }
+    }
+    machine eq_check(row: OmegaBinaryExpressionSyntax, active: i32) {
+        transition (active == 1) && (self.pure_value(pred) == 1) &&
+            (self.stable_predicate(state_index, row.left) == 1) &&
+            (self.stable_predicate(state_index, row.right) == 1) {
+            true -> try_left(row)
+            _ -> return 0
+        }
+    }
+    machine try_left(row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_unsigned_value(row.left, index) == 1) || (self.same_scalar_place(row.left, index) == 1) {
+            true -> prove_peer(row.right, row.left, 1)
+            _ -> try_right(row.left, row.right)
+        }
+    }
+    machine try_right(peer: i32, matched: i32) {
+        transition (self.same_unsigned_value(matched, index) == 1) || (self.same_scalar_place(matched, index) == 1) {
+            true -> prove_peer(peer, matched, 0)
+            _ -> return 0
+        }
+    }
+    machine prove_peer(peer: i32, other: i32, retry_other: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, peer, slot, guard, truth, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> return 1
+            _ -> retry(other, peer, retry_other)
+        }
+    }
+    machine retry(peer: i32, matched: i32, retry_other: i32) {
+        transition retry_other {
+            1 -> try_right(peer, matched)
+            _ -> return 0
+        }
     }
 }
 

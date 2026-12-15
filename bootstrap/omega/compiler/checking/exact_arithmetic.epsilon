@@ -877,18 +877,40 @@ machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8],
         }
     }
     machine split_or(row: OmegaBinaryExpressionSyntax, t: i32, d: i32) {
-        transition (t == 1) &&
-            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.left, 1, d - 1, 0) == 1) &&
-            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.right, 1, d - 1, 0) == 1) {
-            true -> return 1
+        transition t == 1 {
+            true -> split_pair(row.left, row.right, 1, d)
             _ -> split_enclosing()
         }
     }
     machine split_and(row: OmegaBinaryExpressionSyntax, t: i32, d: i32) {
-        transition (t == 0) &&
-            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.left, 0, d - 1, 0) == 1) &&
-            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.right, 0, d - 1, 0) == 1) {
-            true -> return 1
+        transition t == 0 {
+            true -> split_pair(row.left, row.right, 0, d)
+            _ -> split_enclosing()
+        }
+    }
+    machine split_pair(sub_a: i32, sub_b: i32, sub_t: i32, d: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, sub_a, sub_t, 1);
+        let ok_a: i32 = self.wide_sum_fits_bounded(source, state, before, left, right, width,
+            self.value_guard.condition, self.value_guard.truth, d - 1, 0);
+        self.restore_branch_scope(outer, first, count);
+        transition ok_a {
+            1 -> split_second(sub_b, sub_t, d)
+            _ -> split_enclosing()
+        }
+    }
+    machine split_second(sub_b: i32, sub_t: i32, d: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, sub_b, sub_t, 1);
+        let ok_b: i32 = self.wide_sum_fits_bounded(source, state, before, left, right, width,
+            self.value_guard.condition, self.value_guard.truth, d - 1, 0);
+        self.restore_branch_scope(outer, first, count);
+        transition ok_b {
+            1 -> return 1
             _ -> split_enclosing()
         }
     }
