@@ -361,79 +361,37 @@ machine merge_dispatch_lifetimes(
     }
 }
 
-machine fill_index_params_and_remaps(
-    family_param_symbols: @[u32],
-    family_param_types: @[u32],
-    idx_param_symbols: @[u32],
-    params_out: @mutable [DispatchParamSlot],
-    remaps_out: @mutable [SymbolRemapPair],
-    cursor: u64
-) -> u64
-    requires family_param_symbols.length <= 1048576u64
-    requires family_param_types.length == family_param_symbols.length
-    requires idx_param_symbols.length == family_param_symbols.length
-    requires params_out.length <= 1048576u64
-    requires remaps_out.length <= 1048576u64
-    requires params_out.length >= 1u64 + family_param_symbols.length
-    requires remaps_out.length >= 1u64 + family_param_symbols.length
-    requires cursor <= family_param_symbols.length
-    terminates by family_param_symbols.length - cursor
+machine fill_dispatch_parameters(
+    kind: u8,
+    source_symbols: @[u32],
+    parameter_types: @[u32],
+    generated_symbols: @[u32],
+    parameters: @mutable [DispatchParamSlot],
+    remaps: @mutable [SymbolRemapPair],
+    position: u64
+)
+    requires source_symbols.length <= 4294967295u64
+    requires parameter_types.length == source_symbols.length
+    requires generated_symbols.length == source_symbols.length
+    requires source_symbols.length <= parameters.length
+    requires source_symbols.length <= remaps.length
+    requires position <= source_symbols.length
+    terminates by source_symbols.length - position
 {
-    transition cursor == family_param_symbols.length {
-        true -> cursor,
-        false -> {
-            let slot: u64 = 1u64 + cursor;
-            params_out[slot] = DispatchParamSlot {
-                kind: PARAM_KIND_INDEX,
-                param_symbol: idx_param_symbols[cursor],
-                type_ref: family_param_types[cursor],
-                source_index: cursor as u32
+    transition position < source_symbols.length {
+        false -> {},
+        true -> {
+            parameters[position] = DispatchParamSlot {
+                kind: kind,
+                param_symbol: generated_symbols[position],
+                type_ref: parameter_types[position],
+                source_index: position as u32
             };
-            remaps_out[slot] = SymbolRemapPair {
-                from_symbol: family_param_symbols[cursor],
-                to_symbol: idx_param_symbols[cursor]
+            remaps[position] = SymbolRemapPair {
+                from_symbol: source_symbols[position],
+                to_symbol: generated_symbols[position]
             };
-            fill_index_params_and_remaps(family_param_symbols, family_param_types, idx_param_symbols, params_out, remaps_out, cursor + 1u64)
-        }
-    }
-}
-
-machine fill_orig_params_and_remaps(
-    orig_param_symbols: @[u32],
-    substituted_orig_types: @[u32],
-    new_orig_param_symbols: @[u32],
-    base_offset: u64,
-    params_out: @mutable [DispatchParamSlot],
-    remaps_out: @mutable [SymbolRemapPair],
-    cursor: u64
-) -> u64
-    requires orig_param_symbols.length <= 1048576u64
-    requires substituted_orig_types.length == orig_param_symbols.length
-    requires new_orig_param_symbols.length == orig_param_symbols.length
-    requires params_out.length <= 1048576u64
-    requires remaps_out.length <= 1048576u64
-    requires base_offset <= params_out.length
-    requires base_offset <= remaps_out.length
-    requires orig_param_symbols.length <= params_out.length - base_offset
-    requires orig_param_symbols.length <= remaps_out.length - base_offset
-    requires cursor <= orig_param_symbols.length
-    terminates by orig_param_symbols.length - cursor
-{
-    transition cursor == orig_param_symbols.length {
-        true -> cursor,
-        false -> {
-            let slot: u64 = base_offset + cursor;
-            params_out[slot] = DispatchParamSlot {
-                kind: PARAM_KIND_ORIG,
-                param_symbol: new_orig_param_symbols[cursor],
-                type_ref: substituted_orig_types[cursor],
-                source_index: cursor as u32
-            };
-            remaps_out[slot] = SymbolRemapPair {
-                from_symbol: orig_param_symbols[cursor],
-                to_symbol: new_orig_param_symbols[cursor]
-            };
-            fill_orig_params_and_remaps(orig_param_symbols, substituted_orig_types, new_orig_param_symbols, base_offset, params_out, remaps_out, cursor + 1u64)
+            fill_dispatch_parameters(kind, source_symbols, parameter_types, generated_symbols, parameters, remaps, position + 1u64)
         }
     }
 }
@@ -441,32 +399,29 @@ machine fill_orig_params_and_remaps(
 machine fill_dispatch_arms(
     row_contracts: @[u32],
     field_symbols: @[u32],
-    arms_out: @mutable [DispatchArmPlan],
-    cursor: u64
-) -> u64
-    requires row_contracts.length <= 1048576u64
+    arms: @mutable [DispatchArmPlan],
+    position: u64
+)
+    requires row_contracts.length <= 4294967295u64
     requires field_symbols.length == row_contracts.length
-    requires arms_out.length <= 1048576u64
-    requires row_contracts.length <= arms_out.length
-    requires row_contracts.length >= 2u64
-    requires cursor <= row_contracts.length
-    terminates by row_contracts.length - cursor
+    requires row_contracts.length <= arms.length
+    requires position <= row_contracts.length
+    terminates by row_contracts.length - position
 {
-    transition cursor == row_contracts.length {
-        true -> cursor,
-        false -> {
-            let last_row: u64 = row_contracts.length - 1u64;
-            let pat_kind: u8 = match cursor == last_row {
+    transition position < row_contracts.length {
+        false -> {},
+        true -> {
+            let pattern_kind: u8 = match position + 1u64 == row_contracts.length {
                 true -> MATCH_ARM_WILDCARD_FALLBACK,
                 false -> MATCH_ARM_EXACT_VALUES
             };
-            arms_out[cursor] = DispatchArmPlan {
-                row_index: cursor as u32,
-                pattern_kind: pat_kind,
-                row_contract: row_contracts[cursor],
-                field_symbol: field_symbols[cursor]
+            arms[position] = DispatchArmPlan {
+                row_index: position as u32,
+                pattern_kind: pattern_kind,
+                row_contract: row_contracts[position],
+                field_symbol: field_symbols[position]
             };
-            fill_dispatch_arms(row_contracts, field_symbols, arms_out, cursor + 1u64)
+            fill_dispatch_arms(row_contracts, field_symbols, arms, position + 1u64)
         }
     }
 }
@@ -493,23 +448,20 @@ public machine plan_dispatch_machine_layout(
     lifetimes_out: @mutable [u32],
     arms_out: @mutable [DispatchArmPlan]
 ) -> DispatchMachineLayout
-    requires family_parameter_symbols.length <= 64u64
+    requires family_parameter_symbols.length <= 4294967295u64
     requires family_parameter_types.length == family_parameter_symbols.length
     requires index_parameter_symbols.length == family_parameter_symbols.length
-    requires ordinary_parameter_symbols.length <= 256u64
+    requires ordinary_parameter_symbols.length <= 4294967295u64
     requires substituted_ordinary_types.length == ordinary_parameter_symbols.length
     requires new_ordinary_symbols.length == ordinary_parameter_symbols.length
-    requires row_contracts.length <= 4096u64
+    requires row_contracts.length <= 4294967295u64
     requires field_symbols.length == row_contracts.length
-    requires parameters_out.length <= 1048576u64
-    requires remaps_out.length <= 1048576u64
-    requires arms_out.length <= 1048576u64
 {
-    let family_count: u64 = family_parameter_symbols.length;
-    let ordinary_count: u64 = ordinary_parameter_symbols.length;
-    let parameter_count: u64 = 1u64 + family_count + ordinary_count;
+    // Rust stores the callee, indices and ordinary parameters in one HandleSpan.
+    let ordinary_start: u64 = 1u64 + family_parameter_symbols.length;
+    let parameter_count: u64 = ordinary_start + ordinary_parameter_symbols.length;
     let row_count: u64 = row_contracts.length;
-    let parameters_fit: bool = parameter_count <= parameters_out.length && parameter_count <= remaps_out.length;
+    let parameters_fit: bool = parameter_count <= 4294967295u64 && parameter_count <= parameters_out.length && parameter_count <= remaps_out.length;
     let arms_fit: bool = row_count <= arms_out.length;
     let lifetimes: LifetimeMergeResult = match parameters_fit && arms_fit {
         true -> merge_dispatch_lifetimes(free_lifetimes, declared_lifetimes, lifetimes_out),
@@ -525,57 +477,37 @@ public machine plan_dispatch_machine_layout(
                 source_index: 0u32
             };
             remaps_out[0u64] = SymbolRemapPair { from_symbol: origin_symbol, to_symbol: entry_symbol };
-            _ = fill_index_params_and_remaps(family_parameter_symbols, family_parameter_types, index_parameter_symbols, parameters_out, remaps_out, 0u64);
-            _ = fill_orig_params_and_remaps(
+            fill_dispatch_parameters(
+                PARAM_KIND_INDEX,
+                family_parameter_symbols,
+                family_parameter_types,
+                index_parameter_symbols,
+                @mutable parameters_out[1u64..ordinary_start],
+                @mutable remaps_out[1u64..ordinary_start],
+                0u64
+            );
+            fill_dispatch_parameters(
+                PARAM_KIND_ORIG,
                 ordinary_parameter_symbols,
                 substituted_ordinary_types,
                 new_ordinary_symbols,
-                1u64 + family_count,
-                parameters_out,
-                remaps_out,
+                @mutable parameters_out[ordinary_start..parameter_count],
+                @mutable remaps_out[ordinary_start..parameter_count],
                 0u64
             );
-            transition row_count == 0u64 {
-                true ->
-                    DispatchMachineLayout {
-                        param_count: parameter_count,
-                        remap_count: parameter_count,
-                        lifetime_count: lifetimes.count,
-                        body_kind: DISPATCH_BODY_EMPTY,
-                        arm_count: 0u64,
-                        ok: true
-                    },
-                false -> {
-                    transition row_count == 1u64 {
-                        true -> {
-                            arms_out[0u64] = DispatchArmPlan {
-                                row_index: 0u32,
-                                pattern_kind: MATCH_ARM_WILDCARD_FALLBACK,
-                                row_contract: row_contracts[0u64],
-                                field_symbol: field_symbols[0u64]
-                            };
-                            DispatchMachineLayout {
-                                param_count: parameter_count,
-                                remap_count: parameter_count,
-                                lifetime_count: lifetimes.count,
-                                body_kind: DISPATCH_BODY_DIRECT_ROW,
-                                arm_count: 1u64,
-                                ok: true
-                            }
-                        },
-                        false -> {
-                            _ = fill_dispatch_arms(row_contracts, field_symbols, arms_out, 0u64);
-                            DispatchMachineLayout {
-                                param_count: parameter_count,
-                                remap_count: parameter_count,
-                                lifetime_count: lifetimes.count,
-                                body_kind: DISPATCH_BODY_MATCH_ARMS,
-                                arm_count: row_count,
-                                ok: true
-                            }
-                        }
-                    }
-                }
+            fill_dispatch_arms(row_contracts, field_symbols, arms_out, 0u64);
+            let body_kind: u8 = match {
+                row_count == 0u64 -> DISPATCH_BODY_EMPTY,
+                row_count == 1u64 -> DISPATCH_BODY_DIRECT_ROW,
+                _ -> DISPATCH_BODY_MATCH_ARMS
+            };
+            DispatchMachineLayout {
+                param_count: parameter_count,
+                remap_count: parameter_count,
+                lifetime_count: lifetimes.count,
+                body_kind: body_kind,
+                arm_count: row_count,
+                ok: true
             }
         }
     }

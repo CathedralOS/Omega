@@ -442,6 +442,87 @@ public machine test_static_param_pool_and_call_rewrite_planning()
     assert_true(larger_output[4] == 41u64 && larger_output[5] == 96u64);
 }
 
+public machine test_dispatch_layout_uses_full_parameter_and_row_spans()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable family_symbols: [u32; 65];
+    mutable family_types: [u32; 65];
+    mutable index_symbols: [u32; 65];
+    mutable ordinary_symbols: [u32; 257];
+    mutable substituted_types: [u32; 257];
+    mutable new_ordinary_symbols: [u32; 257];
+    mutable row_contracts: [u32; 4097];
+    mutable field_symbols: [u32; 4097];
+    family_symbols[64] = 100u32;
+    family_types[64] = 200u32;
+    index_symbols[64] = 300u32;
+    ordinary_symbols[256] = 110u32;
+    substituted_types[256] = 210u32;
+    new_ordinary_symbols[256] = 310u32;
+    row_contracts[4096] = 600u32;
+    field_symbols[4096] = 500u32;
+    let free_lifetimes: [u32; 1] = [7u32];
+    let declared_lifetimes: [u32; 0] = [];
+    mutable parameters: [|dl|::DispatchParamSlot; 323];
+    mutable remaps: [|dl|::SymbolRemapPair; 323];
+    mutable lifetimes: [u32; 1];
+    mutable arms: [|dl|::DispatchArmPlan; 4097];
+
+    let short_remaps: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        30u32,
+        40u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
+        @row_contracts[..],
+        @field_symbols[..],
+        @mutable parameters[..],
+        @mutable remaps[..322],
+        @mutable lifetimes[..],
+        @mutable arms[..]
+    );
+    assert_true(!short_remaps.ok && short_remaps.param_count == 0u64 && short_remaps.arm_count == 0u64);
+    assert_true(parameters[0].param_symbol == 0u32 && remaps[0].from_symbol == 0u32 && lifetimes[0] == 0u32 && arms[4096].row_contract == 0u32);
+
+    let layout: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        30u32,
+        40u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
+        @row_contracts[..],
+        @field_symbols[..],
+        @mutable parameters[..],
+        @mutable remaps[..],
+        @mutable lifetimes[..],
+        @mutable arms[..]
+    );
+    assert_true(layout.ok && layout.param_count == 323u64 && layout.remap_count == 323u64 && layout.arm_count == 4097u64);
+    assert_true(parameters[65].kind == |dl|::PARAM_KIND_INDEX && parameters[65].source_index == 64u32 && parameters[65].type_ref == 200u32);
+    assert_true(remaps[65].from_symbol == 100u32 && remaps[65].to_symbol == 300u32);
+    assert_true(parameters[66].kind == |dl|::PARAM_KIND_ORIG && parameters[66].source_index == 0u32);
+    assert_true(parameters[322].source_index == 256u32 && parameters[322].type_ref == 210u32 && parameters[322].param_symbol == 310u32);
+    assert_true(remaps[322].from_symbol == 110u32 && remaps[322].to_symbol == 310u32);
+    assert_true(arms[4095].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES);
+    assert_true(arms[4096].pattern_kind == |dl|::MATCH_ARM_WILDCARD_FALLBACK && arms[4096].row_index == 4096u32);
+    assert_true(arms[4096].row_contract == 600u32 && arms[4096].field_symbol == 500u32);
+}
+
 public machine test_dispatch_machine_layout_single_and_multi_row()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap

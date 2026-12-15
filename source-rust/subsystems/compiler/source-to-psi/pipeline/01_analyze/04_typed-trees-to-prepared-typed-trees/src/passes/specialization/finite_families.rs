@@ -7,9 +7,9 @@
 //! ordinary closed callable descriptors (`row_0`, `row_1`, ...).
 //!
 //! Calls through a finite-family value lower after specialization completes:
-//! - Static calls (`f::<16>(args)`) project `f.row_k` and invoke it directly
+//! - Static calls (`transform::<16>(input)`) project `transform.row_k` and invoke it directly
 //!   under its closed row contract.
-//! - Runtime calls (`f::<width>(args)`) call a generated dispatch machine that
+//! - Runtime calls (`transform::<width>(input)`) call a generated dispatch machine that
 //!   retains the family's `requires`/`ensures`/operational contracts and
 //!   dispatches by value match over the declared canonical tuple roster.
 
@@ -20,9 +20,9 @@ use crate::source_state::callable_values::{
 };
 use crate::source_state::data::{DataDefinition, DataField, DataMember, DataProperties};
 use crate::source_state::expression::{
-    ExpressionHandle, ExpressionNode, MatchPattern, MemberSelection, NamePath,
-    StaticMachineArgument, TableCallExpression, TableMatchArm, TableMatchExpression,
-    TableMemberExpression, TableStructLiteral, TableStructLiteralField,
+    ExpressionHandle, ExpressionNode, MatchPattern, MemberSelection, StaticMachineArgument,
+    TableCallExpression, TableMatchArm, TableMatchExpression, TableMemberExpression, TableNamePath,
+    TableStructLiteral, TableStructLiteralField,
 };
 use crate::source_state::machine::{Machine, MachineBodyStatus};
 use crate::source_state::name::Identifier;
@@ -913,22 +913,7 @@ fn classify_call_arguments<'scratch>(
                     .last()
                     .cloned()
                     .unwrap_or_else(|| Identifier::generated(program.symbols.name(symbol)));
-                let mut members = HandleSpan::empty();
-                program
-                    .expression_table
-                    .push_name_path_member(&mut members, name);
-                let mut member_symbols = HandleSpan::empty();
-                program
-                    .expression_table
-                    .push_name_path_member_symbol(&mut member_symbols, symbol);
-                program.expression_table.insert(ExpressionNode::Name(
-                    crate::source_state::expression::TableNamePath::new(
-                        members,
-                        member_symbols,
-                        symbol,
-                        symbol,
-                    ),
-                ))
+                insert_parameter_reference(program, name, symbol)
             }
         });
     }
@@ -941,6 +926,29 @@ fn classify_call_arguments<'scratch>(
         ));
     };
     Ok(CallDispatchKind::StaticRow(index))
+}
+
+fn insert_parameter_reference(
+    program: &mut TypedTrees,
+    name: Identifier,
+    symbol: SymbolHandle,
+) -> ExpressionHandle {
+    let mut members = HandleSpan::empty();
+    program
+        .expression_table
+        .push_name_path_member(&mut members, name);
+    let mut member_symbols = HandleSpan::empty();
+    program
+        .expression_table
+        .push_name_path_member_symbol(&mut member_symbols, symbol);
+    program
+        .expression_table
+        .insert(ExpressionNode::Name(TableNamePath::new(
+            members,
+            member_symbols,
+            symbol,
+            symbol,
+        )))
 }
 
 enum RuntimeArgumentSource {
@@ -1010,15 +1018,31 @@ fn ensure_dispatch_machine(
     if let Some(existing) = dispatch_machines.get(contract) {
         return Ok(existing.clone());
     }
-    let (origin, ordinary_parameters) = {
-        let declared = program.runtime_callable_contracts.get(contract);
-        (
-            declared.signature.symbol,
-            program
-                .state_signature_parameters(&declared.signature)
-                .to_vec(),
-        )
-    };
+    let signature = &program.runtime_callable_contracts.get(contract).signature;
+    let origin = signature.symbol;
+    let ordinary_start = 1 + info.family.parameters.len();
+    let parameter_count = ordinary_start + signature.parameters.len();
+    let mut parameters = Vec::with_capacity(parameter_count);
+    parameters.push(StateParameter {
+        name: Identifier::generated_static("$callee"),
+        ..Default::default()
+    });
+    for (index, parameter) in info.family.parameters.iter().enumerate() {
+        parameters.push(StateParameter {
+            symbol: parameter.symbol,
+            name: Identifier::generated(format!("$idx_{index}")),
+            type_reference: parameter.type_reference,
+            ..Default::default()
+        });
+    }
+    for parameter in program.state_signature_parameters(signature) {
+        parameters.push(StateParameter {
+            symbol: parameter.symbol,
+            name: parameter.name.clone(),
+            ..Default::default()
+        });
+    }
+
     let spelling = format!("$finite_dispatch_{}", dispatch_machines.len());
     let machine_symbol =
         program
@@ -1030,50 +1054,30 @@ fn ensure_dispatch_machine(
         .insert_generated_children_from(machine_symbol, [(origin, SymbolKind::State, "entry")])
         .handle_at(0);
 
-    let callee_type = program
+    parameters[0].type_reference = program
         .type_reference_table
         .insert(TypeReferenceNode::Named {
             symbol: record.record_symbol,
             name: record.record_name.clone(),
         });
 
-    let parameter_count = 1 + info.family.parameters.len() + ordinary_parameters.len();
-    let mut parameter_names: Vec<String> = Vec::with_capacity(parameter_count);
-    parameter_names.push("$callee".to_owned());
-    for index in 0..info.family.parameters.len() {
-        parameter_names.push(format!("$idx_{index}"));
-    }
-    for parameter in &ordinary_parameters {
-        parameter_names.push(parameter.name.as_str().to_owned());
-    }
-
-    let parameter_symbols: Vec<SymbolHandle> = program
-        .symbols
-        .insert_generated_children_from(
-            entry_symbol,
-            parameter_names
-                .iter()
-                .map(|name| (origin, SymbolKind::Parameter, name.as_str())),
-        )
-        .handles()
-        .collect();
-
-    let callee_symbol = parameter_symbols[0];
-    let index_symbols = &parameter_symbols[1..1 + info.family.parameters.len()];
-    let ordinary_parameter_symbols = &parameter_symbols[1 + info.family.parameters.len()..];
-
-    // Substitute the contract's signature (contracts, return_type, reaches,
-    // invokes, crashes) replacing family parameters with `$idx_k` and ordinary
-    // parameters with the dispatch machine's parameters.
-    let mut symbol_pairs: Vec<(SymbolHandle, SymbolHandle)> = Vec::with_capacity(parameter_count);
+    let parameter_symbols = program.symbols.insert_generated_children_from(
+        entry_symbol,
+        parameters
+            .iter()
+            .map(|parameter| (origin, SymbolKind::Parameter, parameter.name.as_str())),
+    );
+    // The signature's own symbol maps to the entry state. Slot zero holds
+    // the callee, which has no corresponding source parameter.
+    let mut symbol_pairs = Vec::with_capacity(parameter_count);
     symbol_pairs.push((origin, entry_symbol));
-    for (family_parameter, &index_symbol) in info.family.parameters.iter().zip(index_symbols) {
-        symbol_pairs.push((family_parameter.symbol, index_symbol));
-    }
-    for (ordinary_parameter, &new_symbol) in
-        ordinary_parameters.iter().zip(ordinary_parameter_symbols)
+    parameters[0].symbol = parameter_symbols.handle_at(0);
+    for (parameter, symbol) in parameters[1..]
+        .iter_mut()
+        .zip(parameter_symbols.suffix(1).handles())
     {
-        symbol_pairs.push((ordinary_parameter.symbol, new_symbol));
+        symbol_pairs.push((parameter.symbol, symbol));
+        parameter.symbol = symbol;
     }
 
     let substituted = program
@@ -1085,13 +1089,14 @@ fn ensure_dispatch_machine(
         )
         .map_err(unserved)?;
 
-    let mut parameter_types: Vec<TypeReferenceHandle> = Vec::with_capacity(parameter_count);
-    parameter_types.push(callee_type);
-    for family_parameter in &info.family.parameters {
-        parameter_types.push(family_parameter.type_reference);
-    }
-    for substituted_parameter in program.state_signature_parameters(&substituted) {
-        parameter_types.push(substituted_parameter.type_reference);
+    let (prefix, ordinary_parameters) = parameters.split_at_mut(ordinary_start);
+    let callee = &prefix[0];
+    let index_parameters = &prefix[1..];
+    for (parameter, substituted_parameter) in ordinary_parameters
+        .iter_mut()
+        .zip(program.state_signature_parameters(&substituted))
+    {
+        parameter.type_reference = substituted_parameter.type_reference;
     }
 
     let origin_span = program
@@ -1102,12 +1107,8 @@ fn ensure_dispatch_machine(
     // Build the body expression: match over `($idx_0, ...)` dispatching to
     // `($callee.row_i)(p_0, ...)`.
     let make_row_call = |program: &mut TypedTrees, row_index: usize| -> ExpressionHandle {
-        let callee_path = NamePath::resolved(
-            vec![Identifier::generated("$callee")],
-            callee_symbol,
-            callee_symbol,
-        );
-        let callee_expression = program.expression_table.insert_name_path(&callee_path);
+        let callee_expression =
+            insert_parameter_reference(program, callee.name.clone(), callee.symbol);
         let member_expression =
             program
                 .expression_table
@@ -1118,15 +1119,9 @@ fn ensure_dispatch_machine(
                     case_variant: None,
                 }));
         let mut arguments = HandleSpan::empty();
-        for (ordinary_parameter, &new_symbol) in
-            ordinary_parameters.iter().zip(ordinary_parameter_symbols)
-        {
-            let argument_path = NamePath::resolved(
-                vec![ordinary_parameter.name.clone()],
-                new_symbol,
-                new_symbol,
-            );
-            let argument = program.expression_table.insert_name_path(&argument_path);
+        for parameter in ordinary_parameters.iter() {
+            let argument =
+                insert_parameter_reference(program, parameter.name.clone(), parameter.symbol);
             program
                 .expression_table
                 .push_expression_handle(&mut arguments, argument);
@@ -1147,7 +1142,7 @@ fn ensure_dispatch_machine(
                     contract: record.row_contracts[row_index],
                 }),
                 authored_call_selection: occurrence,
-                target: Identifier::generated("$callable"),
+                target: Identifier::generated_static("$callable"),
                 arguments,
                 ..Default::default()
             })));
@@ -1162,14 +1157,10 @@ fn ensure_dispatch_machine(
     let body_expression = if record.row_contracts.len() == 1 {
         make_row_call(program, 0)
     } else {
-        let mut captures = Vec::with_capacity(index_symbols.len());
-        for (position, &index_symbol) in index_symbols.iter().enumerate() {
-            let index_path = NamePath::resolved(
-                vec![Identifier::generated(&parameter_names[1 + position])],
-                index_symbol,
-                index_symbol,
-            );
-            let index_expression = program.expression_table.insert_name_path(&index_path);
+        let mut captures = Vec::with_capacity(index_parameters.len());
+        for parameter in index_parameters {
+            let index_expression =
+                insert_parameter_reference(program, parameter.name.clone(), parameter.symbol);
             captures.push(
                 program
                     .expression_table
@@ -1216,21 +1207,10 @@ fn ensure_dispatch_machine(
         StatementNode::Expression(body_expression),
     );
 
-    let parameters = program.state_parameters.insert_many(
-        parameter_names
-            .into_iter()
-            .zip(parameter_types)
-            .zip(parameter_symbols)
-            .map(|((name, parameter_type), symbol)| StateParameter {
-                symbol,
-                name: Identifier::generated(&name),
-                type_reference: parameter_type,
-                ..Default::default()
-            }),
-    );
+    let parameters = program.state_parameters.insert_many(parameters);
     let entry = State {
         symbol: entry_symbol,
-        name: Identifier::generated("entry"),
+        name: Identifier::generated_static("entry"),
         parameters,
         return_type: substituted.return_type,
         statement_nodes,
@@ -1313,6 +1293,153 @@ mod tests {
     use super::{ContractTable, callable_contract_of};
     use crate::source_state::callable_values::RuntimeCallableContractHandle;
     use crate::source_state::types::{TypeReferenceNode, TypeReferenceTable};
+
+    #[test]
+    fn dispatch_parameters_keep_index_order_and_forward_ordinary_symbols() {
+        use super::*;
+        use crate::source_state::callable_values::RuntimeCallableContract;
+        use crate::source_state::signature::StateSignature;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::SymbolNameRef;
+        use typed_trees::finite_family::{FiniteFamilyParameter, FiniteFamilyRow};
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declarations = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("transform")),
+                (SymbolKind::Data, SymbolNameRef::Static("TransformFamily")),
+                (SymbolKind::Data, SymbolNameRef::Static("bool")),
+            ],
+        );
+        let origin = declarations.handle_at(0);
+        let record_symbol = declarations.handle_at(1);
+        let field = builder
+            .insert_children(
+                record_symbol,
+                [(SymbolKind::Field, SymbolNameRef::Static("row_0"))],
+            )
+            .handle_at(0);
+        let names: Vec<_> = (0..322)
+            .map(|position| format!("input_{position}"))
+            .collect();
+        let symbols = builder.insert_children(
+            origin,
+            names
+                .iter()
+                .map(|name| (SymbolKind::Parameter, SymbolNameRef::Borrowed(name))),
+        );
+        let mut program = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
+        let boolean = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: declarations.handle_at(2),
+                name: Identifier::generated_static("bool"),
+            });
+        let parameters = program.state_parameters.insert_many(
+            symbols
+                .suffix(65)
+                .handles()
+                .zip(&names[65..])
+                .map(|(symbol, name)| StateParameter {
+                    symbol,
+                    name: Identifier::generated(name),
+                    type_reference: unit,
+                    ..Default::default()
+                }),
+        );
+        let contract = program
+            .runtime_callable_contracts
+            .insert(RuntimeCallableContract {
+                signature: StateSignature {
+                    symbol: origin,
+                    parameters,
+                    return_type: unit,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        let info = LoweredFamily {
+            record_index: 0,
+            free_lifetimes: Vec::new(),
+            family: FiniteCallableFamily {
+                parameters: symbols
+                    .handles()
+                    .take(65)
+                    .zip(&names)
+                    .map(|(symbol, name)| FiniteFamilyParameter {
+                        symbol,
+                        name: Identifier::generated(name),
+                        carrier: FiniteFamilyCarrier::Boolean,
+                        type_reference: boolean,
+                        is_const: false,
+                    })
+                    .collect(),
+                rows: vec![FiniteFamilyRow {
+                    values: vec![FiniteFamilyValue::Boolean(true); 65],
+                }],
+            },
+        };
+        let record = LoweredRecord {
+            record_symbol,
+            record_name: Identifier::generated_static("TransformFamily"),
+            field_symbols: vec![field],
+            field_names: vec![Identifier::generated_static("row_0")],
+            row_contracts: vec![contract],
+        };
+        let (machine_symbol, _) = ensure_dispatch_machine(
+            &mut program,
+            contract,
+            &info,
+            &record,
+            &mut ContractTable::default(),
+        )
+        .unwrap();
+        let machine = program.machine_by_symbol(machine_symbol).unwrap();
+        let entry = &program.machine_states(machine)[0];
+        let parameters = program.state_parameters(entry);
+        assert_eq!(parameters.len(), 323);
+        assert_eq!(parameters[0].name.as_str(), "$callee");
+        assert_eq!(parameters[1].name.as_str(), "$idx_0");
+        assert_eq!(parameters[65].name.as_str(), "$idx_64");
+        assert_eq!(parameters[65].type_reference, boolean);
+        let StatementNode::Expression(body) = program
+            .statement_table
+            .statement(entry.statement_nodes.start())
+        else {
+            panic!("expected dispatch body")
+        };
+        let expressions = &program.expression_table;
+        let ExpressionNode::Call(call) = expressions.expression(*body) else {
+            panic!("expected direct row call")
+        };
+        let arguments = expressions.expression_handles(call.arguments);
+        assert_eq!(arguments.len(), 257);
+        for (position, &argument) in arguments.iter().enumerate() {
+            let parameter = &parameters[66 + position];
+            assert_eq!(parameter.name.as_str(), names[65 + position]);
+            assert!(matches!(
+                program
+                    .type_reference_table
+                    .type_reference(parameter.type_reference),
+                TypeReferenceNode::Unit
+            ));
+            assert_eq!(program.symbols.get(parameter.symbol).parent, entry.symbol);
+            let (path, name) = expressions.single_name_member(argument).unwrap();
+            assert_eq!(name, &parameter.name);
+            assert_eq!(path.symbol, parameter.symbol);
+            assert_eq!(path.head_symbol, parameter.symbol);
+            assert_eq!(
+                expressions.name_path_member_symbols(path.member_symbols),
+                &[parameter.symbol]
+            );
+        }
+    }
 
     #[test]
     fn dispatch_lifetime_parameters_preserve_free_ordinals_and_reuse_declared_storage() {
