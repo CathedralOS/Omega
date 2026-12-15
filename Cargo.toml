@@ -246,7 +246,7 @@ opt-level = 1
 # can cost some throughput when the resulting compiler builds Omega packages.
 # Four units keep code generation parallel without repeating local ThinLTO.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 codegen-units = 4
 lto = "off"
 strip = "symbols"
