@@ -73,6 +73,9 @@ impl<'a> B<'a> {
         self.arena.insert(Term::Sort(Sort::Type(level)))
     }
 
+    // Keep each nested binder in its own function. Inlining the entire
+    // division proof into one test exhausts LLVM's stack on Windows.
+    #[inline(never)]
     fn pi(
         &mut self,
         name: &'static str,
@@ -93,6 +96,7 @@ impl<'a> B<'a> {
         })
     }
 
+    #[inline(never)]
     fn lam(
         &mut self,
         name: &'static str,
