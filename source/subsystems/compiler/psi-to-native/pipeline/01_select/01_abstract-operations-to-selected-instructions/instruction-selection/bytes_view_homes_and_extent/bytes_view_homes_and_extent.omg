@@ -7,6 +7,8 @@
 //   - `field_bytes.rs`: structural byte-field access coverage, multiplicity,
 //     descriptor vs inline length+8 offset resolution.
 
+use {legalized_operations}/structural_inputs.omg as inputs;
+
 public const INLINE_MAX_BYTES: u64 = 64u64;
 public const VECTOR128_MIN_BYTES: u64 = 32u64;
 public const NO_ID: u64 = 18446744073709551615u64;
@@ -197,13 +199,48 @@ public data SlotDecl [copy] {
     slot_id: u64;
     kind: u64;
     block_id: u64;
+    // Zero unless the parameter declares a borrowed byte carrier.
+    byte_view_type: u64;
+}
+
+public data BindingPath [copy] {
+    case Invalid;
+    case Whole;
+    case Projected(selected_type: u64);
+}
+
+// Preserve the selected descriptor type after matching the legalized
+// edge operands to the runtime steps of the source geometry.
+public machine projected_byte_view(
+    selected_type: u64,
+    readable: bool,
+    access: u64,
+    indices: @[|inputs|::RuntimeIndexOperand],
+    elements: @[|inputs|::RuntimeElement]
+) -> BindingPath {
+    transition {
+        !readable || access >= STRUCT_ACCESS_WRITE_ONLY || selected_type == 0 || selected_type == NO_ID -> BindingPath::Invalid,
+        !|inputs|::runtime_indices_match(indices, elements) -> BindingPath::Invalid,
+        _ -> BindingPath::Projected { selected_type: selected_type }
+    }
 }
 
 public data EdgeSlotBinding [copy] {
     target_block: u64;
     param_slot: u64;
     arg_slot: u64;
-    empty_steps: bool;
+    path: BindingPath;
+}
+
+machine binds_view(
+    edge: EdgeSlotBinding,
+    parameter: SlotDecl
+) -> bool {
+    edge.param_slot == parameter.slot_id && match edge.path {
+        BindingPath::Invalid -> false,
+        BindingPath::Whole -> true,
+        BindingPath::Projected { selected_type } -> selected_type != 0 && selected_type != NO_ID && selected_type == parameter.byte_view_type
+    }
 }
 
 public data BackingRootEntry [copy] {
@@ -338,8 +375,7 @@ public data ExploreCounts [copy] {
 machine enqueue_edges_for_param_loop(
     edges: @[EdgeSlotBinding],
     idx: u64,
-    target_block: u64,
-    param_slot: u64,
+    parameter: SlotDecl,
     extent_val: u64,
     views: @[ByteViewHome],
     decls: @[SlotDecl],
@@ -363,13 +399,12 @@ machine enqueue_edges_for_param_loop(
             },
         false -> {
             let e: EdgeSlotBinding = edges[idx];
-            match e.target_block != target_block {
+            match e.target_block != parameter.block_id {
                 true ->
                     enqueue_edges_for_param_loop(
                         edges,
                         idx + 1u64,
-                        target_block,
-                        param_slot,
+                        parameter,
                         extent_val,
                         views,
                         decls,
@@ -382,7 +417,7 @@ machine enqueue_edges_for_param_loop(
                         unbound_edges
                     ),
                 false ->
-                    match e.param_slot == param_slot && e.empty_steps {
+                    match binds_view(e, parameter) {
                         false -> {
                             let next_unbound: u64 = match unbound_edges < 1000000u64 {
                                 true -> unbound_edges + 1u64,
@@ -391,8 +426,7 @@ machine enqueue_edges_for_param_loop(
                             enqueue_edges_for_param_loop(
                                 edges,
                                 idx + 1u64,
-                                target_block,
-                                param_slot,
+                                parameter,
                                 extent_val,
                                 views,
                                 decls,
@@ -426,8 +460,7 @@ machine enqueue_edges_for_param_loop(
                                             enqueue_edges_for_param_loop(
                                                 edges,
                                                 idx + 1u64,
-                                                target_block,
-                                                param_slot,
+                                                parameter,
                                                 extent_val,
                                                 views,
                                                 decls,
@@ -460,8 +493,7 @@ machine enqueue_edges_for_param_loop(
                                                             enqueue_edges_for_param_loop(
                                                                 edges,
                                                                 idx + 1u64,
-                                                                target_block,
-                                                                param_slot,
+                                                                parameter,
                                                                 extent_val,
                                                                 views,
                                                                 decls,
@@ -489,8 +521,7 @@ machine enqueue_edges_for_param_loop(
                                                             enqueue_edges_for_param_loop(
                                                                 edges,
                                                                 idx + 1u64,
-                                                                target_block,
-                                                                param_slot,
+                                                                parameter,
                                                                 extent_val,
                                                                 views,
                                                                 decls,
@@ -611,8 +642,7 @@ machine resolve_worklist_loop(
                                             let ec: ExploreCounts = enqueue_edges_for_param_loop(
                                                 edges,
                                                 0u64,
-                                                decls[d_idx].block_id,
-                                                cur_slot,
+                                                decls[d_idx],
                                                 cur_extent,
                                                 views,
                                                 decls,
