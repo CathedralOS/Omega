@@ -114,11 +114,25 @@ A single bounded run can locate a failure. Repeat measurements only when a
 timing difference would change the plan. Compare the same cases, host,
 compiler, settings and cache state. Keep cold and warm results separate.
 
-## Change this skill rarely
+## Investigate the second failure in a family
 
-Keep ordinary findings in the task or PR. Promote a technique only after it
-removes a major recurring cost or catches a consequential false success.
-Show the before and after on comparable work, confirm it on a second batch,
-and retain the same positive, refusal and end-to-end coverage. Replace the
-relevant instruction with the shortest reusable rule and cite the evidence.
-Leave one-off workarounds, changing stage status and run logs out of the skill.
+Count separate attempts that fail at the same handoff for the same missing
+fact, contract or resource. Several diagnostics from one build count once.
+On the second occurrence, investigate the root cause before another full
+build, even when the program or error wording changed.
+
+1. Compare both attempts. Reduce the first failing handoff to a small case
+   and a passing control. Vary one input at a time until the failure follows
+   the change. Trace the missing fact to its producer and check the real
+   consumer. Distinguish a confirmed cause from an open hypothesis.
+2. Update this skill in the same work session. Add or refine a short rule
+   that tells the next run how to recognize and isolate the family. Cite
+   the evidence in the task or PR. Keep logs and temporary fixes there.
+3. Continue the original task. Batch the shared fix and its regression cases,
+   rerun the positive and refusal controls, then retry the original command.
+   The skill edit alone does not finish the integration.
+
+For a repeated call-contract refusal, keep the predicate and callee fixed.
+Compare direct parameters, aliases and slices. Slice one operand at a time
+and check which obligation fails. Keep an unguarded twin that must refuse.
+See the [hosted output path investigation](https://github.com/CathedralOS/Omega/pull/16895).
