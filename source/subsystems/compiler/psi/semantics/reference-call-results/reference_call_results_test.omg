@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -183,4 +182,101 @@ public machine test_public_reference_origins_grouping()
     assert_true(buckets[0u64].invocation_count == 1u64 && buckets[0u64].transfers_existing_count == 1u64);
     assert_true(buckets[1u64].dest_path_id == 20u32 && buckets[1u64].source_count == 1u64);
     assert_true(buckets[1u64].invocation_count == 0u64 && buckets[1u64].transfers_existing_count == 0u64);
+}
+
+public machine test_fail_closed_reference_call_results()
+    satisfies ReferenceCallResultsTests::run
+    crashes? Trap
+{
+    // 1. Unknown extent > EXTENT_PROJECTED fails closed in projected_origin_suffix_plan.
+    let bad_ext: |rcr|::SuffixPlanResult = |rcr|::projected_origin_suffix_plan(true, 10u32, 10u32, 2u8, true, true, true);
+    assert_true(bad_ext.kind == |rcr|::SUFFIX_REJECT);
+
+    // 2. bind_machine_reference_origins rejects unknown tags and fails atomically without mutating out_sources.
+    let sentinel: |rcr|::BoundMachineSource = |rcr|::BoundMachineSource {
+        is_invocation: false,
+        actual_index: 777u32,
+        access: |rcr|::ACCESS_OWNED,
+        transfers_existing: false,
+        upgraded_mutability: false,
+        extent: |rcr|::EXTENT_WITHIN_REGION
+    };
+    mutable bound: [|rcr|::BoundMachineSource; 2] = [sentinel, sentinel];
+    let bad_kind_origins: [|rcr|::MachineOriginRow; 2] = [
+        |rcr|::MachineOriginRow {
+            kind: |rcr|::ORIGIN_PARAMETER,
+            formal_index: 0u32,
+            has_formal: true,
+            origin_access: |rcr|::ACCESS_SHARED_BORROW,
+            endpoint_resolved: true,
+            binding_ok: true,
+            binding_transfers_existing: false,
+            extent: |rcr|::EXTENT_WITHIN_REGION
+        },
+        |rcr|::MachineOriginRow {
+            kind: 9u8,
+            formal_index: 0u32,
+            has_formal: true,
+            origin_access: |rcr|::ACCESS_SHARED_BORROW,
+            endpoint_resolved: true,
+            binding_ok: true,
+            binding_transfers_existing: false,
+            extent: |rcr|::EXTENT_WITHIN_REGION
+        }
+    ];
+    let r_bad_kind: |rcr|::BindMachineResult = |rcr|::bind_machine_reference_origins(@bad_kind_origins[..], 2u64, @mutable bound[..]);
+    assert_true(!r_bad_kind.ok && bound[0u64].actual_index == 777u32);
+
+    let bad_access_origins: [|rcr|::MachineOriginRow; 1] = [|rcr|::MachineOriginRow { kind: |rcr|::ORIGIN_INVOCATION, formal_index: 0u32, has_formal: false, origin_access: 4u8, endpoint_resolved: true, binding_ok: true, binding_transfers_existing: false, extent: |rcr|::EXTENT_WITHIN_REGION }];
+    assert_true(!|rcr|::bind_machine_reference_origins(@bad_access_origins[..], 2u64, @mutable bound[..]).ok);
+
+    // 3. bind_public_reference_origins rejects unknown leaf/access tags and bucket overflow atomically.
+    let actual_ok: [u8; 2] = [|rcr|::ACCESS_OWNED, |rcr|::ACCESS_SHARED_BORROW];
+    let actual_bad: [u8; 1] = [9u8];
+    let b_sentinel: |rcr|::PublicPathBucket = |rcr|::PublicPathBucket {
+        dest_path_id: 999u32,
+        source_count: 5u64,
+        invocation_count: 0u64,
+        transfers_existing_count: 0u64
+    };
+    mutable buckets1: [|rcr|::PublicPathBucket; 1] = [b_sentinel];
+    let two_paths: [|rcr|::PublicRegionRow; 2] = [
+        |rcr|::PublicRegionRow {
+            leaf_kind: |rcr|::LEAF_REFERENCE,
+            dest_path_id: 10u32,
+            is_invocation: true,
+            argument_index: 0u32,
+            formal_exists: false,
+            endpoint_resolved: true,
+            region_access: |rcr|::ACCESS_SHARED_BORROW
+        },
+        |rcr|::PublicRegionRow {
+            leaf_kind: |rcr|::LEAF_REFERENCE,
+            dest_path_id: 20u32,
+            is_invocation: true,
+            argument_index: 0u32,
+            formal_exists: false,
+            endpoint_resolved: true,
+            region_access: |rcr|::ACCESS_SHARED_BORROW
+        }
+    ];
+    let r_overflow: |rcr|::BindPublicResult = |rcr|::bind_public_reference_origins(@two_paths[..], @actual_ok[..], @mutable buckets1[..]);
+    assert_true(!r_overflow.ok && buckets1[0u64].dest_path_id == 999u32 && buckets1[0u64].source_count == 5u64);
+
+    let bad_leaf: [|rcr|::PublicRegionRow; 2] = [
+        two_paths[0u64],
+        |rcr|::PublicRegionRow {
+            leaf_kind: 7u8,
+            dest_path_id: 10u32,
+            is_invocation: true,
+            argument_index: 0u32,
+            formal_exists: false,
+            endpoint_resolved: true,
+            region_access: |rcr|::ACCESS_SHARED_BORROW
+        }
+    ];
+    assert_true(!|rcr|::bind_public_reference_origins(@bad_leaf[..], @actual_ok[..], @mutable buckets1[..]).ok && buckets1[0u64].dest_path_id == 999u32);
+
+    let ref_actual0: [|rcr|::PublicRegionRow; 1] = [|rcr|::PublicRegionRow { leaf_kind: |rcr|::LEAF_REFERENCE, dest_path_id: 10u32, is_invocation: false, argument_index: 0u32, formal_exists: true, endpoint_resolved: true, region_access: |rcr|::ACCESS_SHARED_BORROW }];
+    assert_true(!|rcr|::bind_public_reference_origins(@ref_actual0[..], @actual_bad[..], @mutable buckets1[..]).ok && buckets1[0u64].dest_path_id == 999u32);
 }

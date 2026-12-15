@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -119,4 +118,18 @@ machine slot_transfer_and_demand_resolution_test()
 
     // Missing placement extent must fail.
     assert_true(!|asb|::resolve_accessor_boundary_demand(|asb|::ACCESSOR_READ, true, true, true, 16u64, 32u32, 1u8, false, 0u64, 0u32, 0u8, false, 0u64).ok);
+}
+
+machine fail_closed_op_kind_and_span_test()
+    satisfies PsiSemanticsAccessorBoundariesTests::run
+    crashes? Trap
+{
+    // Unknown op_kind >= 2u8 fails closed instead of granting ACCESS_MUTABLE_BORROW.
+    assert_true(!|asb|::resolve_accessor_boundary_demand(2u8, true, true, true, 16u64, 32u32, 1u8, false, 0u64, 0u32, 0u8, true, 64u64).ok);
+    let bad_ops: [|asb|::BoundaryOpRow; 1] = [|asb|::BoundaryOpRow { boundary: 30u32, plan_idx: 0u32, field_idx: 0u32, op_kind: 2u8 }];
+    assert_true(!|asb|::find_unique_boundary_operation(@bad_ops[..], 30u32).ok);
+
+    // Zero-width leaf (0 bytes / 0 bits) and wrapping region span fail closed.
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 0u64, 0u32, 64u64, 16u64, 0u64).ok);
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 18446744073709551610u64, 16u64, 0u64).ok);
 }
