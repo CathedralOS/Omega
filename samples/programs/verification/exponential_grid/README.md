@@ -1,5 +1,7 @@
 # Rounding the exponential on a fixed grid
 
+For signed inputs, finer steps or natural logarithms, see [Fixed-point exponentials and logarithms](../exp_log/README.md).
+
 This sample checks every supported input against an independent mathematical reference.
 For integer indices 0 through 512, line index + 1 of [expected_stdout.txt](expected_stdout.txt)
 is exp(index / 256) rounded to the nearest billionth and stored as an integer in billionths.
