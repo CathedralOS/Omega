@@ -20,9 +20,11 @@ use symbol_resolved_trees_to_typed_trees::{ProjectedTypingBase, SeededTypingBase
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
 const CORE_MAGIC: &[u8; 8] = b"OMGCOR07";
+const BASE_MAGIC: &[u8; 8] = b"OMGBAS06";
+const BASE_HEADER_BYTES: usize = BASE_MAGIC.len() + 32;
+const CORE_HEADER_BYTES: usize = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
 const CORE_FLAG_HAS_NO_PENDING: u8 = 0x01;
 const CORE_FLAG_HAS_FULL: u8 = 0x02;
-const BASE_MAGIC: &[u8; 8] = b"OMGBAS06";
 const CORE_SOURCES_DOMAIN: &[u8] = b"omega-prechecked-core-sources-v1";
 
 fn core_sources_digest(sources: &SourceMap) -> Option<[u8; 32]> {
@@ -141,7 +143,7 @@ fn pending_writes() -> &'static PendingWriteQueue {
 fn execute_write_job(job: PendingWriteJob) {
     let bytes = match job.payload {
         PendingWritePayload::Base { payload } => {
-            finalize_base_entry_bytes(&job.key, &payload, |domain, segments| {
+            finalize_base_entry_bytes(&job.key, payload, |domain, segments| {
                 job.backend.hash_domain(domain, segments)
             })
         }
@@ -152,7 +154,7 @@ fn execute_write_job(job: PendingWriteJob) {
         } => finalize_core_entry_bytes(
             &job.key,
             flags,
-            &fast_payload,
+            fast_payload,
             full_payload.as_deref(),
             |domain, segments| job.backend.hash_domain(domain, segments),
         ),
@@ -962,6 +964,8 @@ fn encode_base_payload(
     let stored_sources = typing.typed().symbols.source_map()?;
     crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
+        // Leave room for the background writer to seal this entry in place.
+        writer.extend(&[0; BASE_HEADER_BYTES])?;
         stored_sources.as_ref().write(&mut writer)?;
         typing
             .typed()
@@ -977,15 +981,14 @@ fn encode_base_payload(
 
 fn finalize_base_entry_bytes(
     key: &[u8; 32],
-    payload: &[u8],
+    mut entry: Vec<u8>,
     hash_domain: impl FnOnce(&[u8], &[&[u8]]) -> [u8; 32],
 ) -> Option<Vec<u8>> {
+    let (header, payload) = entry.split_at_mut_checked(BASE_HEADER_BYTES)?;
     let digest = hash_domain(BASE_PAYLOAD_DOMAIN, &[key, payload]);
-    let mut out = Vec::with_capacity(BASE_MAGIC.len() + digest.len() + payload.len());
-    out.extend_from_slice(BASE_MAGIC);
-    out.extend_from_slice(&digest);
-    out.extend_from_slice(payload);
-    Some(out)
+    header[..BASE_MAGIC.len()].copy_from_slice(BASE_MAGIC);
+    header[BASE_MAGIC.len()..].copy_from_slice(&digest);
+    Some(entry)
 }
 
 #[cfg(test)]
@@ -996,7 +999,7 @@ fn encode_base_entry(
     key: &[u8; 32],
 ) -> Option<Vec<u8>> {
     let payload = encode_base_payload(base_sources, typing, pending_pre_checks)?;
-    finalize_base_entry_bytes(key, &payload, core_store::hash_domain)
+    finalize_base_entry_bytes(key, payload, core_store::hash_domain)
 }
 
 fn decode_base_entry(
@@ -1005,7 +1008,7 @@ fn decode_base_entry(
     activation_sources: &Arc<SourceMap>,
 ) -> Option<PrecheckedBaseEntry<SeededTypingBase>> {
     use record_storage::Record;
-    let header_len = BASE_MAGIC.len() + 32;
+    let header_len = BASE_HEADER_BYTES;
     if bytes.len() < header_len || &bytes[..BASE_MAGIC.len()] != BASE_MAGIC {
         return None;
     }
@@ -1068,6 +1071,7 @@ fn encode_fast_core_payload(
     };
     crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
+        writer.extend(&[0; CORE_HEADER_BYTES])?;
         stored_sources_digest.write(&mut writer)?;
         typed.write_parallel_sections(core_record_limits(), true, &mut writer)?;
         stored_pre_checks.write(&mut writer)?;
@@ -1139,10 +1143,11 @@ fn encode_core_payloads(
 fn finalize_core_entry_bytes(
     key: &[u8; 32],
     flags: u8,
-    fast_payload: &[u8],
+    mut entry: Vec<u8>,
     full_payload: Option<&[u8]>,
     hash_domain: impl Fn(&[u8], &[&[u8]]) -> [u8; 32],
 ) -> Option<Vec<u8>> {
+    let (header, fast_payload) = entry.split_at_mut_checked(CORE_HEADER_BYTES)?;
     let fast_len = u32::try_from(fast_payload.len()).ok()?;
     let flags_byte = [flags];
     let fast_digest = hash_domain(PAYLOAD_DOMAIN, &[key, &flags_byte, fast_payload]);
@@ -1150,19 +1155,18 @@ fn finalize_core_entry_bytes(
         Some(payload) => hash_domain(PAYLOAD_DOMAIN, &[key, &fast_digest, payload]),
         None => [0u8; 32],
     };
-    let full_len = full_payload.map_or(0, <[u8]>::len);
-    let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
-    let mut out = Vec::with_capacity(header_len + fast_payload.len() + full_len);
-    out.extend_from_slice(CORE_MAGIC);
-    out.extend_from_slice(&flags_byte);
-    out.extend_from_slice(&fast_len.to_le_bytes());
-    out.extend_from_slice(&fast_digest);
-    out.extend_from_slice(&full_digest);
-    out.extend_from_slice(fast_payload);
+    let (magic, metadata) = header.split_at_mut(CORE_MAGIC.len());
+    magic.copy_from_slice(CORE_MAGIC);
+    metadata[0] = flags;
+    metadata[1..5].copy_from_slice(&fast_len.to_le_bytes());
+    let (fast_hash, full_hash) = metadata[5..].split_at_mut(32);
+    fast_hash.copy_from_slice(&fast_digest);
+    full_hash.copy_from_slice(&full_digest);
     if let Some(payload) = full_payload {
-        out.extend_from_slice(payload);
+        entry.reserve_exact(payload.len());
+        entry.extend_from_slice(payload);
     }
-    Some(out)
+    Some(entry)
 }
 
 #[cfg(test)]
@@ -1177,7 +1181,7 @@ fn encode_core_entry(
     finalize_core_entry_bytes(
         key,
         flags,
-        &fast_payload,
+        fast_payload,
         full_payload.as_deref(),
         core_store::hash_domain,
     )
@@ -1201,7 +1205,7 @@ fn decode_core_entry_with_sources_digest(
     need_full: bool,
 ) -> Option<LoadedPrecheckedCore> {
     use record_storage::Record;
-    let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
+    let header_len = CORE_HEADER_BYTES;
     if bytes.len() < header_len || &bytes[..CORE_MAGIC.len()] != CORE_MAGIC {
         return None;
     }
@@ -1653,6 +1657,33 @@ mod tests {
     }
 
     #[test]
+    fn cache_headers_preserve_payload_bytes_and_digest_domains() {
+        let key = [7; 32];
+        let mut base = vec![0; BASE_HEADER_BYTES];
+        base.extend_from_slice(b"base");
+        let encoded = finalize_base_entry_bytes(&key, base, core_store::hash_domain).unwrap();
+        let digest = core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[&key, b"base"]);
+        assert_eq!(&encoded[..8], BASE_MAGIC);
+        assert_eq!(&encoded[8..40], &digest);
+        assert_eq!(&encoded[40..], b"base");
+
+        let mut core = vec![0; CORE_HEADER_BYTES];
+        core.extend_from_slice(b"fast");
+        let flags = CORE_FLAG_HAS_FULL;
+        let encoded =
+            finalize_core_entry_bytes(&key, flags, core, Some(b"full"), core_store::hash_domain)
+                .unwrap();
+        let fast = core_store::hash_domain(PAYLOAD_DOMAIN, &[&key, &[flags], b"fast"]);
+        let full = core_store::hash_domain(PAYLOAD_DOMAIN, &[&key, &fast, b"full"]);
+        assert_eq!(&encoded[..8], CORE_MAGIC);
+        assert_eq!(encoded[8], flags);
+        assert_eq!(&encoded[9..13], &4u32.to_le_bytes());
+        assert_eq!(&encoded[13..45], &fast);
+        assert_eq!(&encoded[45..77], &full);
+        assert_eq!(&encoded[77..], b"fastfull");
+    }
+
+    #[test]
     fn base_and_two_section_core_entries_round_trip_and_reject_tampered_digests() {
         let mut sources = SourceMap::default();
         let user_id = sources
@@ -1811,7 +1842,7 @@ mod tests {
         assert!(decode_core_entry(&tampered_full, &key, &sources, true).is_none());
 
         // Negative twin: tampering Section 1 rejects both fast and full decode.
-        let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
+        let header_len = CORE_HEADER_BYTES;
         let mut tampered_fast = core_bytes;
         tampered_fast[header_len] ^= 0xff;
         assert!(decode_core_entry(&tampered_fast, &key, &sources, false).is_none());
@@ -1880,13 +1911,15 @@ mod tests {
             written: Mutex::new(Vec::new()),
         });
         let key = [0x99u8; 32];
+        let mut fast_payload = vec![0; CORE_HEADER_BYTES];
+        fast_payload.extend_from_slice(&[1, 2, 3, 4]);
         enqueue_core_store_write(PendingWriteJob {
             backend,
             sublane: "core",
             key,
             payload: PendingWritePayload::Core {
                 flags: CORE_FLAG_HAS_NO_PENDING,
-                fast_payload: vec![1, 2, 3, 4],
+                fast_payload,
                 full_payload: None,
             },
         });
@@ -1896,7 +1929,8 @@ mod tests {
         let expected_hex = core_store::format_hex_digest(&key);
         assert!(written.iter().any(|(sub, hex, bytes)| sub == "core"
             && hex == &expected_hex
-            && bytes.starts_with(CORE_MAGIC)));
+            && bytes.starts_with(CORE_MAGIC)
+            && bytes[CORE_HEADER_BYTES..] == [1, 2, 3, 4]));
     }
 
     #[test]
