@@ -148,16 +148,16 @@ public machine reader_take_field(
             let len: u64 = len_res.value;
             let st1: BoundedReaderState = len_res.state;
             match len > st1.max_field_bytes {
-                true -> FieldSliceResult { state: set_status(st1, 2u8), start: 0u64, len: 0u64 },
+                true -> FieldSliceResult { state: set_status(state, 2u8), start: 0u64, len: 0u64 },
                 false ->
                     match len == 0u64 {
                         true -> FieldSliceResult { state: st1, start: st1.offset, len: 0u64 },
                         false ->
                             match st1.offset > bytes.length || bytes.length - st1.offset < len {
-                                true -> FieldSliceResult { state: set_status(st1, 6u8), start: 0u64, len: 0u64 },
+                                true -> FieldSliceResult { state: set_status(state, 6u8), start: 0u64, len: 0u64 },
                                 false ->
                                     match len > st1.remaining_owned_bytes {
-                                        true -> FieldSliceResult { state: set_status(st1, 4u8), start: 0u64, len: 0u64 },
+                                        true -> FieldSliceResult { state: set_status(state, 4u8), start: 0u64, len: 0u64 },
                                         false -> {
                                             let st2: BoundedReaderState = BoundedReaderState {
                                                 offset: st1.offset + len,
@@ -179,6 +179,11 @@ public machine reader_take_field(
     }
 }
 
+data CheckedMulResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
 // Charge a sequence header (count, element budget, minimum encoded size, owned element storage)
 // with zero-count fast path matching `Reader::sequence_buffer`.
 public machine reader_charge_sequence(
@@ -192,7 +197,7 @@ public machine reader_charge_sequence(
         true -> cnt_res,
         false ->
             match min_encoded_bytes == 0u64 {
-                true -> ReadU64Result { state: set_status(cnt_res.state, 6u8), value: 0u64 },
+                true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
                 false -> {
                     let count: u64 = cnt_res.value;
                     let st1: BoundedReaderState = cnt_res.state;
@@ -200,26 +205,26 @@ public machine reader_charge_sequence(
                         true -> ReadU64Result { state: st1, value: 0u64 },
                         false ->
                             match count > st1.remaining_elements {
-                                true -> ReadU64Result { state: set_status(st1, 3u8), value: 0u64 },
+                                true -> ReadU64Result { state: set_status(state, 3u8), value: 0u64 },
                                 false ->
                                     match st1.offset > bytes.length {
-                                        true -> ReadU64Result { state: set_status(st1, 6u8), value: 0u64 },
+                                        true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
                                         false -> {
                                             let avail: u64 = bytes.length - st1.offset;
                                             let max_fit: u64 = avail / min_encoded_bytes;
                                             match count > max_fit {
-                                                true -> ReadU64Result { state: set_status(st1, 6u8), value: 0u64 },
-                                                false ->
-                                                    match elem_owned_bytes > 0u64 && count > st1.remaining_owned_bytes / elem_owned_bytes {
-                                                        true -> ReadU64Result { state: set_status(st1, 4u8), value: 0u64 },
+                                                true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
+                                                false -> {
+                                                    let mul: CheckedMulResult = checked_charge(count, elem_owned_bytes, st1.remaining_owned_bytes);
+                                                    match !mul.ok {
+                                                        true -> ReadU64Result { state: set_status(state, 4u8), value: 0u64 },
                                                         false -> {
-                                                            let charge: u64 = checked_charge(count, elem_owned_bytes, st1.remaining_owned_bytes);
                                                             let st2: BoundedReaderState = BoundedReaderState {
                                                                 offset: st1.offset,
                                                                 max_bytes: st1.max_bytes,
                                                                 max_field_bytes: st1.max_field_bytes,
                                                                 remaining_elements: st1.remaining_elements - count,
-                                                                remaining_owned_bytes: st1.remaining_owned_bytes - charge,
+                                                                remaining_owned_bytes: st1.remaining_owned_bytes - mul.value,
                                                                 depth: st1.depth,
                                                                 max_depth: st1.max_depth,
                                                                 status: 0u8
@@ -227,6 +232,7 @@ public machine reader_charge_sequence(
                                                             ReadU64Result { state: st2, value: count }
                                                         }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -240,17 +246,67 @@ public machine reader_charge_sequence(
         count: u64,
         elem_bytes: u64,
         budget: u64
-    ) -> u64
-        ensures result <= budget
+    ) -> CheckedMulResult
+        ensures !result.ok || result.value <= budget
     {
-        match elem_bytes == 0u64 || count > 4294967295u64 || elem_bytes > 4294967295u64 {
-            true -> 0u64,
-            false -> {
-                let prod: u64 = count * elem_bytes;
-                match prod <= budget {
-                    true -> prod,
-                    false -> budget
+        match elem_bytes == 0u64 {
+            true -> CheckedMulResult { ok: true, value: 0u64 },
+            false ->
+                match count <= 4294967295u64 && elem_bytes <= 4294967295u64 {
+                    true -> {
+                        let prod: u64 = count * elem_bytes;
+                        match prod <= budget {
+                            true -> CheckedMulResult { ok: true, value: prod },
+                            false -> CheckedMulResult { ok: false, value: 0u64 }
+                        }
+                    },
+                    false -> mul_bits(count, elem_bytes, budget, 0u64, 0u64)
                 }
+        }
+
+        machine mul_bits(
+            a: u64,
+            b: u64,
+            budget: u64,
+            acc: u64,
+            step: u64
+        ) -> CheckedMulResult
+            requires acc <= budget
+            requires step <= 64u64
+            terminates by 64u64 - step
+            ensures !result.ok || result.value <= budget
+        {
+            transition step < 64u64 {
+                false ->
+                    match a == 0u64 {
+                        true -> CheckedMulResult { ok: true, value: acc },
+                        false -> CheckedMulResult { ok: false, value: 0u64 }
+                    },
+                true ->
+                    match a == 0u64 {
+                        true -> CheckedMulResult { ok: true, value: acc },
+                        false -> {
+                            let odd: bool = (a & 1u64) != 0u64;
+                            match odd && b > budget - acc {
+                                true -> CheckedMulResult { ok: false, value: 0u64 },
+                                false -> {
+                                    let next_acc: u64 = match odd {
+                                        true -> acc + b,
+                                        false -> acc
+                                    };
+                                    let next_a: u64 = a >> 1u64;
+                                    match next_a == 0u64 {
+                                        true -> CheckedMulResult { ok: true, value: next_acc },
+                                        false ->
+                                            match b > budget || b > budget - b {
+                                                true -> CheckedMulResult { ok: false, value: 0u64 },
+                                                false -> mul_bits(next_a, b + b, budget, next_acc, step + 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -332,7 +388,53 @@ public machine decode_escaped_atom_body(
     input: @[u8],
     out: @mutable [u8]
 ) -> DecodedAtomResult {
-    walk(input, out, 0u64, 0u64)
+    match validate_atom(input, out.length, 0u64, 0u64) {
+        false -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+        true -> walk(input, out, 0u64, 0u64)
+    }
+
+    machine validate_atom(
+        input: @[u8],
+        out_cap: u64,
+        idx: u64,
+        out_len: u64
+    ) -> bool
+        requires idx <= input.length
+        requires out_len <= out_cap
+        terminates by input.length - idx
+    {
+        transition idx < input.length {
+            false -> false,
+            true -> {
+                let b: u8 = input[idx];
+                match b == 92u8 {
+                    true -> {
+                        let next_idx: u64 = idx + 1u64;
+                        match next_idx >= input.length || out_len >= out_cap {
+                            true -> false,
+                            false -> {
+                                let esc: u8 = input[next_idx];
+                                let valid_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
+                                match !valid_esc {
+                                    true -> false,
+                                    false -> validate_atom(input, out_cap, next_idx + 1u64, out_len + 1u64)
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match b == 41u8 {
+                            true -> true,
+                            false ->
+                                match b == 40u8 || b == 44u8 || out_len >= out_cap {
+                                    true -> false,
+                                    false -> validate_atom(input, out_cap, idx + 1u64, out_len + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
 
     machine walk(
         input: @[u8],

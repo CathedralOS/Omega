@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -123,10 +122,42 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
     require_true(decoded_buf[4u64] == 49u8);
     require_true(decoded_buf[5u64] == 41u8);
 
-    // Unescaped comma must be rejected: `a,b)`
+    // Unescaped comma must be rejected without mutating out: `a,b)`
+    decoded_buf[0u64] = 88u8;
     let bad_in: [u8; 4] = [97u8, 44u8, 98u8, 41u8];
     let dec_bad: |bre|::DecodedAtomResult = |bre|::decode_escaped_atom_body(@bad_in[..], @mutable decoded_buf[..]);
-    require_true(!dec_bad.ok);
+    require_true(!dec_bad.ok && decoded_buf[0u64] == 88u8);
+
+    // Large (> u32::MAX) element owned-byte charge must deduct exact bytes, not zero.
+    let seq_two_buf: [u8; 16] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let st_big: |bre|::BoundedReaderState = |bre|::reader_new(16u64, 64u64, 16u64, 10u64, 10000000000u64, 2u64);
+    let seq_big_ok: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@seq_two_buf[..], st_big, 4u64, 5000000000u64);
+    require_true(seq_big_ok.state.status == 0u8 && seq_big_ok.value == 2u64 && seq_big_ok.state.remaining_owned_bytes == 0u64);
+    let seq_big_over: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@seq_two_buf[..], st_big, 4u64, 5000000001u64);
+    require_true(seq_big_over.state.status == 4u8 && seq_big_over.state.offset == 0u64);
+
+    // Failed reader_take_field restores original offset instead of advancing by 8 bytes.
+    let st_tiny_field: |bre|::BoundedReaderState = |bre|::reader_new(28u64, 64u64, 2u64, 10u64, 32u64, 2u64);
+    let f_ok_zero: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], st_tiny_field);
+    let f_too_large: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], f_ok_zero.state);
+    require_true(f_too_large.state.status == 2u8 && f_too_large.state.offset == f_ok_zero.state.offset);
 
     // Streaming zero-allocation escaped matcher: raw `a,b(1)` matches `a\,b\(1\)`
     let raw_bytes: [u8; 6] = [97u8, 44u8, 98u8, 40u8, 49u8, 41u8];
@@ -184,4 +215,14 @@ public machine test_foreign_locators_and_permission_acceptance()
     require_true(|pal|::compare_permission_rows(@sorted_ab[..], @missing_comp[..], @mutable s1[..], @mutable s2[..]) == 1u8);
     // Non-component length mismatch reported as status 2
     require_true(|pal|::compare_permission_rows(@missing_comp[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 2u8);
+    // Undersized accepted_scratch fails with status 3 without mutating checked_scratch
+    let sentinel: |pal|::PermissionRowKey = |pal|::PermissionRowKey {
+        key_digest_lo: 999u64,
+        meaning_id: 99u64,
+        is_component: false
+    };
+    mutable s1_check: [|pal|::PermissionRowKey; 4] = [sentinel, sentinel, sentinel, sentinel];
+    mutable s2_tiny: [|pal|::PermissionRowKey; 1] = [sentinel];
+    require_true(|pal|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1_check[..], @mutable s2_tiny[..]) == 3u8);
+    require_true(s1_check[0u64].key_digest_lo == 999u64);
 }

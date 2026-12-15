@@ -99,33 +99,31 @@ public machine compare_permission_rows(
                                 false ->
                                     match checked.length <= 1u64 {
                                         true -> 2u8,
-                                        false ->
-                                            match checked.length > checked_scratch.length {
+                                        false -> {
+                                            let accepted_sorted: bool = is_sorted_rows(accepted);
+                                            match checked.length > checked_scratch.length || (!accepted_sorted && accepted.length > accepted_scratch.length) {
                                                 true -> 3u8,
                                                 false -> {
                                                     copy_rows(checked, checked_scratch, checked.length);
                                                     sort_rows(checked_scratch, checked.length);
-                                                    match is_sorted_rows(accepted) {
+                                                    match accepted_sorted {
                                                         true ->
                                                             match prefix_equal(checked_scratch, accepted, checked.length) {
                                                                 true -> 0u8,
                                                                 false -> 2u8
                                                             },
-                                                        false ->
-                                                            match accepted.length > accepted_scratch.length {
-                                                                true -> 3u8,
-                                                                false -> {
-                                                                    copy_rows(accepted, accepted_scratch, accepted.length);
-                                                                    sort_rows(accepted_scratch, accepted.length);
-                                                                    match prefix_equal_mut(checked_scratch, accepted_scratch, checked.length) {
-                                                                        true -> 0u8,
-                                                                        false -> 2u8
-                                                                    }
-                                                                }
+                                                        false -> {
+                                                            copy_rows(accepted, accepted_scratch, accepted.length);
+                                                            sort_rows(accepted_scratch, accepted.length);
+                                                            match prefix_equal_mut(checked_scratch, accepted_scratch, checked.length) {
+                                                                true -> 0u8,
+                                                                false -> 2u8
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
+                                        }
                                     }
                             }
                     }
@@ -317,8 +315,7 @@ public machine compare_permission_rows(
             terminates by len - pos
         {
             transition pos < len {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     dst[pos] = src[pos];
                     step(src, dst, len, pos + 1u64)
@@ -334,8 +331,7 @@ public machine compare_permission_rows(
         requires len <= buf.length
     {
         match len <= 1u64 {
-            true -> {
-            },
+            true -> {},
             false -> sort_pass(buf, len, 1u64)
         }
 
@@ -349,8 +345,7 @@ public machine compare_permission_rows(
             terminates by len - i
         {
             transition i < len {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let key: PermissionRowKey = buf[i];
                     insert_down(buf, i, key);
