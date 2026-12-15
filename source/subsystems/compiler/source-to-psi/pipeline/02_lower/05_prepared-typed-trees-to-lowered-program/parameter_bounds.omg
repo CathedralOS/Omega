@@ -83,10 +83,58 @@ machine constrain(
     generation: u32,
     index: u32,
     program: @mutable |ir|::LoweredProgram
-) -> bool
-    terminates by index
-{
+) -> bool {
     let id: u64 = index as u64;
+    transition id == 0 || id > |exprs|::EXPRESSION_CAPACITY {
+        true -> {
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
+            false
+        },
+        false -> {
+            // Binary parents follow their operands. Visit each marked node
+            // once in descending order, even when two facts share a subject.
+            mutable pending: [bool; |exprs|::EXPRESSION_CAPACITY];
+            pending[id - 1] = true;
+            walk(tables, resolved, typed, prepared, target, generation, id, @mutable pending, true, program)
+        }
+    }
+}
+
+machine walk(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    generation: u32,
+    id: u64,
+    pending: @mutable [bool; |exprs|::EXPRESSION_CAPACITY],
+    complete: bool,
+    program: @mutable |ir|::LoweredProgram
+) -> bool
+    requires id <= |exprs|::EXPRESSION_CAPACITY
+    terminates by id
+{
+    transition id == 0 || !|ir|::is_ok(program) {
+        true -> complete,
+        false -> {
+            let proved: bool = !pending[id - 1] || collect(tables, resolved, typed, prepared, target, generation, id, pending, program);
+            walk(tables, resolved, typed, prepared, target, generation, id - 1, pending, complete && proved, program)
+        }
+    }
+}
+
+machine collect(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    generation: u32,
+    id: u64,
+    pending: @mutable [bool; |exprs|::EXPRESSION_CAPACITY],
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
     transition {
         id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > prepared.expr_const.length || id > typed.expr_types.length || generation != tables.text.sources[0].generation -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
@@ -98,22 +146,22 @@ machine constrain(
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
             match node {
                 |exprs|::ExpressionNode::Binary { expression } -> {
-                    let a: u32 = expression.left.arena_index;
-                    let b: u32 = expression.right.arena_index;
+                    let a: u64 = expression.left.arena_index as u64;
+                    let b: u64 = expression.right.arena_index as u64;
                     transition {
-                        expression.left.generation != generation || expression.right.generation != generation || a == 0 || b == 0 || a >= index || b >= index -> {
+                        expression.left.generation != generation || expression.right.generation != generation || a == 0 || b == 0 || a >= id || b >= id || a > pending.length || b > pending.length -> {
                             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
                             false
                         },
                         expression.negation -> false,
                         expression.operator in |exprs|::BinaryOperator::And -> {
-                            let first: bool = constrain(tables, resolved, typed, prepared, target, generation, a, program);
-                            let second: bool = constrain(tables, resolved, typed, prepared, target, generation, b, program);
-                            first && second
+                            pending[a - 1] = true;
+                            pending[b - 1] = true;
+                            true
                         },
                         _ -> {
-                            let lhs: u64 = (a - 1) as u64;
-                            let rhs: u64 = (b - 1) as u64;
+                            let lhs: u64 = a - 1;
+                            let rhs: u64 = b - 1;
                             compare(tables, resolved, typed, prepared, target, expression.operator, lhs, rhs, false, program) || compare(
                                 tables,
                                 resolved,
