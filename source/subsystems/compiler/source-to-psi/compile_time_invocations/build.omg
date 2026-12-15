@@ -5,25 +5,25 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_to_psi_compile_time_invocations" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_arguments" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_execution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_round_callers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_schema_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_source_selection" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls_typed_call" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/arguments" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/execution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/round_callers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/schema_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/source_selection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/typed_call" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "candidates_and_scopes" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_arguments" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_initializers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_providers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/arguments" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/initializers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constants/validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "demand_order" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "demanded_values" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "demands_and_frontier" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_access_plans" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_inventory" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_placements" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_recasts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_schema" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/inventory" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/placements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/recasts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/schema" }));
     _ = builder.tests.group::<|pkg_tests|::CompileTimeInvocationsTests::run>();
 }

@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use stage_source_and_native_bindings_test.omg as stage_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_stage_source_and_native_bindings" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
+    _ = builder.tests.group::<|stage_tests|::CompilerDriverStageSourceAndNativeBindingsTests::run>();
+}
