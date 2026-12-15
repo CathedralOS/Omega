@@ -1,0 +1,148 @@
+// service_declarations/catalog.rs::exact_identity, typed_trees_methods.rs::
+// normalized_hermetic_symbol_identity and regions.rs::portable_application_identity.
+// These three names have distinct consumers. The source revision is separate
+// from the entry contract digest, which commits to the manifest and route.
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {psi_application_identity}/encoding.omg;
+use {wire}/digest_encoder.omg as digest;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+
+public data Text {
+    bytes: [u8; 256];
+    length: u64;
+}
+
+public data Names {
+    source_id: u64;
+    generation: u32;
+    exact: Text;
+    declaration: Text;
+    application: Text;
+}
+
+public machine clear(
+    names: @mutable Names
+) {
+    names.source_id = 0;
+    names.generation = 0;
+    names.exact.length = 0;
+    names.declaration.length = 0;
+    names.application.length = 0;
+}
+
+// The caller has selected this closed, non-generic boundary in the exact
+// installed contract file. A package supplier uses another identity form.
+public machine retain(
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
+    path: @[u8],
+    generation: u32,
+    names: @mutable Names
+) -> bool {
+    clear(names);
+    let route: u64 = file.relative_source.offset;
+    let length: u64 = file.relative_source.length;
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    transition {
+        !file.is_selected || !file.relative_path_matches_root || file.has_package_identity || file.origin_kind != |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT ->
+            false,
+        file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE || generation == 0 || path.length == 0 ->
+            false,
+        route > input.length || length > input.length - route || length > 1048576 || start > input.length || size > input.length - start -> false,
+        _ -> {
+            let owner: |provenance|::DigestResult = revision(@input[route..route + length], @input[start..start + size]);
+            transition owner.ok && encode(path, @owner.digest, names) {
+                true -> {
+                    names.source_id = file.source_id;
+                    names.generation = generation;
+                    true
+                },
+                false -> {
+                    clear(names);
+                    false
+                }
+            }
+        }
+    }
+}
+
+// The selected inventory already carries a root-relative path. Use the
+// virtual namespace from entry_contract_seed.rs::target_contract_root.
+machine revision(
+    relative: @[u8],
+    source: @[u8]
+) -> |provenance|::DigestResult
+    requires relative.length <= 1048576
+{
+    mutable starts: [u64; 16];
+    mutable lengths: [u64; 16];
+    mutable entry: [u8; 512];
+    mutable encoder: |digest|::DomainDigestEncoder;
+    let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
+    let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, @mutable starts[..], @mutable lengths[..]);
+    transition parts.status == |custody|::CUSTODY_OK && parts.count <= starts.length && parts.count <= lengths.length {
+        false -> failed,
+        true -> {
+            let content: [u8; 32] = |provenance|::source_content_digest(@mutable encoder, source);
+            let encoded: |provenance|::ConsumedUnitEncodeResult = |provenance|::append_canonical_consumed_unit(
+                @mutable entry[..],
+                0,
+                |provenance|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+                false,
+                |provenance|::package_key_zero(),
+                true,
+                ".target-entry-contracts",
+                relative,
+                @starts[..parts.count],
+                @lengths[..parts.count],
+                source.length,
+                content
+            );
+            transition encoded.status == |provenance|::UNIT_OK && encoded.written <= entry.length {
+                false -> failed,
+                true ->
+                    |provenance|::DigestResult {
+                        ok: true,
+                        digest: |provenance|::toolchain_source_revision_digest(@mutable encoder, @entry[..encoded.written])
+                    }
+            }
+        }
+    }
+}
+
+machine encode(
+    path: @[u8],
+    owner: @[u8; 32],
+    names: @mutable Names
+) -> bool {
+    mutable nominal: [u8; 256];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    |encoding|::append(@mutable nominal[..], @mutable writer, "nominal(toolchain-owner,");
+    |encoding|::atom(@mutable nominal[..], @mutable writer, "path", path);
+    |encoding|::append(@mutable nominal[..], @mutable writer, ")");
+    transition writer.ok && writer.length <= nominal.length {
+        false -> false,
+        true -> {
+            let declaration: @[u8] = @nominal[..writer.length];
+            mutable application: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable names.application.bytes[..], @mutable application, "trait-application(");
+            |encoding|::atom(@mutable names.application.bytes[..], @mutable application, "declaration", declaration);
+            |encoding|::append(@mutable names.application.bytes[..], @mutable application, ",arguments(),lifetimes())");
+            names.application.length = application.length;
+            mutable symbol: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable names.declaration.bytes[..], @mutable symbol, "toolchain-contract::");
+            |encoding|::append(@mutable names.declaration.bytes[..], @mutable symbol, path);
+            names.declaration.length = symbol.length;
+            mutable exact: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable names.exact.bytes[..], @mutable exact, "nominal(");
+            |encoding|::byte_atom(@mutable names.exact.bytes[..], @mutable exact, "toolchain-source-owner", @owner[..]);
+            |encoding|::append(@mutable names.exact.bytes[..], @mutable exact, ",");
+            |encoding|::atom(@mutable names.exact.bytes[..], @mutable exact, "path", path);
+            |encoding|::append(@mutable names.exact.bytes[..], @mutable exact, ")");
+            names.exact.length = exact.length;
+            application.ok && symbol.ok && exact.ok
+        }
+    }
+}

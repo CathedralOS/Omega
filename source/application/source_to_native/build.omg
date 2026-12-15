@@ -26,6 +26,12 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/inputs/build-execution-inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/build/inputs/import-resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi/identities/applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/wire" }));
     _ = Build::dependency(
         builder,
