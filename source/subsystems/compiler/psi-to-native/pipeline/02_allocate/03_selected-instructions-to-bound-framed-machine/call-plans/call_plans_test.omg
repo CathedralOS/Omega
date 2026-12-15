@@ -1788,4 +1788,203 @@ public machine test_call_plans_fail_closed_guards()
     assert_true(|di|::validate_descriptor_input_guard(di_spec, @di_args[..], @dup_call_block[..], @di_vregs[..]) == |di|::DI_ERR_NO_CALL_POS);
     let dup_mat_block: [|di|::DescriptorBlockInst; 4] = [di_mat, di_mat, di_guard, di_call];
     assert_true(|di|::validate_descriptor_input_guard(di_spec, @di_args[..], @dup_mat_block[..], @di_vregs[..]) == |di|::DI_ERR_BAD_BOUND_OR_MAT);
+
+    // 5. foreign_calls: duplicate spill_register rows, duplicate outgoing address insts,
+    //    duplicate TransportVReg IDs, and duplicate spill-address instruction IDs fail closed.
+    let dup_word_slots: [|fc|::SpillSlotRecord; 2] = [
+        |fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 },
+        |fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 16u64, alignment: 16u64 }
+    ];
+    assert_true(!|fc|::find_word_spill_slot(@dup_word_slots[..], 2u64, 0u64, 0u64));
+    assert_true(|fc|::find_word_spill_slot(@dup_word_slots[..], 1u64, 0u64, 0u64));
+
+    let dup_arg_addr: |fc|::ArgBlockInst = |fc|::ArgBlockInst {
+        id: 1u64,
+        kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+        outgoing_invocation_site: 9u64,
+        outgoing_argument_index: 1u64,
+        outgoing_is_argument_role: true,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        invocation_prov_matches: true,
+        single_prov_value_matches: true,
+        single_prov_value: 17u64,
+        has_op0: true,
+        op0_vreg: 0u64,
+        has_op1: false,
+        op1_vreg: 0u64,
+        rematerializes_expected_arg: false
+    };
+    let dup_arg_store: |fc|::ArgBlockInst = |fc|::ArgBlockInst {
+        id: 2u64,
+        kind: |fc|::INST_STORE,
+        outgoing_invocation_site: 0u64,
+        outgoing_argument_index: 0u64,
+        outgoing_is_argument_role: false,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        invocation_prov_matches: true,
+        single_prov_value_matches: true,
+        single_prov_value: 17u64,
+        has_op0: true,
+        op0_vreg: 0u64,
+        has_op1: false,
+        op1_vreg: 0u64,
+        rematerializes_expected_arg: false
+    };
+    let dup_addr_block: [|fc|::ArgBlockInst; 3] = [dup_arg_addr, dup_arg_store, dup_arg_addr];
+    let fc_call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let fc_arg_vregs: [|fc|::ArgVirtualRegMeta; 1] = [|fc|::ArgVirtualRegMeta { origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS, origin_inst_id: 1u64, origin_source_value: 17u64 }];
+    let fc_outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let fc_stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+        invocation_site: 9u64,
+        parameter_index: 1u64,
+        source_value: 17u64,
+        location_kind: |fc|::LOC_STACK,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        stack_byte_offset: 32u64,
+        alignment: 8u64,
+        register_operand_index: 0u64
+    };
+    mutable fc_out_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(!|fc|::derive_scalar_argument_span(
+        fc_stack_arg,
+        @fc_call_ops[..],
+        1u64,
+        @fc_arg_vregs[..],
+        1u64,
+        @fc_outgoing[..],
+        1u64,
+        @dup_addr_block[..],
+        3u64,
+        @mutable fc_out_ids[..]
+    ).valid);
+    assert_true(|fc|::derive_scalar_argument_span(
+        fc_stack_arg,
+        @fc_call_ops[..],
+        1u64,
+        @fc_arg_vregs[..],
+        1u64,
+        @fc_outgoing[..],
+        1u64,
+        @dup_addr_block[..],
+        2u64,
+        @mutable fc_out_ids[..]
+    ).valid);
+
+    let fc_empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
+    let fc_empty_rows: |fc|::SpillRows = |fc|::SpillRows {
+        word: |fc|::empty_spill_row_spec(),
+        float_load: |fc|::empty_spill_row_spec(),
+        float_store: |fc|::empty_spill_row_spec()
+    };
+    let dup_tvregs: [|fc|::TransportVReg; 2] = [
+        |fc|::TransportVReg {
+            id: 7u64,
+            reg_class: 1u64,
+            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_width_bits: 64u64,
+            definition_site: 1u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_SPILL_ADDR,
+            origin_inst_id: 10u64,
+            origin_operand: 0u64,
+            origin_source_value: 0u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        },
+        |fc|::TransportVReg {
+            id: 7u64,
+            reg_class: 1u64,
+            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_width_bits: 64u64,
+            definition_site: 1u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_OTHER,
+            origin_inst_id: 99u64,
+            origin_operand: 0u64,
+            origin_source_value: 0u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        }
+    ];
+    let addr_spill_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 10u64,
+        kind: |fc|::RT_KIND_FRAME_ADDR_SPILL,
+        constraint_key: 0u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: false,
+        prov_op_count: 0u64,
+        prov_first_op: 0u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: true,
+        implicit_uses_hash: 0u64,
+        implicit_defs_empty: true,
+        clobbers_empty: true,
+        clobbers_hash: 0u64,
+        has_memory_access: false,
+        operand_count: 1u64,
+        op0: |fc|::TransportOperand {
+            operand_slot: 0u64,
+            virtual_register: 7u64,
+            access: |fc|::RT_ACCESS_DEF,
+            reg_class: 1u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        op1: fc_empty_op
+    };
+    let load64_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 20u64,
+        kind: |fc|::RT_KIND_LOAD64,
+        constraint_key: 0u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: false,
+        prov_op_count: 0u64,
+        prov_first_op: 0u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: true,
+        implicit_uses_hash: 0u64,
+        implicit_defs_empty: true,
+        clobbers_empty: true,
+        clobbers_hash: 0u64,
+        has_memory_access: false,
+        operand_count: 2u64,
+        op0: |fc|::TransportOperand {
+            operand_slot: 0u64,
+            virtual_register: 7u64,
+            access: |fc|::RT_ACCESS_USE,
+            reg_class: 1u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        op1: |fc|::TransportOperand {
+            operand_slot: 1u64,
+            virtual_register: 8u64,
+            access: |fc|::RT_ACCESS_DEF,
+            reg_class: 1u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        }
+    };
+    let ok_tblock: [|fc|::TransportBlockInst; 2] = [addr_spill_inst, load64_inst];
+    let dup_id_tblock: [|fc|::TransportBlockInst; 3] = [addr_spill_inst, addr_spill_inst, load64_inst];
+    assert_true(|fc|::validate_private_transport(@dup_tvregs[..], 1u64, @dup_word_slots[..], 1u64, @ok_tblock[..], 2u64, 1u64, fc_empty_rows));
+    assert_true(!|fc|::validate_private_transport(@dup_tvregs[..], 2u64, @dup_word_slots[..], 1u64, @ok_tblock[..], 2u64, 1u64, fc_empty_rows));
+    assert_true(!|fc|::validate_private_transport(@dup_tvregs[..], 1u64, @dup_word_slots[..], 1u64, @dup_id_tblock[..], 3u64, 2u64, fc_empty_rows));
 }
