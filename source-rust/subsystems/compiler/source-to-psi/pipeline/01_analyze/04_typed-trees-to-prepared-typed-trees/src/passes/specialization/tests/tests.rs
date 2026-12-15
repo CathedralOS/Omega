@@ -3299,6 +3299,102 @@ fn static_parameter_lookup_preserves_binding_order_and_generation() {
 }
 
 #[test]
+fn width_substitution_rejects_the_batch_before_installing_any_carrier() {
+    use super::substitution::substitute_widths;
+    use numeric_literals::IntegerLiteral;
+    use numerics::integer_carrier::IntegerSign;
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let declarations = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::TypeParameter, SymbolNameRef::Static("Bits")),
+            (SymbolKind::TypeParameter, SymbolNameRef::Static("Shift")),
+        ]),
+    );
+    let bits = declarations.handle_at(BUILTIN_TYPE_COUNT as u32);
+    let shift = declarations.handle_at(BUILTIN_TYPE_COUNT as u32 + 1);
+    let mut program = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    program.symbols.install_integer_families();
+    let unsigned = program
+        .symbols
+        .integer_family_symbol(IntegerSign::Unsigned)
+        .unwrap();
+    let signed = program
+        .symbols
+        .integer_family_symbol(IntegerSign::Signed)
+        .unwrap();
+    // The copied signature already has the const reference for Bits.
+    let width = program
+        .expression_table
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(13)));
+    let bits_argument = program
+        .type_reference_table
+        .insert(TypeReferenceNode::ConstExpression(width));
+    let shift_argument = named(&mut program, shift, "Shift");
+    let table = &mut program.type_reference_table;
+    let start = table.type_reference_count();
+    let mut family = |base_symbol, spelling, argument| {
+        let arguments = table.insert_type_reference_handles([argument]);
+        table.insert(TypeReferenceNode::Generic {
+            base_symbol,
+            base_name: Identifier::generated(spelling),
+            lifetime_arguments: Vec::new(),
+            arguments,
+        })
+    };
+    let payload = family(unsigned, "u", bits_argument);
+    let offset = family(signed, "i", shift_argument);
+    let count = table.type_reference_count();
+    let operand = |parameter, spelling, width: i64| Operand {
+        parameter,
+        identity: super::Identity::Scalar(width.to_string()),
+        argument: argument(parameter, spelling),
+        value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+        closed_value: Some(Value::Integer(IntegerLiteral::from_value(width))),
+    };
+    let mut operands = [operand(bits, "Bits", 13), operand(shift, "Shift", 0)];
+    operands[0].value = StaticMachineBindingValue::Const(bits_argument);
+    assert!(matches!(substitute_widths(&mut program, start, &operands),
+        Err(super::Stop::Rejected(reason)) if reason.contains("i<Shift>")));
+    assert_eq!(program.type_reference_table.type_reference_count(), count);
+    assert!(
+        program
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(13)))
+            .is_none()
+    );
+    for handle in [payload, offset] {
+        assert!(matches!(
+            program.type_reference_table.type_reference(handle),
+            TypeReferenceNode::Generic { .. }
+        ));
+    }
+
+    operands[1] = operand(shift, "Shift", 1);
+    substitute_widths(&mut program, start, &operands).unwrap();
+    let table = &program.type_reference_table;
+    for (handle, family, argument, carrier) in [
+        (payload, unsigned, bits_argument, FixedInteger::unsigned(13)),
+        (offset, signed, shift_argument, FixedInteger::signed(1)),
+    ] {
+        assert_eq!(
+            table.integer_family_argument(handle),
+            Some((family, argument))
+        );
+        assert!(
+            matches!(table.type_reference(handle), TypeReferenceNode::Named { symbol, .. }
+            if Some(*symbol) == program.symbols.builtin_atom_symbol(BuiltinTypeAtom::Integer(carrier)))
+        );
+    }
+}
+
+#[test]
 fn literal_projection_respects_selection_and_follows_earlier_values() {
     use super::substitution::{ParameterBindings, substitute_values};
     use crate::source_state::expression::{
