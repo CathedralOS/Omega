@@ -345,7 +345,8 @@ public machine float_arithmetic_signature(
 ) -> SignatureResult {
     transition realization.operation == |cat|::OP_CLASSIFY {
         true -> {
-            let cheap_ok: bool = boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
+            let format_valid: bool = realization.format == |sc|::IEEE_FMT_BINARY32 || realization.format == |sc|::IEEE_FMT_BINARY64;
+            let cheap_ok: bool = format_valid && boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
                 scalar_params[0],
                 |cat|::scalar_float(realization.format)
             ) && boundary.structural_param_count == 0u64 && boundary.result_multiplicity == MULT_UNRESTRICTED && !boundary.result_has_qualifications

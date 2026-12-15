@@ -400,38 +400,49 @@ public machine sealed_native_execution(
                     }
                 },
                 false -> {
-                    transition (target_kind != TARGET_KIND_WASM) {
+                    let is_wasm_meaning: bool = meaning == SEALED_WASM_MEMORY_GROW || meaning == SEALED_WASM_ATOMIC_WAIT32 || meaning == SEALED_WASM_ATOMIC_WAIT64
+                        || meaning == SEALED_WASM_ATOMIC_CELL_WAIT64 || meaning == SEALED_WASM_ATOMIC_NOTIFY || meaning == SEALED_WASM_ATOMIC_CELL_NOTIFY;
+                    transition (!is_wasm_meaning) {
                         true -> ExecutionOutcome {
-                                status: EXT_ERR_WASM_TARGET,
+                                status: EXT_ERR_INVALID_RECORD,
                                 has_execution: false,
                                 execution_id: EXEC_NONE
                             },
                         false -> {
-                            transition (meaning == SEALED_WASM_MEMORY_GROW) {
+                            transition (target_kind != TARGET_KIND_WASM) {
                                 true -> ExecutionOutcome {
-                                        status: EXT_OK,
-                                        has_execution: true,
-                                        execution_id: EXEC_WASM_MEMORY_GROW
+                                        status: EXT_ERR_WASM_TARGET,
+                                        has_execution: false,
+                                        execution_id: EXEC_NONE
                                     },
                                 false -> {
-                                    transition (meaning == SEALED_WASM_ATOMIC_WAIT32) {
+                                    transition (meaning == SEALED_WASM_MEMORY_GROW) {
                                         true -> ExecutionOutcome {
                                                 status: EXT_OK,
                                                 has_execution: true,
-                                                execution_id: EXEC_WASM_ATOMIC_WAIT32
+                                                execution_id: EXEC_WASM_MEMORY_GROW
                                             },
                                         false -> {
-                                            transition (meaning == SEALED_WASM_ATOMIC_WAIT64 || meaning == SEALED_WASM_ATOMIC_CELL_WAIT64) {
+                                            transition (meaning == SEALED_WASM_ATOMIC_WAIT32) {
                                                 true -> ExecutionOutcome {
                                                         status: EXT_OK,
                                                         has_execution: true,
-                                                        execution_id: EXEC_WASM_ATOMIC_WAIT64
+                                                        execution_id: EXEC_WASM_ATOMIC_WAIT32
                                                     },
-                                                false -> ExecutionOutcome {
-                                                        status: EXT_OK,
-                                                        has_execution: true,
-                                                        execution_id: EXEC_WASM_ATOMIC_NOTIFY
+                                                false -> {
+                                                    transition (meaning == SEALED_WASM_ATOMIC_WAIT64 || meaning == SEALED_WASM_ATOMIC_CELL_WAIT64) {
+                                                        true -> ExecutionOutcome {
+                                                                status: EXT_OK,
+                                                                has_execution: true,
+                                                                execution_id: EXEC_WASM_ATOMIC_WAIT64
+                                                            },
+                                                        false -> ExecutionOutcome {
+                                                                status: EXT_OK,
+                                                                has_execution: true,
+                                                                execution_id: EXEC_WASM_ATOMIC_NOTIFY
+                                                            }
                                                     }
+                                                }
                                             }
                                         }
                                     }

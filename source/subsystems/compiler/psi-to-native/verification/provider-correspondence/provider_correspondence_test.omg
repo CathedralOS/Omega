@@ -119,6 +119,13 @@ public machine test_scoped_nominees_and_provider_grants(
     // Unmatched grant skipped when target filter does not include active target
     let g5: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 77u32, false, 0u32, true, false, true, 1u32);
     require_true(g5.status == |pg|::GRANT_SKIPPED_TARGET);
+    // Unsorted plans with non-adjacent duplicates rejected; unsorted unique plan still found.
+    let unsorted_dup_plans: [|pg|::SelectedPlanKey; 3] = [plans[2], plans[0], plans[3]];
+    let g6: |pg|::GrantMatchResult = |pg|::match_provider_grant(@unsorted_dup_plans[..], 30u32, false, 0u32, false, false, true, 1u32);
+    require_true(g6.status == |pg|::GRANT_NOT_UNIQUE && g6.match_count == 2);
+    let unsorted_ok_plans: [|pg|::SelectedPlanKey; 2] = [plans[1], plans[0]];
+    let g7: |pg|::GrantMatchResult = |pg|::match_provider_grant(@unsorted_ok_plans[..], 10u32, true, 100u32, false, false, true, 7u32);
+    require_true(g7.status == |pg|::GRANT_OK && g7.plan_index == 5);
 }
 
 public machine test_installation_reach_publisher_rules(
@@ -235,8 +242,7 @@ public machine test_full_publisher_index_resolves_last_input_row(
                 rows[position] = installation_row((64u64 - position) as u32, 2, 0, 0, 0);
                 fill_rows(rows, position + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -172,6 +172,13 @@ public machine test_allocation_and_source_sites()
     require_true(sl2.status == |ss|::SITE_ABSENT);
     let sl3: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_dup[..], s1);
     require_true(sl3.status == |ss|::SITE_AMBIGUOUS);
+
+    let sites_unsorted_dup: [|ss|::SourceSiteKey; 3] = [s1, s2, s1];
+    let sl4: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_unsorted_dup[..], s1);
+    require_true(sl4.status == |ss|::SITE_AMBIGUOUS);
+    let sites_unsorted_ok: [|ss|::SourceSiteKey; 2] = [s2, s1];
+    let sl5: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_unsorted_ok[..], s1);
+    require_true(sl5.status == |ss|::SITE_OK && sl5.index == 1);
 }
 
 public machine test_backing_geometry_and_cleanup_sites()
@@ -364,6 +371,8 @@ public machine test_backing_geometry_and_cleanup_sites()
     mutable geom_bad: |bg|::RamGeometryCheck = geom_ok;
     geom_bad.region_byte_offset = 56u64;
     require_true(|bg|::verify_ram_backing_geometry(geom_bad, @slots[..]) == |bg|::BG_ERR_GEOMETRY_MISMATCH);
+    let slots_zero_align: [|bg|::LocalAllocationSlot; 1] = [|bg|::LocalAllocationSlot { has_structural_place: true, structural_place: 5u32, alignment: 0u32, byte_size: 64u32 }];
+    require_true(|bg|::verify_ram_backing_geometry(geom_ok, @slots_zero_align[..]) == |bg|::BG_ERR_GEOMETRY_MISMATCH);
 
     // 5. Incoming-call closure: entry fast-path, valid chain, and cycle rejection.
     let edges_ok: [|bg|::IncomingOriginEdge; 2] = [

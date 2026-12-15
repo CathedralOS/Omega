@@ -425,7 +425,7 @@ public machine verify_ram_backing_geometry(
                         let modulus: u64 = check.required_base_modulus;
                         let align_u64: u64 = alloc.alignment as u64;
                         let size_u64: u64 = alloc.byte_size as u64;
-                        match modulus == 0u64 {
+                        match modulus == 0u64 || align_u64 == 0u64 {
                             true -> BG_ERR_GEOMETRY_MISMATCH,
                             _ -> {
                                 let fits_bounds: bool = check.region_byte_offset <= size_u64 && check.region_byte_length <= size_u64 - check.region_byte_offset;
