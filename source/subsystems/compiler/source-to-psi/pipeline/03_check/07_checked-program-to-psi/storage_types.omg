@@ -493,6 +493,7 @@ machine members(
                                 name_start: name.start,
                                 name_len: name.len,
                                 field_type: value,
+                                inline_carrier: 0u64,
                                 relevance: |field_wire|::TAG_RELEVANCE_RELEVANT
                             };
                             input.structural_field_count = at + 1;

@@ -215,6 +215,8 @@ public data PublishedStructuralField [copy] {
     name_start: u64;
     name_len: u64;
     relevance: u8;
+    // Zero means absent. Shared byte fields name the earlier byte view type.
+    inline_carrier: u64;
     field_type: |sfield|::FieldType;
 }
 
@@ -848,6 +850,48 @@ machine is_valid_scalar_wire(
             mutable tmp: [u8; 16];
             mutable wr: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             |places|::encode_scalar_type_wire(@mutable wr, @mutable tmp[..], scalar) == |decl_err|::CODEC_OK
+        }
+    }
+}
+
+// A byte view carries access directly. Other element views link to a
+// structural type, which can itself be a borrowed byte view.
+machine valid_borrowed_byte_view(
+    spec: PublishedStructuralTypeSpec
+) -> bool {
+    spec.has_target_access && spec.target_type == 0u64 && spec.array_length == 0u64 && spec.field_count == 0u64 && spec.case_count == 0u64 && ((spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+        && spec.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED) || (spec.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && spec.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE))
+}
+
+public machine borrowed_byte_carrier(
+    access: u8
+) -> |sfield|::ByteSequenceCarrierRecord {
+    |sfield|::ByteSequenceCarrierRecord {
+        tag: |sfield|::TAG_CARRIER_BORROWED_VIEW,
+        access: access,
+        capacity: 0u64
+    }
+}
+
+machine write_borrowed_byte_view(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    access: u8
+) -> u8 {
+    let status: u8 = |decl_wire|::write_u8(writer, bytes, |stype|::TAG_BYTE_SEQUENCE);
+    transition status == |decl_err|::CODEC_OK {
+        false -> status,
+        true -> {
+            let carrier: |sfield|::ByteSequenceCarrierRecord = borrowed_byte_carrier(access);
+            let cur: |sfield|::WireCursor = |sfield|::encode_byte_sequence_carrier(bytes, writer.offset, carrier);
+            transition {
+                cur.code == |sfield|::ERR_BUFFER_TOO_SMALL -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                cur.code != |sfield|::OK -> |decl_err|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    writer.offset = cur.offset;
+                    |decl_err|::CODEC_OK
+                }
+            }
         }
     }
 }
@@ -3279,9 +3323,35 @@ machine build_identities(
         }
     }
 
+    // Only shared byte views use inline byte fields. Mutable byte descriptors
+    // remain structural fields so they retain their affine ownership.
+    machine valid_field_link(
+        input: @CanonicalPublishInput,
+        target: u64,
+        inline_bytes: bool,
+        idx: u64
+    ) -> bool
+        requires idx <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by input.structural_type_count - idx
+    {
+        transition idx < input.structural_type_count {
+            false -> false,
+            _ -> {
+                let spec: PublishedStructuralTypeSpec = input.structural_types[idx];
+                transition {
+                    target == 0u64 -> false,
+                    spec.id != target -> valid_field_link(input, target, inline_bytes, idx + 1u64),
+                    spec.shape_tag != |stype|::TAG_BYTE_SEQUENCE -> !inline_bytes,
+                    _ -> valid_borrowed_byte_view(spec) && inline_bytes == (spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW)
+                }
+            }
+        }
+    }
+
     machine validate_field_slice(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
+        owner: u64,
         first: u64,
         count: u64,
         offset: u64,
@@ -3301,18 +3371,21 @@ machine build_identities(
                     false -> false,
                     _ -> {
                         let type_ok: bool = match f.field_type {
-                            |sfield|::FieldType::Scalar { value } -> validate_boundary_scalar_type(value),
-                            |sfield|::FieldType::Structural { type_id } -> has_structural_type_id(input, type_id, 0u64),
+                            |sfield|::FieldType::Scalar { value } -> f.inline_carrier == 0u64 && validate_boundary_scalar_type(value),
+                            |sfield|::FieldType::Structural { type_id } -> f.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
+                            |sfield|::FieldType::ByteSequence { carrier } ->
+                                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0u64
+                                    && f.inline_carrier < owner && valid_field_link(input, f.inline_carrier, true, 0u64),
                             |sfield|::FieldType::Erased { identity as _ } -> false,
                             |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> false,
-                            _ -> true
+                            _ -> f.inline_carrier == 0u64
                         };
                         let name: @[u8] = @input.name_pool[ns..ns + nl];
                         let name_id: u32 = intern_identity(scratch, name);
                         let dup: bool = has_duplicate_u32(@scratch.structural_field_id_idx[..], first, idx, name_id);
                         scratch.structural_field_id_idx[idx] = name_id;
                         transition type_ok && name_id != 0u32 && !dup {
-                            true -> validate_field_slice(input, scratch, first, count, offset + 1u64, f.id),
+                            true -> validate_field_slice(input, scratch, owner, first, count, offset + 1u64, f.id),
                             _ -> false
                         }
                     }
@@ -3324,6 +3397,7 @@ machine build_identities(
     machine validate_case_slice(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
+        owner: u64,
         first: u64,
         count: u64,
         offset: u64,
@@ -3349,8 +3423,8 @@ machine build_identities(
                         let name_id: u32 = intern_identity(scratch, name);
                         let dup: bool = has_duplicate_u32(@scratch.structural_case_id_idx[..], first, idx, name_id);
                         scratch.structural_case_id_idx[idx] = name_id;
-                        transition name_id != 0u32 && !dup && validate_field_slice(input, scratch, ff, fc, 0u64, 0u64) {
-                            true -> validate_case_slice(input, scratch, first, count, offset + 1u64, c.id),
+                        transition name_id != 0u32 && !dup && validate_field_slice(input, scratch, owner, ff, fc, 0u64, 0u64) {
+                            true -> validate_case_slice(input, scratch, owner, first, count, offset + 1u64, c.id),
                             _ -> false
                         }
                     }
@@ -3396,7 +3470,7 @@ machine build_identities(
                                 let ff: u64 = spec.first_field;
                                 let fc: u64 = spec.field_count;
                                 match ff <= input.structural_field_count && fc <= input.structural_field_count - ff && fc <= CANONICAL_MAX_RECORD_FIELDS {
-                                    true -> validate_field_slice(input, scratch, ff, fc, 0u64, 0u64),
+                                    true -> validate_field_slice(input, scratch, spec.id, ff, fc, 0u64, 0u64),
                                     _ -> false
                                 }
                             },
@@ -3405,10 +3479,11 @@ machine build_identities(
                                 let fc: u64 = spec.first_case;
                                 let cc: u64 = spec.case_count;
                                 match cc >= 1u64 && fc <= input.structural_case_count && cc <= input.structural_case_count - fc {
-                                    true -> validate_case_slice(input, scratch, fc, cc, 0u64, 0u64),
+                                    true -> validate_case_slice(input, scratch, spec.id, fc, cc, 0u64, 0u64),
                                     _ -> false
                                 }
                             },
+                            4u8 -> valid_borrowed_byte_view(spec),
                             6u8 -> validate_boundary_scalar_type(spec.primitive_scalar),
                             7u8 ->
                                 (has_structural_type_id(input, spec.target_type, 0u64) || has_structural_referent_id(input, spec.target_type, 0u64))
@@ -7584,8 +7659,8 @@ machine encode_semantic_module(
                             identity: fid,
                             declaration_identity: fid,
                             relevance: f.relevance,
-                            has_inline_carrier: false,
-                            inline_carrier: 0u64
+                            has_inline_carrier: f.inline_carrier != 0u64,
+                            inline_carrier: f.inline_carrier
                         },
                         field_type: f.field_type,
                         end: 0u64
@@ -7699,6 +7774,7 @@ machine encode_semantic_module(
                                             }
                                         }
                                     },
+                                4u8 -> write_borrowed_byte_view(writer, @mutable scratch.semantic_bytes[..], spec.target_access),
                                 6u8 -> |stype|::encode_primitive_scalar_shape(writer, @mutable scratch.semantic_bytes[..], spec.primitive_scalar),
                                 7u8 -> |stype|::encode_reference_shape(writer, @mutable scratch.semantic_bytes[..], spec.target_type, spec.target_access),
                                 8u8 ->

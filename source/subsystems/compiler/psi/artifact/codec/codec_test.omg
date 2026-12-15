@@ -12,6 +12,7 @@ use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
@@ -2379,6 +2380,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 1u64,
         name_start: n_f_x,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
     };
@@ -2386,6 +2388,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 2u64,
         name_start: n_f_flag,
         name_len: 4u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_bool }
     };
@@ -2393,6 +2396,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 1u64,
         name_start: n_f_inner,
         name_len: 5u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Structural { type_id: 2u64 }
     };
@@ -2569,7 +2573,75 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         array_length: 0u64,
         primitive_scalar: wire_u32
     };
-    bufs.input.structural_type_count = 7u64;
+    // BuildPlan.arguments is an element view whose elements are borrowed byte views.
+    let n_bytes: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@[u8]");
+    let n_args: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@[@[u8]]");
+    let n_mut_bytes: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@mutable [u8]");
+    bufs.input.structural_types[7] = |canon|::PublishedStructuralTypeSpec {
+        id: 8u64,
+        name_start: n_bytes,
+        name_len: 5u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+        target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.input.structural_types[8] = |canon|::PublishedStructuralTypeSpec {
+        id: 9u64,
+        name_start: n_args,
+        name_len: 8u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_ELEMENT_VIEW,
+        target_type: 8u64,
+        target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.input.structural_types[9] = |canon|::PublishedStructuralTypeSpec {
+        id: 12u64,
+        name_start: n_mut_bytes,
+        name_len: 13u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+        target_access: |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+        has_target_access: true,
+        ..
+    };
+    // The byte field retains its carrier identity. The list is a structural field.
+    let n_request: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Request");
+    let n_identifier: u64 = |canon|::push_name_bytes(@mutable bufs.input, "identifier");
+    let n_arguments: u64 = |canon|::push_name_bytes(@mutable bufs.input, "arguments");
+    bufs.input.structural_fields[3] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_identifier,
+        name_len: 10u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 8u64,
+        field_type: |sfield|::FieldType::ByteSequence {
+            carrier: |canon|::borrowed_byte_carrier(|sfield|::TAG_ACCESS_SHARED_BORROW)
+        }
+    };
+    bufs.input.structural_fields[4] = |canon|::PublishedStructuralField {
+        id: 2u64,
+        name_start: n_arguments,
+        name_len: 9u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 0u64,
+        field_type: |sfield|::FieldType::Structural { type_id: 9u64 }
+    };
+    bufs.input.structural_field_count = 5u64;
+    bufs.input.structural_types[10] = |canon|::PublishedStructuralTypeSpec {
+        id: 13u64,
+        name_start: n_request,
+        name_len: 7u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 3u64,
+        field_count: 2u64,
+        ..
+    };
+    bufs.input.structural_type_count = 11u64;
 
     let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let art_len: u64 = pub_res.written;
@@ -2588,7 +2660,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
     let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable ids[..], @mutable tables);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(module.counts.structural_type_count == 7u64 && module.counts.structural_referent_count == 2u64 && module.counts.native_layout_record_count == 1u64
+    require_ok(module.counts.structural_type_count == 11u64 && module.counts.structural_referent_count == 2u64 && module.counts.native_layout_record_count == 2u64
         && module.counts.target_layout_application_count == 0u64 && module.counts.machine_count == 1u64);
 
     require_ok(tables.structural_types[0].header.type_id == 1u64 && tables.structural_types[0].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
@@ -2604,6 +2676,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         && tables.structural_types[5].target_type == 10u64);
     require_ok(tables.structural_types[6].header.type_id == 7u64 && tables.structural_types[6].header.shape.shape_tag == |stype|::TAG_REFERENCE
         && tables.structural_types[6].target_type == 11u64 && tables.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
+    require_borrowed_byte_views(sem_bytes, @tables);
 
     require_ok(tables.structural_referents[0].referent_id == 10u64 && tables.structural_referents[0].foreign_descriptor && !tables.structural_referents[0].abstract_opaque);
     require_ok(tables.structural_referents[1].referent_id == 11u64 && !tables.structural_referents[1].foreign_descriptor && tables.structural_referents[1].abstract_opaque);
@@ -2678,6 +2751,75 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs.input.structural_types[2].target_type = 10u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_types[2].target_type = 2u64;
+
+    // A borrowed byte view needs explicit readable access and matching multiplicity.
+    bufs.input.structural_types[7].has_target_access = false;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].has_target_access = true;
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_OWNED;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_MUTABLE_BORROW;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_SHARED_BORROW;
+    bufs.input.structural_types[7].array_length = 8u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].array_length = 0u64;
+
+    // Missing, non-byte, and mutable carrier links cannot stand in for shared bytes.
+    bufs.input.structural_fields[3].inline_carrier = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 9u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 12u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 8u64;
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::ByteSequence {
+        carrier: |canon|::borrowed_byte_carrier(|sfield|::TAG_ACCESS_MUTABLE_BORROW)
+    };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 0u64;
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::Structural { type_id: 8u64 };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+machine require_borrowed_byte_views(
+    sem_bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables
+)
+    crashes? Trap
+{
+    let shared_start: u64 = tables.structural_types[7].header.shape.offset;
+    let shared_end: u64 = tables.structural_types[7].payload_end;
+    require_ok(tables.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
+        && slices_eq(@sem_bytes[shared_start..shared_end], "\x01\x02"));
+    require_ok(tables.structural_types[8].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && tables.structural_types[8].target_type == 8u64
+        && tables.structural_types[8].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+    let mutable_start: u64 = tables.structural_types[9].header.shape.offset;
+    let mutable_end: u64 = tables.structural_types[9].payload_end;
+    require_ok(tables.structural_types[9].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && mutable_start <= mutable_end && mutable_end <= sem_bytes.length
+        && slices_eq(@sem_bytes[mutable_start..mutable_end], "\x01\x03"));
+    mutable fields: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: tables.structural_types[10].header.shape.offset };
+    let count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable fields, sem_bytes, 1u64);
+    require_ok(count.status == 0u8 && count.value == 2u64);
+    mutable identifier: |sfield|::FieldDeclaration;
+    require_ok(|sfield|::decode_field(sem_bytes, fields.offset, @mutable identifier) == 0u8);
+    require_ok(
+        identifier.header.has_inline_carrier && identifier.header.inline_carrier == 8u64 && match identifier.field_type {
+            |sfield|::FieldType::ByteSequence { carrier } ->
+                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
+            _ -> false
+        }
+    );
+    mutable arguments: |sfield|::FieldDeclaration;
+    require_ok(|sfield|::decode_field(sem_bytes, identifier.end, @mutable arguments) == 0u8);
+    require_ok(
+        !arguments.header.has_inline_carrier && match arguments.field_type {
+            |sfield|::FieldType::Structural { type_id } -> type_id == 9u64,
+            _ -> false
+        }
+    );
 }
 
 public machine test_canonical_publish_domains_and_services(
@@ -2737,6 +2879,7 @@ public machine test_canonical_publish_domains_and_services(
         id: 1u64,
         name_start: n_f_x,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
     };
@@ -3210,6 +3353,7 @@ public machine test_canonical_publish_boundary_machines(
         id: 1u64,
         name_start: n_f_x,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
     };
@@ -3784,6 +3928,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: 1u64,
                             name_start: f0,
                             name_len: 2u64,
+                            inline_carrier: 0u64,
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
@@ -3791,6 +3936,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: 2u64,
                             name_start: f1,
                             name_len: 2u64,
+                            inline_carrier: 0u64,
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
@@ -3798,6 +3944,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: 3u64,
                             name_start: f2,
                             name_len: 2u64,
+                            inline_carrier: 0u64,
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
@@ -3891,6 +4038,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
         id: 1u64,
         name_start: n_f0,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |canon|::field_type_scalar(sp_f32)
     };
@@ -3898,6 +4046,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
         id: 2u64,
         name_start: n_f1,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |canon|::field_type_scalar(sp_f64)
     };
@@ -3905,6 +4054,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
         id: 3u64,
         name_start: n_f2,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |canon|::field_type_scalar(sp_addr)
     };
@@ -4715,6 +4865,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 1u64,
         name_start: n_fx,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -4722,6 +4873,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 2u64,
         name_start: n_fy,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -4729,6 +4881,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 3u64,
         name_start: n_fval,
         name_len: 3u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -4736,6 +4889,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 4u64,
         name_start: n_fpair,
         name_len: 4u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Structural { type_id: 1u64 }
     };
@@ -5498,6 +5652,7 @@ public machine test_canonical_publish_conditional_structural_edges(
         id: 1u64,
         name_start: n_fval,
         name_len: 3u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
