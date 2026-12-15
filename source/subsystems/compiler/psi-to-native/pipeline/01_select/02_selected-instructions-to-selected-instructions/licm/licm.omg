@@ -239,17 +239,19 @@ public machine compute_dominators(
         terminates by n - b
     {
         transition b < n {
-            true ->
-                match b == entry_idx || preds_mask[b] == 0u64 {
+            true -> {
+                let valid_preds: u64 = preds_mask[b] & all_mask;
+                match b == entry_idx || valid_preds == 0u64 {
                     true -> pass_once(preds_mask, n, entry_idx, all_mask, out_doms, b + 1u64, changed),
                     _ -> {
-                        let inter: u64 = intersect_preds(preds_mask[b], n, @out_doms[..], 0u64, all_mask, false);
+                        let inter: u64 = intersect_preds(valid_preds, n, @out_doms[..], 0u64, all_mask, false);
                         let new_dom: u64 = inter | bit_u64(b);
                         let did_change: bool = new_dom != out_doms[b];
                         out_doms[b] = new_dom;
                         pass_once(preds_mask, n, entry_idx, all_mask, out_doms, b + 1u64, changed || did_change)
                     }
-                },
+                }
+            },
             _ -> changed
         }
     }
@@ -286,10 +288,20 @@ public machine collect_natural_loop_body(
 ) -> u64
     requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= doms.length && header < num_blocks
 {
-    let seed: u64 = find_back_sources(preds_mask[header], doms, num_blocks, header, 0u64, 0u64);
+    let valid_mask: u64 = match num_blocks == 64u64 {
+        true -> ALL_BITS_U64,
+        _ -> {
+            let top_bit: u64 = bit_u64(num_blocks);
+            match top_bit > 0u64 {
+                true -> top_bit - 1u64,
+                _ -> 0u64
+            }
+        }
+    };
+    let seed: u64 = find_back_sources(preds_mask[header] & valid_mask, doms, num_blocks, header, 0u64, 0u64);
     match seed == 0u64 {
         true -> 0u64,
-        _ -> expand(preds_mask, num_blocks, bit_u64(header), seed, num_blocks)
+        _ -> expand(preds_mask, num_blocks, valid_mask, bit_u64(header), seed, num_blocks)
     }
 
     machine find_back_sources(
@@ -318,6 +330,7 @@ public machine collect_natural_loop_body(
     machine collect_frontier_preds(
         preds_mask: @[u64],
         n: u64,
+        valid_mask: u64,
         frontier: u64,
         u: u64,
         acc: u64
@@ -328,10 +341,10 @@ public machine collect_natural_loop_body(
         transition u < n {
             true -> {
                 let next_acc: u64 = match (frontier & bit_u64(u)) != 0u64 {
-                    true -> acc | preds_mask[u],
+                    true -> acc | (preds_mask[u] & valid_mask),
                     _ -> acc
                 };
-                collect_frontier_preds(preds_mask, n, frontier, u + 1u64, next_acc)
+                collect_frontier_preds(preds_mask, n, valid_mask, frontier, u + 1u64, next_acc)
             },
             _ -> acc
         }
@@ -340,6 +353,7 @@ public machine collect_natural_loop_body(
     machine expand(
         preds_mask: @[u64],
         n: u64,
+        valid_mask: u64,
         body: u64,
         frontier: u64,
         rem: u64
@@ -351,8 +365,8 @@ public machine collect_natural_loop_body(
             true -> {
                 let added: u64 = frontier & (body ^ ALL_BITS_U64);
                 let next_body: u64 = body | added;
-                let next_frontier: u64 = collect_frontier_preds(preds_mask, n, added, 0u64, 0u64) & (next_body ^ ALL_BITS_U64);
-                expand(preds_mask, n, next_body, next_frontier, rem - 1u64)
+                let next_frontier: u64 = collect_frontier_preds(preds_mask, n, valid_mask, added, 0u64, 0u64) & (next_body ^ ALL_BITS_U64);
+                expand(preds_mask, n, valid_mask, next_body, next_frontier, rem - 1u64)
             },
             _ -> body
         }
@@ -376,7 +390,7 @@ public machine is_load_safe_to_hoist(
     header_prefix_non_trapping: bool
 ) -> bool {
     let total64: u64 = (base_off as u64) + (byte_offset as u64);
-    let total_ok: bool = total64 <= 4294967295u64;
+    let total_ok: bool = load_width > 0u32 && total64 <= 4294967295u64;
     match !total_ok {
         true -> false,
         _ ->
@@ -679,7 +693,7 @@ public machine build_licm_dominator_euler_from_idom(
 {
     zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
     child_offsets[0u64] = 0u64;
-    transition entry_block < idom.length && idom[entry_block] != UNREACHABLE_LICM_BLOCK {
+    transition entry_block < idom.length && idom[entry_block] == entry_block && valid_idom(idom, entry_block, 0u64) {
         false -> 0u64,
         true -> {
             count_children(idom, entry_block, child_counts, 0u64);
@@ -689,7 +703,36 @@ public machine build_licm_dominator_euler_from_idom(
             walk_nodes[0u64] = entry_block;
             walk_cursors[0u64] = 0u64;
             let step_budget: u64 = idom.length * 2u64 + 1u64;
-            euler_dfs(@child_offsets[..], @child_targets[..], dom_tin, dom_tout, walk_nodes, walk_cursors, 1u64, 0u64, step_budget)
+            let finished: u64 = euler_dfs(@child_offsets[..], @child_targets[..], dom_tin, dom_tout, walk_nodes, walk_cursors, 1u64, 0u64, step_budget);
+            match finished == UNREACHABLE_LICM_BLOCK {
+                true -> {
+                    zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
+                    0u64
+                },
+                false -> finished
+            }
+        }
+    }
+
+    machine valid_idom(
+        idom_slice: @[u64],
+        entry: u64,
+        block_index: u64
+    ) -> bool
+        requires block_index <= idom_slice.length
+        terminates by idom_slice.length - block_index
+    {
+        transition block_index < idom_slice.length {
+            false -> true,
+            true -> {
+                let dom_parent: u64 = idom_slice[block_index];
+                let entry_ok: bool = block_index == entry && dom_parent == entry;
+                let non_entry_ok: bool = block_index != entry && (dom_parent == UNREACHABLE_LICM_BLOCK || (dom_parent < idom_slice.length && dom_parent != block_index));
+                match entry_ok || non_entry_ok {
+                    false -> false,
+                    true -> valid_idom(idom_slice, entry, block_index + 1u64)
+                }
+            }
         }
     }
 
@@ -840,62 +883,76 @@ public machine build_licm_dominator_euler_from_idom(
         requires timer <= 4294967295u64
         terminates by budget
     {
-        transition stack_len == 0u64 || budget == 0u64 {
+        transition stack_len == 0u64 {
             true -> timer,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let node: u64 = stack_nodes[top_index];
-                let child_cursor: u64 = stack_cursors[top_index];
-                transition node < tin.length {
-                    false -> euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, timer, budget - 1u64),
-                    true -> {
-                        let updated_timer: u64 = match child_cursor == 0u64 && timer < 4294967295u64 {
+            false ->
+                match budget == 0u64 {
+                    true -> UNREACHABLE_LICM_BLOCK,
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let node: u64 = stack_nodes[top_index];
+                        let child_cursor: u64 = stack_cursors[top_index];
+                        transition node < tin.length {
+                            false -> UNREACHABLE_LICM_BLOCK,
                             true -> {
-                                let next_timer: u64 = timer + 1u64;
-                                tin[node] = next_timer;
-                                next_timer
-                            },
-                            false -> timer
-                        };
-                        let child_start: u64 = offsets[node];
-                        let child_end: u64 = offsets[node + 1u64];
-                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64 {
-                            true -> {
-                                let child_slot: u64 = child_start + child_cursor;
-                                transition child_slot < targets.length {
-                                    true -> {
-                                        let child_block: u64 = targets[child_slot];
-                                        stack_cursors[top_index] = child_cursor + 1u64;
-                                        transition stack_len < stack_nodes.length {
+                                let updated_timer: u64 = match child_cursor == 0u64 {
+                                    true ->
+                                        match tin[node] != 0u64 || timer >= 4294967295u64 {
+                                            true -> UNREACHABLE_LICM_BLOCK,
+                                            false -> {
+                                                let next_timer: u64 = timer + 1u64;
+                                                tin[node] = next_timer;
+                                                next_timer
+                                            }
+                                        },
+                                    false -> timer
+                                };
+                                match updated_timer == UNREACHABLE_LICM_BLOCK {
+                                    true -> UNREACHABLE_LICM_BLOCK,
+                                    false -> {
+                                        let child_start: u64 = offsets[node];
+                                        let child_end: u64 = offsets[node + 1u64];
+                                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start
+                                                && child_cursor <= 1048576u64 {
                                             true -> {
-                                                stack_nodes[stack_len] = child_block;
-                                                stack_cursors[stack_len] = 0u64;
-                                                euler_dfs(
-                                                    offsets,
-                                                    targets,
-                                                    tin,
-                                                    tout,
-                                                    stack_nodes,
-                                                    stack_cursors,
-                                                    stack_len + 1u64,
-                                                    updated_timer,
-                                                    budget - 1u64
-                                                )
+                                                let child_slot: u64 = child_start + child_cursor;
+                                                transition child_slot < targets.length {
+                                                    true -> {
+                                                        let child_block: u64 = targets[child_slot];
+                                                        stack_cursors[top_index] = child_cursor + 1u64;
+                                                        transition stack_len < stack_nodes.length && child_block < tin.length && tin[child_block] == 0u64 {
+                                                            true -> {
+                                                                stack_nodes[stack_len] = child_block;
+                                                                stack_cursors[stack_len] = 0u64;
+                                                                euler_dfs(
+                                                                    offsets,
+                                                                    targets,
+                                                                    tin,
+                                                                    tout,
+                                                                    stack_nodes,
+                                                                    stack_cursors,
+                                                                    stack_len + 1u64,
+                                                                    updated_timer,
+                                                                    budget - 1u64
+                                                                )
+                                                            },
+                                                            false -> UNREACHABLE_LICM_BLOCK
+                                                        }
+                                                    },
+                                                    false -> UNREACHABLE_LICM_BLOCK
+                                                }
                                             },
-                                            false -> updated_timer
+                                            false -> {
+                                                tout[node] = updated_timer;
+                                                euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, updated_timer, budget - 1u64)
+                                            }
                                         }
-                                    },
-                                    false -> updated_timer
+                                    }
                                 }
-                            },
-                            false -> {
-                                tout[node] = updated_timer;
-                                euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, updated_timer, budget - 1u64)
                             }
                         }
                     }
                 }
-            }
         }
     }
 }
