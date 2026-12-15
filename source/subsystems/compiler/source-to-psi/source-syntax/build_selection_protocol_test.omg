@@ -1,3 +1,7 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use source-syntax/lower_source_batch.omg as lower;
 use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/type_source_batch.omg as type_batch;
@@ -269,7 +273,56 @@ machine verify_pages(
                         @mutable typed,
                         @mutable prepared,
                         @mutable facts[..count_pages + 1]
-                    ) in |prepare|::ModuleResult::Refused);
+                    ) in |prepare|::ModuleResult::Complete);
+                    check(count <= facts[0].calls.length);
+                    match facts[0].calls[count - 1].target {
+                        |prep|::CallTarget::Selection { request } -> {
+                            let id: u64 = match request > 0 {
+                                true -> (request - 1) as u64,
+                                false -> typed.selections.length
+                            };
+                            check(id < typed.selection_count && id < typed.selections.length);
+                            let row: |types|::BuildSelection = typed.selections[id];
+                            check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0 && row.receiver == symbols.selection_receiver);
+                            check(typed.boundary_applications[(row.commit - 1) as u64].symbol == picked);
+                            check(row.builder.generation == 1 && row.builder.arena_index > 0);
+                            check(row.names.count > 0 && row.names.start.generation == 1);
+                            match row.route.kind {
+                                |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),
+                                |side|::CALL_ROOT_DESCRIPTION -> check(row.names.count == 1 && row.values.count == 1),
+                                |side|::CALL_PRODUCT -> check(row.target == 0 || (row.target == symbols.selection_target && row.values.count > 0)),
+                                _ -> {
+                                    crash Trap;
+                                }
+                            };
+                            mutable program: |ir|::LoweredProgram;
+                            check(|lower|::lower_with_entry(
+                                entry,
+                                @main,
+                                @first,
+                                bytes,
+                                @pages[..count_pages],
+                                @bindings[..count_pages],
+                                @output[..count_pages + 1],
+                                @facts[..count_pages + 1],
+                                @mutable symbols,
+                                @mutable typed,
+                                @mutable prepared,
+                                @mutable program
+                            ) in |lower|::ModuleResult::Complete);
+                            mutable checked: |verdict|::CheckedProgramVerdict;
+                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            check(|checking|::is_admitted(@checked));
+                            let at: u64 = find_commit(@program, request, 0);
+                            check(at > 0 && at < program.insts.length);
+                            program.insts[at - 1].selection = 0;
+                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            check(!|checking|::is_admitted(@checked));
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 _ -> {
                     crash Trap;
@@ -279,5 +332,20 @@ machine verify_pages(
         _ -> {
             crash Trap;
         }
+    }
+}
+
+machine find_commit(
+    program: @|ir|::LoweredProgram,
+    request: u32,
+    index: u64
+) -> u64
+    requires index <= program.insts.length
+    terminates by program.insts.length - index
+{
+    transition {
+        index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
+        index > 0 && program.insts[index].selection == request && program.insts[index - 1].selection == request -> index,
+        _ -> find_commit(program, request, index + 1)
     }
 }

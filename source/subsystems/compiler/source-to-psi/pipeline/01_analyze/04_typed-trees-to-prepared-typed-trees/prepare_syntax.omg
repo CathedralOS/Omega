@@ -1765,7 +1765,7 @@ machine prepare_call_expression(
                 true -> typed.expr_types[head - 1],
                 false -> |tside|::TYPE_NONE
             };
-            let application: u32 = |tside|::find_boundary_application(typed, callee_sym, receiver);
+            let application: u32 = |tside|::find_boundary_application(typed, callee_sym, receiver, 0);
             let boundary: u32 = |tside|::applied_boundary_signature(typed, application);
             transition {
                 boundary == |tside|::TYPE_NONE || !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
@@ -2184,9 +2184,12 @@ machine finish_prep_expr(
                             |pside|::const_none()
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
-                            match require_const {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                false ->
+                            match {
+                                require_const -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                |rside|::is_selection(resolved.call_routes[expr_slot]) -> {
+                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Selection { request: typed.selection_ids[expr_slot] };
+                                },
+                                _ ->
                                     prepare_call_expression(
                                         caller,
                                         tables,
@@ -2446,7 +2449,7 @@ machine drain_prep_worklist(
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
                                     let expr_slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                    match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
+                                    match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < typed.selection_ids.length {
                                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                         true -> {
                                             mutable finish: PrepWorkItem = work;
@@ -2467,16 +2470,50 @@ machine drain_prep_worklist(
                                                 |exprs|::ExpressionNode::Call { value } -> {
                                                     match |rside|::is_selection(resolved.call_routes[expr_slot]) {
                                                         true -> {
-                                                            // A protocol requirement has no ordinary callable body. Refuse until
-                                                            // the Build activation and Product operands can be prepared together.
+                                                            let request: u64 = typed.selection_ids[expr_slot] as u64;
+                                                            let selected: u64 = match request > 0 {
+                                                                true -> request - 1,
+                                                                false -> typed.selections.length
+                                                            };
                                                             let span: |rel|::SyntaxSpan = tables.expressions.spans[expr_slot].span;
-                                                            |pside|::record_refusal(
-                                                                prepared,
-                                                                |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
-                                                                span.start,
-                                                                span.end,
-                                                                typed.call_targets[expr_slot]
-                                                            );
+                                                            match selected < typed.selection_count && selected < typed.selections.length {
+                                                                false ->
+                                                                    |pside|::record_refusal(
+                                                                        prepared,
+                                                                        |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                                                        span.start,
+                                                                        span.end,
+                                                                        0
+                                                                    ),
+                                                                true -> {
+                                                                    let selection: |tside|::BuildSelection = typed.selections[selected];
+                                                                    let target: u32 = typed.call_targets[expr_slot];
+                                                                    let commit: u64 = selection.commit as u64;
+                                                                    match selection.builder.generation == work.handle.generation && commit > 0
+                                                                            && commit <= typed.boundary_count && commit <= typed.boundary_applications.length
+                                                                            && typed.boundary_applications[commit - 1].symbol == target && target != 0
+                                                                            && permits_boundary_wait(typed, caller, target, value.operational_acknowledgement) {
+                                                                        false ->
+                                                                            |pside|::record_refusal(
+                                                                                prepared,
+                                                                                |pside|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                                span.start,
+                                                                                span.end,
+                                                                                selection.commit
+                                                                            ),
+                                                                        true -> {
+                                                                            push_expr_handles(
+                                                                                @tables.expressions.expression_handles[..],
+                                                                                selection.values,
+                                                                                false,
+                                                                                stack,
+                                                                                prepared
+                                                                            );
+                                                                            push_work(stack, WORK_EXPR_EXPAND, selection.builder, false, prepared);
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         },
                                                         false -> {
                                                             push_expr_handles(
@@ -3984,8 +4021,7 @@ machine close_boundary(
                     transition !|tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) || signature == |tside|::TYPE_NONE {
                         true -> |pside|::CallTarget::Missing,
                         false -> {
-                            |tside|::retain_boundary_application(typed, row.symbol, receiver, signature, 0, 0);
-                            let closed: u32 = |tside|::find_boundary_application(typed, row.symbol, receiver);
+                            let closed: u32 = |tside|::retain_boundary_application(typed, row.symbol, receiver, 0, signature, 0, 0);
                             transition closed != 0 && |tside|::applied_boundary_signature(typed, closed) == signature {
                                 true -> |pside|::CallTarget::Boundary { application: closed },
                                 false -> |pside|::CallTarget::Missing

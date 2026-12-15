@@ -3,7 +3,6 @@
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
-use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg as references;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
@@ -154,7 +153,11 @@ machine type_signatures(
                     true -> {
                         |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
                         let id: u64 = symbol as u64;
-                        match boundary && id > 0 && id <= typed.boundary_owner.length && supported_requirement(roots, roots.signatures.items[slot]) {
+                        match boundary && id > 0 && id <= typed.boundary_owner.length && supported_requirement(
+                                roots,
+                                roots.signatures.items[slot],
+                                owner == resolved.selection_protocol && resolved.generic_binders[id - 1].plain_types && !resolved.generic_binders[id - 1].bounded
+                            ) {
                             true -> {
                                 typed.boundary_owner[id - 1] = owner;
                             },
@@ -171,14 +174,15 @@ machine type_signatures(
     // invocation evidence. Never discard those by preparing a plain call.
     machine supported_requirement(
         roots: @|parser|::ParsedRootItems,
-        signature: |machine_decl|::Machine
+        signature: |machine_decl|::Machine,
+        selection: bool
     ) -> bool {
         let parameters: @|machine_decl|::ParameterPage = @roots.parameters;
         let first: u64 = signature.parameters.start.arena_index as u64;
         let count: u64 = signature.parameters.count as u64;
         let used: u64 = parameters.used as u64;
         transition {
-            !signature.bodyless || signature.generics.type_parameters.count != 0 || signature.native_callback_parameters.count != 0 -> false,
+            !signature.bodyless || (!selection && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 -> false,
             signature.service_reach_is_installation_bound -> false,
             signature.service_reaches.count != 0 || signature.invokes.count != 0 || !supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
                 false,
@@ -399,6 +403,7 @@ public data TypedPage {
     type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
     member_fields: [u32; |tside|::MAX_EXPR_TYPES];
+    selection_ids: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     // An application completed from value arguments belongs to this page.
     inferred_calls: [u32; |tside|::MAX_EXPR_TYPES];
@@ -459,6 +464,7 @@ public machine save_page(
     page.expr_types = typed.expr_types;
     page.member_fields = typed.member_fields;
     page.call_targets = typed.call_targets;
+    page.selection_ids = typed.selection_ids;
     page.inferred_calls = typed.inferred_calls;
     page.membership_domains = typed.membership_domains;
     page.fact_indices = typed.fact_indices;
@@ -477,6 +483,7 @@ public machine load_page(
     typed.expr_types = page.expr_types;
     typed.member_fields = page.member_fields;
     typed.call_targets = page.call_targets;
+    typed.selection_ids = page.selection_ids;
     typed.inferred_calls = page.inferred_calls;
     typed.membership_domains = page.membership_domains;
     typed.fact_indices = page.fact_indices;

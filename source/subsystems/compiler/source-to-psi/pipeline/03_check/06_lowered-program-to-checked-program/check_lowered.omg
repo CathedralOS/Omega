@@ -1241,6 +1241,74 @@ machine valid_case_init(
     }
 }
 
+// Check the protocol pair as well as the two independent signatures.
+// A u64 of the right type alone cannot stand in for this request's activation.
+machine valid_selection(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let id: u64 = slot(inst.selection);
+    let app: u64 = slot(inst.arg_a);
+    let first: u64 = inst.arg_b as u64;
+    transition {
+        inst.selection == 0 -> true,
+        id >= typed.selection_count || id >= typed.selections.length || app >= typed.boundary_count || app >= typed.boundary_applications.length -> false,
+        inst.imm_u64 == 0 || first >= program.args.length || first >= (program.arg_count as u64) -> false,
+        _ -> {
+            let row: |tside|::BuildSelection = typed.selections[id];
+            let source: u64 = slot(program.args[first]);
+            transition source < program.insts.length && source < (program.inst_count as u64) {
+                false -> false,
+                true -> {
+                    let input: |lpir|::LoweredInst = program.insts[source];
+                    transition {
+                        inst.arg_a == row.prepare -> helper(program, input, row.receiver),
+                        inst.arg_a == row.commit -> {
+                            transition input.op == |lpir|::OP_BOUNDARY_CALL && input.selection == inst.selection && input.arg_a == row.prepare {
+                                false -> false,
+                                true ->
+                                    match row.target == 0 {
+                                        true -> true,
+                                        false -> {
+                                            let next: u64 = first + 1;
+                                            transition next < program.args.length && inst.imm_u64 > 1 {
+                                                false -> false,
+                                                true -> {
+                                                    let index: u64 = slot(program.args[next]);
+                                                    index < program.insts.length && helper(program, program.insts[index], row.target)
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine helper(
+        program: @|lpir|::LoweredProgram,
+        call: |lpir|::LoweredInst,
+        symbol: u32
+    ) -> bool {
+        let called: u64 = slot(|lpir|::find_machine_by_spec(program, call.arg_a));
+        call.op == |lpir|::OP_CALL && called < program.machines.length && program.machines[called].sym_id == symbol
+    }
+
+    machine slot(
+        id: u32
+    ) -> u64 {
+        match id > 0 {
+            true -> (id - 1) as u64,
+            false -> 4294967295
+        }
+    }
+}
+
 machine valid_boundary_call(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1595,6 +1663,8 @@ machine check_instruction(
     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(effective_width, is_signed);
 
     match {
+        inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
         op == |lpir|::OP_CONST_UINT || (op == |lpir|::OP_CONST_INT && is_signed) -> {
             match {
                 is_signed && inst.op == |lpir|::OP_CONST_INT && carrier.known -> {
@@ -2070,7 +2140,7 @@ machine check_instruction(
             workspace.array_bounds[inst_slot] = ArrayBound::Known { value: inst.arg_b as u64 };
         },
         op == |lpir|::OP_BOUNDARY_CALL -> {
-            match inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && valid_boundary_call(program, typed, inst) {
+            match inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && valid_boundary_call(program, typed, inst) && valid_selection(program, typed, inst) {
                 true -> check_arg_list(program, inst.arg_b, inst.imm_u64 as u32, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };

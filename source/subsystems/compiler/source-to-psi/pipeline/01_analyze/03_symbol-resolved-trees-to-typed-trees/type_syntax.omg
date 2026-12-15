@@ -2224,7 +2224,7 @@ machine classify_expr_meaning_and_route(
 // Designated calls leave Product names on the syntax page. The runtime
 // values flow through the installed receiver, prepare and commit signatures.
 machine type_build_selection(
-    expressions: @|exprs|::ExpressionTable,
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     site: |exprs|::TableCallExpression,
     slot: u64,
@@ -2234,6 +2234,7 @@ machine type_build_selection(
 ) -> u32
     requires slot < resolved.call_routes.length && slot < typed.call_targets.length
 {
+    let expressions: @|exprs|::ExpressionTable = @tables.expressions;
     let args: |rel|::PageHandleSpan = site.arguments;
     let at: u64 = args.start.arena_index as u64;
     let route: |rside|::CallRoute = resolved.call_routes[slot];
@@ -2269,11 +2270,50 @@ machine type_build_selection(
         plan.helper0_kind != |selections|::HELPER_RECEIVER || !signature(@typed.pool, receiver, 1, input) || !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, result_type) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation || result_type == |tside|::TYPE_NONE || (result_type != |tside|::TYPE_UNIT) != (plan.protocol_op == |build_ops|::SEL_PROTO_DESCRIBE_SERVICE) ->
             refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
         _ -> {
+            let index: u64 = typed.selection_count;
             let builder: u32 = get_expr_type(typed, expressions.expression_handles[at - 1]);
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
+                index >= typed.selections.length || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                 !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
+                arity == 0 || arity > args.count || (at - 1) + (args.count as u64) > 4294967295 ->
+                    refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
                 _ -> {
+                    let limit: u32 = ((at - 1) + (args.count as u64)) as u32;
+                    let first_value: u32 = limit - (arity - 1);
+                    let preparation: u32 = |tside|::retain_boundary_application(typed, prepare, 0, 0, setup, start, end);
+                    let member: u64 = commit as u64;
+                    let applied: u32 = match member > 0 && member <= resolved.type_parameters.length && resolved.type_parameters[member - 1].count != 0 {
+                        true ->
+                            |inferred_call_types|::complete_arguments(tables, resolved, commit, resolved.type_parameters[member - 1], call, 0, 0, args, typed),
+                        false -> 0
+                    };
+                    let signature: u32 = |substitution|::instantiate(resolved, applied, call, @mutable typed.pool);
+                    let committed: u32 = |tside|::retain_boundary_application(typed, commit, 0, applied, signature, start, end);
+                    match preparation == 0 || committed == 0 || signature == |tside|::TYPE_NONE || (member > 0 && member <= resolved.type_parameters.length
+                            && resolved.type_parameters[member - 1].count > 0 && applied == 0) {
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, commit, 0),
+                        false -> {}
+                    };
+                    typed.selections[index] = |tside|::BuildSelection {
+                        route: route,
+                        protocol: plan.protocol_op,
+                        receiver: resolved.selection_receiver,
+                        prepare: preparation,
+                        commit: committed,
+                        target: match plan.helper1_kind == |selections|::HELPER_TARGET {
+                            true -> resolved.selection_target,
+                            false -> |rside|::SYMBOL_NONE
+                        },
+                        builder: expressions.expression_handles[at - 1],
+                        names: match root {
+                            true -> |rel|::page_handle_span(args.start.arena_index, first_value, args.start.generation),
+                            false -> site.machine_arguments
+                        },
+                        values: |rel|::page_handle_span(first_value, limit, args.start.generation)
+                    };
+                    typed.selection_count = index + 1;
+                    typed.selection_ids[slot] = (index + 1) as u32;
                     typed.call_targets[slot] = commit;
                     result_type
                 }
@@ -2825,7 +2865,7 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::Call { value } -> {
                             match {
                                 |rside|::is_selection(resolved.call_routes[slot]) ->
-                                    type_build_selection(@tables.expressions, resolved, value, slot, span_start, span_end, typed),
+                                    type_build_selection(tables, resolved, value, slot, span_start, span_end, typed),
                                 |projections|::selected(typed, resolved.expr_syms[slot]) || (contract_embed != 0 && resolved.expr_syms[slot] == contract_embed) ->
                                     |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
                                 _ -> {
@@ -2902,7 +2942,7 @@ machine finish_expression_type(
                                             match value.target_is_static && callee_sym_kind == |rside|::KIND_STATE {
                                                 true -> {
                                                     let applied: u32 = get_expr_type(typed, value.receiver);
-                                                    |tside|::retain_boundary_application(typed, callee_sym, applied, callee_ty, span_start, span_end);
+                                                    _ = |tside|::retain_boundary_application(typed, callee_sym, applied, 0, callee_ty, span_start, span_end);
                                                 },
                                                 false -> {}
                                             };

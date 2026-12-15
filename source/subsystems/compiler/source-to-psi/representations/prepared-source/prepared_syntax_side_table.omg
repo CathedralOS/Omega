@@ -120,6 +120,7 @@ public data CallTarget [copy] {
     case Missing;
     case Machine(spec: u32);
     case Boundary(application: u32);
+    case Selection(request: u32);
 }
 
 public data PreparedCall [copy] {
