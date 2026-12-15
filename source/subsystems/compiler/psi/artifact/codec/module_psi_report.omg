@@ -15,6 +15,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/integer_term_leaves.omg as leaves;
 use {psi_declaration_encoding}/integer_values.omg as integers;
 use {psi_declaration_encoding}/terms_table_and_fields.omg as term_table;
+use {psi_artifact_wire}/structural_operation_encode.omg as op;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/structural_catalog.omg as structural;
@@ -7454,6 +7455,46 @@ machine write_exact_vc_op(
     }
 }
 
+// Match Debug for the nested TrappingIntegerOperation in the Rust report.
+machine write_trapping_integer(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    write_slice(cursor, out, "TrappingInteger { operation: ");
+    match {
+        kind.status != |codec|::CODEC_OK -> {
+            cursor.ok = false;
+        },
+        kind.value == |op|::TRAPPING_ADD -> write_binary_lr_op(cursor, out, reader, bytes, "Add"),
+        kind.value == |op|::TRAPPING_SUBTRACT -> write_binary_lr_op(cursor, out, reader, bytes, "Subtract"),
+        kind.value == |op|::TRAPPING_MULTIPLY -> write_binary_lr_op(cursor, out, reader, bytes, "Multiply"),
+        kind.value == |op|::TRAPPING_DIVIDE -> write_binary_lr_op(cursor, out, reader, bytes, "Divide"),
+        kind.value == |op|::TRAPPING_REMAINDER -> write_binary_lr_op(cursor, out, reader, bytes, "Remainder"),
+        kind.value == |op|::TRAPPING_SHIFT_LEFT -> write_binary_vc_op(cursor, out, reader, bytes, "ShiftLeft"),
+        kind.value == |op|::TRAPPING_SHIFT_RIGHT -> write_binary_vc_op(cursor, out, reader, bytes, "ShiftRight"),
+        kind.value == |op|::TRAPPING_CONVERT -> {
+            let operand: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match operand.status == |codec|::CODEC_OK {
+                true -> {
+                    write_slice(cursor, out, "Convert { operand: ValueId(");
+                    write_u64(cursor, out, operand.value);
+                    write_slice(cursor, out, ") }");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        _ -> {
+            cursor.ok = false;
+        }
+    };
+    write_slice(cursor, out, " }");
+}
+
 machine write_scalar_op_kind(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -8615,6 +8656,7 @@ machine write_single_operation(
                     write_u64(cursor, out, op_id.value);
                     write_slice(cursor, out, " kind=");
                     match {
+                        op_tag.value == |op|::OP_TRAPPING_INTEGER -> write_trapping_integer(cursor, out, reader, bytes),
                         op_tag.value >= 1u8 && op_tag.value <= 32u8 -> write_scalar_op_kind(cursor, out, reader, bytes, op_tag.value),
                         op_tag.value == 33u8 || op_tag.value == 39u8 || op_tag.value == 41u8 || op_tag.value == 50u8 ->
                             write_call_op_kind(cursor, out, reader, bytes, op_tag.value),
