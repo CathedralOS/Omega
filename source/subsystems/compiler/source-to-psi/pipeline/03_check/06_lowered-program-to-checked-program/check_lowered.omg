@@ -2480,6 +2480,50 @@ machine proves_result(
     }
 }
 
+// A site with no published route must be unreachable (effects/crashes.rs).
+// Only decide equality from checked points in the same integer carrier.
+// An unknown condition keeps both obligations. The CFG itself is unchanged.
+machine known_successor(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: |lpir|::LoweredBlock
+) -> u32 {
+    let id: u64 = block.term_val_a as u64;
+    transition id > 0 && id <= program.inst_count as u64 && id <= program.insts.length {
+        false -> 0,
+        true -> {
+            let test: |lpir|::LoweredInst = program.insts[id - 1];
+            let a: u64 = test.arg_a as u64;
+            let b: u64 = test.arg_b as u64;
+            transition {
+                test.op == |lpir|::OP_CONST_BOOL && test.imm_u64 == 1 -> block.term_target_true,
+                test.op == |lpir|::OP_CONST_BOOL && test.imm_u64 == 0 -> block.term_target_false,
+                test.type_id != |tside|::TYPE_BOOL || (test.op != |lpir|::OP_EQ && test.op != |lpir|::OP_NE) -> 0,
+                a == 0 || b == 0 || a >= id || b >= id -> 0,
+                _ -> {
+                    let left: |lpir|::LoweredInst = program.insts[a - 1];
+                    let right: |lpir|::LoweredInst = program.insts[b - 1];
+                    let x: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, test.arg_a);
+                    let y: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, test.arg_b);
+                    transition {
+                        left.type_id != right.type_id || !fixed(left, x) || !fixed(right, y) -> 0,
+                        (x.range.minimum == y.range.minimum) == (test.op == |lpir|::OP_EQ) -> block.term_target_true,
+                        _ -> block.term_target_false
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixed(
+        inst: |lpir|::LoweredInst,
+        value: |branch_bounds|::Operand
+    ) -> bool {
+        value.range.known && value.range.minimum == value.range.maximum && (value.local != 0 || inst.op == |lpir|::OP_CONST_UINT || inst.op == |lpir|::OP_CONST_INT)
+    }
+}
+
 machine check_block(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2595,15 +2639,9 @@ machine check_block(
             match {
                 blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
                 blk.terminator_kind == |lpir|::TERM_BRANCH -> {
-                    let condition: u64 = blk.term_val_a as u64;
-                    let known: bool = condition > 0 && condition <= program.inst_count as u64 && condition <= program.insts.length && program.insts[condition - 1].op == |lpir|::OP_CONST_BOOL
-                        && program.insts[condition - 1].imm_u64 <= 1;
-                    match known && condition > 0 && condition <= program.insts.length {
+                    let taken: u32 = known_successor(program, typed, verdict, blk);
+                    match taken != 0 {
                         true -> {
-                            let taken: u32 = match program.insts[condition - 1].imm_u64 == 1 {
-                                true -> blk.term_target_true,
-                                false -> blk.term_target_false
-                            };
                             mark_successor(workspace, first, taken);
                         },
                         false -> {
