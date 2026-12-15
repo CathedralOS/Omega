@@ -1023,6 +1023,34 @@ def verify_constant_limits(native: Path, rebuilt: Path) -> None:
                 assert run_alpha_native(result.stdout) == (42, b"")
 
 
+def verify_stream_limit(native: Path, rebuilt: Path) -> None:
+    """Skip bundled bytes before the entry source without enlarging retained storage."""
+    limit = 8 * 1024 * 1024
+    main = b"public machine main() -> u8 { 42 }\n"
+
+    def packet(padding: int) -> bytes:
+        return encode_packet(
+            packages=[("sized", 0), ("core", 1)],
+            edges=[],
+            units=[(1, "extra.omg", b" " * padding), (0, "main.omg", main)],
+            entry_unit=1,
+            entry_name="main",
+        )
+
+    overhead = struct.unpack_from("<I", packet(0), 32)[0]
+    at_limit = packet(limit - overhead)
+    over_limit = packet(limit - overhead + 1)
+    tapes = []
+    for compiler in (native, rebuilt):
+        result = subprocess.run([str(compiler)], input=at_limit, capture_output=True, timeout=120)
+        assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, result.returncode)
+        tapes.append(result.stdout)
+        result = subprocess.run([str(compiler)], input=over_limit, capture_output=True, timeout=120)
+        assert (result.returncode, result.stdout, result.stderr) == (252, b"", b""), compiler
+    assert tapes[0] == tapes[1]
+    assert run_alpha_native(tapes[0]) == (42, b"")
+
+
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
     unit_limit = 192 * 1024
@@ -1157,6 +1185,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_machine_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
+        verify_stream_limit(binary, g2_exe)
         verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
 
     print(

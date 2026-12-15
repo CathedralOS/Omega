@@ -70,8 +70,7 @@ machine write_row(
 ) {
     transition index < 6464 {
         true -> ok(input, index, value),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine ok(
@@ -97,8 +96,7 @@ machine shift_pair(
     let e: u32 = read_row(input, base + 1);
     transition s >= cut && e >= cut && s >= delta && e >= delta {
         true -> apply(input, base, s, e, delta),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine apply(
@@ -124,8 +122,7 @@ machine shift_entry(
     let ee: u32 = input.entry_name_end;
     transition es >= cut && ee >= cut && es >= delta && ee >= delta {
         true -> apply(input, es, ee, delta),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine apply(
@@ -158,8 +155,7 @@ machine shift_all_offsets(
             shift_units(input, cut, delta, pc, ec, uc, bc, 0);
             shift_builds(input, cut, delta, pc, ec, uc, bc, 0);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine shift_pkgs(
@@ -177,8 +173,7 @@ machine shift_all_offsets(
     {
         transition p < pc && p < 64 {
             true -> shift_pkg_one(input, cut, delta, pc, ec, uc, bc, p),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -216,8 +211,7 @@ machine shift_all_offsets(
     {
         transition e < ec && e < 256 {
             true -> shift_edge_one(input, cut, delta, pc, ec, uc, bc, e),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -256,8 +250,7 @@ machine shift_all_offsets(
     {
         transition u < uc && u < 512 {
             true -> shift_unit_one(input, cut, delta, pc, ec, uc, bc, u),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -297,8 +290,7 @@ machine shift_all_offsets(
     {
         transition b < bc && b < 512 {
             true -> shift_build_one(input, cut, delta, pc, ec, uc, bc, b),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -515,8 +507,7 @@ machine copy_stream_range(
 {
     transition index < end && index < |input_packet|::MAX_BUFFER_BYTES {
         true -> blocks? copy_one(input, index, end),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine copy_one(
@@ -547,8 +538,7 @@ machine discard_stream_bytes(
             _ = blocks? read_byte();
             blocks? discard_stream_bytes(remaining - 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -557,7 +547,7 @@ machine stream_compact(
     written: u32,
     remaining: u32
 )
-    requires remaining <= 4194304
+    requires remaining as u64 <= |input_packet|::MAX_STREAM_BYTES
     terminates by remaining
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
@@ -717,7 +707,7 @@ public machine read_input(
         requires extra <= 2688
         blocks?
     {
-        transition input.buffer_length > 4194304 {
+        transition input.buffer_length as u64 > |input_packet|::MAX_STREAM_BYTES {
             true -> |input_packet|::capacity_exceeded(),
             _ -> blocks? check_bounds(input, extra)
         }
@@ -727,7 +717,7 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput,
         extra: u64
     )
-        requires extra <= 2688, input.buffer_length <= 4194304
+        requires extra <= 2688, input.buffer_length as u64 <= |input_packet|::MAX_STREAM_BYTES
         blocks?
     {
         let packages: u64 = input.package_count as u64;
@@ -774,7 +764,7 @@ public machine read_input(
         blocks?
     {
         let blen: u32 = input.buffer_length;
-        transition blen <= 4194304 {
+        transition blen as u64 <= |input_packet|::MAX_STREAM_BYTES {
             true -> {
                 blocks? stream_compact(input, 0, blen);
                 blocks? end()
@@ -831,8 +821,7 @@ public machine read_input(
     {
         let trailing: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition trailing {
-            |console|::ByteRead::Eof -> {
-            },
+            |console|::ByteRead::Eof -> {},
             _ -> |input_packet|::malformed()
         }
     }
