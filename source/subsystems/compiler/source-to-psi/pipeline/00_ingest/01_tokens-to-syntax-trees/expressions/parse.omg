@@ -826,16 +826,17 @@ public machine begin_applied_requirement(
     }
 }
 
-public machine resume_static_type(
+public machine resume_static_operand(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     call: StaticTypeCall,
-    type_reference: |rel|::PageHandle,
+    argument: |values|::StaticMachineArgument,
+    generation: u32,
     rest: |input|::ParserCursor
 ) -> Step {
-    transition |generic|::finish_type_argument(source, stream, @mutable stack.static_lists, table, call.operand, type_reference, rest) {
+    transition |generic|::finish_operand(source, stream, @mutable stack.static_lists, table, call.operand, argument, generation, rest) {
         |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, call.depth, call.purpose, items, opening),
         |generic|::Result::TypeArgument { operand } ->
             Step::StaticType {
