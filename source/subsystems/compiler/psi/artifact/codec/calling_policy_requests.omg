@@ -8,6 +8,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as catalog;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as text;
 use {wire}/codec_bytes.omg as bytes;
+use {psi_publication_records}/published_entry.omg as publication;
 
 public data Range [copy] {
     first: u64;
@@ -38,6 +39,7 @@ public data Abi [copy] {
 public data Request [copy] {
     declaration: |text|::ByteSpan;
     declaration_refused: bool;
+    custody: |publication|::DeclarationCustody;
     display_name: |text|::ByteSpan;
     instances: Range;
     refusals: Range;

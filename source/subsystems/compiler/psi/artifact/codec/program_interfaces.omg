@@ -215,18 +215,21 @@ machine write_entries(
 public machine write_owners(
     interfaces: @ProgramInterfaces,
     keys: @SchemaKeys,
+    calling: @|policies|::IdentityKeys,
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool {
     transition {
         interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
-        !collect(interfaces, keys, metadata, interfaces.entry_count) -> false,
+        interfaces.calling.request_count > interfaces.calling.requests.length -> false,
+        !collect_entries(interfaces, keys, metadata, interfaces.entry_count) -> false,
+        !collect_policies(@interfaces.calling, calling, metadata, interfaces.calling.request_count) -> false,
         _ -> {
             |publication|::pub_canonicalize(metadata);
             true
         }
     }
 
-    machine collect(
+    machine collect_entries(
         interfaces: @ProgramInterfaces,
         keys: @SchemaKeys,
         metadata: @mutable |publication|::PublishedEntryMetadata,
@@ -241,8 +244,30 @@ public machine write_owners(
                 let slot: u64 = interfaces.entries[remaining - 1].schema_index;
                 transition {
                     slot >= interfaces.schema_count || slot >= interfaces.schemas.length || slot >= keys.rows.length -> false,
-                    !record(metadata, keys.rows[slot].declaration, interfaces.schemas[slot].custody, 0) -> false,
-                    _ -> collect(interfaces, keys, metadata, remaining - 1)
+                    !record(metadata, keys.rows[slot].declaration, interfaces.schemas[slot].custody, false) -> false,
+                    _ -> collect_entries(interfaces, keys, metadata, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine collect_policies(
+        requests: @|policies|::CallingPolicies,
+        keys: @|policies|::IdentityKeys,
+        metadata: @mutable |publication|::PublishedEntryMetadata,
+        remaining: u64
+    ) -> bool
+        requires remaining <= requests.requests.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > keys.declarations.length -> false,
+            _ -> {
+                let row: |policies|::Request = requests.requests[remaining - 1];
+                transition row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {
+                    false -> false,
+                    true -> collect_policies(requests, keys, metadata, remaining - 1)
                 }
             }
         }
@@ -252,26 +277,56 @@ public machine write_owners(
         metadata: @mutable |publication|::PublishedEntryMetadata,
         declaration: u32,
         owner: |publication|::DeclarationCustody,
+        calling: bool
+    ) -> bool {
+        let package: bool = owner.kind == |publication|::CUSTODY_PACKAGE;
+        let count: u64 = match calling {
+            true -> metadata.calling_custody_count,
+            false -> metadata.entry_custody_count
+        };
+        transition {
+            declaration == 0 || owner.kind > |publication|::CUSTODY_TOOLCHAIN_CONTRACT || owner.kind == |publication|::CUSTODY_MISSING -> false,
+            package != |publication|::digest_is_nonzero(@owner.package_digest) -> false,
+            count > metadata.calling_custody.length || count > metadata.entry_custody.length -> false,
+            _ -> {
+                let owners: @[|publication|::DeclarationOwnerRow] = match calling {
+                    true -> @metadata.calling_custody[..count],
+                    false -> @metadata.entry_custody[..count]
+                };
+                let i: u64 = lookup(owners, declaration, 0);
+                transition i < owners.length {
+                    true -> {
+                        let prior: |publication|::DeclarationCustody = owners[i].custody;
+                        prior.kind == owner.kind && same_digest(@prior.package_digest, @owner.package_digest, 0)
+                    },
+                    false -> {
+                        let row: |publication|::DeclarationOwnerRow = |publication|::DeclarationOwnerRow {
+                            declaration: declaration,
+                            is_ok: true,
+                            custody: owner,
+                            ..
+                        };
+                        match calling {
+                            true -> |publication|::pub_push_calling_custody(metadata, row),
+                            false -> |publication|::pub_push_entry_custody(metadata, row)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lookup(
+        rows: @[|publication|::DeclarationOwnerRow],
+        declaration: u32,
         i: u64
-    ) -> bool
-        requires i <= metadata.entry_custody.length
-        terminates by metadata.entry_custody.length - i
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i
     {
         transition {
-            i >= metadata.entry_custody.length -> false,
-            i == metadata.entry_custody_count -> {
-                let package: bool = owner.kind == |publication|::CUSTODY_PACKAGE;
-                let valid: bool = owner.kind <= |publication|::CUSTODY_TOOLCHAIN_CONTRACT && owner.kind != |publication|::CUSTODY_MISSING && package == |publication|::digest_is_nonzero(@owner.package_digest);
-                valid && |publication|::pub_push_entry_custody(
-                    metadata,
-                    |publication|::DeclarationOwnerRow { declaration: declaration, is_ok: true, custody: owner, .. }
-                )
-            },
-            metadata.entry_custody[i].declaration != declaration -> record(metadata, declaration, owner, i + 1),
-            _ -> {
-                let prior: |publication|::DeclarationCustody = metadata.entry_custody[i].custody;
-                prior.kind == owner.kind && same_digest(@prior.package_digest, @owner.package_digest, 0)
-            }
+            i == rows.length || rows[i].declaration == declaration -> i,
+            _ -> lookup(rows, declaration, i + 1)
         }
     }
 

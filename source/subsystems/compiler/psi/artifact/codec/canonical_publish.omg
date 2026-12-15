@@ -11798,7 +11798,7 @@ public machine publish_canonical_psiart_v4(
                         _ -> {
                             |pub_entry|::pub_init(@mutable scratch.metadata, false);
                             transition input.machine_count > CANONICAL_MAX_MACHINES || !populate_provenance(input, @mutable scratch.metadata, 0u64)
-                                    || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @mutable scratch.metadata) {
+                                    || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
                                 true -> fail,
                                 _ -> {
                                     mutable writer: |record_writer|::RecordWriter;
