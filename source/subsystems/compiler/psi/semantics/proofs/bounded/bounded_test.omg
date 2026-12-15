@@ -70,18 +70,106 @@ public machine test_compact_literals_can_bound_wide_carriers()
     let unsigned: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_UNSIGNED,
-        bits: 97u8
+        bits: 97u16
     };
     let signed: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_SIGNED,
-        bits: 65u8
+        bits: 65u16
     };
     require_true(|bd|::check_integer_carrier_bound(unsigned, true, false, 0u64));
     require_true(!|bd|::check_integer_carrier_bound(unsigned, false, false, 0xffffffffffffffffu64));
     require_true(|bd|::check_integer_carrier_bound(signed, false, false, 0xffffffffffffffffu64));
     require_true(!|bd|::check_integer_carrier_bound(signed, false, false, 0xfffffffffffffffeu64));
     require_true(!|bd|::check_integer_carrier_bound(signed, true, true, 0xffffffffffffffffu64));
+}
+
+public machine test_wide_carrier_bounds_require_exact_canonical_endpoints()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    let signed: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_SIGNED,
+        bits: 129u16
+    };
+    let unsigned: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 129u16
+    };
+    let address: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_ADDRESS,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 128u16
+    };
+    let full: u64 = 0xffffffffffffffffu64;
+    let minimum: [u64; 3] = [0u64, 0u64, 1u64];
+    let maximum: [u64; 3] = [full, full, 1u64];
+    let padded: [u64; 3] = [full, full, 0u64];
+    let offset: [u64; 3] = [1u64, 0u64, 1u64];
+    let interior: [u64; 3] = [full, full - 1u64, 1u64];
+    require_true(|bd|::check_integer_carrier_bound_words(signed, true, true, @minimum[..]));
+    require_true(!|bd|::check_integer_carrier_bound_words(signed, true, false, @minimum[..]));
+    require_true(!|bd|::check_integer_carrier_bound_words(signed, true, true, @offset[..]));
+    require_true(|bd|::check_integer_carrier_bound_words(signed, false, false, @maximum[0u64..2u64]));
+    require_true(!|bd|::check_integer_carrier_bound_words(signed, false, false, @padded[..]));
+    require_true(!|bd|::check_integer_carrier_bound_words(signed, false, false, @maximum[..]));
+    require_true(|bd|::check_integer_carrier_bound_words(unsigned, false, false, @maximum[..]));
+    require_true(!|bd|::check_integer_carrier_bound_words(unsigned, false, false, @interior[..]));
+    require_true(!|bd|::check_integer_carrier_bound_words(unsigned, false, false, @maximum[0u64..2u64]));
+    require_true(!|bd|::check_integer_carrier_bound_words(unsigned, true, false, @minimum[0u64..0u64]));
+    require_true(!|bd|::check_integer_carrier_bound_words(unsigned, true, true, @minimum[0u64..1u64]));
+    require_true(!|bd|::check_integer_carrier_bound_words(address, false, false, @maximum[0u64..2u64]));
+}
+
+public machine test_largest_fixed_carrier_checks_every_word()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    let signed: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_SIGNED,
+        bits: 4096u16
+    };
+    let unsigned: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 4096u16
+    };
+    let oversized: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 4097u16
+    };
+    mutable words: [u64; 64];
+    fill(@mutable words, 0u64, 0xffffffffffffffffu64);
+    require_true(|bd|::check_integer_carrier_bound_words(unsigned, false, false, @words[..]));
+    words[63u64] = 0x7fffffffffffffffu64;
+    require_true(|bd|::check_integer_carrier_bound_words(signed, false, false, @words[..]));
+    words[17u64] = 0u64;
+    require_true(!|bd|::check_integer_carrier_bound_words(signed, false, false, @words[..]));
+    fill(@mutable words, 0u64, 0u64);
+    words[63u64] = 0x8000000000000000u64;
+    require_true(|bd|::check_integer_carrier_bound_words(signed, true, true, @words[..]));
+    require_true(!|bd|::check_integer_carrier_bound(oversized, true, false, 0u64));
+
+    machine fill(
+        words: @mutable [u64; 64],
+        index: u64,
+        value: u64
+    )
+        requires index <= 64u64
+        terminates by 64u64 - index
+    {
+        match index < 64u64 {
+            true -> {
+                words[index] = value;
+                fill(words, index + 1u64, value)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_carrier_bounds_and_utf8_excerpt()
@@ -92,7 +180,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
     let i8_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_SIGNED,
-        bits: 8u8
+        bits: 8u16
     };
     require_true(|bd|::check_integer_carrier_bound(i8_spec, true, true, 128u64));
     require_true(!|bd|::check_integer_carrier_bound(i8_spec, true, true, 127u64));
@@ -103,7 +191,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
     let u64_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_UNSIGNED,
-        bits: 64u8
+        bits: 64u16
     };
     require_true(|bd|::check_integer_carrier_bound(u64_spec, true, false, 0u64));
     require_true(|bd|::check_integer_carrier_bound(u64_spec, false, false, 18446744073709551615u64));
@@ -112,7 +200,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
     let addr_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_ADDRESS,
         sign: |bd|::SIGN_UNSIGNED,
-        bits: 64u8
+        bits: 64u16
     };
     require_true(|bd|::check_integer_carrier_bound(addr_spec, true, false, 0u64));
     require_true(!|bd|::check_integer_carrier_bound(addr_spec, false, false, 18446744073709551615u64));
@@ -121,12 +209,12 @@ public machine test_carrier_bounds_and_utf8_excerpt()
     let unb_u: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_UNBOUNDED,
         sign: |bd|::SIGN_UNSIGNED,
-        bits: 0u8
+        bits: 0u16
     };
     let unb_s: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_UNBOUNDED,
         sign: |bd|::SIGN_SIGNED,
-        bits: 0u8
+        bits: 0u16
     };
     require_true(|bd|::check_integer_carrier_bound(unb_u, true, false, 0u64));
     require_true(!|bd|::check_integer_carrier_bound(unb_u, false, false, 0u64));

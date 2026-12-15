@@ -17,6 +17,16 @@ fn fixed_integer_carrier_bounds_use_exact_declared_sign_width_and_context() {
                 ScalarTerm::integer_literal(integer, integer.minimum_big().unwrap()).unwrap();
             let maximum =
                 ScalarTerm::integer_literal(integer, integer.maximum_big().unwrap()).unwrap();
+            if bits <= 128 {
+                assert_eq!(
+                    minimum,
+                    ScalarTerm::integer(integer, integer.minimum_value().unwrap()).unwrap()
+                );
+                assert_eq!(
+                    maximum,
+                    ScalarTerm::integer(integer, integer.maximum_value().unwrap()).unwrap()
+                );
+            }
             for goal in [
                 Proposition::LessOrEqual(minimum.clone(), value.clone()),
                 Proposition::LessOrEqual(value.clone(), maximum.clone()),
@@ -31,7 +41,16 @@ fn fixed_integer_carrier_bounds_use_exact_declared_sign_width_and_context() {
                     .is_err()
                 );
             }
+            let one = bignum::BigInt::from_u64(1);
+            let above_minimum =
+                ScalarTerm::integer_literal(integer, integer.minimum_big().unwrap().add(&one))
+                    .unwrap();
+            let below_maximum =
+                ScalarTerm::integer_literal(integer, integer.maximum_big().unwrap().sub(&one))
+                    .unwrap();
             for goal in [
+                Proposition::LessOrEqual(above_minimum, value.clone()),
+                Proposition::LessOrEqual(value.clone(), below_maximum),
                 Proposition::LessThan(minimum.clone(), value.clone()),
                 Proposition::LessThan(value.clone(), maximum.clone()),
                 Proposition::LessOrEqual(maximum.clone(), value.clone()),
