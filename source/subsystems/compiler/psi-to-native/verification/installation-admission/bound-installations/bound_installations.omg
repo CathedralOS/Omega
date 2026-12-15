@@ -167,20 +167,32 @@ public machine find_unique_installation(
     }
 }
 
+public const COLLECT_ENTRIES_OVERFLOW: u64 = 18446744073709551615u64;
+
 // Mirrors `BoundInstallations::installation_entries`: collects matching entries sorted by `application`
 // (preserving original order for equal application indices, skipping sort when already sorted).
+// Returns `COLLECT_ENTRIES_OVERFLOW` if `out` cannot hold all matching entries.
 public machine collect_installation_entries_sorted(
     entries: @[BoundInterruptEntry],
     machine_id: u64,
     operation_id: u64,
     out: @mutable [BoundInterruptEntry]
 ) -> u64 {
-    let count: u64 = gather(entries, machine_id, operation_id, out, 0u64, 0u64);
-    match count <= 1u64 || count > out.length {
-        true -> count,
-        _ -> {
-            insertion_sort_by_app(@mutable out[0u64..count], 1u64);
-            count
+    match out.length >= COLLECT_ENTRIES_OVERFLOW {
+        true -> COLLECT_ENTRIES_OVERFLOW,
+        false -> {
+            let count: u64 = gather(entries, machine_id, operation_id, out, 0u64, 0u64);
+            match count == COLLECT_ENTRIES_OVERFLOW || count > out.length {
+                true -> COLLECT_ENTRIES_OVERFLOW,
+                false ->
+                    match count <= 1u64 {
+                        true -> count,
+                        _ -> {
+                            insertion_sort_by_app(@mutable out[0u64..count], 1u64);
+                            count
+                        }
+                    }
+            }
         }
     }
 
@@ -205,7 +217,7 @@ public machine collect_installation_entries_sorted(
                                 dst[w] = src[i];
                                 gather(src, m, op, dst, i + 1u64, w + 1u64)
                             },
-                            _ -> w
+                            _ -> COLLECT_ENTRIES_OVERFLOW
                         },
                     _ -> gather(src, m, op, dst, i + 1u64, w)
                 },
@@ -271,7 +283,11 @@ public machine require_helper(
 ) -> u8 {
     match kind == INTERRUPT_OP_INSTALL {
         true -> REQUIRE_ERR_INSTALL_NOT_HELPER,
-        _ -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
+        _ ->
+            match kind > INTERRUPT_OP_ARRIVAL_FRAME {
+                true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
+                _ -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
+            }
     }
 
     machine scan(

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -218,4 +217,17 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
         reaches_rel8: true
     };
     assert_true(|jt|::check_redirected_row(src, bad_dst, 3u32, 32u64) == |jt|::ERR_ARTIFACT_MISMATCH);
+
+    // Unknown branch_kind and mutated reference_offset must fail closed.
+    mutable bad_kind_row: |jt|::BranchRow = src;
+    bad_kind_row.branch_kind = 9u8;
+    let bad_before: [|jt|::BranchRow; 1] = [bad_kind_row];
+    let bad_after: [|jt|::BranchRow; 1] = [bad_kind_row];
+    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before[..], @bad_after[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+
+    mutable bad_ref_row: |jt|::BranchRow = src;
+    bad_ref_row.reference_offset = 6u64;
+    let ok_before: [|jt|::BranchRow; 1] = [src];
+    let bad_ref_after: [|jt|::BranchRow; 1] = [bad_ref_row];
+    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @ok_before[..], @bad_ref_after[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
 }
