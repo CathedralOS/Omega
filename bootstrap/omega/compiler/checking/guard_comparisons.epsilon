@@ -34,6 +34,7 @@ data OmegaGuardGoal {
     case ValuesNotEqual(state: i32, left: i32, right: i32);
     case SumBelowCell(state: i32, a: i32, b: i32, limit_slot: i32, limit_offset: i32, strength: i32);
     case SliceTermReverse(state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings, width: i32);
+    case IndexNotLength(state: i32, index: i32, slice: i32);
 }
 
 machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoal) -> i32 {
@@ -255,7 +256,21 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaGuardGoal::PlaceNotSignedMin{root, offset} -> not_signed_min_stable(row, root, offset)
             OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> cells_ne_stable(row, left, left_offset, right, right_offset)
             OmegaGuardGoal::ValuesNotEqual{state, left, right} -> values_ne_stable(row, state, left, right)
+            OmegaGuardGoal::IndexNotLength{state, index, slice} -> index_ne_stable(row, state, index, slice)
             _ -> nonzero(row)
+        }
+    }
+    machine index_ne_stable(row: OmegaBinaryExpressionSyntax, state: i32, index: i32, slice: i32) {
+        transition ((stable_only == 0) ||
+            ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1))) &&
+            (self.stable_predicate(state, index) == 1) &&
+            (self.stable_predicate(state, row.left) == 1) &&
+            (self.stable_predicate(state, row.right) == 1) {
+            true -> return ((self.slice_length_operand(row.right, slice) == 1) &&
+                    ((self.same_unsigned_value(row.left, index) == 1) || (self.same_scalar_place(row.left, index) == 1))) ||
+                ((self.slice_length_operand(row.left, slice) == 1) &&
+                    ((self.same_unsigned_value(row.right, index) == 1) || (self.same_scalar_place(row.right, index) == 1)))
+            _ -> return 0
         }
     }
     machine values_ne_stable(row: OmegaBinaryExpressionSyntax, state: i32, left: i32, right: i32) {

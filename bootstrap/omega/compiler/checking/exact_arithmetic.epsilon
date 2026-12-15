@@ -54,6 +54,26 @@ machine OmegaScalarCompiler::derived_below_max(
             OmegaCheckedValueKind::ExactAddition -> midpoint_add(origin, self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::Call -> call_below_max(origin)
+            _ -> return 0
+        }
+    }
+    machine call_below_max(origin: i32) {
+        transition (low == 1) && (origin != expression) {
+            true -> call_local_kind()
+            _ -> return 0
+        }
+    }
+    machine call_local_kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> call_local_slot(self.place_roots[expression])
+            _ -> return 0
+        }
+    }
+    machine call_local_slot(root: i32) {
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
+            true -> succ_neq_start(root, self.state_first_parameter(state_index))
             _ -> return 0
         }
     }

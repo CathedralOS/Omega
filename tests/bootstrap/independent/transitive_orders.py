@@ -14916,6 +14916,239 @@ machine main() -> u8 {
     )
 
 
+def quotient_order_slice_floor_offset_extent_call_neq_and_wrap_match_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+machine halve_steps(n: u64, acc: u64) -> u64
+    requires n <= 1000u64
+    requires acc <= 1000u64
+    terminates by n
+{
+    transition n == 0u64 {
+        true -> acc,
+        false -> {
+            let half: u64 = n / 2u64;
+            let rem: u64 = n - half;
+            match rem >= 1u64 && acc < 1000u64 {
+                true -> halve_steps(rem - 1u64, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine read_half(bytes: @[u8], idx: u64) -> u8
+    requires idx < bytes.length
+{
+    bytes[idx / 2u64]
+}
+
+machine fill_first_from_jobs(jobs: @[u64], stack: @mutable [u64], root: u64) -> u64
+    requires jobs.length <= stack.length
+{
+    transition root < jobs.length {
+        true -> {
+            stack[0u64] = jobs[root];
+            stack[0u64]
+        },
+        false -> 0u64
+    }
+}
+
+machine read_plus2(bytes: @[u8], idx: u64, limit: u64) -> u8
+    requires idx <= limit
+    requires limit <= bytes.length - 2u64
+{
+    match idx < limit {
+        false -> 0u8,
+        true -> {
+            let i2: u64 = idx + 2u64;
+            bytes[i2]
+        }
+    }
+}
+
+machine find_cap(bytes: @[u8], pos: u64) -> u64
+    requires pos <= bytes.length
+    ensures result <= bytes.length
+{
+    pos
+}
+
+machine step_after_slice_call(bytes: @[u8], pos: u64) -> u64
+    requires pos <= bytes.length
+{
+    let sep: u64 = find_cap(bytes, pos);
+    match sep == bytes.length {
+        true -> 0u64,
+        _ -> sep + 1u64
+    }
+}
+
+machine find_limit(lo: u64, hi: u64) -> u64
+    requires lo <= hi
+    ensures result <= hi
+{
+    lo
+}
+
+machine need_le(a: u64, b: u64) -> u64
+    requires a <= b
+{
+    a
+}
+
+machine step_after_param_call(lo: u64, hi: u64) -> u64
+    requires lo <= hi
+{
+    let found: u64 = find_limit(lo, hi);
+    transition found == hi {
+        true -> 0u64,
+        false -> need_le(found + 1u64, hi)
+    }
+}
+
+machine wrap_next_bucket(buckets: @[u32], slot: u64) -> u32
+    requires slot < buckets.length
+{
+    let next_slot: u64 = match slot + 1u64 == buckets.length {
+        true -> 0u64,
+        false -> slot + 1u64
+    };
+    buckets[next_slot]
+}
+
+machine main() -> u8 {
+    let data: [u8; 5] = [10u8, 20u8, 30u8, 40u8, 50u8];
+    let jobs: [u64; 2] = [7u64, 9u64];
+    mutable stack: [u64; 3] = [0u64, 0u64, 0u64];
+    let buckets: [u32; 3] = [11u32, 22u32, 33u32];
+    let hs: u64 = halve_steps(5u64, 0u64);
+    let rh: u8 = read_half(@data[..], 4u64);
+    let ff: u64 = fill_first_from_jobs(@jobs[..], @mutable stack[..], 1u64);
+    let rp: u8 = read_plus2(@data[..], 2u64, 3u64);
+    let sc: u64 = step_after_slice_call(@data[..], 2u64);
+    let pc: u64 = step_after_param_call(2u64, 5u64);
+    let wb: u32 = wrap_next_bucket(@buckets[..], 1u64);
+    let wb2: u32 = wrap_next_bucket(@buckets[..], 2u64);
+    transition (hs == 2u64) && (rh == 30u8) && (ff == 9u64) && (rp == 50u8) &&
+        (sc == 3u64) && (pc == 3u64) && (wb == 33u32) && (wb2 == 11u32) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "quotient-strict-without-pos-refused",
+            rb"machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }" + b"\n"
+            + rb"machine bad(n: u64) -> u64 { let h: u64 = n / 2u64; need_lt(h, n) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_lt(h, n)",
+        ),
+        neg_case(
+            "chained-sub-rank-zero-subtrahend-refused",
+            rb"machine bad(n: u64) -> u64 terminates by n {" + b"\n"
+            + rb"    transition n == 0u64 { true -> 0u64, false -> { let h: u64 = n / 2u64; let r: u64 = n - h; bad(r - 0u64) } }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(r - 0u64)",
+        ),
+        neg_case(
+            "slice-floor-reversed-order-refused",
+            rb"machine bad(jobs: @[u64], stack: @mutable [u64], root: u64) -> u64 requires stack.length <= jobs.length {" + b"\n"
+            + rb"    transition root < jobs.length { true -> { stack[0u64] = 1u64; 1u64 }, false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"stack[0u64] = 1u64",
+        ),
+        neg_case(
+            "slice-floor-unguarded-refused",
+            rb"machine bad(jobs: @[u64], stack: @mutable [u64]) -> u64 requires jobs.length <= stack.length {" + b"\n"
+            + rb"    stack[0u64] = 1u64; 1u64" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"stack[0u64] = 1u64",
+        ),
+        neg_case(
+            "offset-extent-overstep-add-refused",
+            rb"machine bad(bytes: @[u8], idx: u64, limit: u64) -> u64 requires idx <= limit, limit <= bytes.length - 2u64 {" + b"\n"
+            + rb"    match idx < limit { false -> 0u64, true -> idx + 4u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 4u64 }",
+        ),
+        neg_case(
+            "offset-extent-inclusive-idx-index-refused",
+            rb"machine bad(bytes: @[u8], idx: u64, limit: u64) -> u8 requires idx <= limit, limit <= bytes.length - 2u64 {" + b"\n"
+            + rb"    let i2: u64 = idx + 2u64;" + b"\n"
+            + rb"    bytes[i2]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[i2]",
+        ),
+        neg_case(
+            "call-neq-missing-guard-refused",
+            rb"machine find_cap(bytes: @[u8], pos: u64) -> u64 requires pos <= bytes.length ensures result <= bytes.length { pos }" + b"\n"
+            + rb"machine bad(bytes: @[u8], pos: u64) -> u64 requires pos <= bytes.length { let sep: u64 = find_cap(bytes, pos); sep + 1u64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64 }",
+        ),
+        neg_case(
+            "call-neq-missing-ensures-refused",
+            rb"machine find_raw(lo: u64, hi: u64) -> u64 { lo }" + b"\n"
+            + rb"machine bad(lo: u64, hi: u64) -> u64 { let f: u64 = find_raw(lo, hi); transition f == hi { true -> 0u64, false -> f + 1u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64 }",
+        ),
+        neg_case(
+            "wrap-match-wrong-arm-refused",
+            rb"machine bad(buckets: @[u32], slot: u64) -> u32 requires slot < buckets.length {" + b"\n"
+            + rb"    let next_slot: u64 = match slot + 1u64 == buckets.length { true -> slot + 1u64, false -> 0u64 };" + b"\n"
+            + rb"    buckets[next_slot]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"buckets[next_slot]",
+        ),
+        neg_case(
+            "wrap-match-overstep-plus2-refused",
+            rb"machine bad(buckets: @[u32], slot: u64) -> u32 requires slot < buckets.length {" + b"\n"
+            + rb"    let next_slot: u64 = match slot + 2u64 == buckets.length { true -> 0u64, false -> slot + 2u64 };" + b"\n"
+            + rb"    buckets[next_slot]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 2u64 == buckets.length",
+        ),
+    ]
+
+    return (
+        [
+            ("quotient-order-slice-floor-offset-extent-call-neq-and-wrap-match",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -15192,6 +15425,9 @@ if __name__ == "__main__":
     sm_pr91_pos, sm_pr91_neg = subject_match_mul_same_i64min_cmp_succ_neq_diff_floor_and_3hop_cases()
     programs.extend(sm_pr91_pos)
     refusals.extend(sm_pr91_neg)
+    qo_pr92_pos, qo_pr92_neg = quotient_order_slice_floor_offset_extent_call_neq_and_wrap_match_cases()
+    programs.extend(qo_pr92_pos)
+    refusals.extend(qo_pr92_neg)
     run_cases(__doc__, programs, refusals)
 
 
