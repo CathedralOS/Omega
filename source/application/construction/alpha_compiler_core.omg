@@ -15,6 +15,9 @@ public const MAX_MACHINES: u64 = 512;
 public const MAX_FIXUPS: u64 = 5120;
 public const TOP_SCOPE: u64 = 999999;
 public const MAX_SRC_UNITS: u64 = 64;
+const EDGE_CAP: u64 = 256;
+const NO_PACKAGE: u64 = 64;
+const ALIAS_CAP: u64 = 512;
 public const MAX_VARS: u64 = 48;
 public const MAX_OPS: u64 = 64;
 public const MAX_BLKS: u64 = 32;
@@ -205,8 +208,9 @@ public data CompilerState {
     entry_start: u64;
     entry_end: u64;
     // Authored units are dense. Zero means the selected packet row was skipped.
-    entry_slot: u64;
-    in_entry_unit: bool;
+    entry_scope: u64;
+    file_scope: u64;
+    file_owner: u64;
     entry_idx: u64;
     entry_addr: u64;
     has_build: u64;
@@ -254,6 +258,7 @@ public data CompilerState {
     m_addr: [u64; 512];
     m_nparams: [u8; 512];
     m_defined: [u8; 512];
+    m_public: [u8; 512];
     m_result: [u8; 512];
     // 512 machines * 48 parameters. The low two bits store the access
     // constraint. The remaining bits store a one-based parameter tag.
@@ -284,6 +289,19 @@ public data CompilerState {
     u_start: [u64; 64];
     u_end: [u64; 64];
     u_count: u64;
+    u_owner: [u64; 64];
+    path_start: [u64; 64];
+    path_len: [u64; 64];
+    edge_count: u64;
+    requester: [u64; 256];
+    edge_target: [u64; 256];
+    root_start: [u64; 256];
+    root_len: [u64; 256];
+    alias_count: u64;
+    alias_scope: [u64; 512];
+    alias_start: [u64; 512];
+    alias_len: [u64; 512];
+    alias_unit: [u64; 512];
     v_start: [u64; 48];
     v_len: [u64; 48];
     v_off: [u64; 48];
@@ -1706,15 +1724,72 @@ machine find_data_step(
     }
 }
 
+machine valid_root(
+    st: @CompilerState,
+    start: u64,
+    end: u64,
+    pos: u64
+) -> bool
+    requires pos <= end
+    terminates by end - pos
+{
+    transition pos < end {
+        true -> {
+            let byte: u8 = pkt_at(st, pos);
+            transition is_alpha(byte) || (pos > start && is_digit(byte)) {
+                true -> valid_root(st, start, end, pos + 1),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine add_edge(
+    st: @mutable CompilerState,
+    requester: u64,
+    target: u64,
+    start: u64,
+    end: u64,
+    name: u64,
+    limit: u64
+) {
+    let idx: u64 = st.edge_count;
+    match idx < EDGE_CAP && start < end && name < limit {
+        true -> {
+            // A root must select exactly one direct dependency, distinct from the requester.
+            match requester == target || !valid_root(st, start, end, start) || span_eq(st, start, end - start, name, limit - name) || dependency(
+                    st,
+                    requester,
+                    start,
+                    end - start,
+                    0
+                ) != NO_PACKAGE {
+                true -> set_err(st, ERR_RESOLUTION),
+                _ -> {}
+            };
+            st.requester[idx] = requester;
+            st.edge_target[idx] = target;
+            st.root_start[idx] = start;
+            st.root_len[idx] = end - start;
+            st.edge_count = idx + 1;
+        },
+        _ -> set_err(st, ERR_MALFORMED)
+    };
+}
+
 public machine add_src_unit(
     st: @mutable CompilerState,
     s: u64,
     e: u64,
+    owner: u64,
+    start: u64,
+    end: u64,
     selected: bool
 ) {
     let idx: u64 = st.u_count;
-    transition idx < MAX_SRC_UNITS && s <= e && e - s <= MAX_UNIT_BYTES {
-        true -> add_src_unit_ok(st, idx, s, e, selected),
+    transition idx < MAX_SRC_UNITS && start < end && s <= e && e - s <= MAX_UNIT_BYTES {
+        true -> add_src_unit_ok(st, idx, s, e, owner, start, end, selected),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
@@ -1724,16 +1799,26 @@ machine add_src_unit_ok(
     idx: u64,
     s: u64,
     e: u64,
+    owner: u64,
+    start: u64,
+    end: u64,
     selected: bool
 )
-    requires idx < MAX_SRC_UNITS
+    requires idx < MAX_SRC_UNITS, start < end
 {
+    match imported_unit(st, owner, start, end - start, 0) < MAX_SRC_UNITS {
+        true -> set_err(st, ERR_MALFORMED),
+        _ -> {}
+    };
+    st.u_owner[idx] = owner;
+    st.path_start[idx] = start;
+    st.path_len[idx] = end - start;
     st.u_start[idx] = s;
     st.u_end[idx] = e;
     st.u_count = idx + 1;
     match selected {
         true -> {
-            st.entry_slot = idx + 1;
+            st.entry_scope = TOP_SCOPE + idx + 1;
         },
         _ -> {}
     };
@@ -1834,6 +1919,230 @@ public machine intern_machine_in(
     }
 }
 
+// Scope ids above TOP_SCOPE name files. Nested machines still use the
+// enclosing machine id. Unit numbers in imports are zero-based, with
+// MAX_SRC_UNITS reserved for imports unused by this compilation stage.
+machine dependency(
+    st: @CompilerState,
+    requester: u64,
+    start: u64,
+    len: u64,
+    i: u64
+) -> u64
+    requires i <= EDGE_CAP
+    terminates by EDGE_CAP - i
+{
+    transition i < st.edge_count && i < EDGE_CAP {
+        true -> {
+            transition st.requester[i] == requester && span_eq(st, start, len, st.root_start[i], st.root_len[i]) {
+                true -> st.edge_target[i],
+                _ -> dependency(st, requester, start, len, i + 1)
+            }
+        },
+        _ -> NO_PACKAGE
+    }
+}
+
+machine imported_unit(
+    st: @CompilerState,
+    owner: u64,
+    start: u64,
+    len: u64,
+    i: u64
+) -> u64
+    requires i <= MAX_SRC_UNITS
+    terminates by MAX_SRC_UNITS - i
+{
+    transition i < st.u_count && i < MAX_SRC_UNITS {
+        true -> {
+            transition st.u_owner[i] == owner && span_eq(st, start, len, st.path_start[i], st.path_len[i]) {
+                true -> i,
+                _ -> imported_unit(st, owner, start, len, i + 1)
+            }
+        },
+        _ -> MAX_SRC_UNITS
+    }
+}
+
+machine alias_row(
+    st: @CompilerState,
+    start: u64,
+    len: u64,
+    i: u64
+) -> u64
+    requires i <= ALIAS_CAP
+    terminates by ALIAS_CAP - i
+{
+    transition i < st.alias_count && i < ALIAS_CAP {
+        true -> {
+            transition st.alias_scope[i] == st.file_scope && span_eq(st, start, len, st.alias_start[i], st.alias_len[i]) {
+                true -> i,
+                _ -> alias_row(st, start, len, i + 1)
+            }
+        },
+        _ -> ALIAS_CAP
+    }
+}
+
+public machine parse_import(
+    st: @mutable CompilerState,
+    collect: bool
+) {
+    skip_ws(st);
+    mutable owner: u64 = st.file_owner;
+    match st.pos < st.src_end && pkt_at(st, st.pos) == 123 {
+        true -> {
+            next_tok(st);
+            next_tok(st);
+            owner = dependency(st, st.file_owner, st.tok_start, st.tok_len, 0);
+            expect(st, TK_IDENT);
+            expect(st, TK_RBRACE);
+            match st.tok_kind == TK_SLASH {
+                true -> skip_ws(st),
+                _ -> set_err(st, ERR_PARSING)
+            };
+        },
+        _ -> {}
+    };
+    let start: u64 = st.pos;
+    transition start < PKT_CAP {
+        true -> scan_path(st, collect, owner, start, start, start, true),
+        _ -> set_err(st, ERR_PARSING)
+    }
+}
+
+// Scan contiguous filename bytes. Ordinary tokenization would skip
+// whitespace inside the filename and parse numeric components as integers.
+machine scan_path(
+    st: @mutable CompilerState,
+    collect: bool,
+    owner: u64,
+    start: u64,
+    stem: u64,
+    cursor: u64,
+    simple: bool
+)
+    requires cursor <= PKT_CAP
+    terminates by PKT_CAP - cursor
+{
+    transition cursor < st.src_end && cursor < PKT_CAP && st.err == 0 {
+        true -> {
+            let byte: u8 = pkt_at(st, cursor);
+            transition {
+                is_alpha(byte) -> scan_path(st, collect, owner, start, stem, cursor + 1, simple),
+                is_digit(byte) -> scan_path(st, collect, owner, start, stem, cursor + 1, simple && cursor > stem),
+                byte == 45 -> scan_path(st, collect, owner, start, stem, cursor + 1, false),
+                byte == 47 && cursor > stem -> scan_path(st, collect, owner, start, cursor + 1, cursor + 1, true),
+                byte == 46 && cursor > stem -> finish_import(st, collect, owner, start, stem, cursor, simple),
+                _ -> set_err(st, ERR_PARSING)
+            }
+        },
+        _ -> set_err(st, ERR_PARSING)
+    }
+}
+
+machine finish_import(
+    st: @mutable CompilerState,
+    collect: bool,
+    owner: u64,
+    start: u64,
+    stem: u64,
+    dot: u64,
+    simple: bool
+)
+    requires dot < PKT_CAP, stem < dot
+{
+    st.pos = dot + 1;
+    next_tok(st);
+    let end: u64 = st.pos;
+    transition st.tok_start == dot + 1 && tok_is3(st, 111, 109, 103) && start < end {
+        true -> {
+            let unit: u64 = imported_unit(st, owner, start, end - start, 0);
+            next_tok(st);
+            match tok_is2(st, 97, 115) {
+                true -> {
+                    next_tok(st);
+                    let name: u64 = st.tok_start;
+                    let len: u64 = st.tok_len;
+                    match collect {
+                        true -> save_import(st, name, len, unit),
+                        _ -> {}
+                    };
+                    expect(st, TK_IDENT);
+                },
+                _ -> {
+                    match collect {
+                        true -> {
+                            match simple {
+                                true -> save_import(st, stem, dot - stem, unit),
+                                _ -> set_err(st, ERR_PARSING)
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+            expect(st, TK_SEMI);
+        },
+        _ -> set_err(st, ERR_PARSING)
+    }
+}
+
+machine save_import(
+    st: @mutable CompilerState,
+    start: u64,
+    len: u64,
+    unit: u64
+) {
+    let i: u64 = st.alias_count;
+    transition {
+        alias_row(st, start, len, 0) < ALIAS_CAP -> set_err(st, ERR_RESOLUTION),
+        i < ALIAS_CAP -> {
+            st.alias_scope[i] = st.file_scope;
+            st.alias_start[i] = start;
+            st.alias_len[i] = len;
+            st.alias_unit[i] = unit;
+            st.alias_count = i + 1;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// Zero means an unqualified call. A missing alias must never take that route.
+public machine qualified_unit(
+    st: @CompilerState
+) -> u64 {
+    let i: u64 = alias_row(st, st.tok_start, st.tok_len, 0);
+    transition i < ALIAS_CAP {
+        true -> {
+            let unit: u64 = st.alias_unit[i];
+            transition unit < MAX_SRC_UNITS {
+                true -> unit + 1,
+                _ -> MAX_SRC_UNITS + 1
+            }
+        },
+        _ -> MAX_SRC_UNITS + 1
+    }
+}
+
+machine imported_target(
+    st: @mutable CompilerState,
+    unit: u64,
+    s: u64,
+    l: u64
+) -> u64
+    requires unit < MAX_SRC_UNITS
+{
+    let found: u64 = find_machine_in_loop(st, TOP_SCOPE + unit + 1, s, l, 0);
+    transition found < MAX_MACHINES && (st.u_owner[unit] == st.file_owner || st.m_public[found] == 1) {
+        true -> found,
+        _ -> {
+            set_err(st, ERR_RESOLUTION);
+            MAX_MACHINES
+        }
+    }
+}
+
 public machine resolve_call_target(
     st: @mutable CompilerState,
     s: u64,
@@ -1841,9 +2150,13 @@ public machine resolve_call_target(
     qualified: u64
 ) -> u64 {
     let sc: u64 = st.cur_scope;
-    transition qualified == 0 && sc < MAX_MACHINES {
-        true -> resolve_scoped_target(st, sc, s, l),
-        _ -> intern_machine_in(st, TOP_SCOPE, s, l)
+    transition {
+        qualified == 0 -> resolve_scoped_target(st, sc, s, l),
+        qualified > 0 && qualified <= MAX_SRC_UNITS -> imported_target(st, qualified - 1, s, l),
+        _ -> {
+            set_err(st, ERR_RESOLUTION);
+            MAX_MACHINES
+        }
     }
 }
 
@@ -1856,7 +2169,10 @@ machine resolve_scoped_target(
     let found: u64 = find_machine_in_loop(st, sc, s, l, 0);
     transition found < MAX_MACHINES {
         true -> found,
-        _ -> intern_machine_in(st, TOP_SCOPE, s, l)
+        _ -> {
+            let scope: u64 = st.file_scope;
+            intern_machine_in(st, scope, s, l)
+        }
     }
 }
 
@@ -2397,7 +2713,7 @@ machine helper_ranks(
                 match target < MAX_MACHINES && caller < MAX_MACHINES && pos > 0 && pos < OUT_CAP {
                     true -> {
                         let owner: u64 = st.m_parent[target];
-                        match st.termination[caller] == 2 && st.termination[target] == 0 && owner != TOP_SCOPE && (caller == owner || st.m_parent[caller] == owner)
+                        match st.termination[caller] == 2 && st.termination[target] == 0 && owner < MAX_MACHINES && (caller == owner || st.m_parent[caller] == owner)
                                 && st.m_nparams[target] > 0 && st.out[pos - 1] == OP_JMP {
                             true -> {
                                 st.termination[target] = 2;
