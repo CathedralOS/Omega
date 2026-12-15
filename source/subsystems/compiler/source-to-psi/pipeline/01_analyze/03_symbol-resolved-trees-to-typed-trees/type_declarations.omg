@@ -1211,7 +1211,7 @@ machine retain_cleanup_selection(
 
 // declarations/items/data.rs. The subject uses the declaration's public
 // parameters, even when the selected machine takes them in another order.
-machine data_cleanup_subject(
+machine data_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -1269,22 +1269,22 @@ public machine type_data_definition(
         true -> {},
         false -> {
             // Capture parameter identities before const binders acquire their value types.
-            match definition.cleanup_selection.arena_index != 0 {
+            match definition.cleanup_selection.arena_index != 0 || definition.requires_facts.count > 0 {
                 true -> {
-                    let subject: u32 = data_cleanup_subject(tables, resolved, data_sym, definition.generics.type_parameters, typed);
+                    let subject: u32 = data_subject(tables, resolved, data_sym, definition.generics.type_parameters, typed);
                     retain_cleanup_selection(tables, resolved, definition.cleanup_selection, data_sym, subject, typed);
+                    match definition.requires_facts.count > 0 {
+                        true -> {
+                            let receiver: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, 0, |rside|::KIND_PARAMETER);
+                            set_sym_type(typed, receiver, subject);
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
             bind_const_parameters(tables, resolved, data_sym, definition.generics.type_parameters, 0, typed);
             let data_ty: u32 = get_sym_type(typed, data_sym);
-            match definition.requires_facts.count > 0 {
-                true -> {
-                    let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, 0, |rside|::KIND_PARAMETER);
-                    set_sym_type(typed, subject, data_ty);
-                },
-                false -> {}
-            };
             let members_span: |rel|::PageHandleSpan = definition.members;
             transition members_span.count == 0u32 || members_span.start.arena_index == 0u32 {
                 true -> {},
