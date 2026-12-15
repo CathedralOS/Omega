@@ -2,6 +2,7 @@
 //! including other blocks, terminators and successor arguments. Retire each
 //! function's inventory when its last region arrives.
 pub(super) mod arguments;
+pub(super) mod expansions;
 mod flow;
 pub(super) mod incoming;
 mod shifts;

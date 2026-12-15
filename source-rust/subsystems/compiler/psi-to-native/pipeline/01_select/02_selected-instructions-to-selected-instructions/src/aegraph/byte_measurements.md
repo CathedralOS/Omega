@@ -284,6 +284,24 @@ original machine and site. A call can disappear after simplification or
 inlining a still-published target. Paths crossing a published body count
 separately under `beyond_retained`. Neither case proves a valid removal.
 
+For x86-64, `DAG nested structure` partitions unmatched direct calls.
+A removed helper may have one call to a retained leaf and all its incoming
+sites in published bodies. When the entire set of those direct sites is
+unmatched, require a unique matching loop at each outer operation, both at
+the optimizer visit and at publication. The comparison follows ordered
+successors from the retained leaf's first branch, checks the common exit
+and rejects external entries into the loop interior. It compares recorded
+opcodes, including immediate values and exact fact identities, and requires
+a bijection of computation registers preserving class, type, source value
+and definition site. Each snapshot uses its own register numbering.
+
+`DAG nested leaf` reports computation rows and visit rows carrying exact
+facts. The comparison skips entry setup, copies and move-only jumps.
+Unused address calculations contribute only their offsets. Rows with
+omitted opcodes supply operand relationships alone. This check gives no
+credit for argument setup, copy semantics, return delivery or complete
+semantic equivalence. The original unmatched call count remains visible.
+
 Join each record to DAGSTAGE1 by serial within a single capture. Read the
 space-separated prefix before the first tab. Subsequent fields are
 revision-specific Rust debug output. Preserve empty lists and duplicate IDs.
