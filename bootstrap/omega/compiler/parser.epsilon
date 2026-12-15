@@ -4380,7 +4380,34 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> body_token(1) }
     }
     machine body_token(depth: i32) {
-        self.cursor = omega_body_scan_start(source, self.cursor);
+        let cursor: i32 = omega_body_scan_start(source, self.cursor);
+        transition cursor < source.len {
+            true -> body_byte(depth, cursor)
+            _ -> scan_body_token(depth, cursor)
+        }
+    }
+    // Preflight already accepted the file. Interior braces change only
+    // the nesting depth. Keep the lexer for strings, comments and the
+    // outer closing token whose span belongs to the declaration.
+    machine body_byte(depth: i32, cursor: i32) {
+        transition source[cursor] {
+            '{' -> advance_body(depth + 1, cursor)
+            '}' -> body_right_brace(depth, cursor)
+            _ -> scan_body_token(depth, cursor)
+        }
+    }
+    machine body_right_brace(depth: i32, cursor: i32) {
+        transition depth > 1 {
+            true -> advance_body(depth - 1, cursor)
+            _ -> scan_body_token(depth, cursor)
+        }
+    }
+    machine advance_body(depth: i32, cursor: i32) {
+        self.cursor = cursor + 1;
+        transition true { true -> body_token(depth) }
+    }
+    machine scan_body_token(depth: i32, cursor: i32) {
+        self.cursor = cursor;
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> body_delimiter(depth)
             OmegaParserScanResult::End -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBodyEnd, source.len, source.len)

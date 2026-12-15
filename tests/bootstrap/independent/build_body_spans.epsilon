@@ -13,6 +13,8 @@ data Main {
 machine Main::main(@mutable self) {
     self.check("machine f(){ log(\"\\\"}/*\"); /* { /* } */ } */ // }\n nested(6 / 2); { {} } }machine g(){}");
     self.check("machine f(){ x /= 3; // }\n/**/ }machine g(){}");
+    self.check("machine f(){{{{}}}{{/* } */} { \"{{}\" }}}machine g(){}");
+    self.unclosed("machine f(){{{{}}} // }\n {}");
     self.unclosed("machine f(){ log(\"}\"); // }");
     self.invalid("machine f(){ ordinary(); /* }");
     self.console.exit_process(42);
