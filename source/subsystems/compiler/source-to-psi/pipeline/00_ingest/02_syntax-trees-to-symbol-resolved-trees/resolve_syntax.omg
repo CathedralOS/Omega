@@ -1349,7 +1349,7 @@ machine imported_type(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     let alias: u32 = intern_identifier(source, @tables.type_references.generated_names, name.qualifier, resolved);
-    let owner: u32 = target (resolved, name.qualifier.source_span.source_id, alias, 0);
+    let owner: u32 = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
         owner == SYMBOL_NONE || name.path.count != 1 || at == 0 || at > tables.type_references.names.length -> {
@@ -1359,8 +1359,8 @@ machine imported_type(
         _ -> {
             let leaf: |ids|::Identifier = tables.type_references.names[at - 1];
             let id: u32 = intern_identifier(source, @tables.type_references.generated_names, leaf, resolved);
-            let found: u32 = find_direct_child_in_namespace(resolved, owner, id, NS_TYPE);
-            transition found > 0 && (found as u64) <= MAX_SYMBOLS && resolved.symbol_is_public[(found - 1) as u64] {
+            let found: u32 = exported_type(resolved, owner, id);
+            transition found != SYMBOL_NONE {
                 true -> found,
                 false -> {
                     record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
@@ -1369,25 +1369,38 @@ machine imported_type(
             }
         }
     }
-    machine target(
-        resolved: @ResolvedSyntaxSideTable,
-        source_id: u64,
-        alias: u32,
-        index: u64
-    ) -> u32
-        requires index <= resolved.file_aliases.length
-        terminates by resolved.file_aliases.length - index
-    {
-        transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
-            false -> SYMBOL_NONE,
-            true -> {
-                let row: |rside|::FileAlias = resolved.file_aliases[index];
-                transition row.importer == source_id && row.name == alias {
-                    true -> row.scope,
-                    false -> target (resolved, source_id, alias, index + 1)
-                }
+}
+
+machine imported_scope(
+    resolved: @ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias: u32,
+    index: u64
+) -> u32
+    requires index <= resolved.file_aliases.length
+    terminates by resolved.file_aliases.length - index
+{
+    transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
+        false -> SYMBOL_NONE,
+        true -> {
+            let row: |rside|::FileAlias = resolved.file_aliases[index];
+            transition row.importer == source_id && row.name == alias {
+                true -> row.scope,
+                false -> imported_scope(resolved, source_id, alias, index + 1)
             }
         }
+    }
+}
+
+machine exported_type(
+    resolved: @ResolvedSyntaxSideTable,
+    owner: u32,
+    id: u32
+) -> u32 {
+    let found: u32 = find_direct_child_in_namespace(resolved, owner, id, NS_TYPE);
+    transition found > 0 && (found as u64) <= MAX_SYMBOLS && resolved.symbol_is_public[(found - 1) as u64] {
+        true -> found,
+        false -> SYMBOL_NONE
     }
 }
 
@@ -1553,7 +1566,8 @@ machine resolve_static_type(
 machine resolve_constructor(
     resolved: @ResolvedSyntaxSideTable,
     scope: u32,
-    name: u32
+    name: u32,
+    source_id: u64
 ) -> u32 {
     let direct: u32 = lookup_lexical(resolved, scope, name, NS_TYPE | NS_VALUE);
     transition {
@@ -1566,29 +1580,66 @@ machine resolve_constructor(
             transition start <= end && end <= resolved.names.bytes.length {
                 true -> {
                     let spelling: @[u8] = @resolved.names.bytes[start..end];
-                    qualified(resolved, scope, spelling, 0)
+                    qualified(resolved, scope, source_id, spelling, 0, 0)
                 },
                 false -> SYMBOL_NONE
             }
         }
     }
 
+    machine imported_constructor(
+        resolved: @ResolvedSyntaxSideTable,
+        owner: u32,
+        name: u32
+    ) -> u32 {
+        let symbol: u32 = exported_type(resolved, owner, name);
+        transition symbol > 0 && (symbol as u64) <= MAX_SYMBOLS {
+            false -> SYMBOL_NONE,
+            true -> {
+                let kind: u8 = resolved.symbol_kind[(symbol - 1) as u64];
+                transition kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT {
+                    true -> symbol,
+                    false -> SYMBOL_NONE
+                }
+            }
+        }
+    }
+
+    // A nonzero start follows |alias|::. From that point, restrict the
+    // record or case owner to the selected file, even on a lookup miss.
     machine qualified(
         resolved: @ResolvedSyntaxSideTable,
         scope: u32,
+        source_id: u64,
         spelling: @[u8],
+        start: u64,
         pos: u64
     ) -> u32
-        requires pos <= spelling.length
+        requires start <= pos && pos <= spelling.length
         terminates by spelling.length - pos
     {
         transition {
-            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length -> SYMBOL_NONE,
-            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, spelling, pos + 1),
+            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
+                match start > 0 {
+                    true -> imported_constructor(resolved, scope, lookup_name_id(@resolved.names, @spelling[start..])),
+                    false -> SYMBOL_NONE
+                },
+            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, start, pos + 1),
+            start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
+                let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
+                let file: u32 = imported_scope(resolved, source_id, alias, 0);
+                transition file != SYMBOL_NONE {
+                    true -> qualified(resolved, file, source_id, spelling, pos + 2, pos + 2),
+                    false -> SYMBOL_NONE
+                }
+            },
             _ -> {
-                let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[..pos]);
+                let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[start..pos]);
                 let case_name: u32 = lookup_name_id(@resolved.names, @spelling[pos + 2..]);
-                let owner: u32 = lookup_lexical(resolved, scope, owner_name, NS_TYPE);
+                let owner: u32 = match start > 0 {
+                    true -> imported_constructor(resolved, scope, owner_name),
+                    false -> lookup_lexical(resolved, scope, owner_name, NS_TYPE)
+                };
                 transition owner != SYMBOL_NONE && case_name != 0 {
                     true -> |rside|::find_child_by_name_and_kind(resolved, owner, case_name, KIND_VARIANT),
                     false -> SYMBOL_NONE
@@ -2567,7 +2618,7 @@ machine drain_worklist(
                                 let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
                                 match name_id != 0u32 && is_ok(resolved) {
                                     true -> {
-                                        let found: u32 = resolve_constructor(resolved, scope_symbol, name_id);
+                                        let found: u32 = resolve_constructor(resolved, scope_symbol, name_id, value.constructor_name.source_span.source_id);
                                         match found == SYMBOL_NONE {
                                             true ->
                                                 record_refusal(
