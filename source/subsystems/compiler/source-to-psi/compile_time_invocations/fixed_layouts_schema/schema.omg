@@ -23,6 +23,7 @@ public const SCHEMA_ERR_CASE_PAYLOAD_CAPACITY: u8 = 3u8;
 public const SCHEMA_ERR_RETIREMENT_CAPACITY: u8 = 4u8;
 public const SCHEMA_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
 public const SCHEMA_ERR_RANGE: u8 = 6u8;
+public const SCHEMA_ERR_INVALID_TAG: u8 = 7u8;
 
 public const TYPE_REF_OTHER: u8 = 0u8;
 public const TYPE_REF_FIXED_ARRAY: u8 = 1u8;
@@ -163,6 +164,8 @@ machine fill_field_list_loop(
     capacity: u64,
     idx: u64
 ) -> u8
+    requires src_start <= src.length && src_len <= src.length - src_start
+    requires dst_start <= dst.length && capacity <= dst.length - dst_start
     requires idx <= capacity
     requires src_len <= capacity
     terminates by capacity - idx
@@ -170,29 +173,45 @@ machine fill_field_list_loop(
     match idx < capacity {
         false -> SCHEMA_OK,
         true -> {
-            let dst_idx: u64 = dst_start +% idx;
-            match dst_idx < dst.length {
-                false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+            let dst_idx: u64 = dst_start + idx;
+            match idx < src_len {
                 true -> {
-                    match idx < src_len {
+                    let src_idx: u64 = src_start + idx;
+                    let entry: InputSchemaField = src[src_idx];
+                    match entry.kind <= FIELD_KIND_REPEATED && entry.layout_source <= LAYOUT_SOURCE_EXPLICIT {
+                        false -> SCHEMA_ERR_INVALID_TAG,
                         true -> {
-                            let src_idx: u64 = src_start +% idx;
-                            match src_idx < src.length {
-                                false -> SCHEMA_ERR_RANGE,
-                                true -> {
-                                    dst[dst_idx] = encode_schema_field(src[src_idx]);
-                                    fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
-                                }
-                            }
-                        },
-                        false -> {
-                            dst[dst_idx] = placeholder_schema_field();
+                            dst[dst_idx] = encode_schema_field(entry);
                             fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
                         }
                     }
+                },
+                false -> {
+                    dst[dst_idx] = placeholder_schema_field();
+                    fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
                 }
             }
         }
+    }
+}
+
+machine fill_field_list(
+    src: @[InputSchemaField],
+    src_start: u64,
+    src_len: u64,
+    dst: @mutable [CheckedSchemaField],
+    dst_start: u64,
+    capacity: u64
+) -> u8
+    requires src_len <= capacity
+{
+    match dst_start <= dst.length && capacity <= dst.length - dst_start {
+        false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+        true ->
+            match src_start <= src.length && src_len <= src.length - src_start {
+                false -> SCHEMA_ERR_RANGE,
+                true -> fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, 0u64)
+            }
     }
 }
 
@@ -205,6 +224,8 @@ machine fill_retirements_loop(
     capacity: u64,
     idx: u64
 ) -> u8
+    requires src_start <= src.length && src_len <= src.length - src_start
+    requires dst_start <= dst.length && capacity <= dst.length - dst_start
     requires idx <= capacity
     requires src_len <= capacity
     terminates by capacity - idx
@@ -212,29 +233,39 @@ machine fill_retirements_loop(
     match idx < capacity {
         false -> SCHEMA_OK,
         true -> {
-            let dst_idx: u64 = dst_start +% idx;
-            match dst_idx < dst.length {
-                false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+            let dst_idx: u64 = dst_start + idx;
+            match idx < src_len {
                 true -> {
-                    match idx < src_len {
-                        true -> {
-                            let src_idx: u64 = src_start +% idx;
-                            match src_idx < src.length {
-                                false -> SCHEMA_ERR_RANGE,
-                                true -> {
-                                    dst[dst_idx] = src[src_idx];
-                                    fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
-                                }
-                            }
-                        },
-                        false -> {
-                            dst[dst_idx] = 0u64;
-                            fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
-                        }
-                    }
+                    let src_idx: u64 = src_start + idx;
+                    dst[dst_idx] = src[src_idx];
+                    fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                },
+                false -> {
+                    dst[dst_idx] = 0u64;
+                    fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
                 }
             }
         }
+    }
+}
+
+machine fill_retirements(
+    src: @[u64],
+    src_start: u64,
+    src_len: u64,
+    dst: @mutable [u64],
+    dst_start: u64,
+    capacity: u64
+) -> u8
+    requires src_len <= capacity
+{
+    match dst_start <= dst.length && capacity <= dst.length - dst_start {
+        false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+        true ->
+            match src_start <= src.length && src_len <= src.length - src_start {
+                false -> SCHEMA_ERR_RANGE,
+                true -> fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, 0u64)
+            }
     }
 }
 
@@ -257,7 +288,7 @@ machine fill_cases_loop(
             match idx < out_case_headers.length {
                 false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
                 true -> {
-                    let payload_base: u64 = idx *% CASE_PAYLOAD_CAPACITY;
+                    let payload_base: u64 = idx * CASE_PAYLOAD_CAPACITY;
                     match idx < cases.length {
                         true -> {
                             let c: InputSchemaCase = cases[idx];
@@ -277,26 +308,24 @@ machine fill_cases_loop(
                                                 payload_field_count: c.fields_len,
                                                 retired_payload_identity_count: c.retired_len
                                             };
-                                            let pf_status: u8 = fill_field_list_loop(
+                                            let pf_status: u8 = fill_field_list(
                                                 case_payload_fields_in,
                                                 c.fields_start,
                                                 c.fields_len,
                                                 out_case_payload_fields,
                                                 payload_base,
-                                                CASE_PAYLOAD_CAPACITY,
-                                                0u64
+                                                CASE_PAYLOAD_CAPACITY
                                             );
                                             match pf_status == SCHEMA_OK {
                                                 false -> pf_status,
                                                 true -> {
-                                                    let pr_status: u8 = fill_retirements_loop(
+                                                    let pr_status: u8 = fill_retirements(
                                                         case_retired_in,
                                                         c.retired_start,
                                                         c.retired_len,
                                                         out_case_retirements,
                                                         payload_base,
-                                                        CASE_PAYLOAD_CAPACITY,
-                                                        0u64
+                                                        CASE_PAYLOAD_CAPACITY
                                                     );
                                                     match pr_status == SCHEMA_OK {
                                                         false -> pr_status,
@@ -319,27 +348,18 @@ machine fill_cases_loop(
                         },
                         false -> {
                             out_case_headers[idx] = placeholder_schema_case_header();
-                            let pf_status: u8 = fill_field_list_loop(
+                            let pf_status: u8 = fill_field_list(
                                 case_payload_fields_in,
                                 0u64,
                                 0u64,
                                 out_case_payload_fields,
                                 payload_base,
-                                CASE_PAYLOAD_CAPACITY,
-                                0u64
+                                CASE_PAYLOAD_CAPACITY
                             );
                             match pf_status == SCHEMA_OK {
                                 false -> pf_status,
                                 true -> {
-                                    let pr_status: u8 = fill_retirements_loop(
-                                        case_retired_in,
-                                        0u64,
-                                        0u64,
-                                        out_case_retirements,
-                                        payload_base,
-                                        CASE_PAYLOAD_CAPACITY,
-                                        0u64
-                                    );
+                                    let pr_status: u8 = fill_retirements(case_retired_in, 0u64, 0u64, out_case_retirements, payload_base, CASE_PAYLOAD_CAPACITY);
                                     match pr_status == SCHEMA_OK {
                                         false -> pr_status,
                                         true ->
@@ -446,7 +466,7 @@ public machine build_checked_schema(
                                         retired_case_identity_count: 0u64
                                     },
                                 true -> {
-                                    let f_status: u8 = fill_field_list_loop(fields, 0u64, fields.length, out_fields, 0u64, FIELD_CAPACITY, 0u64);
+                                    let f_status: u8 = fill_field_list(fields, 0u64, fields.length, out_fields, 0u64, FIELD_CAPACITY);
                                     match f_status == SCHEMA_OK {
                                         false ->
                                             CheckedSchemaSummary {
@@ -457,15 +477,7 @@ public machine build_checked_schema(
                                                 retired_case_identity_count: 0u64
                                             },
                                         true -> {
-                                            let fr_status: u8 = fill_retirements_loop(
-                                                top_retired,
-                                                0u64,
-                                                field_ret_len,
-                                                out_field_retirements,
-                                                0u64,
-                                                FIELD_CAPACITY,
-                                                0u64
-                                            );
+                                            let fr_status: u8 = fill_retirements(top_retired, 0u64, field_ret_len, out_field_retirements, 0u64, FIELD_CAPACITY);
                                             match fr_status == SCHEMA_OK {
                                                 false ->
                                                     CheckedSchemaSummary {
@@ -476,14 +488,13 @@ public machine build_checked_schema(
                                                         retired_case_identity_count: 0u64
                                                     },
                                                 true -> {
-                                                    let cr_status: u8 = fill_retirements_loop(
+                                                    let cr_status: u8 = fill_retirements(
                                                         top_retired,
                                                         0u64,
                                                         case_ret_len,
                                                         out_top_case_retirements,
                                                         0u64,
-                                                        CASE_CAPACITY,
-                                                        0u64
+                                                        CASE_CAPACITY
                                                     );
                                                     match cr_status == SCHEMA_OK {
                                                         false ->
@@ -554,6 +565,8 @@ machine push_non_erased_members_loop(
     pending: @mutable [u64],
     pending_len: u64
 ) -> PushMembersOutcome
+    requires start <= members.length
+    requires len <= members.length - start
     requires rel <= len
     requires pending_len <= MAX_RECAST_STACK
     terminates by len - rel
@@ -561,23 +574,18 @@ machine push_non_erased_members_loop(
     match rel < len {
         false -> PushMembersOutcome { ok: true, pending_len: pending_len },
         true -> {
-            let abs_idx: u64 = start +% rel;
-            match abs_idx < members.length {
-                false -> PushMembersOutcome { ok: false, pending_len: pending_len },
-                true -> {
-                    let m: DataMemberRef = members[abs_idx];
-                    match m.is_erased {
-                        true -> push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len),
-                        false ->
-                            match pending_len < MAX_RECAST_STACK && pending_len < pending.length {
-                                false -> PushMembersOutcome { ok: false, pending_len: pending_len },
-                                true -> {
-                                    pending[pending_len] = m.type_ref;
-                                    push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len + 1u64)
-                                }
-                            }
+            let abs_idx: u64 = start + rel;
+            let m: DataMemberRef = members[abs_idx];
+            match m.is_erased {
+                true -> push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len),
+                false ->
+                    match pending_len < MAX_RECAST_STACK && pending_len < pending.length {
+                        false -> PushMembersOutcome { ok: false, pending_len: pending_len },
+                        true -> {
+                            pending[pending_len] = m.type_ref;
+                            push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len + 1u64)
+                        }
                     }
-                }
             }
         }
     }
@@ -685,32 +693,36 @@ machine recast_storage_dfs_loop(
                                                                         out_storage_ids,
                                                                         out_len
                                                                     ),
-                                                                true -> {
-                                                                    let pushed: PushMembersOutcome = push_non_erased_members_loop(
-                                                                        members,
-                                                                        node.members_start,
-                                                                        node.members_len,
-                                                                        0u64,
-                                                                        pending,
-                                                                        next_pending
-                                                                    );
-                                                                    match pushed.ok && pushed.pending_len <= MAX_RECAST_STACK && 129u64 * (visited.length - next_visited) + pushed.pending_len < 129u64 * (visited.length - visited_len) + pending_len {
+                                                                true ->
+                                                                    match node.members_start <= members.length && node.members_len <= members.length - node.members_start {
                                                                         false -> RecastStorageOutcome { ok: false, count: out_len },
-                                                                        true ->
-                                                                            recast_storage_dfs_loop(
-                                                                                nodes,
+                                                                        true -> {
+                                                                            let pushed: PushMembersOutcome = push_non_erased_members_loop(
                                                                                 members,
+                                                                                node.members_start,
+                                                                                node.members_len,
+                                                                                0u64,
                                                                                 pending,
-                                                                                pushed.pending_len,
-                                                                                visited,
-                                                                                next_visited,
-                                                                                out_storage_ids,
-                                                                                out_len
-                                                                            )
+                                                                                next_pending
+                                                                            );
+                                                                            match pushed.ok && pushed.pending_len <= MAX_RECAST_STACK && 129u64 * (visited.length - next_visited) + pushed.pending_len < 129u64 * (visited.length - visited_len) + pending_len {
+                                                                                false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                                                true ->
+                                                                                    recast_storage_dfs_loop(
+                                                                                        nodes,
+                                                                                        members,
+                                                                                        pending,
+                                                                                        pushed.pending_len,
+                                                                                        visited,
+                                                                                        next_visited,
+                                                                                        out_storage_ids,
+                                                                                        out_len
+                                                                                    )
+                                                                            }
+                                                                        }
                                                                     }
-                                                                }
                                                             },
-                                                        _ ->
+                                                        0u8 ->
                                                             recast_storage_dfs_loop(
                                                                 nodes,
                                                                 members,
@@ -720,7 +732,8 @@ machine recast_storage_dfs_loop(
                                                                 next_visited,
                                                                 out_storage_ids,
                                                                 out_len
-                                                            )
+                                                            ),
+                                                        _ -> RecastStorageOutcome { ok: false, count: out_len }
                                                     }
                                                 }
                                             }
