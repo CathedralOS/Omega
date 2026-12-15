@@ -160,6 +160,33 @@ machine main() {{ choose(true, {argument}); }}
 }
 
 #[test]
+fn inactive_return_payloads_keep_their_case_evidence() {
+    const SOURCE: &str =
+        include_str!("../../fixtures/patterns/run/inactive_return_payloads/main.omg");
+    program::assert_silent_return(SOURCE);
+
+    // The same joins must also carry a real borrow when an exit supplies one.
+    let borrowed = SOURCE
+        .replace("line: @[u8]", "line: @'rows[u8]")
+        .replace(
+            "action: Action::Idle",
+            "action: Action::Read { rows: line }",
+        )
+        .replace("describe(execution) == 2", "describe(execution) == 3");
+    program::assert_silent_return(&borrowed);
+
+    let escaping = borrowed
+        .replace(
+            "transition line.length",
+            "mutable local: [u8; 3] = [1, 2, 3]; transition line.length",
+        )
+        .replace("rows: line", "rows: @local[..]");
+    let (output, report) = program::invoke(&escaping, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("does not outlive the call"), "{report}");
+}
+
+#[test]
 fn borrowed_variant_field_preserves_the_payload_lifetime() {
     const SOURCE: &str =
         include_str!("../../fixtures/patterns/run/borrowed_variant_field/main.omg");
