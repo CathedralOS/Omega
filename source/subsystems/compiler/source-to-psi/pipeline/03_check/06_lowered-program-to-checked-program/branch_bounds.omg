@@ -51,12 +51,11 @@ public machine operand(
             let kind: u32 = |types|::type_data_a(@typed.pool, ty);
             let full: |checks|::Interval = carrier(width, kind == 1);
             let known: |checks|::Interval = verdict.ranges[slot];
-            let local: u64 = inst.arg_a as u64;
-            let stable: bool = inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= program.local_count as u64 && local <= program.locals.length
-                && !program.locals[local - 1].is_mutable && program.locals[local - 1].type_id == ty;
-            let storage: u32 = match stable {
-                true -> inst.arg_a,
-                false -> 0
+            // An immutable collection local has one numeric observation:
+            // its length. The elements themselves have no such identity.
+            let storage: u32 = match inst.op == |ir|::OP_COLLECTION_LENGTH {
+                true -> stable_local(program, inst.arg_a),
+                false -> stable_local(program, id)
             };
             transition {
                 |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || kind > 1 || !full.known -> Operand { .. },
@@ -64,6 +63,25 @@ public machine operand(
                     Operand { local: storage, range: known },
                 inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> Operand { .. },
                 _ -> Operand { local: storage, range: full }
+            }
+        }
+    }
+}
+
+public machine stable_local(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let index: u64 = id as u64;
+    transition index > 0 && index <= (program.inst_count as u64) && index <= program.insts.length {
+        false -> 0,
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[index - 1];
+            let local: u64 = inst.arg_a as u64;
+            match inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length && !program.locals[local - 1].is_mutable
+                    && program.locals[local - 1].type_id == inst.type_id {
+                true -> inst.arg_a,
+                false -> 0
             }
         }
     }

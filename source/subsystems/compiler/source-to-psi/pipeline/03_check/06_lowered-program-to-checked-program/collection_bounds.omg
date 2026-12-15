@@ -1,0 +1,74 @@
+// A window is a view into the original elements. Its start and exclusive
+// stop are counts. Prove both inequalities before deriving a new extent.
+use branch_bounds.omg as bounds;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+
+public machine valid_view(
+    typed: @|types|::TypedSyntaxSideTable,
+    base: u32,
+    result: u32
+) -> bool {
+    let source: u32 = |types|::reference_carrier(@typed.pool, base);
+    let kind: u8 = |types|::type_kind(@typed.pool, source);
+    let element: u32 = |types|::type_data_a(@typed.pool, source);
+    let view: u32 = |types|::type_data_a(@typed.pool, result);
+    (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) && element != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, result) == |types|::TY_KIND_REFERENCE
+        && |types|::type_data_b(@typed.pool, result) == |types|::REF_ACCESS_SHARED && |types|::type_kind(@typed.pool, view) == |types|::TY_KIND_SLICE
+        && |types|::type_data_a(@typed.pool, view) == element
+}
+
+public machine window(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    instruction: |ir|::LoweredInst,
+    extent: |checks|::Interval,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> |checks|::Interval {
+    let length: |bounds|::Operand = |bounds|::Operand {
+        range: extent,
+        local: |bounds|::stable_local(program, instruction.arg_a)
+    };
+    let start: |bounds|::Operand = endpoint(program, typed, verdict, instruction.arg_b as u64, |bounds|::zero());
+    let stop: |bounds|::Operand = endpoint(program, typed, verdict, instruction.imm_u64, length);
+    transition {
+        !start.range.known || !stop.range.known || !extent.known -> |checks|::Interval { .. },
+        start.range.minimum < 0 || start.range.maximum > 18446744073709551615i128 || start.range.minimum > start.range.maximum || stop.range.minimum < 0 || stop.range.maximum > 18446744073709551615i128 || stop.range.minimum > stop.range.maximum ->
+            |checks|::Interval { .. },
+        !ordered(start, stop, branches, positive, negative) -> |checks|::Interval { .. },
+        instruction.imm_u64 != 0 && !ordered(stop, length, branches, positive, negative) -> |checks|::Interval { .. },
+        _ -> {
+            let minimum: u64 = (stop.range.minimum as u64) -| (start.range.maximum as u64);
+            let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
+            |checks|::unsigned_interval(minimum, maximum)
+        }
+    }
+}
+
+machine endpoint(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u64,
+    omitted: |bounds|::Operand
+) -> |bounds|::Operand {
+    transition {
+        id == 0 -> omitted,
+        id > program.insts.length || id >(program.inst_count as u64) || program.insts[id - 1].type_id != |types|::TYPE_U64 -> |bounds|::Operand { .. },
+        _ -> |bounds|::operand(program, typed, verdict, id as u32)
+    }
+}
+
+machine ordered(
+    left: |bounds|::Operand,
+    right: |bounds|::Operand,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool {
+    left.range.maximum <= right.range.minimum || !|bounds|::relative(branches, positive, negative, left, right).greater
+}

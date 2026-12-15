@@ -1582,3 +1582,60 @@ public machine test_collection_lengths_are_not_field_projections()
     let field: u64 = work.lowered.blocks[0].term_val_a as u64;
     check(field > 0 && field <= work.lowered.insts.length && work.lowered.insts[field - 1].op == |ir|::OP_FIELD_READ);
 }
+
+public machine test_window_extent_and_inclusive_end()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let text: @[u8] = "machine extent(xs: @[u8; 5]) -> u64 { xs[1..=3].length }";
+    check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let length: u64 = work.lowered.blocks[0].term_val_a as u64;
+    check(length > 0 && length <= work.lowered.insts.length && length <= work.verdict.ranges.length);
+    check(work.verdict.ranges[length - 1].known && work.verdict.ranges[length - 1].minimum == 3 && work.verdict.ranges[length - 1].maximum == 3);
+    let view: u64 = work.lowered.insts[length - 1].arg_a as u64;
+    check(view > 0 && view <= work.lowered.insts.length && work.lowered.insts[view - 1].op == |ir|::OP_COLLECTION_WINDOW);
+    work.lowered.insts[view - 1].imm_u64 = length;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
+
+public machine test_window_on_nonempty_branch()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let text: @[u8] = "machine tail(xs: @[u8]) -> @[u8] { transition xs.length > 0 { false -> xs, true -> xs[1..] } }";
+    check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_window_rejects_unproved_endpoints()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    reject("machine tail(xs: @[u8]) -> @[u8] { xs[1..] }", @mutable work);
+    reject("machine tail(xs: @[u8; 5]) -> @[u8] { @xs[..6] }", @mutable work);
+    reject("machine tail(xs: @[u8; 5]) -> @[u8] { xs[3..2] }", @mutable work);
+    machine reject(
+        text: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(text, work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    }
+}
+
+public machine test_window_direct_borrow_is_one_view()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let text: @[u8] = "machine tail(xs: @[u8]) -> @[u8] { @xs[..] }";
+    check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let view: u64 = work.lowered.blocks[0].term_val_a as u64;
+    check(view > 0 && view <= work.lowered.insts.length);
+    check(work.lowered.insts[view - 1].op == |ir|::OP_COLLECTION_WINDOW && work.lowered.insts[view - 1].arg_b == 0 && work.lowered.insts[view - 1].imm_u64 == 0);
+}

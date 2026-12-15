@@ -2600,6 +2600,10 @@ machine drain_with_initializers(
                                                 },
                                                 |exprs|::ExpressionNode::Member { value } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, work.require_const, prepared),
+                                                |exprs|::ExpressionNode::Range { expression } -> {
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.end, false, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.start, false, prepared);
+                                                },
                                                 |exprs|::ExpressionNode::Indexed { expression } -> {
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.index, false, prepared);
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.collection, false, prepared);
