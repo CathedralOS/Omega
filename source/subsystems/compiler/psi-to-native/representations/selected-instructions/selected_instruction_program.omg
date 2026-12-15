@@ -82,6 +82,11 @@ public const SEL_CMP_RR_PLAIN: u8 = 0u8;
 public const SEL_CMP_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR}
 public const SEL_CMP_RR_EXTENDED: u8 = 2u8; // shift_amount = (option<<3)|imm3, option in {0..2,4..6}, imm3 in 0..=4
 
+// Bit-test register variants (`auxiliary_kind` on `SEL_OP_TEST_RR`; non-zero variants are AArch64-only).
+public const SEL_TEST_RR_PLAIN: u8 = 0u8;
+public const SEL_TEST_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR,3=ROR}
+public const SEL_TEST_RR_BICS: u8 = 2u8; // BICS XZR, Xn, Xm, <shift> #imm6 (a & ~(b <shift> imm6))
+
 // Selected terminator kinds.
 public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
 public const SEL_TERM_RETURN_UNIT: u8 = 2u8;
