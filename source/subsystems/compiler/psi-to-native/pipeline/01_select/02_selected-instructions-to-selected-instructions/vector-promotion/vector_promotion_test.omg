@@ -431,3 +431,52 @@ public machine test_packed_chunk_liveness_worklist_loop_and_kill()
     require_true(live_in[2u64] == 15u64);
     require_true(live_in[3u64] == 8u64);
 }
+
+public machine test_chunk_liveness_and_scc_with_dirty_scratch()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
+    let chunk_use_masks: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
+    let chunk_kill_masks: [u64; 4] = [0u64, 2u64, 0u64, 0u64];
+    let edge_read_masks: [u64; 4] = [0u64, 0u64, 4u64, 0u64];
+    mutable live_in: [u64; 4] = [999u64, 999u64, 999u64, 999u64];
+    mutable pred_masks: [u64; 4] = [15u64, 15u64, 15u64, 15u64];
+    mutable worklist: [u64; 4] = [3u64, 3u64, 3u64, 3u64];
+    mutable in_worklist: [bool; 4] = [true, true, true, true];
+    |vp|::compute_chunk_liveness_with_scratch(
+        4u64,
+        @succ_masks[..],
+        @chunk_use_masks[..],
+        @chunk_kill_masks[..],
+        @edge_read_masks[..],
+        @mutable live_in[..],
+        @mutable pred_masks[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(live_in[0u64] == 13u64 && live_in[1u64] == 13u64 && live_in[2u64] == 15u64 && live_in[3u64] == 8u64);
+
+    // Tarjan SCC with exact-sized (8-element, not 64-element) dirty scratch slices.
+    let scc_succs: [u64; 8] = [6u64, 8u64, 8u64, 16u64, 32u64, 16u64, 64u64, 0u64];
+    let call_mask: u64 = 226u64;
+    mutable disc: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
+    mutable low: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
+    mutable on_stack: [bool; 8] = [true, true, true, true, true, true, true, true];
+    mutable dfs_node: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
+    mutable dfs_next_target: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
+    mutable tarjan_stack: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
+    let scc_cycle: u64 = |vp|::compute_in_call_cycle_scc_with_scratch(
+        8u64,
+        @scc_succs[..],
+        call_mask,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_next_target[..],
+        @mutable tarjan_stack[..]
+    );
+    require_true(scc_cycle == 112u64);
+}
+
