@@ -2121,6 +2121,29 @@ machine check_instruction(
                 false -> {}
             };
         },
+        op == |lpir|::OP_COLLECTION_LENGTH -> {
+            check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            let id: u64 = inst.arg_a as u64;
+            match {
+                !|cverdict|::is_ok(verdict) -> {},
+                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || inst.type_id != |tside|::TYPE_U64 || inst.arg_b != 0 || inst.imm_u64 != 0 ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
+                _ -> {
+                    let ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[id - 1].type_id);
+                    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                    match kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY {
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
+                        true -> {
+                            let range: |cverdict|::Interval = match workspace.array_bounds[id - 1] {
+                                ArrayBound::Known { value } -> |cverdict|::unsigned_interval(value, value),
+                                _ -> carrier
+                            };
+                            |cverdict|::set_value_range(verdict, inst_id, range);
+                        }
+                    };
+                }
+            };
+        },
         op == |lpir|::OP_FIELD_READ -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {

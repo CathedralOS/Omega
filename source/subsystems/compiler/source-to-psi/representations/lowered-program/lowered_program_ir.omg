@@ -81,6 +81,9 @@ public const OP_CONST_BYTES: u8 = 40u8;
 // imm_u64 holds bits 0..64, arg_a bits 64..96 and arg_b bits 96..128.
 // A distinct opcode keeps readers of single-word constants fail-closed.
 public const OP_CONST_INTEGER128: u8 = 42u8;
+// Observe the element count of arg_a (array or slice). This is not a
+// projection of an implementation-specific descriptor field.
+public const OP_COLLECTION_LENGTH: u8 = 43u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;

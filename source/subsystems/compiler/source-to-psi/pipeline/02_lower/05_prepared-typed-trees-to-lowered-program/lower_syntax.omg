@@ -1171,8 +1171,18 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
-                                    let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, 0u64)
+                                    let ty: u32 = |tside|::reference_carrier(@typed.pool, get_expr_type(typed, value.receiver));
+                                    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                                    // Typing admits exactly one built-in collection member.
+                                    // An ordinary record field named length has its own symbol.
+                                    match (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && typed.member_fields[slot] == 0
+                                            && expr_ty == |tside|::TYPE_U64 {
+                                        true -> |lpir|::append_inst(program, block_id, |lpir|::OP_COLLECTION_LENGTH, expr_ty, recv_val, 0, 0),
+                                        false -> {
+                                            let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, 0u64)
+                                        }
+                                    }
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
                                     let constructor: u32 = resolved.expr_syms[slot];
