@@ -83,7 +83,7 @@ public machine admit_projected_integer(
 ) -> u8
     reaches none
 {
-    match bits == 0u16 || bits > 64u16 {
+    match (sign != SIGN_SIGNED && sign != SIGN_UNSIGNED) || bits == 0u16 || bits > 64u16 {
         true -> PROJ_ERR_UNSUPPORTED_WIDTH,
         false ->
             match sign == SIGN_UNSIGNED {
@@ -334,6 +334,27 @@ public machine project_finite_family_rows(
 // Mirrors `projection.rs::write_fields`: validates field-count agreement,
 // forbids erased fields, and verifies each declared field appears exactly once
 // in `supplied_names`.
+machine has_duplicate_declared_field_before(
+    decls: @[FieldDeclSummary],
+    name: u64,
+    limit: u64,
+    idx: u64
+) -> bool
+    requires limit <= decls.length
+    requires idx <= limit
+    terminates by limit - idx
+    reaches none
+{
+    transition idx < limit {
+        false -> false,
+        true ->
+            match decls[idx].name_hash == name {
+                true -> true,
+                false -> has_duplicate_declared_field_before(decls, name, limit, idx + 1u64)
+            }
+    }
+}
+
 public machine validate_field_roster_projection(
     declared: @[FieldDeclSummary],
     supplied_names: @[u64]
@@ -358,17 +379,21 @@ public machine validate_field_roster_projection(
             true ->
                 match decls[i].is_erased {
                     true -> PROJ_ERR_ERASED_FIELD,
-                    false -> {
-                        let matches: u64 = count_matches(supplied, decls[i].name_hash, 0u64, 0u64);
-                        match matches == 0u64 {
-                            true -> PROJ_ERR_MISSING_FIELD,
-                            false ->
-                                match matches > 1u64 {
-                                    true -> PROJ_ERR_DUPLICATE_FIELD,
-                                    false -> check_each(decls, supplied, i + 1u64)
+                    false ->
+                        match has_duplicate_declared_field_before(decls, decls[i].name_hash, i, 0u64) {
+                            true -> PROJ_ERR_DUPLICATE_FIELD,
+                            false -> {
+                                let matches: u64 = count_matches(supplied, decls[i].name_hash, 0u64, 0u64);
+                                match matches == 0u64 {
+                                    true -> PROJ_ERR_MISSING_FIELD,
+                                    false ->
+                                        match matches > 1u64 {
+                                            true -> PROJ_ERR_DUPLICATE_FIELD,
+                                            false -> check_each(decls, supplied, i + 1u64)
+                                        }
                                 }
+                            }
                         }
-                    }
                 }
         }
     }
@@ -486,45 +511,49 @@ public machine validate_sorted_field_roster_projection(
             true ->
                 match declared_fields[declared_index].is_erased {
                     true -> PROJ_ERR_ERASED_FIELD,
-                    false -> {
-                        let target_name_hash: u64 = declared_fields[declared_index].name_hash;
-                        let lower_bound_index: u64 = match sorted_names.length == 0u64 {
-                            true -> 0u64,
-                            false ->
-                                match sorted_names[0u64] < target_name_hash {
-                                    false -> 0u64,
-                                    true -> {
-                                        let last_index: u64 = sorted_names.length - 1u64;
-                                        match last_index == 0u64 {
-                                            true -> 1u64,
-                                            false ->
-                                                match sorted_names[last_index] < target_name_hash {
-                                                    true -> sorted_names.length,
+                    false ->
+                        match has_duplicate_declared_field_before(declared_fields, declared_fields[declared_index].name_hash, declared_index, 0u64) {
+                            true -> PROJ_ERR_DUPLICATE_FIELD,
+                            false -> {
+                                let target_name_hash: u64 = declared_fields[declared_index].name_hash;
+                                let lower_bound_index: u64 = match sorted_names.length == 0u64 {
+                                    true -> 0u64,
+                                    false ->
+                                        match sorted_names[0u64] < target_name_hash {
+                                            false -> 0u64,
+                                            true -> {
+                                                let last_index: u64 = sorted_names.length - 1u64;
+                                                match last_index == 0u64 {
+                                                    true -> 1u64,
                                                     false ->
-                                                        match last_index == 1u64 || sorted_names[last_index - 1u64] < target_name_hash {
-                                                            true -> last_index,
-                                                            false -> lower_bound_name(sorted_names, target_name_hash, 1u64, last_index - 1u64)
+                                                        match sorted_names[last_index] < target_name_hash {
+                                                            true -> sorted_names.length,
+                                                            false ->
+                                                                match last_index == 1u64 || sorted_names[last_index - 1u64] < target_name_hash {
+                                                                    true -> last_index,
+                                                                    false -> lower_bound_name(sorted_names, target_name_hash, 1u64, last_index - 1u64)
+                                                                }
                                                         }
                                                 }
+                                            }
                                         }
-                                    }
-                                }
-                        };
-                        match lower_bound_index >= sorted_names.length {
-                            true -> PROJ_ERR_MISSING_FIELD,
-                            false ->
-                                match sorted_names[lower_bound_index] != target_name_hash {
+                                };
+                                match lower_bound_index >= sorted_names.length {
                                     true -> PROJ_ERR_MISSING_FIELD,
-                                    false -> {
-                                        let next_index: u64 = lower_bound_index + 1u64;
-                                        match next_index < sorted_names.length && sorted_names[next_index] == target_name_hash {
-                                            true -> PROJ_ERR_DUPLICATE_FIELD,
-                                            false -> check_declared_field(declared_fields, sorted_names, declared_index + 1u64)
+                                    false ->
+                                        match sorted_names[lower_bound_index] != target_name_hash {
+                                            true -> PROJ_ERR_MISSING_FIELD,
+                                            false -> {
+                                                let next_index: u64 = lower_bound_index + 1u64;
+                                                match next_index < sorted_names.length && sorted_names[next_index] == target_name_hash {
+                                                    true -> PROJ_ERR_DUPLICATE_FIELD,
+                                                    false -> check_declared_field(declared_fields, sorted_names, declared_index + 1u64)
+                                                }
+                                            }
                                         }
-                                    }
                                 }
+                            }
                         }
-                    }
                 }
         }
     }
@@ -570,7 +599,7 @@ public machine select_sum_case_by_name(
 }
 
 // Mirrors `projection.rs::scalar_result_with_catalog` + `integer_value`:
-// published integer widths above 64 bits are rejected, and integer results
+// published integer widths outside 1..=64 bits are rejected, and integer results
 // must fit the signed `i64` or unsigned `u64` build-value carrier.
 public machine admit_result_integer(
     has_published_width: bool,
@@ -580,7 +609,7 @@ public machine admit_result_integer(
 ) -> u8
     reaches none
 {
-    match has_published_width && published_bits > 64u16 {
+    match has_published_width && (published_bits == 0u16 || published_bits > 64u16) {
         true -> PROJ_ERR_RESULT_WIDTH,
         false ->
             match fits_carrier_range {
@@ -681,7 +710,16 @@ public machine lookup_opaque_bindings(
 {
     transition ordered(bindings, 0) {
         false -> PROJ_ERR_NONCANONICAL_OPAQUE,
-        true -> resolve(bindings, observations, custody, results, 0)
+        true -> {
+            let status: u8 = validate_observations(bindings, observations, custody, 0);
+            transition status != PROJ_OK {
+                true -> status,
+                false -> {
+                    write_results(bindings, observations, results, 0);
+                    PROJ_OK
+                }
+            }
+        }
     }
 
     machine ordered(
@@ -699,14 +737,13 @@ public machine lookup_opaque_bindings(
         }
     }
 
-    machine resolve(
+    machine validate_observations(
         bindings: @[OpaqueBinding],
         observations: @[OpaqueValue],
         custody: @[u8],
-        results: @mutable [u64],
         index: u64
     ) -> u8
-        requires index <= observations.length, observations.length <= results.length
+        requires index <= observations.length
         terminates by observations.length - index
     {
         transition index < observations.length {
@@ -720,12 +757,34 @@ public machine lookup_opaque_bindings(
                         let binding: OpaqueBinding = bindings[handle - 1];
                         transition same_custody(binding.input, observed, custody) {
                             false -> PROJ_ERR_OPAQUE_CUSTODY_MISMATCH,
-                            true -> {
-                                results[index] = binding.value_slot;
-                                resolve(bindings, observations, custody, results, index + 1)
-                            }
+                            true -> validate_observations(bindings, observations, custody, index + 1)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    machine write_results(
+        bindings: @[OpaqueBinding],
+        observations: @[OpaqueValue],
+        results: @mutable [u64],
+        index: u64
+    )
+        requires index <= observations.length, observations.length <= results.length
+        terminates by observations.length - index
+    {
+        transition index < observations.length {
+            false -> {},
+            true -> {
+                let observed: OpaqueValue = observations[index];
+                let handle: u64 = binding_handle(bindings, observed);
+                transition handle > 0 && handle <= bindings.length {
+                    true -> {
+                        results[index] = bindings[handle - 1].value_slot;
+                        write_results(bindings, observations, results, index + 1)
+                    },
+                    false -> {}
                 }
             }
         }
