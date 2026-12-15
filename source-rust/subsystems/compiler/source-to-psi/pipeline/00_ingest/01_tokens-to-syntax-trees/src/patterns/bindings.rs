@@ -672,13 +672,7 @@ fn rewrite_block_statements(
                 }
             }
             StmtPlan::Dispatch(dispatch) => {
-                let new_dispatch =
-                    rewrite_dispatch_statement(syntax_trees, dispatch, visible.as_ref(), captures);
-                if new_dispatch != dispatch {
-                    syntax_trees
-                        .statements
-                        .replace_statement(statement, StatementNode::Dispatch(new_dispatch));
-                }
+                rewrite_dispatch_statement(syntax_trees, dispatch, visible.as_ref(), captures);
             }
         }
     }
@@ -753,72 +747,58 @@ fn rewrite_arm_pattern(
     changed
 }
 
+// The block owns the dispatch and its targets. Keep their handles stable
+// while rewriting the expressions they reference, just like local statements.
 fn rewrite_dispatch_statement(
-    syntax_trees: &mut SyntaxTrees,
-    dispatch: arena::Handle<syntax_trees::statement::TableDispatch>,
+    trees: &mut SyntaxTrees,
+    dispatch: Handle<syntax_trees::statement::TableDispatch>,
     fields: &[BoundField],
     captures: &mut SubjectCopies,
-) -> arena::Handle<syntax_trees::statement::TableDispatch> {
-    use syntax_trees::statement::{TransitionGuardNode, TransitionTargetNode};
-    let mut rewritten = syntax_trees.statements.dispatch(dispatch).clone();
-    let mut updated_subjects: Option<Vec<ExpressionHandle>> = None;
-    for offset in 0..rewritten.subjects.len() {
-        let original_subject = syntax_trees
-            .statements
-            .expression_handles(rewritten.subjects)[offset];
-        let rewritten_subject =
-            rewrite_expression(syntax_trees, original_subject, fields, captures);
-        if let Some(ref mut subjects) = updated_subjects {
-            subjects[offset] = rewritten_subject;
-        } else if rewritten_subject != original_subject {
-            let mut subjects = syntax_trees
-                .statements
-                .expression_handles(rewritten.subjects)
-                .to_vec();
-            subjects[offset] = rewritten_subject;
-            updated_subjects = Some(subjects);
+) {
+    use syntax_trees::statement::TransitionGuardNode;
+
+    let subjects = trees.statements.dispatch(dispatch).subjects;
+    for offset in 0..subjects.count() {
+        let original = trees.statements.expression_handles(subjects)[offset as usize];
+        let rewritten = rewrite_expression(trees, original, fields, captures);
+        if rewritten != original {
+            trees
+                .tables
+                .set_dispatch_subject(dispatch, offset, rewritten);
         }
     }
-    let mut dispatch_changed = updated_subjects.is_some();
-    if let Some(subjects) = updated_subjects {
-        rewritten.subjects = syntax_trees.statements.insert_expression_handles(subjects);
-    }
-    for arm in &mut rewritten.arms {
+
+    for arm_index in 0..trees.statements.dispatch(dispatch).arms.len() {
         let mut visible = Cow::Borrowed(fields);
-        for entry in &mut arm.patterns {
-            dispatch_changed |= rewrite_arm_pattern(
-                syntax_trees,
-                &mut entry.pattern,
-                fields,
-                &mut visible,
-                captures,
-            );
-        }
-        if let TransitionGuardNode::When(guard) = &mut arm.guard {
-            let updated = rewrite_expression(syntax_trees, *guard, visible.as_ref(), captures);
-            dispatch_changed |= updated != *guard;
-            *guard = updated;
-        }
-        let mut target = syntax_trees
-            .statements
-            .transition_target(arm.target)
-            .clone();
-        match &mut target {
-            TransitionTargetNode::Terminal => {}
-            TransitionTargetNode::Value(value) | TransitionTargetNode::Named(value) => {
-                let updated = rewrite_expression(syntax_trees, *value, visible.as_ref(), captures);
-                if updated != *value {
-                    *value = updated;
-                    dispatch_changed = true;
-                    arm.target = syntax_trees.statements.insert_transition_target(target);
-                }
+        let arm = &trees.statements.dispatch(dispatch).arms[arm_index];
+        let guard = arm.guard;
+        let target = arm.target;
+        for pattern_index in 0..arm.patterns.len() {
+            let mut pattern =
+                trees.statements.dispatch(dispatch).arms[arm_index].patterns[pattern_index].pattern;
+            if rewrite_arm_pattern(trees, &mut pattern, fields, &mut visible, captures) {
+                trees
+                    .statements
+                    .dispatch_arm_mut(dispatch, arm_index)
+                    .patterns[pattern_index]
+                    .pattern = pattern;
             }
         }
-    }
-    if dispatch_changed {
-        syntax_trees.statements.insert_dispatch(rewritten)
-    } else {
-        dispatch
+        if let TransitionGuardNode::When(condition) = guard {
+            let rewritten = rewrite_expression(trees, condition, visible.as_ref(), captures);
+            if rewritten != condition {
+                trees.statements.dispatch_arm_mut(dispatch, arm_index).guard =
+                    TransitionGuardNode::When(rewritten);
+            }
+        }
+        if let Some(value) = trees.statements.transition_target(target).expression() {
+            let rewritten = rewrite_expression(trees, value, visible.as_ref(), captures);
+            if rewritten != value {
+                trees
+                    .statements
+                    .set_transition_target_expression(target, rewritten);
+            }
+        }
     }
 }
 

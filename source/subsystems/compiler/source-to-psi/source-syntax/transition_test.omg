@@ -209,6 +209,30 @@ public machine test_bare_transition_binding_scopes_guard_and_target()
     check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
 }
 
+public machine test_nested_transition_captures_follow_rewritten_tuple_subjects()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { transition packet { selected -> { transition (selected, flag) { (0, _) -> selected, (first, second) if second -> first, (fallback, _) -> fallback } selected } } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let page: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(page.used.count == 2 && page.used.subjects == 3 && table.subject_count == 3);
+    check(page.items[0].subjects.start.arena_index == 2 && page.items[0].subjects.count == 2);
+    check(page.subjects[1].arena_index == 4 && page.subjects[2].arena_index == 5);
+    check(table.subjects[1].subject.arena_index == page.subjects[1].arena_index);
+    check(table.subjects[2].subject.arena_index == page.subjects[2].arena_index);
+    check_capture(table.nodes[3], 1u32);
+    check(page.patterns[1].capture.arena_index == 0 && page.patterns[2].capture.arena_index == 0);
+    check(page.patterns[3].capture.arena_index == 2 && page.patterns[4].capture.arena_index == 3);
+    check(page.patterns[5].capture.arena_index == 2 && page.patterns[6].capture.arena_index == 0);
+    check_capture(table.nodes[6], 1u32);
+    check_capture(table.nodes[11], 3u32);
+    check_capture(table.nodes[12], 2u32);
+    check_capture(table.nodes[15], 2u32);
+}
+
 public machine test_tuple_and_nested_transition_capture_identity()
     satisfies TransitionTests::run
     crashes? Trap
