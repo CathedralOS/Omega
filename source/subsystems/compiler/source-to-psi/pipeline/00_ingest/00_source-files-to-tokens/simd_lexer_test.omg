@@ -212,6 +212,24 @@ machine test_negative_twins(
         && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok && r4.overflow
 }
 
+machine simd_lexer_operator_lookahead_across_vectors(
+    _tokens: @mutable |lex|::TokenStream,
+    _kinds: @mutable [u8; 512],
+    _starts: @mutable [u32; 512],
+    _lengths: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+{
+    // Each operator starts in the last lane of a vector. The final range
+    // takes both following bytes from beyond the 64-byte chunk.
+    let source: [u8; 72] = "               ==              ..=             /*              ..=      ";
+    let masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@source[..], 0u64);
+    require_true((masks.operators.pairs & (1u64 <<% 15u64)) != 0u64);
+    require_true(masks.operators.triples == ((1u64 <<% 31u64) | (1u64 <<% 63u64)));
+    require_true(masks.operators.comments == (1u64 <<% 47u64));
+}
+
 machine simd_lexer_reuses_chunk_masks(
     _ts: @mutable |lex|::TokenStream,
     _kinds: @mutable [u8; 512],
