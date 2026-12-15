@@ -107,3 +107,19 @@ CARGO_PROFILE_TEST_OPT_LEVEL=0 timeout 800 mbx test -p native-compiler \
 Read the trace in order. Each measurement closes the preceding native probe.
 Use the printed sorted site list to decode masks. The final verified line
 belongs to publication. Ignore timing data.
+
+## Comparing equal-cost copy chains
+
+Two copies from the same source can keep that register live longer than a
+copy from the first destination. The local byte estimate can tie even when
+one version removes a physical move or avoids an alignment boundary.
+
+With graph probes enabled, set `OMEGA_GRAPH_FRONTIER=chain` to compare
+one additional image against the literal winner. Discovery considers
+locally rejected equal-byte proposals in nonzero blocks with up to four
+operations. It keeps the first matching region per machine in block and
+instruction order, capped at eight machines in numeric order. The candidate
+uses ordinary selection outside those regions. It must reduce text, file
+or occupied bytes in that priority order without growing text or file.
+Publication independently checks the selected image and decisions.
+A smaller image alone does not establish a runtime improvement.
