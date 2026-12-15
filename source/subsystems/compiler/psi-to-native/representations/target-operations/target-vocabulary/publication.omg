@@ -407,13 +407,38 @@ public machine site_lt(
     }
 }
 
-// Binary search for `(kind, id)` in a strictly sorted `PublicationSiteRow` slice.
+// Binary search for `(kind, id)` in a strictly sorted `PublicationSiteRow` slice; unsorted slices return none.
 public machine publication_site_ordinal(
     sites: @[PublicationSiteRow],
     kind: u8,
     id: u64
 ) -> OptU32 {
-    search(sites, 0u64, sites.length, kind, id, sites.length)
+    let ordered: bool = match sites.length <= 1u64 {
+        true -> true,
+        _ -> sites_strictly_ordered(sites, 1u64)
+    };
+    transition !ordered {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> search(sites, 0u64, sites.length, kind, id, sites.length)
+    }
+
+    machine sites_strictly_ordered(
+        sites: @[PublicationSiteRow],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= sites.length
+        terminates by sites.length - i
+    {
+        transition i < sites.length {
+            true -> {
+                transition site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, sites[i].kind, sites[i].id) {
+                    false -> false,
+                    _ -> sites_strictly_ordered(sites, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
 
     machine search(
         sites: @[PublicationSiteRow],

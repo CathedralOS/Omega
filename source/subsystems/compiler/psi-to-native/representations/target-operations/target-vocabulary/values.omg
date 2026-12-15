@@ -157,16 +157,18 @@ public machine origin_storage_envelope(
     origin: TargetReferenceOrigin,
     proj_pool: @[ReferenceOriginProjection]
 ) -> StorageEnvelopeResult {
+    let invalid_env: StorageEnvelopeResult = StorageEnvelopeResult {
+        some: false,
+        root: 0u64,
+        prefix_start: 0u64,
+        prefix_len: 0u64,
+        exact: false,
+        indirect: false
+    };
     let rp: OptPlaceId = origin_base_root_place(origin.base);
-    transition !rp.some {
-        true -> StorageEnvelopeResult {
-                some: false,
-                root: 0u64,
-                prefix_start: 0u64,
-                prefix_len: 0u64,
-                exact: false,
-                indirect: false
-            },
+    let extent_ok: bool = origin.extent == EXTENT_PROJECTED || origin.extent == EXTENT_WITHIN_REGION;
+    transition !rp.some || !extent_ok {
+        true -> invalid_env,
         _ -> {
             transition origin.base.kind == REF_BASE_INCOMING_CONTENTS {
                 true ->
@@ -187,38 +189,48 @@ public machine origin_storage_envelope(
                                 true -> {
                                     let p_end: u64 = p_start + p_len;
                                     let path: @[ReferenceOriginProjection] = @proj_pool[p_start..p_end];
-                                    let leading: u64 = count_leading_exact(path, 0u64);
-                                    let has_ref: bool = contains_referent(path, 0u64);
-                                    StorageEnvelopeResult {
-                                        some: true,
-                                        root: rp.place,
-                                        prefix_start: p_start,
-                                        prefix_len: leading,
-                                        exact: leading == p_len,
-                                        indirect: has_ref
+                                    transition !all_projections_valid(path, 0u64) {
+                                        true -> invalid_env,
+                                        _ -> {
+                                            let leading: u64 = count_leading_exact(path, 0u64);
+                                            let has_ref: bool = contains_referent(path, 0u64);
+                                            StorageEnvelopeResult {
+                                                some: true,
+                                                root: rp.place,
+                                                prefix_start: p_start,
+                                                prefix_len: leading,
+                                                exact: leading == p_len,
+                                                indirect: has_ref
+                                            }
+                                        }
                                     }
                                 },
-                                _ -> StorageEnvelopeResult {
-                                        some: false,
-                                        root: 0u64,
-                                        prefix_start: 0u64,
-                                        prefix_len: 0u64,
-                                        exact: false,
-                                        indirect: false
-                                    }
+                                _ -> invalid_env
                             }
                         },
-                        _ -> StorageEnvelopeResult {
-                                some: false,
-                                root: 0u64,
-                                prefix_start: 0u64,
-                                prefix_len: 0u64,
-                                exact: false,
-                                indirect: false
-                            }
+                        _ -> invalid_env
                     }
                 }
             }
+        }
+    }
+
+    machine all_projections_valid(
+        path: @[ReferenceOriginProjection],
+        i: u64
+    ) -> bool
+        requires i <= path.length
+        terminates by path.length - i
+    {
+        transition i < path.length {
+            true -> {
+                let k: u8 = path[i].kind;
+                transition k <= PROJ_EXACT_REFERENT || k == PROJ_ELEMENT {
+                    false -> false,
+                    _ -> all_projections_valid(path, i + 1u64)
+                }
+            },
+            _ -> true
         }
     }
 
@@ -293,8 +305,8 @@ public machine origin_has_exact_path(
     {
         transition i < path.length {
             true -> {
-                transition path[i].kind == PROJ_ELEMENT {
-                    true -> false,
+                transition path[i].kind <= PROJ_EXACT_REFERENT {
+                    false -> false,
                     _ -> all_exact(path, i + 1u64)
                 }
             },
@@ -314,19 +326,24 @@ public machine reference_root_contains_place(
             root.root_place == place
         },
         _ -> {
-            let s_start: u64 = root.slice_start;
-            let s_len: u64 = root.slice_len;
-            transition s_start <= alternatives.length {
-                true -> {
-                    transition s_len <= alternatives.length - s_start {
+            transition root.kind != ROOT_ALTERNATIVES {
+                true -> false,
+                _ -> {
+                    let s_start: u64 = root.slice_start;
+                    let s_len: u64 = root.slice_len;
+                    transition s_start <= alternatives.length {
                         true -> {
-                            let s_end: u64 = s_start + s_len;
-                            scan_origins(@alternatives[s_start..s_end], place, 0u64)
+                            transition s_len <= alternatives.length - s_start {
+                                true -> {
+                                    let s_end: u64 = s_start + s_len;
+                                    scan_origins(@alternatives[s_start..s_end], place, 0u64)
+                                },
+                                _ -> false
+                            }
                         },
                         _ -> false
                     }
-                },
-                _ -> false
+                }
             }
         }
     }
