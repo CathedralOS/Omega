@@ -57,6 +57,8 @@ public const REFUSAL_INVALID_HANDLE: u8 = 6u8;
 public const REFUSAL_DEPTH_LIMIT: u8 = 7u8;
 public const REFUSAL_BINDING_NAME_CONFLICT: u8 = 8u8;
 public const REFUSAL_DUPLICATE_PARAMETER: u8 = 9u8;
+public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = 10u8;
+public const REFUSAL_DUPLICATE_MEMBER: u8 = 11u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -74,6 +76,13 @@ public data ResolveRefusal [copy] {
     related_symbol: u32;
 }
 
+public data MembershipDomain [copy] {
+    symbol: u32;
+    owner_name: u32;
+    leaf_name: u32;
+    generic: bool;
+}
+
 public data ResolvedSyntaxSideTable {
     names: NamePool;
     symbol_count: u32;
@@ -82,6 +91,10 @@ public data ResolvedSyntaxSideTable {
     symbol_name: [u32; MAX_SYMBOLS];
     symbol_is_public: [bool; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
+    // Authored domains only. Constraint seeds are not membership targets.
+    domain_count: u64;
+    domains: [MembershipDomain; MAX_SYMBOLS];
+    alias_target_name: [u32; MAX_SYMBOLS];
     type_syms: [u32; MAX_TYPE_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
     refusal: ResolveRefusal;
@@ -559,6 +572,7 @@ public machine insert_symbol_raw(
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_decl_index[slot] = decl_index;
+            resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;
             (slot + 1u64) as u32
         }
@@ -580,6 +594,7 @@ public machine init_side_table(
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.symbol_count = 0u32;
+    resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {
         kind: REFUSAL_NONE,
         span_start: 0u64,

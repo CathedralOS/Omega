@@ -88,6 +88,106 @@ public machine test_domain_carriers_and_indices_resolve_in_their_own_scope()
     require_ok(selected_p != |envelope|::STAGE02_SYMBOL_NONE && selects(@workspace.resolved.type_syms[..], selected_p, 0u64));
 }
 
+// In these single-expression bodies the subject is slot 0 and membership is slot 1.
+public machine test_membership_selects_the_variant_through_forward_aliases()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
+    let source: @[u8] = "data A { case One(value: u8); case Two; } machine f(x: A) -> bool { x in A::One }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let carrier: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
+    let one: u32 = |envelope|::resolved_lookup_symbol(@workspace, carrier, "One", |envelope|::STAGE02_NS_VALUE);
+    require_ok(one != 0 && workspace.resolved.expr_syms[1] == one);
+    let forward: @[u8] = "machine f(x: Alias) -> bool { x in Alias::One } data Alias = Next; data Next = A<u8>; data A<T> { case One(value: T); }";
+    require_ok(|envelope|::parse_and_resolve_text(forward, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let target: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
+    let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, target, "One", |envelope|::STAGE02_NS_VALUE);
+    require_ok(selected != 0 && workspace.resolved.expr_syms[1] == selected);
+    let external: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in |m|::A::One }";
+    require_ok(|envelope|::parse_and_resolve_text(external, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
+}
+
+public machine test_membership_selects_only_a_unique_visible_domain()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
+    let source: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool { x in A :: Point }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let point: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A::Point", |envelope|::STAGE02_NS_DOMAIN);
+    require_ok(point != 0 && workspace.resolved.expr_syms[1] == point);
+    let overloaded: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool { x in Point }";
+    require_ok(|envelope|::parse_and_resolve_text(overloaded, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
+    let bare: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool { x in Point }";
+    require_ok(|envelope|::parse_and_resolve_text(bare, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let unique: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A::Point", |envelope|::STAGE02_NS_DOMAIN);
+    require_ok(unique != 0 && workspace.resolved.expr_syms[1] == unique);
+    let generic: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in u32::Selected::<u8> }";
+    require_ok(|envelope|::parse_and_resolve_text(generic, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Selected", |envelope|::STAGE02_NS_DOMAIN);
+    require_ok(selected != 0 && workspace.resolved.expr_syms[1] == selected);
+    let field: @[u8] = "data A { value: u8; } machine f(x: A) -> bool { x in A::value }";
+    require_ok(|envelope|::parse_and_resolve_text(field, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
+}
+
+public machine test_membership_rejects_duplicate_members()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let attached: @[u8] = "data A { case One; } domain A::One;";
+    match |envelope|::parse_and_resolve_text(attached, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_MEMBER);
+            require_ok(refusal.span_start == 31 && refusal.span_end == 34);
+        },
+        _ -> require_ok(false)
+    };
+    let earlier: @[u8] = "domain A::One; data A { case One; }";
+    match |envelope|::parse_and_resolve_text(earlier, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_MEMBER);
+            require_ok(refusal.span_start == 29 && refusal.span_end == 32);
+        },
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_membership_checks_the_operand_indices_and_ambiguity()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let subject: @[u8] = "domain<T, P> T::Selected<P>; machine f() -> bool { missing in Selected::<u8> }";
+    match |envelope|::parse_and_resolve_text(subject, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
+        _ -> require_ok(false)
+    };
+    let index: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected::<Unknown> }";
+    match |envelope|::parse_and_resolve_text(index, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
+        _ -> require_ok(false)
+    };
+    let source: @[u8] = "data A { case One; } domain<T> T::One; machine f(x: A) -> bool { x in A :: One::<u8> }";
+    match |envelope|::parse_and_resolve_text(source, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_AMBIGUOUS_MEMBERSHIP);
+            require_ok(refusal.span_start == 70 && refusal.span_end == 78);
+            let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
+            let owner: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
+            require_ok(refusal.existing_symbol == |envelope|::resolved_lookup_symbol(@workspace, root, "One", |envelope|::STAGE02_NS_DOMAIN));
+            require_ok(refusal.related_symbol == |envelope|::resolved_lookup_symbol(@workspace, owner, "One", |envelope|::STAGE02_NS_VALUE));
+        },
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_domain_constraints_require_the_complete_domain_name()
     satisfies ResolvePipelineTests::run
     crashes? Trap
