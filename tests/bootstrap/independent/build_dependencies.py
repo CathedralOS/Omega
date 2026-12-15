@@ -259,6 +259,19 @@ def deployments():
                                 left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
     yield 'wide-capture-retained-import', wire, roots, 42
 
+    # Demand all 604 files. The two constant files exhaust the pooled
+    # expression table. The last supplier must still load by its original
+    # ordinal after every intervening subject file has retained its syntax.
+    subject = [(0, f'const local_{i}: u8 = 7;'.encode()) for i in range(598)]
+    subject_paths = [f'local_{i}.omg' for i in range(len(subject))]
+    for name, value in [('retained-product-files', b'42'), ('retained-product-files-invalid', b'true')]:
+        leaf = b'public machine value()->u8 {' + value + b'}'
+        wire, roots, rows = with_extra(bulk + subject + [(1, leaf)],
+                                       ['constants_a.omg', 'constants_b.omg', *subject_paths, 'late.omg'],
+                                       left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
+        expected = 42 if value == b'42' else b'\0' + struct.pack('<II', 1, rows[-1][1] + leaf.index(value))
+        yield name, wire, roots, expected
+
     wire, roots, _ = with_extra(capture, paths, registrations=left,
                                 left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
     arena_size, = struct.unpack_from('<I', wire, 32)

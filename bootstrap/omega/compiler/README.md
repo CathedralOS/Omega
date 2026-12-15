@@ -660,9 +660,9 @@ the complete independently supplied deployment byte for byte. A matched
 v2 deployment can describe up to 16,384 Product and Build files combined,
 including at most 2,048 Build files.
 The compiler preserves their source ordinals for package resolution,
-absolute diagnostic coordinates and Build selections. Only demanded
-files receive a slot in the per-file syntax cache, which retains at most
-512 parser states. Guest-only inputs retain their 512 Product-row limit.
+absolute diagnostic coordinates and Build selections. The per-file syntax
+cache has room for every Product descriptor. Only demanded files receive
+a slot. Guest-only inputs retain their 512 Product-row limit.
 Package roles distinguish ordinary packages from the explicitly
 trusted core and standard library; spelling alone grants no such role. The
 selected entry is a source-unit ordinal and name span. This internal input
