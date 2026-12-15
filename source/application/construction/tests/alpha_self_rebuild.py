@@ -1555,6 +1555,34 @@ def check_resolution(
         assert run_alpha_native(tapes[0]) == (value, b""), case
 
 
+def verify_ordered_returns(native: Path, rebuilt: Path) -> None:
+    for bits in (32, 64):
+        maximum = (1 << bits) - 1
+        for clause, expression, expected in (
+            ("x<y", "x+1", 3), ("y>x", "x+1", 3), ("x>y", "y+1", 3),
+            ("x<=y", "x+1", None), ("y>=x", "x+1", None),
+            ("x<y", "x+2", None), ("x<y", "y+1", None), ("x<y", "1+x", None),
+            ("x<y", "y-1", 3), ("x<=y", "y-1", None), ("x<y", "x-1", None),
+            ("x<y", "y-2", None), ("x<=y", "y-x", 2), ("x>=y", "x-y", 2),
+            ("x<y", "x-y", None), ("x<y", "x+y", None), ("x<y", "x*y", None),
+            ("x<y", "x*2", None), ("x<y", "x*0", 0), ("x<y", "1*x", 2),
+            ("x<=y", "x-0", 2), ("x<y", "0+x", 2), ("x<y", "42-y", None),
+            ("x<y", f"{maximum}-y", maximum - 4), ("x<y", "x as u8", None),
+        ):
+            result = "u8" if " as " in expression else f"u{bits}"
+            args = "4,2" if clause.startswith("x>") else "2,4"
+            source = (
+                f"machine step(x:u{bits},y:u{bits})->{result} requires {clause} {{ {expression} }} "
+                f"machine main()->u8 {{ let n:{result}=step({args}); "
+                f"transition n == {expected or 0} {{ true -> 42, _ -> 7 }} }}"
+            )
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            if expected is None:
+                check_resolution(native, rebuilt, packet, 247, None, source)
+            else:
+                check_resolution(native, rebuilt, packet, 0, 42, source)
+
+
 def verify_byte_casts(native: Path, rebuilt: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/boolean_integer_casts"
     packet = next(packet for name, packet, _, _ in fixture_rows(directory) if name == "unproved")
@@ -1576,9 +1604,14 @@ def verify_byte_casts(native: Path, rebuilt: Path) -> None:
 
 
 def verify_word_returns(native: Path, rebuilt: Path) -> None:
+    verify_ordered_returns(native, rebuilt)
     verify_byte_casts(native, rebuilt)
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     for suite, names in (
+        ("parameter_order", {
+            "order-u32-successor", "order-u32-successor-inclusive",
+            "order-u32-successor-wrong-base", "order-u32-successor-two",
+        }),
         ("exact_wide_arithmetic", {
             "bounded-product", "bounded-left-scale", "bounded-right-scale",
             "declared-upper-bound", "declared-lower-bound", "addition-ordinary",
