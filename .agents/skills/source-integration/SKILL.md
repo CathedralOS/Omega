@@ -238,3 +238,11 @@ their history. In [host requests](https://github.com/CathedralOS/Omega/pull/1700
 the checked-request test and publisher moved out in 74f9ad7ff97 while
 the dependency on the whole Psi package remained. Vary one edge, preserve
 the registered groups, then rerun the unfiltered package and its consumer.
+
+For a recursion refusal outside a terminal position, inspect the recursive
+call's enclosing expression and any trailing semicolon. In the Build
+collectors, `append(...) && scan(...)` failed even with a decreasing index.
+Branch on the append result and return the recursive call directly from
+the success arm. A final `fill(...);` in a test helper also leaves an
+implicit return after the call. Check the collector package before starting
+the full source driver and retain both exact-capacity and overflow cases.

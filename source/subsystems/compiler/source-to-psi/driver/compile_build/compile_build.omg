@@ -22,6 +22,8 @@ public const BUILD_PROVIDER_UNSELECTED_TARGET: u8 = 2u8;
 public const BUILD_INVOCATION_OK: u8 = 0u8;
 public const BUILD_INVOCATION_MISSING_ENTRY_SPAN: u8 = 1u8;
 
+public const BUILD_INVOCATION_CAPACITY: u8 = 2u8;
+
 public const MAX_BUILD_ITEMS: u64 = 16u64;
 
 public data BuildSelectedFile [copy] {
@@ -38,7 +40,27 @@ public data BuildProviderChoice [copy] {
 
 public data BuildIdList [copy] {
     count: u64;
-    ids: [u64; 16];
+    ids: [u64; MAX_BUILD_ITEMS];
+}
+
+machine append_build_id(
+    output: @mutable BuildIdList,
+    identifier: u64
+) -> bool
+    reaches none
+{
+    match output.count < MAX_BUILD_ITEMS {
+        true -> {
+            let slot: u64 = output.count;
+            output.ids[slot] = identifier;
+            output.count = slot + 1;
+            true
+        },
+        false -> {
+            output.count = 0;
+            false
+        }
+    }
 }
 
 // Mirrors `BuildStageSource::request` subject-file filtering:
@@ -48,7 +70,7 @@ public machine collect_build_subject_files(
     entry_source_id: u64,
     check_entry_file: bool,
     output: @mutable BuildIdList
-)
+) -> bool
     reaches none
 {
     output.count = 0u64;
@@ -60,28 +82,22 @@ public machine collect_build_subject_files(
         entry_source_id: u64,
         check_entry_file: bool,
         output: @mutable BuildIdList
-    )
+    ) -> bool
         reaches none
         requires file_index <= selected_files.length
         terminates by selected_files.length - file_index
     {
         match file_index == selected_files.length {
-            true -> {
-            },
+            true -> true,
             false -> {
                 let file: BuildSelectedFile = selected_files[file_index];
                 let matches_entry: bool = file.origin == BUILD_ORIGIN_USER && check_entry_file && file.source_id == entry_source_id;
                 let matches_prelude: bool = file.origin == BUILD_ORIGIN_TOOLCHAIN && file.is_build_prelude;
-                match file.dependency_scope == BUILD_SCOPE_BUILD && (matches_entry || matches_prelude) && output.count < MAX_BUILD_ITEMS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.ids[write_index] = file.source_id;
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {
-                    }
-                };
-                scan(selected_files, file_index + 1u64, entry_source_id, check_entry_file, output)
+                let selected: bool = file.dependency_scope == BUILD_SCOPE_BUILD && (matches_entry || matches_prelude);
+                match (!selected || append_build_id(output, file.source_id)) {
+                    false -> false,
+                    true -> scan(selected_files, file_index + 1u64, entry_source_id, check_entry_file, output)
+                }
             }
         }
     }
@@ -93,12 +109,11 @@ public machine collect_build_provider_conformances(
     overrides: @[BuildProviderChoice],
     defaults: @[BuildProviderChoice],
     output: @mutable BuildIdList
-)
+) -> bool
     reaches none
 {
     output.count = 0u64;
-    push_overrides(overrides, 0u64, output);
-    push_non_overridden_defaults(overrides, defaults, 0u64, output)
+    push_overrides(overrides, 0u64, output) && push_non_overridden_defaults(overrides, defaults, 0u64, output)
 
     machine overrides_contain_subject(
         overrides: @[BuildProviderChoice],
@@ -123,25 +138,18 @@ public machine collect_build_provider_conformances(
         overrides: @[BuildProviderChoice],
         override_index: u64,
         output: @mutable BuildIdList
-    )
+    ) -> bool
         reaches none
         requires override_index <= overrides.length
         terminates by overrides.length - override_index
     {
         match override_index == overrides.length {
-            true -> {
-            },
+            true -> true,
             false -> {
-                match output.count < MAX_BUILD_ITEMS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.ids[write_index] = overrides[override_index].provider_symbol_id;
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {
-                    }
-                };
-                push_overrides(overrides, override_index + 1u64, output)
+                match append_build_id(output, overrides[override_index].provider_symbol_id) {
+                    false -> false,
+                    true -> push_overrides(overrides, override_index + 1u64, output)
+                }
             }
         }
     }
@@ -151,27 +159,20 @@ public machine collect_build_provider_conformances(
         defaults: @[BuildProviderChoice],
         default_index: u64,
         output: @mutable BuildIdList
-    )
+    ) -> bool
         reaches none
         requires default_index <= defaults.length
         terminates by defaults.length - default_index
     {
         match default_index == defaults.length {
-            true -> {
-            },
+            true -> true,
             false -> {
                 let choice: BuildProviderChoice = defaults[default_index];
                 let overridden: bool = overrides.length > 0u64 && overrides_contain_subject(overrides, 0u64, choice.subject_id);
-                match !overridden && output.count < MAX_BUILD_ITEMS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.ids[write_index] = choice.provider_symbol_id;
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {
-                    }
-                };
-                push_non_overridden_defaults(overrides, defaults, default_index + 1u64, output)
+                match (overridden || append_build_id(output, choice.provider_symbol_id)) {
+                    false -> false,
+                    true -> push_non_overridden_defaults(overrides, defaults, default_index + 1u64, output)
+                }
             }
         }
     }
@@ -187,8 +188,7 @@ public machine canonicalize_frontier_build_sources(
 {
     output.count = 0u64;
     match raw_sources.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         false ->
             match raw_sources.length == 1u64 {
                 true -> {
@@ -265,8 +265,7 @@ public machine canonicalize_frontier_build_sources(
         terminates by total_count - read_index
     {
         match read_index == total_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let current: u64 = sorted.ids[read_index];
                 let should_keep: bool = match output.count == 0u64 {
@@ -283,8 +282,7 @@ public machine canonicalize_frontier_build_sources(
                         output.ids[write_index] = current;
                         output.count = write_index + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 dedup_sorted(sorted, read_index + 1u64, total_count, output)
             }
@@ -308,9 +306,10 @@ public machine collect_build_invocation_roots(
         false -> {
             output.ids[0u64] = entry_symbol_id;
             output.count = 1u64;
-            append_ids(override_providers, 0u64, output);
-            append_ids(default_providers, 0u64, output);
-            BUILD_INVOCATION_OK
+            match append_ids(override_providers, 0u64, output) && append_ids(default_providers, 0u64, output) {
+                true -> BUILD_INVOCATION_OK,
+                false -> BUILD_INVOCATION_CAPACITY
+            }
         }
     }
 
@@ -318,25 +317,18 @@ public machine collect_build_invocation_roots(
         ids: @[u64],
         id_index: u64,
         output: @mutable BuildIdList
-    )
+    ) -> bool
         reaches none
         requires id_index <= ids.length
         terminates by ids.length - id_index
     {
         match id_index == ids.length {
-            true -> {
-            },
+            true -> true,
             false -> {
-                match output.count < MAX_BUILD_ITEMS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.ids[write_index] = ids[id_index];
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {
-                    }
-                };
-                append_ids(ids, id_index + 1u64, output)
+                match append_build_id(output, ids[id_index]) {
+                    false -> false,
+                    true -> append_ids(ids, id_index + 1u64, output)
+                }
             }
         }
     }
