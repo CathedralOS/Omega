@@ -262,8 +262,7 @@ public machine validate_contiguous_pieces(
                 sorted[pos] = sorted[pos - 1u64];
                 shift_right(sorted, slot, pos - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -283,8 +282,7 @@ public machine validate_contiguous_pieces(
                 sorted[slot] = p;
                 insert_all(sorted, pieces, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -302,7 +300,8 @@ public machine validate_contiguous_pieces(
             true -> {
                 let p: ValuePiece = sorted[i];
                 let sz: u32 = p.byte_size as u32;
-                match p.value_byte_offset != end {
+                let width_ok: bool = p.byte_size == 1u8 || p.byte_size == 2u8 || p.byte_size == 4u8 || p.byte_size == 8u8;
+                match p.loc_kind > LOC_STACK || !width_ok || p.value_byte_offset != end {
                     true -> BRIDGE_ERR_UNSUPPORTED,
                     _ ->
                         match sz > 4294967295u32 - end {
@@ -428,7 +427,7 @@ public machine returning_job_homes_fit(
     length: u64
 ) -> bool {
     let align_u64: u64 = homes.alignment as u64;
-    match base == 0u64 || align_u64 == 0u64 {
+    match homes.status != BRIDGE_OK || base == 0u64 || align_u64 == 0u64 || !is_pow2_u16(homes.alignment) {
         true -> false,
         _ -> (base % align_u64) == 0u64 && (homes.byte_size as u64) <= length && length <= 18446744073709551615u64 - base
     }
