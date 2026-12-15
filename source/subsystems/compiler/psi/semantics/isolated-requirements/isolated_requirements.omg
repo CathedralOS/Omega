@@ -104,25 +104,41 @@ public data InlineFieldRow [copy] {
     is_numeric_or_owned_bytes: bool;
 }
 
+data InlinePrefixResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine segment_kind_is_valid(
+    kind: u8
+) -> bool {
+    kind == SEG_FIELD || kind == SEG_INDEX || kind == SEG_REFERENT
+}
+
+machine access_kind_is_valid(
+    access: u8
+) -> bool {
+    access == ACCESS_OWNED || access == ACCESS_SHARED || access == ACCESS_MUTABLE
+}
+
 machine inline_prefix_len_loop(
     segs: @[PathSeg],
-    start: u64,
-    len: u64,
     off: u64
-) -> u64
-    requires off <= len
-    terminates by len - off
+) -> InlinePrefixResult
+    requires off <= segs.length
+    ensures result.len <= segs.length
+    terminates by segs.length - off
 {
-    match off < len {
-        false -> off,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < segs.length {
-                false -> off,
+    match off == segs.length {
+        true -> InlinePrefixResult { ok: true, len: off },
+        false -> {
+            let k: u8 = segs[off].kind;
+            match segment_kind_is_valid(k) {
+                false -> InlinePrefixResult { ok: false, len: 0u64 },
                 true ->
-                    match segs[idx].kind == SEG_REFERENT {
-                        true -> off,
-                        false -> inline_prefix_len_loop(segs, start, len, off + 1u64)
+                    match k == SEG_REFERENT {
+                        true -> InlinePrefixResult { ok: true, len: off },
+                        false -> inline_prefix_len_loop(segs, off + 1u64)
                     }
             }
         }
@@ -130,31 +146,25 @@ machine inline_prefix_len_loop(
 }
 
 machine paths_overlap_loop(
-    segs: @[PathSeg],
-    a_start: u64,
-    a_len: u64,
-    b_start: u64,
-    b_len: u64,
+    a_segs: @[PathSeg],
+    b_segs: @[PathSeg],
     off: u64
 ) -> bool
-    requires off <= a_len
-    terminates by a_len - off
+    requires off <= a_segs.length
+    terminates by a_segs.length - off
 {
-    match off < a_len && off < b_len {
+    match off < a_segs.length && off < b_segs.length {
         false -> true,
         true -> {
-            let ai: u64 = a_start +% off;
-            let bi: u64 = b_start +% off;
-            match ai < segs.length && bi < segs.length {
+            let sa: PathSeg = a_segs[off];
+            let sb: PathSeg = b_segs[off];
+            match segment_kind_is_valid(sa.kind) && segment_kind_is_valid(sb.kind) {
                 false -> true,
-                true -> {
-                    let sa: PathSeg = segs[ai];
-                    let sb: PathSeg = segs[bi];
+                true ->
                     match sa.kind == sb.kind && sa.id == sb.id {
                         false -> false,
-                        true -> paths_overlap_loop(segs, a_start, a_len, b_start, b_len, off + 1u64)
+                        true -> paths_overlap_loop(a_segs, b_segs, off + 1u64)
                     }
-                }
             }
         }
     }
@@ -167,7 +177,10 @@ public machine storage_paths_may_overlap(
     b_start: u64,
     b_len: u64
 ) -> bool {
-    paths_overlap_loop(segs, a_start, a_len, b_start, b_len, 0u64)
+    match a_start > segs.length || a_len > segs.length - a_start || b_start > segs.length || b_len > segs.length - b_start {
+        true -> true,
+        false -> paths_overlap_loop(@segs[a_start..a_start + a_len], @segs[b_start..b_start + b_len], 0u64)
+    }
 }
 
 machine lower_bound_governed(
@@ -233,17 +246,25 @@ public machine is_separate_from_governed(
     use_start: u64,
     use_len: u64
 ) -> bool {
-    let start: u64 = lower_bound_governed(governed, place, 0u64, governed.length);
-    match start < governed.length {
-        false -> true,
-        true ->
-            match governed[start].place == place {
-                false -> true,
+    match use_start > segs.length || use_len > segs.length - use_start {
+        true -> false,
+        false -> {
+            let prefix: InlinePrefixResult = inline_prefix_len_loop(@segs[use_start..use_start + use_len], 0u64);
+            match prefix.ok {
+                false -> false,
                 true -> {
-                    let inline_len: u64 = inline_prefix_len_loop(segs, use_start, use_len, 0u64);
-                    separate_from_place_loop(governed, segs, place, use_start, inline_len, start)
+                    let start: u64 = lower_bound_governed(governed, place, 0u64, governed.length);
+                    match start < governed.length {
+                        false -> true,
+                        true ->
+                            match governed[start].place == place {
+                                false -> true,
+                                true -> separate_from_place_loop(governed, segs, place, use_start, prefix.len, start)
+                            }
+                    }
                 }
             }
+        }
     }
 }
 
@@ -313,32 +334,24 @@ machine bsearch_reach(
 
 machine check_args_separate_loop(
     formals: @[FormalParamInfo],
-    f_start: u64,
     args: @[CallArgInfo],
-    a_start: u64,
-    len: u64,
     governed: @[GovernedPath],
     segs: @[PathSeg],
     off: u64
 ) -> bool
-    requires off <= len
-    terminates by len - off
+    requires formals.length == args.length
+    requires off <= formals.length
+    terminates by formals.length - off
 {
-    match off < len {
-        false -> true,
-        true -> {
-            let fi: u64 = f_start +% off;
-            let ai: u64 = a_start +% off;
-            match fi < formals.length && ai < args.length {
+    match off == formals.length {
+        true -> true,
+        false -> {
+            let f: FormalParamInfo = formals[off];
+            let a: CallArgInfo = args[off];
+            match access_kind_is_valid(f.access) && f.access == a.access && !f.is_governed
+                    && is_separate_from_governed(governed, segs, a.place, a.seg_start, a.seg_len) {
                 false -> false,
-                true -> {
-                    let f: FormalParamInfo = formals[fi];
-                    let a: CallArgInfo = args[ai];
-                    match f.access == a.access && !f.is_governed && is_separate_from_governed(governed, segs, a.place, a.seg_start, a.seg_len) {
-                        false -> false,
-                        true -> check_args_separate_loop(formals, f_start, args, a_start, len, governed, segs, off + 1u64)
-                    }
-                }
+                true -> check_args_separate_loop(formals, args, governed, segs, off + 1u64)
             }
         }
     }
@@ -362,9 +375,18 @@ public machine check_abstract_call_candidate(
 ) -> bool {
     let origin: StaticReachRow = StaticReachRow { owner: owner_id, parameter: param_id, requirement: req.id };
     match bsearch_reach(bindings, origin, 0u64, bindings.length) && !has_required_contract && !req.has_blocks && !req.has_attachment && !has_realizations
-            && !has_scalar_args && !req.has_scalar_params && req.is_closed && !req.has_membership_requires && req.struct_params_len == args_len {
+            && !has_scalar_args && !req.has_scalar_params && req.is_closed && !req.has_membership_requires && req.struct_params_len == args_len
+            && req.struct_params_start <= formals.length && args_len <= formals.length - req.struct_params_start
+            && args_start <= args.length && args_len <= args.length - args_start {
         false -> false,
-        true -> check_args_separate_loop(formals, req.struct_params_start, args, args_start, args_len, governed, segs, 0u64)
+        true ->
+            check_args_separate_loop(
+                @formals[req.struct_params_start..req.struct_params_start + args_len],
+                @args[args_start..args_start + args_len],
+                governed,
+                segs,
+                0u64
+            )
     }
 }
 
