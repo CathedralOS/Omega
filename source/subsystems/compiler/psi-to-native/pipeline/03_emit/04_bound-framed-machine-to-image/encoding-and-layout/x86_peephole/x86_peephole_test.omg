@@ -171,3 +171,95 @@ public machine test_fail_closed_x86_peephole()
     assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_mem[..]));
     assert_true(!|xp|::match_conditional_self_move64(@non_cmov[..]));
 }
+
+machine make_row(
+    len: u8,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8,
+    is_vex_simd: bool
+) -> |xp|::PeepholeSpanRow {
+    mutable bytes: [u8; 16];
+    bytes[0u64] = b0;
+    bytes[1u64] = b1;
+    bytes[2u64] = b2;
+    bytes[3u64] = b3;
+    bytes[4u64] = b4;
+    bytes[5u64] = b5;
+    |xp|::PeepholeSpanRow { len: len, bytes: bytes, is_vex_simd: is_vex_simd }
+}
+
+public machine test_avx_stack_lane_forwarding_and_split_reload()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. Direct forwarding (#17400) + disjoint destination copy (#17461):
+    //   lea rax, [rsp+0x20]         (48 8d 44 24 20)
+    //   lea rcx, [rsp+0x60]         (48 8d 4c 24 60)   -- disjoint [0x60..0x80) vs [0x20..0x60)
+    //   vmovups [rsp+0x20], xmm1    (c5 f8 11 4c 24 20)
+    //   vmovups [rsp+0x30], xmm2    (c5 f8 11 54 24 30)
+    //   vmovups [rsp+0x40], xmm3    (c5 f8 11 5c 24 40)
+    //   vmovups [rsp+0x50], xmm4    (c5 f8 11 64 24 50)
+    //   vmovups ymm5, [rax+0x00]    (c5 fc 10 28)       -> vinsertf128 ymm5, ymm1, xmm2, 1
+    //   vmovups [rcx+0x00], ymm5    (c5 fc 11 29)       -- disjoint wide store!
+    //   vmovups ymm6, [rax+0x20]    (c5 fc 10 70 20)    -> vinsertf128 ymm6, ymm3, xmm4, 1
+    mutable rows: [|xp|::PeepholeSpanRow; 9] = [
+        make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 0x60u8, 0u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x5cu8, 0x24u8, 0x40u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x64u8, 0x24u8, 0x50u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x10u8, 0x28u8, 0u8, 0u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x29u8, 0u8, 0u8, false),
+        make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
+    ];
+    assert_true(|xp|::forward_stack_lanes_window(@mutable rows[..]));
+    let exp1: |xp|::EncodedInsn16 = |xp|::encode_vinsertf128_reg(5u8, 1u8, 2u8);
+    let exp2: |xp|::EncodedInsn16 = |xp|::encode_vinsertf128_reg(6u8, 3u8, 4u8);
+    assert_true(rows[6u64].len == 6u8 && rows[6u64].bytes[0u64] == exp1.bytes[0u64] && rows[6u64].bytes[3u64] == 0x18u8 && rows[6u64].bytes[4u64] == exp1.bytes[4u64]
+        && rows[6u64].bytes[5u64] == 1u8);
+    assert_true(rows[8u64].len == 6u8 && rows[8u64].bytes[3u64] == 0x18u8 && rows[8u64].bytes[4u64] == exp2.bytes[4u64] && rows[8u64].bytes[5u64] == 1u8);
+
+    // 2. Potentially aliasing unknown-base store splits second reload into 16B VMOVUPS + VINSERTF128 (#17499):
+    //   vmovups [rdx], ymm5 (c5 fc 11 2a) -- unknown base rdx sets may_alias=true
+    //   vmovups ymm6, [rax+0x20] (c5 fc 10 70 20) -> split into [rax+0x20] + [rax+0x30]
+    mutable alias_rows: [|xp|::PeepholeSpanRow; 8] = [
+        make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x5cu8, 0x24u8, 0x40u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x64u8, 0x24u8, 0x50u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x10u8, 0x28u8, 0u8, 0u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x2au8, 0u8, 0u8, false),
+        make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
+    ];
+    assert_true(|xp|::forward_stack_lanes_window(@mutable alias_rows[..]));
+    // First reload became 6-byte register VINSERTF128; second became 12-byte split (5B VMOVUPS xmm6 + 7B VINSERTF128 ymm6,[rax+0x30],1).
+    assert_true(alias_rows[5u64].len == 6u8);
+    assert_true(alias_rows[7u64].len == 12u8 && alias_rows[7u64].bytes[0u64] == 0xc5u8 && alias_rows[7u64].bytes[1u64] == 0xf8u8 && alias_rows[7u64].bytes[4u64] == 0x20u8
+        && alias_rows[7u64].bytes[10u64] == 0x30u8 && alias_rows[7u64].bytes[11u64] == 1u8);
+
+    // 3. Negative twins: overlapping destination store stops forwarding; disp8 overflow (>111) refuses split.
+    let overflow_load: [u8; 5] = [0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x78u8];
+    assert_true(|xp|::encode_split_lane_reload(@overflow_load[..]).len == 0u8);
+
+    mutable overlap_rows: [|xp|::PeepholeSpanRow; 9] = [
+        make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 0x5fu8, 0u8, false), // 1-byte overlap with [0x20..0x60)
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x5cu8, 0x24u8, 0x40u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x64u8, 0x24u8, 0x50u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x10u8, 0x28u8, 0u8, 0u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x29u8, 0u8, 0u8, false),
+        make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
+    ];
+    assert_true(|xp|::forward_stack_lanes_window(@mutable overlap_rows[..]));
+    // First reload was forwarded, second reload was preserved untouched due to overlapping store!
+    assert_true(overlap_rows[6u64].len == 6u8);
+    assert_true(overlap_rows[8u64].len == 5u8 && overlap_rows[8u64].bytes[2u64] == 0x10u8);
+}
