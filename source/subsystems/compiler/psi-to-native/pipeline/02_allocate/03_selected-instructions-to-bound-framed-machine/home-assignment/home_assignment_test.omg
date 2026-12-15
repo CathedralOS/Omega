@@ -1626,6 +1626,63 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
         @mutable bad_prop_q[..],
         @mutable bad_prop_done[..]
     ));
+
+    // Undersized entries buffer in build_domain_conflict_csr invalidates all rows so lookup and propagation fail closed.
+    let two_edges: [|pc|::ConflictEdgeDesc; 2] = [
+        |pc|::ConflictEdgeDesc { left_domain: 0u32, right_domain: 1u32, pair: pair_i },
+        |pc|::ConflictEdgeDesc { left_domain: 1u32, right_domain: 2u32, pair: pair_i }
+    ];
+    mutable short_csr_offs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable short_csr_ends: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable short_csr_entries: [u32; 2] = [0u32, 0u32];
+    |pc|::build_domain_conflict_csr(3u64, @two_edges[..], @mutable short_csr_offs[..], @mutable short_csr_ends[..], @mutable short_csr_entries[..]);
+    let trunc_pair: |pc|::DomainPair = |pc|::lookup_domain_pair(@short_csr_offs[..], @short_csr_ends[..], @short_csr_entries[..], 0u64, 2u32);
+    require_ok(trunc_pair.interferes && trunc_pair.left_defines && trunc_pair.right_defines);
+    mutable trunc_masks: [u64; 3] = [1u64, 3u64, 3u64];
+    mutable trunc_q: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable trunc_done: [bool; 3] = [false, false, false];
+    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+        3u64,
+        @short_csr_offs[..],
+        @short_csr_ends[..],
+        @short_csr_entries[..],
+        @small_flat[..],
+        @mutable trunc_masks[..],
+        @mutable trunc_q[..],
+        @mutable trunc_done[..]
+    ));
+
+    // Out-of-range edge endpoint invalidates CSR rows instead of silently dropping the edge.
+    let oob_edges: [|pc|::ConflictEdgeDesc; 1] = [|pc|::ConflictEdgeDesc { left_domain: 0u32, right_domain: 7u32, pair: pair_i }];
+    mutable oob_csr_entries: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    |pc|::build_domain_conflict_csr(3u64, @oob_edges[..], @mutable short_csr_offs[..], @mutable short_csr_ends[..], @mutable oob_csr_entries[..]);
+    let oob_pair: |pc|::DomainPair = |pc|::lookup_domain_pair(@short_csr_offs[..], @short_csr_ends[..], @oob_csr_entries[..], 0u64, 1u32);
+    require_ok(oob_pair.interferes && oob_pair.left_defines && oob_pair.right_defines);
+
+    // Out-of-29-bit-range right neighbor and row_ends spilling into next row both fail closed.
+    let good_offs: [u32; 3] = [0u32, 1u32, 2u32];
+    let good_ends: [u32; 2] = [1u32, 2u32];
+    let spill_ends: [u32; 2] = [2u32, 2u32];
+    let two_nbrs: [u32; 2] = [
+        |pc|::pack_neighbor(1u32, pair_i),
+        |pc|::pack_neighbor(2u32, pair_i)
+    ];
+    let hi_right: |pc|::DomainPair = |pc|::lookup_domain_pair(@good_offs[..], @good_ends[..], @two_nbrs[..], 0u64, 536870912u32);
+    require_ok(hi_right.interferes && hi_right.left_defines && hi_right.right_defines);
+    let spill_pair: |pc|::DomainPair = |pc|::lookup_domain_pair(@good_offs[..], @spill_ends[..], @two_nbrs[..], 0u64, 1u32);
+    require_ok(spill_pair.interferes && spill_pair.left_defines && spill_pair.right_defines);
+    bad_prop_masks[0u64] = 1u64;
+    bad_prop_masks[1u64] = 3u64;
+    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+        2u64,
+        @good_offs[..],
+        @spill_ends[..],
+        @two_nbrs[..],
+        @small_flat[..],
+        @mutable bad_prop_masks[..],
+        @mutable bad_prop_q[..],
+        @mutable bad_prop_done[..]
+    ));
 }
 
 // Frozen allocation_research/positive/structure/gaps.csv, dijkstra x64

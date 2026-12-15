@@ -354,15 +354,16 @@ machine zero_u32_loop(
 machine maybe_inc_u32(
     arr: @mutable [u32],
     slot: u64
-)
+) -> bool
     requires slot < arr.length
 {
     let cur: u32 = arr[slot];
     transition cur < 4294967295u32 {
         true -> {
             arr[slot] = cur + 1u32;
+            true
         },
-        _ -> {}
+        _ -> false
     }
 }
 
@@ -371,7 +372,7 @@ machine count_edges_loop(
     domain_count: u64,
     idx: u64,
     offsets: @mutable [u32]
-)
+) -> bool
     requires idx <= edges.length && offsets.length > domain_count
     terminates by edges.length - idx
 {
@@ -380,16 +381,26 @@ machine count_edges_loop(
             let e: ConflictEdgeDesc = edges[idx];
             let l: u64 = e.left_domain as u64;
             let r: u64 = e.right_domain as u64;
-            transition l != r && l < domain_count && r < domain_count {
-                true -> {
-                    maybe_inc_u32(offsets, l + 1u64);
-                    maybe_inc_u32(offsets, r + 1u64);
-                    count_edges_loop(edges, domain_count, idx + 1u64, offsets)
-                },
-                _ -> count_edges_loop(edges, domain_count, idx + 1u64, offsets)
+            match l < domain_count && r < domain_count {
+                false -> false,
+                true ->
+                    match l != r {
+                        true -> {
+                            let ok_l: bool = maybe_inc_u32(offsets, l + 1u64);
+                            let ok_r: bool = match ok_l {
+                                true -> maybe_inc_u32(offsets, r + 1u64),
+                                false -> false
+                            };
+                            match ok_r {
+                                true -> count_edges_loop(edges, domain_count, idx + 1u64, offsets),
+                                false -> false
+                            }
+                        },
+                        _ -> count_edges_loop(edges, domain_count, idx + 1u64, offsets)
+                    }
             }
         },
-        _ -> {}
+        _ -> true
     }
 }
 
@@ -397,15 +408,16 @@ machine maybe_add_prefix_u32(
     offsets: @mutable [u32],
     slot: u64,
     prev: u32
-)
+) -> bool
     requires slot < offsets.length
 {
     let cur: u32 = offsets[slot];
     transition cur <= 4294967295u32 - prev {
         true -> {
             offsets[slot] = cur + prev;
+            true
         },
-        _ -> {}
+        _ -> false
     }
 }
 
@@ -413,17 +425,19 @@ machine prefix_sum_u32_loop(
     offsets: @mutable [u32],
     domain_count: u64,
     idx: u64
-)
+) -> bool
     requires idx <= domain_count && offsets.length > domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
         true -> {
             let prev: u32 = offsets[idx];
-            maybe_add_prefix_u32(offsets, idx + 1u64, prev);
-            prefix_sum_u32_loop(offsets, domain_count, idx + 1u64)
+            match maybe_add_prefix_u32(offsets, idx + 1u64, prev) {
+                true -> prefix_sum_u32_loop(offsets, domain_count, idx + 1u64),
+                false -> false
+            }
         },
-        _ -> {}
+        _ -> true
     }
 }
 
@@ -450,7 +464,7 @@ machine maybe_write_neighbor(
     entries: @mutable [u32],
     slot: u64,
     packed: u32
-)
+) -> bool
     requires slot < cursors.length
 {
     let pos: u32 = cursors[slot];
@@ -459,8 +473,9 @@ machine maybe_write_neighbor(
         true -> {
             entries[pos64] = packed;
             cursors[slot] = pos + 1u32;
+            true
         },
-        _ -> {}
+        _ -> false
     }
 }
 
@@ -470,7 +485,7 @@ machine scatter_edges_loop(
     idx: u64,
     cursors: @mutable [u32],
     entries: @mutable [u32]
-)
+) -> bool
     requires idx <= edges.length && domain_count <= cursors.length
     terminates by edges.length - idx
 {
@@ -479,16 +494,26 @@ machine scatter_edges_loop(
             let e: ConflictEdgeDesc = edges[idx];
             let l: u64 = e.left_domain as u64;
             let r: u64 = e.right_domain as u64;
-            transition l != r && l < domain_count && r < domain_count {
-                true -> {
-                    maybe_write_neighbor(cursors, entries, l, pack_neighbor(e.right_domain, e.pair));
-                    maybe_write_neighbor(cursors, entries, r, pack_neighbor(e.left_domain, domain_pair_reversed(e.pair)));
-                    scatter_edges_loop(edges, domain_count, idx + 1u64, cursors, entries)
-                },
-                _ -> scatter_edges_loop(edges, domain_count, idx + 1u64, cursors, entries)
+            match l < domain_count && r < domain_count {
+                false -> false,
+                true ->
+                    match l != r {
+                        true -> {
+                            let ok_l: bool = maybe_write_neighbor(cursors, entries, l, pack_neighbor(e.right_domain, e.pair));
+                            let ok_r: bool = match ok_l {
+                                true -> maybe_write_neighbor(cursors, entries, r, pack_neighbor(e.left_domain, domain_pair_reversed(e.pair))),
+                                false -> false
+                            };
+                            match ok_r {
+                                true -> scatter_edges_loop(edges, domain_count, idx + 1u64, cursors, entries),
+                                false -> false
+                            }
+                        },
+                        _ -> scatter_edges_loop(edges, domain_count, idx + 1u64, cursors, entries)
+                    }
             }
         },
-        _ -> {}
+        _ -> true
     }
 }
 
@@ -498,7 +523,7 @@ machine normalize_all_rows_loop(
     idx: u64,
     row_ends: @mutable [u32],
     entries: @mutable [u32]
-)
+) -> bool
     requires idx <= domain_count && domain_count <= offsets.length && domain_count <= row_ends.length
     terminates by domain_count - idx
 {
@@ -515,13 +540,34 @@ machine normalize_all_rows_loop(
                             row_ends[idx] = new_end as u32;
                             normalize_all_rows_loop(offsets, domain_count, idx + 1u64, row_ends, entries)
                         },
-                        _ -> normalize_all_rows_loop(offsets, domain_count, idx + 1u64, row_ends, entries)
+                        _ -> false
                     }
                 },
-                _ -> normalize_all_rows_loop(offsets, domain_count, idx + 1u64, row_ends, entries)
+                _ -> false
             }
         },
-        _ -> {}
+        _ -> true
+    }
+}
+
+machine invalidate_csr_rows_loop(
+    domain_count: u64,
+    idx: u64,
+    offsets: @mutable [u32],
+    row_ends: @mutable [u32]
+)
+    requires idx <= domain_count && offsets.length > domain_count && row_ends.length >= domain_count
+    terminates by domain_count - idx
+{
+    transition idx < domain_count {
+        true -> {
+            offsets[idx] = 1u32;
+            row_ends[idx] = 0u32;
+            invalidate_csr_rows_loop(domain_count, idx + 1u64, offsets, row_ends)
+        },
+        _ -> {
+            offsets[domain_count] = 0u32;
+        }
     }
 }
 
@@ -534,12 +580,36 @@ public machine build_domain_conflict_csr(
 )
     requires offsets.length > domain_count && row_ends.length >= domain_count
 {
-    zero_u32_loop(offsets, domain_count + 1u64, 0u64);
-    count_edges_loop(edges, domain_count, 0u64, offsets);
-    prefix_sum_u32_loop(offsets, domain_count, 0u64);
-    copy_u32_loop(offsets, domain_count, 0u64, row_ends);
-    scatter_edges_loop(edges, domain_count, 0u64, row_ends, entries);
-    normalize_all_rows_loop(offsets, domain_count, 0u64, row_ends, entries);
+    match domain_count > 536870912u64 {
+        true -> {
+            invalidate_csr_rows_loop(domain_count, 0u64, offsets, row_ends);
+        },
+        false -> {
+            zero_u32_loop(offsets, domain_count + 1u64, 0u64);
+            let counted: bool = count_edges_loop(edges, domain_count, 0u64, offsets);
+            let summed: bool = match counted {
+                true -> prefix_sum_u32_loop(offsets, domain_count, 0u64),
+                false -> false
+            };
+            let fits: bool = summed && (offsets[domain_count] as u64) <= entries.length;
+            let built: bool = match fits {
+                true -> {
+                    copy_u32_loop(offsets, domain_count, 0u64, row_ends);
+                    match scatter_edges_loop(edges, domain_count, 0u64, row_ends, entries) {
+                        true -> normalize_all_rows_loop(offsets, domain_count, 0u64, row_ends, entries),
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            match built {
+                true -> {},
+                false -> {
+                    invalidate_csr_rows_loop(domain_count, 0u64, offsets, row_ends);
+                }
+            };
+        }
+    }
 }
 
 // Binary search for `(left, right)` relation pair in sorted CSR row.
@@ -607,12 +677,16 @@ public machine lookup_domain_pair(
     right: u32
 ) -> DomainPair {
     let fail_closed: DomainPair = DomainPair { interferes: true, left_defines: true, right_defines: true };
-    match left < offsets.length && left < row_ends.length {
+    match left < offsets.length && left < row_ends.length && right < 536870912u32 {
         false -> fail_closed,
         _ -> {
             let start: u64 = offsets[left] as u64;
             let end: u64 = row_ends[left] as u64;
-            transition start <= end && end <= entries.length {
+            let next_start_ok: bool = match left + 1u64 < offsets.length {
+                true -> end <= (offsets[left + 1u64] as u64),
+                false -> true
+            };
+            transition start <= end && end <= entries.length && next_start_ok {
                 true -> {
                     let row: @[u32] = @entries[start..end];
                     let span: u64 = end - start;
@@ -1112,7 +1186,8 @@ public machine propagate_singleton_domains_csr_worklist(
                                             true -> {
                                                 let edge_start: u64 = offs[source_domain] as u64;
                                                 let edge_end: u64 = ends[source_domain] as u64;
-                                                let step: SingletonRelaxResult = match edge_start <= edge_end && edge_end <= nbrs.length {
+                                                let next_start: u64 = offs[source_domain + 1u64] as u64;
+                                                let step: SingletonRelaxResult = match edge_start <= edge_end && edge_end <= next_start && edge_end <= nbrs.length {
                                                     true ->
                                                         relax_neighbors_for_singleton(
                                                             d_count,
