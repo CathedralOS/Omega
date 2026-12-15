@@ -6100,12 +6100,7 @@ machine apply_top_op_ok(
     };
     match k == OPK_NOT {
         true -> {
-            let p1: u64 = emit_jcc(st, OP_JZ, 0, 0);
-            emit_imm(st, 0, 0);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 1);
-            patch_here(st, p2);
+            emit_zero_test(st);
             st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
@@ -6375,6 +6370,17 @@ machine call_operand(
         result >= SCALAR_U8 && result <= SCALAR_ADDRESS -> result,
         _ -> 0
     }
+}
+
+// Alpha adds modulo 2^64. Adding the sign bit maps only zero to
+// the minimum signed word. Signed division by that minimum truncates
+// toward zero, giving one for that word and zero for every other input.
+machine emit_zero_test(
+    st: @mutable CompilerState
+) {
+    st.need_bias = 1;
+    emit_rr(st, OP_ADD, 0, REG_BIAS);
+    emit_rr(st, OP_DIV, 0, REG_BIAS);
 }
 
 machine emit_comparison(

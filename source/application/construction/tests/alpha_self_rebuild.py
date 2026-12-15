@@ -2240,6 +2240,30 @@ machine main() -> u8 {{
             check_resolution(native, rebuilt, packet, 0, 42, f"{expr} {pattern}")
 
 
+def verify_zero_tests(native: Path, rebuilt: Path) -> None:
+    # Negation must work with no earlier comparison to request the bias.
+    # Store each equality before the arm can consume it as a branch.
+    for expression, expected in (
+        ("!false", True), ("!true", False), ("!!false", False), ("!!true", True),
+        ("!(false && !false)", True), ("!(true || !true)", False),
+        ("(high == zero)", False), ("(zero == high)", False),
+        ("(high == high)", True), ("(max == zero)", False),
+        ("!(max == high)", True), ("!(high == high)", False),
+    ):
+        source = f"""
+machine main() -> u8 {{
+    let zero: u64 = 0;
+    let high: u64 = 9223372036854775808;
+    let max: u64 = 18446744073709551615;
+    let enabled: bool = !false;
+    let result: bool = {expression};
+    transition enabled && result == {str(expected).lower()} {{ true -> 42, _ -> 1 }}
+}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, expression)
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2758,6 +2782,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_constant_limits(binary, g2_exe)
         verify_short_circuit_calls(binary, g2_exe)
         verify_comparison_arms(binary, g2_exe)
+        verify_zero_tests(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)
