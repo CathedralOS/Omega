@@ -348,3 +348,95 @@ public machine test_recast_storage_traversal_and_cycles()
     require_true(out.count == 1u64);
     require_true(out_ids[0u64] == 100u64);
 }
+
+public machine test_rejects_invalid_tags_wrapping_spans_and_unknown_type_ref_kind()
+    satisfies CompileTimeFixedLayoutsSchemaTests::run
+    crashes? Trap
+{
+    let empty_fields: [|s|::InputSchemaField; 0] = [];
+    let empty_cases: [|s|::InputSchemaCase; 0] = [];
+    let empty_ret: [u64; 0] = [];
+    let valid_pf: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 1u64, byte_size: 4u64, byte_alignment: 4u64, has_identity: false, identity: 0u64, kind: |s|::FIELD_KIND_SCALAR, layout_source: |s|::LAYOUT_SOURCE_DEFAULT }];
+    let bad_kind_field: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 1u64, byte_size: 4u64, byte_alignment: 4u64, has_identity: false, identity: 0u64, kind: 99u8, layout_source: |s|::LAYOUT_SOURCE_DEFAULT }];
+    let bad_source_field: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 1u64, byte_size: 4u64, byte_alignment: 4u64, has_identity: false, identity: 0u64, kind: |s|::FIELD_KIND_SCALAR, layout_source: 99u8 }];
+    let wrapping_case: [|s|::InputSchemaCase; 1] = [|s|::InputSchemaCase { key: 1u64, has_identity: false, identity: 0u64, fields_start: 18446744073709551615u64, fields_len: 2u64, retired_start: 0u64, retired_len: 0u64 }];
+    mutable out_fields: [|s|::CheckedSchemaField; 64];
+    mutable out_field_ret: [u64; 64];
+    mutable out_case_headers: [|s|::CheckedSchemaCaseHeader; 32];
+    mutable out_case_pf: [|s|::CheckedSchemaField; 1024];
+    mutable out_case_ret: [u64; 1024];
+    mutable out_top_case_ret: [u64; 32];
+
+    let r_bad_kind: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @bad_kind_field[..],
+        @empty_cases[..],
+        @valid_pf[..],
+        @empty_ret[..],
+        @empty_ret[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(r_bad_kind.status == |s|::SCHEMA_ERR_INVALID_TAG);
+
+    let r_bad_src: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @bad_source_field[..],
+        @empty_cases[..],
+        @valid_pf[..],
+        @empty_ret[..],
+        @empty_ret[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(r_bad_src.status == |s|::SCHEMA_ERR_INVALID_TAG);
+
+    let r_wrap: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+        @empty_fields[..],
+        @wrapping_case[..],
+        @valid_pf[..],
+        @empty_ret[..],
+        @empty_ret[..],
+        @mutable out_fields[..],
+        @mutable out_field_ret[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_pf[..],
+        @mutable out_case_ret[..],
+        @mutable out_top_case_ret[..]
+    );
+    require_true(r_wrap.status == |s|::SCHEMA_ERR_RANGE);
+
+    // Unknown TypeRefNode.kind (99) fails closed in collect_recast_storage.
+    let bad_kind_nodes: [|s|::TypeRefNode; 1] = [|s|::TypeRefNode { canonical_id: 0u64, arena_index: 0u32, generation: 1u32, kind: 99u8, can_plan_storage: false, storage_id: 0u64, semantic_or_elem_ref: 0u64, has_closed_data: false, members_start: 0u64, members_len: 0u64 }];
+    let members: [|s|::DataMemberRef; 1] = [|s|::DataMemberRef { is_erased: false, type_ref: 0u64 }];
+    mutable pending: [u64; 8];
+    mutable visited: [|s|::VisitedTypeKey; 8];
+    mutable out_ids: [u64; 4];
+    let r_node_kind: |s|::RecastStorageOutcome = |s|::collect_recast_storage(
+        @bad_kind_nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_ids[..]
+    );
+    require_true(!r_node_kind.ok);
+
+    // Wrapping members_start/members_len fails closed in collect_recast_storage.
+    let wrap_member_nodes: [|s|::TypeRefNode; 1] = [|s|::TypeRefNode { canonical_id: 0u64, arena_index: 0u32, generation: 1u32, kind: |s|::TYPE_REF_NAMED_OR_GENERIC, can_plan_storage: false, storage_id: 0u64, semantic_or_elem_ref: 0u64, has_closed_data: true, members_start: 18446744073709551615u64, members_len: 2u64 }];
+    let r_wrap_members: |s|::RecastStorageOutcome = |s|::collect_recast_storage(
+        @wrap_member_nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_ids[..]
+    );
+    require_true(!r_wrap_members.ok);
+}

@@ -293,7 +293,7 @@ public machine normalize_retirements(
     identities: @[u64],
     out: @mutable [u64]
 ) -> RetirementsOutcome {
-    match identities.length <= out.length {
+    match identities.length <= out.length && identities.length <= 1073741824u64 {
         false -> RetirementsOutcome { error: REFL_ERR_CAPACITY, count: 0u64 },
         true -> {
             copy_u64_loop(identities, out, 0u64);
@@ -566,20 +566,6 @@ data PushChildrenOutcome [copy] {
     sp: u64;
 }
 
-machine checked_mul_u64(
-    a: u64,
-    b: u64
-) -> |geom|::CheckedU64 {
-    match a == 0u64 || b == 0u64 {
-        true -> |geom|::CheckedU64 { ok: true, value: 0u64 },
-        false ->
-            match a <= 18446744073709551615u64 / b {
-                false -> |geom|::CheckedU64 { ok: false, value: 0u64 },
-                true -> |geom|::CheckedU64 { ok: true, value: a *% b }
-            }
-    }
-}
-
 machine push_field_children_loop(
     types: @[ReflectedTypeRow],
     nested_fields: @[NestedFieldRef],
@@ -590,6 +576,8 @@ machine push_field_children_loop(
     stack: @mutable [GeomFrame],
     sp: u64
 ) -> PushChildrenOutcome
+    requires start <= nested_fields.length
+    requires len <= nested_fields.length - start
     requires rel <= len
     requires len <= 64u64
     requires stack.length == 256u64
@@ -600,29 +588,44 @@ machine push_field_children_loop(
     match rel < len {
         false -> PushChildrenOutcome { error: REFL_OK, sp: sp },
         true -> {
-            let abs_idx: u64 = start +% rel;
-            match abs_idx < nested_fields.length {
-                false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
-                true -> {
-                    let f: NestedFieldRef = nested_fields[abs_idx];
-                    match f.is_erased {
-                        true -> push_field_children_loop(types, nested_fields, start, len, rel + 1u64, child_depth, stack, sp),
-                        false ->
-                            match f.type_index < types.length {
-                                false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
-                                true ->
-                                    match sp < 256u64 {
-                                        false -> PushChildrenOutcome { error: REFL_ERR_CAPACITY, sp: sp },
-                                        true -> {
-                                            stack[sp] = GeomFrame { type_index: f.type_index, depth: child_depth, phase: 0u8 };
-                                            push_field_children_loop(types, nested_fields, start, len, rel + 1u64, child_depth, stack, sp + 1u64)
-                                        }
-                                    }
+            let abs_idx: u64 = start + rel;
+            let f: NestedFieldRef = nested_fields[abs_idx];
+            match f.is_erased {
+                true -> push_field_children_loop(types, nested_fields, start, len, rel + 1u64, child_depth, stack, sp),
+                false ->
+                    match f.type_index < types.length {
+                        false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
+                        true ->
+                            match sp < 256u64 {
+                                false -> PushChildrenOutcome { error: REFL_ERR_CAPACITY, sp: sp },
+                                true -> {
+                                    stack[sp] = GeomFrame { type_index: f.type_index, depth: child_depth, phase: 0u8 };
+                                    push_field_children_loop(types, nested_fields, start, len, rel + 1u64, child_depth, stack, sp + 1u64)
+                                }
                             }
                     }
-                }
             }
         }
+    }
+}
+
+machine push_field_children(
+    types: @[ReflectedTypeRow],
+    nested_fields: @[NestedFieldRef],
+    start: u64,
+    len: u64,
+    child_depth: u64,
+    stack: @mutable [GeomFrame],
+    sp: u64
+) -> PushChildrenOutcome
+    requires len <= 64u64
+    requires stack.length == 256u64
+    requires sp <= 256u64
+    ensures result.sp <= 256u64
+{
+    match start <= nested_fields.length && len <= nested_fields.length - start {
+        false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
+        true -> push_field_children_loop(types, nested_fields, start, len, 0u64, child_depth, stack, sp)
     }
 }
 
@@ -637,6 +640,8 @@ machine push_case_children_loop(
     stack: @mutable [GeomFrame],
     sp: u64
 ) -> PushChildrenOutcome
+    requires start <= nested_cases.length
+    requires len <= nested_cases.length - start
     requires rel <= len
     requires len <= 16u64
     requires stack.length == 256u64
@@ -647,33 +652,40 @@ machine push_case_children_loop(
     match rel < len {
         false -> PushChildrenOutcome { error: REFL_OK, sp: sp },
         true -> {
-            let abs_idx: u64 = start +% rel;
-            match abs_idx < nested_cases.length {
-                false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
+            let abs_idx: u64 = start + rel;
+            let c: NestedCaseRef = nested_cases[abs_idx];
+            match c.fields_len <= 64u64 {
+                false -> PushChildrenOutcome { error: REFL_ERR_CAPACITY, sp: sp },
                 true -> {
-                    let c: NestedCaseRef = nested_cases[abs_idx];
-                    match c.fields_len <= 64u64 {
-                        false -> PushChildrenOutcome { error: REFL_ERR_CAPACITY, sp: sp },
-                        true -> {
-                            let pf: PushChildrenOutcome = push_field_children_loop(
-                                types,
-                                nested_fields,
-                                c.fields_start,
-                                c.fields_len,
-                                0u64,
-                                child_depth,
-                                stack,
-                                sp
-                            );
-                            match pf.error != REFL_OK {
-                                true -> pf,
-                                false -> push_case_children_loop(types, nested_fields, nested_cases, start, len, rel + 1u64, child_depth, stack, pf.sp)
-                            }
-                        }
+                    let pf: PushChildrenOutcome = push_field_children(types, nested_fields, c.fields_start, c.fields_len, child_depth, stack, sp);
+                    match pf.error != REFL_OK {
+                        true -> pf,
+                        false -> push_case_children_loop(types, nested_fields, nested_cases, start, len, rel + 1u64, child_depth, stack, pf.sp)
                     }
                 }
             }
         }
+    }
+}
+
+machine push_case_children(
+    types: @[ReflectedTypeRow],
+    nested_fields: @[NestedFieldRef],
+    nested_cases: @[NestedCaseRef],
+    start: u64,
+    len: u64,
+    child_depth: u64,
+    stack: @mutable [GeomFrame],
+    sp: u64
+) -> PushChildrenOutcome
+    requires len <= 16u64
+    requires stack.length == 256u64
+    requires sp <= 256u64
+    ensures result.sp <= 256u64
+{
+    match start <= nested_cases.length && len <= nested_cases.length - start {
+        false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
+        true -> push_case_children_loop(types, nested_fields, nested_cases, start, len, 0u64, child_depth, stack, sp)
     }
 }
 
@@ -687,38 +699,36 @@ machine gather_field_geoms_loop(
     out: @mutable [|geom|::StorageGeometry],
     out_len: u64
 ) -> CollectGeomOutcome
+    requires start <= nested_fields.length
+    requires len <= nested_fields.length - start
     requires rel <= len
     requires len <= 64u64
     requires geoms.length == 128u64
     requires state.length == 128u64
     requires out_len <= out.length
+    ensures result.count >= out_len
     ensures result.count <= out.length
     terminates by len - rel
 {
     match rel < len {
         false -> CollectGeomOutcome { error: REFL_OK, count: out_len },
         true -> {
-            let abs_idx: u64 = start +% rel;
-            match abs_idx < nested_fields.length {
-                false -> CollectGeomOutcome { error: REFL_ERR_MISSING_DEF, count: out_len },
-                true -> {
-                    let f: NestedFieldRef = nested_fields[abs_idx];
-                    match f.is_erased {
-                        true -> gather_field_geoms_loop(nested_fields, geoms, state, start, len, rel + 1u64, out, out_len),
-                        false ->
-                            match f.type_index < 128u64 && state [f.type_index] == 2u8 {
-                                false -> CollectGeomOutcome { error: REFL_ERR_MISSING_DEF, count: out_len },
-                                true ->
-                                    match out_len < out.length {
-                                        false -> CollectGeomOutcome { error: REFL_ERR_CAPACITY, count: out_len },
-                                        true -> {
-                                            out[out_len] = geoms[f.type_index];
-                                            gather_field_geoms_loop(nested_fields, geoms, state, start, len, rel + 1u64, out, out_len + 1u64)
-                                        }
-                                    }
+            let abs_idx: u64 = start + rel;
+            let f: NestedFieldRef = nested_fields[abs_idx];
+            match f.is_erased {
+                true -> gather_field_geoms_loop(nested_fields, geoms, state, start, len, rel + 1u64, out, out_len),
+                false ->
+                    match f.type_index < 128u64 && state [f.type_index] == 2u8 {
+                        false -> CollectGeomOutcome { error: REFL_ERR_MISSING_DEF, count: out_len },
+                        true ->
+                            match out_len < out.length {
+                                false -> CollectGeomOutcome { error: REFL_ERR_CAPACITY, count: out_len },
+                                true -> {
+                                    out[out_len] = geoms[f.type_index];
+                                    gather_field_geoms_loop(nested_fields, geoms, state, start, len, rel + 1u64, out, out_len + 1u64)
+                                }
                             }
                     }
-                }
             }
         }
     }
@@ -736,6 +746,8 @@ machine gather_case_geoms_loop(
     out_fields: @mutable [|geom|::StorageGeometry],
     field_cursor: u64
 ) -> CollectCasesOutcome
+    requires start <= nested_cases.length
+    requires len <= nested_cases.length - start
     requires rel <= len
     requires len <= 16u64
     requires len <= out_ranges.length
@@ -749,18 +761,18 @@ machine gather_case_geoms_loop(
     match rel < len {
         false -> CollectCasesOutcome { error: REFL_OK, case_count: len, field_total: field_cursor },
         true -> {
-            let abs_idx: u64 = start +% rel;
-            match abs_idx < nested_cases.length {
+            let abs_idx: u64 = start + rel;
+            let c: NestedCaseRef = nested_cases[abs_idx];
+            match c.fields_len <= 64u64 {
                 false -> CollectCasesOutcome {
-                        error: REFL_ERR_MISSING_DEF,
+                        error: REFL_ERR_CAPACITY,
                         case_count: rel,
                         field_total: field_cursor
                     },
-                true -> {
-                    let c: NestedCaseRef = nested_cases[abs_idx];
-                    match c.fields_len <= 64u64 {
+                true ->
+                    match c.fields_start <= nested_fields.length && c.fields_len <= nested_fields.length - c.fields_start {
                         false -> CollectCasesOutcome {
-                                error: REFL_ERR_CAPACITY,
+                                error: REFL_ERR_MISSING_DEF,
                                 case_count: rel,
                                 field_total: field_cursor
                             },
@@ -778,13 +790,12 @@ machine gather_case_geoms_loop(
                             match cf.error != REFL_OK {
                                 true -> CollectCasesOutcome { error: cf.error, case_count: rel, field_total: field_cursor },
                                 false -> {
-                                    out_ranges[rel] = |geom|::slice_range(field_cursor, cf.count -% field_cursor);
+                                    out_ranges[rel] = |geom|::slice_range(field_cursor, cf.count - field_cursor);
                                     gather_case_geoms_loop(nested_fields, nested_cases, geoms, state, start, len, rel + 1u64, out_ranges, out_fields, cf.count)
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -806,82 +817,97 @@ machine finish_data_def_geometry(
                 error: REFL_ERR_CAPACITY,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
             },
-        true -> {
-            mutable common_buf: [|geom|::StorageGeometry; 32];
-            let cg: CollectGeomOutcome = gather_field_geoms_loop(
-                nested_fields,
-                geoms,
-                state,
-                row.common_fields_start,
-                row.common_fields_len,
-                0u64,
-                @mutable common_buf[..],
-                0u64
-            );
-            match cg.error != REFL_OK {
-                true -> FieldGeometryOutcome {
-                        error: cg.error,
+        true ->
+            match row.common_fields_start <= nested_fields.length && row.common_fields_len <= nested_fields.length - row.common_fields_start {
+                false -> FieldGeometryOutcome {
+                        error: REFL_ERR_MISSING_DEF,
                         geometry: |geom|::storage_geometry(0u64, 1u64)
                     },
-                false ->
-                    match row.cases_len == 0u64 {
-                        true -> {
-                            mutable offsets: [u64; 32];
-                            let pr: |pack|::PackResult = |pack|::conventional_record_geometry(@common_buf[0u64..cg.count], @mutable offsets[..]);
-                            match pr.error == |geom|::AGG_ERR_NONE {
-                                true -> FieldGeometryOutcome { error: REFL_OK, geometry: pr.geometry },
-                                false -> FieldGeometryOutcome {
-                                        error: REFL_ERR_PACKING,
-                                        geometry: |geom|::storage_geometry(0u64, 1u64)
-                                    }
-                            }
-                        },
-                        false -> {
-                            mutable case_ranges: [|geom|::U64SliceRange; 16];
-                            mutable case_fields: [|geom|::StorageGeometry; 64];
-                            let cc: CollectCasesOutcome = gather_case_geoms_loop(
-                                nested_fields,
-                                nested_cases,
-                                geoms,
-                                state,
-                                row.cases_start,
-                                row.cases_len,
-                                0u64,
-                                @mutable case_ranges[..],
-                                @mutable case_fields[..],
-                                0u64
-                            );
-                            match cc.error != REFL_OK {
-                                true -> FieldGeometryOutcome {
-                                        error: cc.error,
-                                        geometry: |geom|::storage_geometry(0u64, 1u64)
-                                    },
-                                false -> {
-                                    mutable common_off: [u64; 32];
-                                    mutable case_off_ranges: [|geom|::U64SliceRange; 16];
-                                    mutable case_off: [u64; 64];
-                                    let sr: |pack|::ConventionalSumResult = |pack|::conventional_sum_geometry(
-                                        |geom|::storage_geometry(target.case_tag_size, target.case_tag_alignment),
-                                        @common_buf[0u64..cg.count],
-                                        @case_ranges[0u64..cc.case_count],
-                                        @case_fields[0u64..cc.field_total],
-                                        @mutable common_off[..],
-                                        @mutable case_off_ranges[..],
-                                        @mutable case_off[..]
-                                    );
-                                    match sr.error == |geom|::AGG_ERR_NONE {
-                                        true -> FieldGeometryOutcome { error: REFL_OK, geometry: sr.header.storage },
+                true -> {
+                    mutable common_buf: [|geom|::StorageGeometry; 32];
+                    let cg: CollectGeomOutcome = gather_field_geoms_loop(
+                        nested_fields,
+                        geoms,
+                        state,
+                        row.common_fields_start,
+                        row.common_fields_len,
+                        0u64,
+                        @mutable common_buf[..],
+                        0u64
+                    );
+                    match cg.error != REFL_OK {
+                        true -> FieldGeometryOutcome {
+                                error: cg.error,
+                                geometry: |geom|::storage_geometry(0u64, 1u64)
+                            },
+                        false ->
+                            match row.cases_len == 0u64 {
+                                true -> {
+                                    mutable offsets: [u64; 32];
+                                    let pr: |pack|::PackResult = |pack|::conventional_record_geometry(@common_buf[0u64..cg.count], @mutable offsets[..]);
+                                    match pr.error == |geom|::AGG_ERR_NONE {
+                                        true -> FieldGeometryOutcome { error: REFL_OK, geometry: pr.geometry },
                                         false -> FieldGeometryOutcome {
                                                 error: REFL_ERR_PACKING,
                                                 geometry: |geom|::storage_geometry(0u64, 1u64)
                                             }
                                     }
-                                }
+                                },
+                                false ->
+                                    match row.cases_start <= nested_cases.length && row.cases_len <= nested_cases.length - row.cases_start {
+                                        false -> FieldGeometryOutcome {
+                                                error: REFL_ERR_MISSING_DEF,
+                                                geometry: |geom|::storage_geometry(0u64, 1u64)
+                                            },
+                                        true -> {
+                                            mutable case_ranges: [|geom|::U64SliceRange; 16];
+                                            mutable case_fields: [|geom|::StorageGeometry; 64];
+                                            let cc: CollectCasesOutcome = gather_case_geoms_loop(
+                                                nested_fields,
+                                                nested_cases,
+                                                geoms,
+                                                state,
+                                                row.cases_start,
+                                                row.cases_len,
+                                                0u64,
+                                                @mutable case_ranges[..],
+                                                @mutable case_fields[..],
+                                                0u64
+                                            );
+                                            match cc.error != REFL_OK {
+                                                true -> FieldGeometryOutcome {
+                                                        error: cc.error,
+                                                        geometry: |geom|::storage_geometry(0u64, 1u64)
+                                                    },
+                                                false -> {
+                                                    mutable common_off: [u64; 32];
+                                                    mutable case_off_ranges: [|geom|::U64SliceRange; 16];
+                                                    mutable case_off: [u64; 64];
+                                                    let sr: |pack|::ConventionalSumResult = |pack|::conventional_sum_geometry(
+                                                        |geom|::storage_geometry(target.case_tag_size, target.case_tag_alignment),
+                                                        @common_buf[0u64..cg.count],
+                                                        @case_ranges[0u64..cc.case_count],
+                                                        @case_fields[0u64..cc.field_total],
+                                                        @mutable common_off[..],
+                                                        @mutable case_off_ranges[..],
+                                                        @mutable case_off[..]
+                                                    );
+                                                    match sr.error == |geom|::AGG_ERR_NONE {
+                                                        true -> FieldGeometryOutcome { error: REFL_OK, geometry: sr.header.storage },
+                                                        false ->
+                                                            FieldGeometryOutcome {
+                                                                error: REFL_ERR_PACKING,
+                                                                geometry: |geom|::storage_geometry(0u64, 1u64)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -981,7 +1007,7 @@ machine resolve_geom_dfs_loop(
                                         false -> REFL_ERR_MISSING_DEF,
                                         true -> {
                                             let elem_g: |geom|::StorageGeometry = geoms[row.array_elem_type];
-                                            let extent: |geom|::CheckedU64 = checked_mul_u64(elem_g.byte_size, row.array_len);
+                                            let extent: |geom|::CheckedU64 = |geom|::checked_mul_u64(elem_g.byte_size, row.array_len);
                                             match extent.ok {
                                                 false -> REFL_ERR_ARRAY_OVERFLOW,
                                                 true -> {
@@ -1086,12 +1112,11 @@ machine resolve_geom_dfs_loop(
                                                                                                 phase: 1u8
                                                                                             };
                                                                                             let child_depth: u64 = frame.depth + 1u64;
-                                                                                            let pf1: PushChildrenOutcome = push_field_children_loop(
+                                                                                            let pf1: PushChildrenOutcome = push_field_children(
                                                                                                 types,
                                                                                                 nested_fields,
                                                                                                 row.common_fields_start,
                                                                                                 row.common_fields_len,
-                                                                                                0u64,
                                                                                                 child_depth,
                                                                                                 stack,
                                                                                                 sp
@@ -1099,13 +1124,12 @@ machine resolve_geom_dfs_loop(
                                                                                             match pf1.error != REFL_OK {
                                                                                                 true -> pf1.error,
                                                                                                 false -> {
-                                                                                                    let pf2: PushChildrenOutcome = push_case_children_loop(
+                                                                                                    let pf2: PushChildrenOutcome = push_case_children(
                                                                                                         types,
                                                                                                         nested_fields,
                                                                                                         nested_cases,
                                                                                                         row.cases_start,
                                                                                                         row.cases_len,
-                                                                                                        0u64,
                                                                                                         child_depth,
                                                                                                         stack,
                                                                                                         pf1.sp

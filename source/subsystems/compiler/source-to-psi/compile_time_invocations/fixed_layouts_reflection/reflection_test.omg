@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -221,4 +220,92 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
     // Unfinished nested layout policy is rejected.
     let unfin_g: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 5u64, target);
     require_true(unfin_g.error == |rf|::REFL_ERR_UNFINISHED_NESTED_POLICY);
+}
+
+public machine test_rejects_wrapping_nested_spans_and_array_overflow()
+    satisfies CompileTimeFixedLayoutsReflectionTests::run
+    crashes? Trap
+{
+    let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64
+    };
+    let types: [|rf|::ReflectedTypeRow; 4] = [
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
+            int_bits: 64u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        // 1: Wrapping common_fields span (u64::MAX + 1 wrapping to 0)
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_DATA_DEF,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 18446744073709551615u64,
+            common_fields_len: 2u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        // 2: Sum whose case 0 has wrapping fields span
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_DATA_DEF,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 0u64,
+            has_array_len: false,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 1u64
+        },
+        // 3: Fixed array whose byte size overflows u64 (8 * u64::MAX)
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+            int_bits: 0u16,
+            planned_size: 0u64,
+            planned_alignment: 1u64,
+            referee_checked_shape_data: false,
+            array_elem_type: 0u64,
+            array_len: 18446744073709551615u64,
+            has_array_len: true,
+            data_has_quotient: false,
+            common_fields_start: 0u64,
+            common_fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        }
+    ];
+    let nfields: [|rf|::NestedFieldRef; 1] = [|rf|::NestedFieldRef { is_erased: false, type_index: 0u64 }];
+    let ncases: [|rf|::NestedCaseRef; 1] = [|rf|::NestedCaseRef { fields_start: 18446744073709551615u64, fields_len: 2u64 }];
+
+    let r_common: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 1u64, target);
+    require_true(r_common.error == |rf|::REFL_ERR_MISSING_DEF);
+
+    let r_case: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 2u64, target);
+    require_true(r_case.error == |rf|::REFL_ERR_MISSING_DEF);
+
+    let r_ovf: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 3u64, target);
+    require_true(r_ovf.error == |rf|::REFL_ERR_ARRAY_OVERFLOW);
 }
