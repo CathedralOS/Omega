@@ -9667,8 +9667,23 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaTokenKind::Float -> check_numeric_literal(OmegaLiteralDestination::CallArgument)
             OmegaTokenKind::Identifier -> begin_call_static_argument()
             OmegaTokenKind::Keyword -> call_static_argument_keyword()
+            OmegaTokenKind::Punctuation -> static_operand_punctuation()
             _ -> incomplete_root()
         }
+    }
+    machine static_operand_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBracket -> begin_static_type_operand()
+            OmegaPunctuationKind::At -> begin_static_type_operand()
+            OmegaPunctuationKind::LeftParen -> begin_static_type_operand()
+            _ -> incomplete_root()
+        }
+    }
+    machine begin_static_type_operand() {
+        self.static_argument.start = self.scan.token_start;
+        self.cursor = self.scan.token_start;
+        self.type_consumer = OmegaTypeConsumer::StaticCallOperand;
+        transition true { true -> initialize_type(13) }
     }
 
     machine call_static_argument_keyword() {

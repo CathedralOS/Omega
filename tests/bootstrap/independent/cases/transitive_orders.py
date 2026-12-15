@@ -15888,6 +15888,215 @@ def nested_case_coverage_conditional_contracts_and_match_order_cases():
     )
 
 
+def zero_value_modus_tollens_and_bool_entry_cases():
+    """PR #96: zero_value::<T>() with strict zeroability checking, modus tollens
+    on negated conjunctions and positive disjunctions (with stable shared-slice
+    projections), and boolean parameter/field entry contracts (`requires p.f`)."""
+    from compiler_cases import application_packet
+    pos_src = (
+        rb"data Row [copy] { tag: u32; active: bool; }" + b"\n"
+        + rb"data Tag [copy] { case Empty; case Full(v: u64); }" + b"\n"
+        + rb"data Wrap [copy] { case Zero(count: u64); case Other; }" + b"\n"
+        + rb"data Step [copy] { is_case: bool; kind: u8; }" + b"\n"
+        + rb"data Stream [copy] { finished: bool; token_len: u64; }" + b"\n"
+        + rb"// 1. zero_value::<T>() across scalars, fixed arrays, records, and sums" + b"\n"
+        + rb"machine test_zero_values() -> u8 {" + b"\n"
+        + rb"    let z_u64: u64 = zero_value::<u64>();" + b"\n"
+        + rb"    let z_bool: bool = zero_value::<bool>();" + b"\n"
+        + rb"    let z_flags: [bool; 4] = zero_value::<[bool; 4]>();" + b"\n"
+        + rb"    let z_words: [u32; 4] = zero_value::<[u32; 4]>();" + b"\n"
+        + rb"    let z_rows: [Row; 2] = zero_value::<[Row; 2]>();" + b"\n"
+        + rb"    let z_row: Row = zero_value::<Row>();" + b"\n"
+        + rb"    let z_tag: Tag = zero_value::<Tag>();" + b"\n"
+        + rb"    let z_wrap: Wrap = zero_value::<Wrap>();" + b"\n"
+        + rb"    let tag_ok: bool = match z_tag { Tag::Empty -> true, _ -> false };" + b"\n"
+        + rb"    let wrap_ok: bool = match z_wrap { Wrap::Zero { count } -> count == 0u64, _ -> false };" + b"\n"
+        + rb"    match z_u64 == 0u64 && !z_bool && !z_flags[3u64] && z_words[2u64] == 0u32 &&" + b"\n"
+        + rb"        z_rows[1u64].tag == 0u32 && !z_rows[1u64].active && !z_row.active && tag_ok && wrap_ok {" + b"\n"
+        + rb"        true -> 10u8," + b"\n"
+        + rb"        false -> 0u8" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 2a. Modus tollens on negated conjunction with stable shared-slice projection" + b"\n"
+        + rb"machine scan_steps(steps: @[Step], pos: u64) -> u8" + b"\n"
+        + rb"    requires pos < steps.length" + b"\n"
+        + rb"    terminates by steps.length - pos" + b"\n"
+        + rb"{" + b"\n"
+        + rb"    let step: Step = steps[pos];" + b"\n"
+        + rb"    let last: bool = pos + 1u64 == steps.length;" + b"\n"
+        + rb"    transition {" + b"\n"
+        + rb"        step.is_case && (pos == 0u64 || last || steps[pos - 1u64].is_case) -> 0u8," + b"\n"
+        + rb"        step.is_case -> scan_steps(steps, pos + 1u64)," + b"\n"
+        + rb"        !last -> scan_steps(steps, pos + 1u64)," + b"\n"
+        + rb"        _ -> step.kind" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 2b. Modus tollens on negated conjunction with slice.length != 0" + b"\n"
+        + rb"machine pick_index(expected: @[u64], indices: @[u64], idx: u64) -> u64" + b"\n"
+        + rb"    requires idx <= expected.length" + b"\n"
+        + rb"{" + b"\n"
+        + rb"    transition {" + b"\n"
+        + rb"        idx == expected.length -> 0u64," + b"\n"
+        + rb"        indices.length != 0u64 && idx >= indices.length -> 0u64," + b"\n"
+        + rb"        _ -> match indices.length == 0u64 {" + b"\n"
+        + rb"            true -> idx + 1u64," + b"\n"
+        + rb"            false -> indices[idx]" + b"\n"
+        + rb"        }" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 2c. Modus tollens on positive disjunction (`a == 0 || b < s.length`)" + b"\n"
+        + rb"machine pick_disj(s: @[u8], a: u64, b: u64) -> u8 {" + b"\n"
+        + rb"    match a == 0u64 || b < s.length {" + b"\n"
+        + rb"        true -> match a == 0u64 { false -> s[b], true -> 0u8 }," + b"\n"
+        + rb"        false -> 0u8" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 3. Boolean record-field & parameter entry contracts (`requires stream.finished`)" + b"\n"
+        + rb"machine use_finished(stream: @Stream) -> u8 requires stream.finished { 11u8 }" + b"\n"
+        + rb"machine forward_finished(stream: @Stream) -> u8 requires stream.finished { use_finished(stream) }" + b"\n"
+        + rb"machine guard_finished(stream: @Stream) -> u8 {" + b"\n"
+        + rb"    match stream.finished { true -> forward_finished(stream), false -> 0u8 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine need_unfinished(stream: @Stream) -> u8 requires !stream.finished { 5u8 }" + b"\n"
+        + rb"machine need_flag(ok: bool) -> u8 requires ok { 4u8 }" + b"\n"
+        + rb"machine main() -> u8 reaches none {" + b"\n"
+        + rb"    let a: u8 = test_zero_values();" + b"\n"
+        + rb"    let steps: [Step; 3] = [Step { is_case: false, kind: 1u8 }, Step { is_case: true, kind: 2u8 }, Step { is_case: false, kind: 7u8 }];" + b"\n"
+        + rb"    let b: u8 = scan_steps(@steps[0u64..3u64], 0u64);" + b"\n"
+        + rb"    let exp: [u64; 2] = [1u64, 2u64];" + b"\n"
+        + rb"    let idxs: [u64; 2] = [3u64, 5u64];" + b"\n"
+        + rb"    let c: u64 = pick_index(@exp[0u64..2u64], @idxs[0u64..2u64], 1u64);" + b"\n"
+        + rb"    let bytes: [u8; 2] = [1u8, 6u8];" + b"\n"
+        + rb"    let d: u8 = pick_disj(@bytes[0u64..2u64], 1u64, 1u64);" + b"\n"
+        + rb"    let st_done: Stream = Stream { finished: true, token_len: 2u64 };" + b"\n"
+        + rb"    let e: u8 = forward_finished(@st_done);" + b"\n"
+        + rb"    let f: u8 = guard_finished(@st_done);" + b"\n"
+        + rb"    let st_zero: Stream = zero_value::<Stream>();" + b"\n"
+        + rb"    let g: u8 = need_unfinished(@st_zero);" + b"\n"
+        + rb"    let h: u8 = need_flag(true);" + b"\n"
+        + rb"    // a=10, b=7, c=5, d=6, e=11, f=11, g=5, h=4" + b"\n"
+        + rb"    match a == 10u8 && b == 7u8 && c == 5u64 && d == 6u8 && e == 11u8 && f == 11u8 && g == 5u8 && h == 4u8 {" + b"\n"
+        + rb"        true -> 42u8," + b"\n"
+        + rb"        false -> 1u8" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}"
+    )
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "zero-value-type-mismatch-refused",
+            rb"machine bad() -> u32 { let x: u32 = zero_value::<u64>(); x }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"zero_value::<u64>()",
+        ),
+        neg_case(
+            "zero-value-ref-refused",
+            rb"data Boxed [copy] { v: u64; }" + b"\n"
+            + rb"machine take_ref(r: @Boxed) -> u64 { r.v }" + b"\n"
+            + rb"machine bad() -> u64 { take_ref(zero_value::<@Boxed>()) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"zero_value::<@Boxed>()",
+        ),
+        neg_case(
+            "zero-value-slice-refused",
+            rb"machine bad() -> u64 { let s: @[u8] = zero_value::<@[u8]>(); s.length }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"zero_value::<@[u8]>()",
+        ),
+        neg_case(
+            "zero-value-record-with-requires-refused",
+            rb"data Bounded [copy] requires v <= 10u64 { v: u64; }" + b"\n"
+            + rb"machine bad() -> u64 { let b: Bounded = zero_value::<Bounded>(); b.v }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"zero_value::<Bounded>()",
+        ),
+        neg_case(
+            "zero-value-array-of-requires-record-refused",
+            rb"data Bounded [copy] requires v <= 10u64 { v: u64; }" + b"\n"
+            + rb"machine bad() -> u64 { let a: [Bounded; 2] = zero_value::<[Bounded; 2]>(); a[0u64].v }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"zero_value::<[Bounded; 2]>()",
+        ),
+        neg_case(
+            "modus-tollens-wrong-polarity-and-refused",
+            rb"machine bad(indices: @[u64], idx: u64) -> u64 {" + b"\n"
+            + rb"    transition {" + b"\n"
+            + rb"        indices.length != 0u64 && idx >= indices.length -> 0u64," + b"\n"
+            + rb"        _ -> match indices.length == 0u64 { true -> indices[idx], false -> 0u64 }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"indices[idx]",
+        ),
+        neg_case(
+            "modus-tollens-unproved-conjunct-refused",
+            rb"machine bad(s: @[u8], a: u64, b: u64) -> u8 {" + b"\n"
+            + rb"    transition { a != 0u64 && b >= s.length -> 0u8, _ -> s[b] }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[b]",
+        ),
+        neg_case(
+            "modus-tollens-or-without-negation-refused",
+            rb"machine bad(s: @[u8], a: u64, b: u64) -> u8 {" + b"\n"
+            + rb"    match a == 0u64 || b < s.length { true -> s[b], false -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[b]",
+        ),
+        neg_case(
+            "bool-entry-field-unproved-refused",
+            rb"data Stream [copy] { finished: bool; }" + b"\n"
+            + rb"machine need_done(s: @Stream) -> u8 requires s.finished { 1u8 }" + b"\n"
+            + rb"machine bad(s: @Stream) -> u8 { need_done(s) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_done(s)",
+        ),
+        neg_case(
+            "bool-entry-field-wrong-polarity-refused",
+            rb"data Stream [copy] { finished: bool; }" + b"\n"
+            + rb"machine need_done(s: @Stream) -> u8 requires s.finished { 1u8 }" + b"\n"
+            + rb"machine bad(s: @Stream) -> u8 { match s.finished { false -> need_done(s), true -> 0u8 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_done(s)",
+        ),
+        neg_case(
+            "bool-entry-field-mut-local-refused",
+            rb"data Stream [copy] { finished: bool; }" + b"\n"
+            + rb"machine need_done(s: @Stream) -> u8 requires s.finished { 1u8 }" + b"\n"
+            + rb"machine bad() -> u8 { mutable st: Stream = Stream { finished: true }; need_done(@st) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_done(@st)",
+        ),
+    ]
+
+    return (
+        [
+            ("zero-value-modus-tollens-and-bool-entry",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -16176,6 +16385,9 @@ if __name__ == "__main__":
     nc_pr95_pos, nc_pr95_neg = nested_case_coverage_conditional_contracts_and_match_order_cases()
     programs.extend(nc_pr95_pos)
     refusals.extend(nc_pr95_neg)
+    zv_pr96_pos, zv_pr96_neg = zero_value_modus_tollens_and_bool_entry_cases()
+    programs.extend(zv_pr96_pos)
+    refusals.extend(zv_pr96_neg)
     run_cases(__doc__, programs, refusals)
 
 
