@@ -1877,10 +1877,18 @@ machine drain_lower_worklist(
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
                                     let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS
-                                            && slot < tables.expressions.spans.length {
-                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                                        true -> {
+                                    match {
+                                        slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= |pside|::MAX_PREPARED_EXPRS || slot >= tables.expressions.spans.length || slot >= typed.expr_types.length ->
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                        |tside|::type_kind(@typed.pool, typed.expr_types[slot]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+                                            |lpir|::record_refusal(
+                                                program,
+                                                |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                tables.expressions.spans[slot].span.start,
+                                                tables.expressions.spans[slot].span.end,
+                                                0
+                                            ),
+                                        _ -> {
                                             let folded: |pside|::ConstValue = prepared.expr_const[slot];
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             match node {
@@ -2376,9 +2384,14 @@ machine lower_single_machine(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, machine_sym);
-    transition !|lpir|::is_ok(program) || spec_id == |pside|::SPEC_NONE {
-        true -> {},
-        false -> {
+    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
+    // read/typing/types.rs::atom_type rejects Int and UInt in scalar positions.
+    // A proof declaration without a runtime specialization stays untouched.
+    transition {
+        !|lpir|::is_ok(program) || spec_id == |pside|::SPEC_NONE -> {},
+        |tside|::type_kind(@typed.pool, ret_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, machine_sym),
+        _ -> {
             let mslot: u64 = program.machine_count as u64;
             transition mslot < |lpir|::MAX_LOWERED_MACHINES {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, machine_sym),
@@ -2386,8 +2399,6 @@ machine lower_single_machine(
                     let local_start: u32 = program.local_count;
                     let block_start: u32 = program.block_count;
                     let entry_block: u32 = |lpir|::append_block(program);
-                    let fn_ty: u32 = get_sym_type(typed, machine_sym);
-                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
 
                     // Lower parameters into locals + OP_PARAM instructions.
                     let pspan: |rel|::PageHandleSpan = declaration.parameters;
@@ -2566,9 +2577,14 @@ machine lower_single_machine(
                 let param: |machines|::StateParameterNode = parameters.items[pslot];
                 let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
                 let param_ty: u32 = get_sym_type(typed, param_sym);
-                let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, param.is_mutable);
-                _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, 0u32, 0u64);
-                lower_params(resolved, typed, parameters, machine_sym, entry_block, base, offset + 1u64, count, program)
+                transition |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
+                    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
+                    false -> {
+                        let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, param.is_mutable);
+                        _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, 0u32, 0u64);
+                        lower_params(resolved, typed, parameters, machine_sym, entry_block, base, offset + 1u64, count, program)
+                    }
+                }
             },
             false -> {}
         }

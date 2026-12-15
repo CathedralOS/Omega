@@ -91,6 +91,55 @@ machine make_span(
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
+public machine test_mathematical_integer_signatures()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let int_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "Int"), |rside|::NS_TYPE);
+    let uint_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "UInt"), |rside|::NS_TYPE);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "quotient");
+    let left: u32 = |rside|::intern_name(@mutable resolved.names, "dividend");
+    let right: u32 = |rside|::intern_name(@mutable resolved.names, "divisor");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 0);
+    let a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, left, false, 0, 0, 0);
+    let b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, right, false, 1, 0, 0);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    let signed: u32 = |typer|::get_sym_type(@typed, int_sym);
+    let unsigned: u32 = |typer|::get_sym_type(@typed, uint_sym);
+    let embedded: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+    require_ok(signed != |tside|::TYPE_NONE && signed == embedded);
+    require_ok(|tside|::type_kind(@typed.pool, unsigned) == |tside|::TY_KIND_MATHEMATICAL_INTEGER);
+    require_ok(!|tside|::types_compatible(@typed.pool, signed, unsigned));
+    require_ok(!|tside|::is_numeric_type(@typed.pool, signed) && !|tside|::is_numeric_type(@typed.pool, unsigned));
+    require_ok(!|tside|::types_compatible(@typed.pool, signed, |tside|::TYPE_UNTYPED_INT));
+    require_ok(!|tside|::types_compatible(@typed.pool, unsigned, |tside|::TYPE_ADDRESS));
+
+    // Both core/numeric/integer.omg proof primitives have (Int, Int) -> Int.
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.nodes[1] = tables.type_references.nodes[0];
+    tables.type_references.nodes[2] = tables.type_references.nodes[0];
+    tables.type_references.count = 3;
+    resolved.type_syms[0] = int_sym;
+    resolved.type_syms[1] = int_sym;
+    resolved.type_syms[2] = int_sym;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.items[0] = |machines|::StateParameterNode { type_reference: make_handle(0), .. };
+    parameters.items[1] = |machines|::StateParameterNode { type_reference: make_handle(1), .. };
+    parameters.used = 2;
+    let declaration: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 2), return_type: make_handle(2), .. };
+    |typer|::type_machine_signature(@tables, @resolved, @parameters, declaration, owner, @mutable typed);
+    let signature: u32 = |typer|::get_sym_type(@typed, owner);
+    require_ok(|typer|::is_ok(@typed) && |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE);
+    require_ok(|typer|::get_sym_type(@typed, a) == signed && |typer|::get_sym_type(@typed, b) == signed);
+    require_ok(typed.pool.args[0] == signed && typed.pool.args[1] == signed);
+    require_ok(|tside|::type_data_c(@typed.pool, signature) == signed);
+}
+
 public machine test_init_builtins_and_type_reference_lowering()
     satisfies TypeSyntaxTests::run
     crashes? Trap
@@ -340,6 +389,12 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_BOOL, |tside|::TYPE_U8, false);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_USIZE, |tside|::TYPE_U64, false);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_F32, |tside|::TYPE_F64, false);
+    mutable seeded: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable seeded);
+    let int_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "Int"), |rside|::NS_TYPE);
+    let proof: u32 = |typer|::get_sym_type(@seeded, int_sym);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, proof, proof, false);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Add, proof, proof, false);
     parameters.items[0].type_reference = make_handle(2);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_U8, |tside|::TYPE_U64, false);
     parameters.items[0].type_reference = make_handle(0);

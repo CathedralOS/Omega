@@ -322,6 +322,8 @@ machine comparison_result(
     let rhs: u8 = |tside|::type_kind(@typed.pool, right);
     let compatible: bool = |tside|::types_compatible(@typed.pool, left, right);
     let accepted: bool = match {
+        // Ordinary equality must not turn a shared proof type into a runtime carrier.
+        lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
         !compatible && lhs == |tside|::TY_KIND_INT && rhs == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, left) != 0 && |tside|::type_data_b(@typed.pool, right) != 0 ->
             |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
                 policy_is_exact: expression.policy == |numeric|::ARITH_EXACT,
@@ -459,6 +461,13 @@ machine fixed_integer_type(
         true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, sign, integer.width as u32, 0),
         false -> |tside|::TYPE_NONE
     };
+    checked_integer_type(id, typed)
+}
+
+machine checked_integer_type(
+    id: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
     match id == |tside|::TYPE_NONE {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         false -> {}
@@ -478,6 +487,16 @@ machine builtin_type_id_for_name(
         |rside|::name_equals(names, name_id, "address") -> |tside|::TYPE_ADDRESS,
         |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
         |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
+        // BuiltinTypeAtom::Int is the proof type of embed, already interned
+        // with zero payload. UInt has its own identity. Neither has a width.
+        |rside|::name_equals(names, name_id, "Int") -> {
+            let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+            checked_integer_type(id, typed)
+        },
+        |rside|::name_equals(names, name_id, "UInt") -> {
+            let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
+            checked_integer_type(id, typed)
+        },
         name_id > 0 && name_id <= names.count && (name_id as u64) <= |rside|::MAX_NAMES -> {
             let slot: u64 = (name_id - 1) as u64;
             let start: u64 = names.starts[slot] as u64;
