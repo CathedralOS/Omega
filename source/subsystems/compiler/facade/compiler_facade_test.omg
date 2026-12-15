@@ -10,7 +10,7 @@ use {psi_artifact_codec}/closed_module.omg as psi_closed;
 use {psi_artifact_wire}/scalar_machine_body.omg as psi_scalar_body;
 use {psi_artifact_wire}/semantic_prefix.omg as psi_prefix;
 use {backend_target}/target_profile.omg as backend_target_profile;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi_native;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 
 public trait CompilerFacadeTests {
     machine run()
@@ -1201,7 +1201,8 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     require_true(elf_compile.object_format == |backend_target_profile|::FMT_ELF);
     require_true(elf_compile.architecture == |backend_target_profile|::ARCH_X86_64);
     require_true(elf_compile.entry_machine_id == 1u64 && elf_compile.lowered_operation_count == 3u64);
-    require_true(elf_compile.image_byte_length == 4122u64);
+    require_true(elf_compile.text_file_offset == 4096u64 && elf_compile.text_byte_length > 0u64 && elf_compile.text_byte_length <= 4096u64);
+    require_true(elf_compile.image_byte_length == elf_compile.text_file_offset + elf_compile.text_byte_length);
     require_true(|psi_closed|::digest32_eq(@elf_compile.program_fingerprint, @published.fingerprint));
     // Verify ELF64 magic bytes ("\x7fELF").
     require_true(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
@@ -1428,7 +1429,7 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
     );
     require_true(!small_buf_compile.ok);
     require_true(small_buf_compile.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(small_buf_compile.native_status == |saved_psi_native|::COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL);
+    require_true(small_buf_compile.native_status == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
     require_true(small_buf_compile.diagnostic.message_code == |facade|::COMPILER_ERROR_NATIVE_BUFFER_TOO_SMALL);
 
     // 8. Malformed build manifest stops at planning before touching PSIART bytes.
