@@ -6,6 +6,8 @@ Setting `OMEGA_GRAPH_FRONTIER=screen` in a graph-probes build lets the Rust
 compiler nominate up to three sites from an ordinary compilation. It still
 compares every subset through final layout. Production policy is unchanged.
 
+For a lower probe budget see [single-site comparison](singles.md).
+
 ## Selection rule
 
 Only consider selected replacements with known byte prices and a strictly
@@ -18,7 +20,8 @@ with lookback disabled.
 2. Among regions that remove at least one scalar `CopyI64` and retain at
    least one, take up to two other keys with the most remaining copies.
    Many surviving copies leave room for coalescing to change.
-3. Break ties in each ranking by smaller predicted saving, then ascending
+3. For equal widths prefer the larger estimated input byte count. Break
+   remaining ties in either ranking by smaller predicted saving, then ascending
    site string. A smaller gain has less margin to absorb downstream costs.
 
 The screen stores one width leader and three copy leaders. Removing the
@@ -39,6 +42,8 @@ interactions remain outside its scope. Only the measured comparison carries
 the [two-size guarantee](frontier.md#what-the-comparison-guarantees).
 
 ## Calibration and controls
+
+The historical runs below predate the input byte tie-breaker.
 
 The motivating cases influenced the rule. These numbers measure recovery
 of known examples, not predictive accuracy on unseen programs. We used the
