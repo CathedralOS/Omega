@@ -107,9 +107,19 @@ public machine capture_folded_entry_roots(
 {
     transition has_program_entry_contract {
         true -> {
-            FoldedEntryCaptureSummary {
-                status_code: FOLDED_ENTRY_ACCEPTED,
-                executable_root_count: 1u64
+            transition program_entry_contract_count == 1u64 {
+                true -> {
+                    FoldedEntryCaptureSummary {
+                        status_code: FOLDED_ENTRY_ACCEPTED,
+                        executable_root_count: 1u64
+                    }
+                },
+                false -> {
+                    FoldedEntryCaptureSummary {
+                        status_code: FOLDED_ENTRY_NO_EXECUTABLE_BODY,
+                        executable_root_count: 0u64
+                    }
+                }
             }
         },
         false -> {
@@ -169,6 +179,33 @@ machine contains_identifier(
     }
 }
 
+machine has_earlier_candidate_boundary(
+    candidates: [FoldedPlanCandidateRecord; 8],
+    limit_index: u64,
+    target_boundary: u64,
+    scan_index: u64
+) -> bool
+    requires limit_index <= 8u64
+    requires scan_index <= limit_index
+    terminates by (limit_index - scan_index) -> |nat|::Nat::Descending
+{
+    transition scan_index >= limit_index {
+        true -> {
+            false
+        },
+        false -> {
+            transition candidates[scan_index].boundary_identifier == target_boundary {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_earlier_candidate_boundary(candidates, limit_index, target_boundary, scan_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine collect_folded_dependencies_loop(
     deployment_target_identifier: u64,
     layout_only: bool,
@@ -196,9 +233,9 @@ machine collect_folded_dependencies_loop(
                 true -> {
                     FoldedClosureSummary {
                         status_code: FOLDED_ENTRY_BOUND_APPLICATION_HAS_DEPENDENCIES,
-                        dependency_count: dependency_count,
-                        local_candidate_count: local_candidate_count,
-                        independent_candidate_count: independent_candidate_count
+                        dependency_count: 0u64,
+                        local_candidate_count: 0u64,
+                        independent_candidate_count: 0u64
                     }
                 },
                 false -> {
@@ -217,9 +254,9 @@ machine collect_folded_dependencies_loop(
                 true -> {
                     FoldedClosureSummary {
                         status_code: FOLDED_ENTRY_PLAN_TARGET_EMPTY,
-                        dependency_count: dependency_count,
-                        local_candidate_count: local_candidate_count,
-                        independent_candidate_count: independent_candidate_count
+                        dependency_count: 0u64,
+                        local_candidate_count: 0u64,
+                        independent_candidate_count: 0u64
                     }
                 },
                 false -> {
@@ -227,39 +264,80 @@ machine collect_folded_dependencies_loop(
                         true -> {
                             FoldedClosureSummary {
                                 status_code: FOLDED_ENTRY_PLAN_TARGET_MISMATCH,
-                                dependency_count: dependency_count,
-                                local_candidate_count: local_candidate_count,
-                                independent_candidate_count: independent_candidate_count
+                                dependency_count: 0u64,
+                                local_candidate_count: 0u64,
+                                independent_candidate_count: 0u64
                             }
                         },
                         false -> {
-                            let is_reached: bool = contains_identifier(reached_boundaries, reached_count, candidate.boundary_identifier, 0u64);
-                            let next_dependencies: u64 = match is_reached {
-                                true -> dependency_count + 1u64,
-                                false -> dependency_count
-                            };
-                            let goes_independent: bool = layout_only && candidate.is_independent_composition;
-                            let next_local: u64 = match goes_independent {
-                                true -> local_candidate_count,
-                                false -> local_candidate_count + 1u64
-                            };
-                            let next_independent: u64 = match goes_independent {
-                                true -> independent_candidate_count + 1u64,
-                                false -> independent_candidate_count
-                            };
-                            collect_folded_dependencies_loop(
-                                deployment_target_identifier,
-                                layout_only,
-                                reached_boundaries,
-                                reached_count,
-                                candidates,
-                                candidate_count,
-                                candidate_index + 1u64,
-                                next_dependencies,
-                                next_local,
-                                next_independent,
-                                has_bound_applications
-                            )
+                            transition candidate.boundary_identifier == 0u64 {
+                                true -> {
+                                    FoldedClosureSummary {
+                                        status_code: FOLDED_ENTRY_PLAN_TARGET_MISMATCH,
+                                        dependency_count: 0u64,
+                                        local_candidate_count: 0u64,
+                                        independent_candidate_count: 0u64
+                                    }
+                                },
+                                false -> {
+                                    transition candidate.machine_identifier == 0u64 {
+                                        true -> {
+                                            FoldedClosureSummary {
+                                                status_code: FOLDED_ENTRY_PLAN_TARGET_MISMATCH,
+                                                dependency_count: 0u64,
+                                                local_candidate_count: 0u64,
+                                                independent_candidate_count: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            transition has_earlier_candidate_boundary(candidates, candidate_index, candidate.boundary_identifier, 0u64) {
+                                                true -> {
+                                                    FoldedClosureSummary {
+                                                        status_code: FOLDED_ENTRY_PLAN_TARGET_MISMATCH,
+                                                        dependency_count: 0u64,
+                                                        local_candidate_count: 0u64,
+                                                        independent_candidate_count: 0u64
+                                                    }
+                                                },
+                                                false -> {
+                                                    let is_reached: bool = contains_identifier(
+                                                        reached_boundaries,
+                                                        reached_count,
+                                                        candidate.boundary_identifier,
+                                                        0u64
+                                                    );
+                                                    let next_dependencies: u64 = match is_reached {
+                                                        true -> dependency_count + 1u64,
+                                                        false -> dependency_count
+                                                    };
+                                                    let goes_independent: bool = layout_only && candidate.is_independent_composition;
+                                                    let next_local: u64 = match goes_independent {
+                                                        true -> local_candidate_count,
+                                                        false -> local_candidate_count + 1u64
+                                                    };
+                                                    let next_independent: u64 = match goes_independent {
+                                                        true -> independent_candidate_count + 1u64,
+                                                        false -> independent_candidate_count
+                                                    };
+                                                    collect_folded_dependencies_loop(
+                                                        deployment_target_identifier,
+                                                        layout_only,
+                                                        reached_boundaries,
+                                                        reached_count,
+                                                        candidates,
+                                                        candidate_count,
+                                                        candidate_index + 1u64,
+                                                        next_dependencies,
+                                                        next_local,
+                                                        next_independent,
+                                                        has_bound_applications
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -294,7 +372,8 @@ public machine bind_folded_entry_closure(
             }
         },
         false -> {
-            transition expected_program_identifier != actual_program_identifier || expected_target_identifier != actual_target_identifier {
+            transition actual_program_identifier == 0u64 || actual_target_identifier == 0u64 || expected_program_identifier != actual_program_identifier
+                    || expected_target_identifier != actual_target_identifier {
                 true -> {
                     FoldedClosureSummary {
                         status_code: FOLDED_ENTRY_PROGRAM_OR_TARGET_MISMATCH,
@@ -317,6 +396,33 @@ public machine bind_folded_entry_closure(
                         0u64,
                         has_bound_applications
                     )
+                }
+            }
+        }
+    }
+}
+
+machine has_later_boundary(
+    selected_bodies: [BoundaryImplementationRecord; 8],
+    selected_count: u64,
+    target_boundary: u64,
+    scan_index: u64
+) -> bool
+    requires selected_count <= 8u64
+    requires scan_index <= selected_count
+    terminates by (selected_count - scan_index) -> |nat|::Nat::Descending
+{
+    transition scan_index >= selected_count {
+        true -> {
+            false
+        },
+        false -> {
+            transition selected_bodies[scan_index].boundary_identifier == target_boundary {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_later_boundary(selected_bodies, selected_count, target_boundary, scan_index + 1u64)
                 }
             }
         }
@@ -354,7 +460,7 @@ machine verify_body_agreement_loop(
         },
         false -> {
             let current_selected: BoundaryImplementationRecord = selected_bodies[body_index];
-            transition body_index + 1u64 < selected_count && selected_bodies[body_index + 1u64].boundary_identifier == current_selected.boundary_identifier {
+            transition has_later_boundary(selected_bodies, selected_count, current_selected.boundary_identifier, body_index + 1u64) {
                 true -> {
                     BodyAgreementSummary {
                         status_code: BODY_AGREEMENT_COMPETING_BODIES,
@@ -362,8 +468,8 @@ machine verify_body_agreement_loop(
                     }
                 },
                 false -> {
-                    transition body_index >= logical_count || logical_bodies[body_index].boundary_identifier != current_selected.boundary_identifier
-                            || logical_bodies[body_index].machine_identifier != current_selected.machine_identifier {
+                    transition current_selected.boundary_identifier == 0u64 || current_selected.machine_identifier == 0u64 || body_index >= logical_count
+                            || logical_bodies[body_index].boundary_identifier != current_selected.boundary_identifier || logical_bodies[body_index].machine_identifier != current_selected.machine_identifier {
                         true -> {
                             BodyAgreementSummary {
                                 status_code: BODY_AGREEMENT_LOGICAL_DIVERGENCE,
