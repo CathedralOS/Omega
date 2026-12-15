@@ -1046,42 +1046,48 @@ public machine test_full_root_page_reaches_lowering()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage05Workspace;
-    mutable source: [u8; 8192];
-    let prefix: u64 = constants(@mutable source[..], 0, 318);
-    let full: u64 = |src|::append_bytes(@mutable source[..], prefix, "const LAST: u64 = C1 + 1u64; machine read_last() -> u64 { LAST }");
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const EXTRA: u64 = 0u64;");
+    mutable source: [u8; 16384];
+    let capacity: u64 = workspace.parsed.roots.items.length;
+    let prefix: u64 = constants(@mutable source[..], 0, 318, 0);
+    let sample: u64 = |src|::append_bytes(@mutable source[..], prefix, "const LAST: u64 = C1 + 1u64; machine read_last() -> u64 { LAST }");
 
-    // Overflow must clear the partial file before the same workspace is reused.
-    require_ok(|syntax|::parse_text(@source[..extra], @mutable workspace.parsed) in |syntax|::ParseResult::Incomplete);
-    require_ok(workspace.parsed.roots.count == 0 && workspace.parsed.roots.tables.expressions.count == 0);
-    require_ok(|envelope|::parse_through_lower_text(@source[..full], @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
-    require_ok(workspace.parsed.roots.count == 320);
-    require_ok(workspace.lowered.machine_count == 1u32 && workspace.lowered.inst_count == 1u32);
-    require_ok(workspace.lowered.insts[0].op == |envelope|::STAGE05_OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 42u64);
-
-    // The symbol-unit adapter projects the same parsed roots into its own rows.
+    // The separate symbol-unit adapter has a smaller binding table. Keep
+    // its original 320 declarations as a prefix of the full input.
     mutable resolved: |unit|::SymbolResolvedUnit;
-    match |envelope|::resolve_parsed_text_to_symbol_unit(@source[..full], @workspace.parsed, @mutable resolved) {
+    require_ok(|syntax|::parse_text(@source[..sample], @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
+    match |envelope|::resolve_parsed_text_to_symbol_unit(@source[..sample], @workspace.parsed, @mutable resolved) {
         |envelope|::SymbolUnitOutcome::Complete { declaration_count,.. } -> require_ok(declaration_count == 320u64),
         _ -> require_ok(false)
     };
 
+    // Overflow must clear the partial file before the same workspace is reused.
+    let full: u64 = constants(@mutable source[..], sample, capacity - 2, 318);
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const EXTRA: u64 = 0u64;");
+    require_ok(extra > full && extra < source.length);
+    require_ok(|syntax|::parse_text(@source[..extra], @mutable workspace.parsed) in |syntax|::ParseResult::Incomplete);
+    require_ok(workspace.parsed.roots.count == 0 && workspace.parsed.roots.tables.expressions.count == 0);
+    require_ok(|envelope|::parse_through_lower_text(@source[..full], @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.parsed.roots.count == capacity);
+    require_ok(workspace.lowered.machine_count == 1u32 && workspace.lowered.inst_count == 1u32);
+    require_ok(workspace.lowered.insts[0].op == |envelope|::STAGE05_OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 42u64);
+
     machine constants(
         output: @mutable [u8],
         start: u64,
-        remaining: u64
+        remaining: u64,
+        stop: u64
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
         terminates by remaining
     {
-        transition remaining == 0 {
+        transition remaining <= stop {
             true -> start,
             false -> {
                 let prefix: u64 = |src|::append_bytes(output, start, "const C");
                 let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
                 let next: u64 = |src|::append_bytes(output, name, ":u64=41u64; ");
-                constants(output, next, remaining - 1)
+                constants(output, next, remaining - 1, stop)
             }
         }
     }
