@@ -3055,6 +3055,72 @@ public machine test_terminal_calls_check_arguments_and_result_destinations()
     require_ok(workspace.lowered.blocks[2].term_val_a == 8);
 }
 
+public machine test_recursive_calls_need_progress_across_machine_boundaries()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let direct: @[u8] = "machine main() { main(); }";
+    let nested: @[u8] = "machine main() { again(); machine again() { again(); } }";
+    let mutual: @[u8] = "machine main() { up(); } machine up() { down(); } machine down() { up(); }";
+    let permitted: @[u8] = "machine main() terminates? { repeat(); } machine repeat() terminates? { repeat(); }";
+    let missing: @[u8] = "machine main() { repeat(); } machine repeat() terminates? { repeat(); }";
+    refuse_cycle(direct, @mutable workspace);
+    refuse_cycle(nested, @mutable workspace);
+    refuse_cycle(mutual, @mutable workspace);
+    require_ok(|envelope|::parse_through_check_text(permitted, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    // Reusing the same machine slots must not retain an earlier opt-out.
+    refuse_cycle(direct, @mutable workspace);
+}
+
+public machine test_preserving_calls_need_a_decrease_on_every_return_path()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "machine first(left: u64, right: u64) -> u64 terminates by right { second(right, left) } machine second(current: u64, other: u64) -> u64 terminates by current { transition current > 0u64 { true -> first(other, current - 1u64), false -> other } }";
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let preserving: @[u8] = "machine first(x: u64) -> u64 terminates by x { second(x) } machine second(x: u64) -> u64 terminates by x { first(x) }";
+    let unrelated: @[u8] = "machine first(left: u64, right: u64) -> u64 terminates by right { second(left, right) } machine second(current: u64, other: u64) -> u64 terminates by current { transition current > 0u64 { true -> first(other, current - 1u64), false -> other } }";
+    let mixed: @[u8] = "machine down(x: u64) -> u64 terminates by x { transition x > 0u64 { true -> down(x - 1u64), false -> down(x) } }";
+    let wrap: @[u8] = "machine down(x: u64) -> u64 terminates by x { down(x -% 1u64) }";
+    let non_tail: @[u8] = "machine down(x: u64) -> u64 terminates by x { transition x > 0u64 { true -> down(x - 1u64) +% 1u64, false -> 0u64 } }";
+    refuse_cycle(preserving, @mutable workspace);
+    refuse_cycle(unrelated, @mutable workspace);
+    refuse_cycle(mixed, @mutable workspace);
+    refuse_cycle(wrap, @mutable workspace);
+    refuse_cycle(non_tail, @mutable workspace);
+}
+
+// Like the dependency ceiling in build/dependency.omg, the second call
+// preserves the length after the first call has consumed one element.
+public machine test_slice_rank_tracks_the_checked_window_across_calls()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "machine walk(xs: @[u8]) -> u64 terminates by xs -> Slice::Length { transition xs.length > 0 { false -> 0u64, true -> relay(xs[0], xs[1..]) } } machine relay(item: u8, rest: @[u8]) -> u64 terminates by rest -> Slice::Length { walk(rest) }";
+    let same: @[u8] = "machine walk(xs: @[u8]) -> u64 terminates by xs -> Slice::Length { transition xs.length > 0 { false -> 0u64, true -> relay(xs[0], xs[0..]) } } machine relay(item: u8, rest: @[u8]) -> u64 terminates by rest -> Slice::Length { walk(rest) }";
+    let member: @[u8] = "machine walk(xs: @[u8]) -> u64 terminates by xs.length { transition xs.length > 0 { false -> 0u64, true -> walk(xs[1..]) } }";
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse_cycle(same, @mutable workspace);
+    require_ok(|envelope|::parse_through_check_text(member, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+machine refuse_cycle(
+    source: @[u8],
+    workspace: @mutable |envelope|::Stage06Workspace
+)
+    crashes? Trap
+{
+    match |envelope|::parse_through_check_text(source, workspace) {
+        |envelope|::ParseThroughCheckResult::CheckRefused { refusal } ->
+            require_ok(refusal.kind == |checked|::CHECK_REFUSAL_UNRANKED_CYCLE && !workspace.verdict.admitted),
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_terminal_call_completion()
     satisfies ResolvePipelineTests::run
     crashes? Trap

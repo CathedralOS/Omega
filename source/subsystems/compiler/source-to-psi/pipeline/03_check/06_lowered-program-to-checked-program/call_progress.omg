@@ -1,0 +1,308 @@
+// Termination over the lowered machine call graph. Every cyclic edge
+// must be a tail transfer with a known comparison or an explicit opt-out.
+// Removing the strictly decreasing edges must leave no preserving cycle.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {checked_program}/checked_program_verdict.omg as checked;
+
+// Each row covers the entire machine page. Store unproved calls in reverse
+// so one intersection detects an unproved edge with any path back.
+const WORDS: u64 = (|ir|::MAX_LOWERED_MACHINES + 63) / 64;
+
+public data MachineSet [copy] {
+    nonempty: bool;
+    words: [u64; WORDS];
+}
+
+public data CallGraph {
+    calls: [MachineSet; |ir|::MAX_LOWERED_MACHINES];
+    preserving: [MachineSet; |ir|::MAX_LOWERED_MACHINES];
+    unproved_callers: [MachineSet; |ir|::MAX_LOWERED_MACHINES];
+}
+
+machine include(
+    set: @mutable MachineSet,
+    slot: u64
+)
+    requires slot < |ir|::MAX_LOWERED_MACHINES
+{
+    let word: u64 = slot >> 6u64;
+    set.nonempty = true;
+    set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
+}
+
+machine contains(
+    set: @MachineSet,
+    slot: u64
+) -> bool {
+    let word: u64 = slot >> 6u64;
+    word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+}
+
+machine overlaps(
+    left: @MachineSet,
+    right: @MachineSet,
+    word: u64
+) -> bool
+    requires word <= WORDS
+    terminates by WORDS - word
+{
+    transition {
+        word == WORDS -> false,
+        (left.words[word] & right.words[word]) != 0 -> true,
+        _ -> overlaps(left, right, word + 1)
+    }
+}
+
+machine include_all(
+    set: @mutable MachineSet,
+    added: @MachineSet,
+    word: u64
+)
+    requires word <= WORDS
+    terminates by WORDS - word
+{
+    transition word < WORDS {
+        false -> {},
+        true -> {
+            set.words[word] = set.words[word] | added.words[word];
+            include_all(set, added, word + 1)
+        }
+    }
+}
+
+data Rank [copy] {
+    local: u32;
+    parameter: u64;
+    carrier: u32;
+    length: bool;
+}
+
+machine rank(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    slot: u64
+) -> Rank
+    requires slot < |ir|::MAX_LOWERED_MACHINES
+{
+    let id: u64 = program.progress[slot].rank_local as u64;
+    let owner: |ir|::LoweredMachine = program.machines[slot];
+    let start: u64 = owner.param_start as u64;
+    transition {
+        id <= start || id > program.locals.length || id > program.local_count as u64 || id - start > owner.param_count as u64 -> Rank { .. },
+        _ -> {
+            let local: |ir|::LoweredLocal = program.locals[id - 1];
+            let ty: u32 = local.type_id;
+            let kind: u8 = |types|::type_kind(@typed.pool, |types|::reference_carrier(@typed.pool, ty));
+            let length: bool = kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
+            transition local.is_param && !local.is_mutable && (length || ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32
+                    || ty == |types|::TYPE_U64) {
+                true -> Rank {
+                        local: id as u32,
+                        parameter: id - start - 1,
+                        carrier: ty,
+                        length: length
+                    },
+                false -> Rank { .. }
+            }
+        }
+    }
+}
+
+machine reads_rank(
+    value: |ir|::LoweredInst,
+    source: Rank
+) -> bool {
+    (value.op == |ir|::OP_LOAD_LOCAL || value.op == |ir|::OP_PARAM) && value.arg_a == source.local && value.type_id == source.carrier
+}
+
+data Comparison [copy] {
+    case Unknown;
+    case NonIncreasing;
+    case Decreasing;
+}
+
+// Window checking has proved start <= stop <= original length. Removing
+// a positive prefix therefore proves strict descent even for an empty tail.
+machine compare_length(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    value: |ir|::LoweredInst
+) -> Comparison {
+    let base: u64 = value.arg_a as u64;
+    let start: u64 = value.arg_b as u64;
+    transition {
+        value.op != |ir|::OP_COLLECTION_WINDOW || base == 0 || base > program.insts.length -> Comparison::Unknown,
+        !reads_rank(program.insts[base - 1], source) -> Comparison::Unknown,
+        start > 0 && start <= verdict.ranges.length && verdict.ranges[start - 1].known && verdict.ranges[start - 1].minimum > 0 -> Comparison::Decreasing,
+        _ -> Comparison::NonIncreasing
+    }
+}
+
+// Use the instruction's exact subtraction proof or a separate operand
+// bound. A policy suffix alone cannot establish strict descent.
+machine compare(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    target: Rank,
+    call: |ir|::LoweredInst
+) -> Comparison {
+    let argument: u64 = (call.arg_b as u64) +| target.parameter;
+    transition {
+        source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
+            Comparison::Unknown,
+        _ -> {
+            let id: u64 = program.args[argument] as u64;
+            let slot: u64 = id -| 1;
+            transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
+                false -> Comparison::Unknown,
+                true -> {
+                    let value: |ir|::LoweredInst = program.insts[slot];
+                    let left: u64 = value.arg_a as u64;
+                    let right: u64 = value.arg_b as u64;
+                    transition {
+                        reads_rank(value, source) -> Comparison::NonIncreasing,
+                        source.length -> compare_length(program, verdict, source, value),
+                        value.op != |ir|::OP_SUB || value.imm_u64 > 3 || value.type_id != source.carrier || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length ->
+                            Comparison::Unknown,
+                        !reads_rank(program.insts[left - 1], source) -> Comparison::Unknown,
+                        _ -> {
+                            let step: |ir|::LoweredInst = program.insts[right - 1];
+                            transition {
+                                step.op != |ir|::OP_CONST_UINT || step.type_id != source.carrier -> Comparison::Unknown,
+                                step.imm_u64 == 0 -> Comparison::NonIncreasing,
+                                value.imm_u64 == 0 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] ->
+                                    Comparison::Decreasing,
+                                left <= verdict.ranges.length && verdict.ranges[left - 1].known && verdict.ranges[left - 1].minimum >= step.imm_u64 ->
+                                    Comparison::Decreasing,
+                                _ -> Comparison::Unknown
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine record(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    caller: u32,
+    callee: u32,
+    block_id: u32,
+    instruction: u32,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+) {
+    let caller_slot: u64 = (caller as u64) -| 1;
+    let callee_slot: u64 = (callee as u64) -| 1;
+    let owner: u64 = block_id as u64;
+    let value: u64 = instruction as u64;
+    transition {
+        !|checked|::is_ok(verdict) -> {},
+        caller == 0 || callee == 0 || caller_slot >= |ir|::MAX_LOWERED_MACHINES || callee_slot >= |ir|::MAX_LOWERED_MACHINES || owner == 0 || owner > program.blocks.length || value == 0 || value > program.insts.length ->
+            |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_INVALID_CALL_TARGET, caller, block_id, instruction, callee),
+        !program.progress[caller_slot].may_diverge && program.progress[callee_slot].may_diverge ->
+            |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_PRECONDITION, caller, block_id, instruction, callee),
+        _ -> {
+            let body: |ir|::LoweredBlock = program.blocks[owner - 1];
+            let tail: bool = body.terminator_kind == |ir|::TERM_RETURN && value == (body.inst_start as u64) + (body.inst_count as u64) && (body.term_val_a == instruction
+                || (body.term_val_a == 0 && program.machines[caller_slot].return_type == |types|::TYPE_UNIT));
+            include(@mutable graph.calls[caller_slot], callee_slot);
+            transition tail && program.progress[caller_slot].may_diverge {
+                true -> {},
+                false -> {
+                    let order: Comparison = match tail {
+                        true -> compare(program, verdict, rank(program, typed, caller_slot), rank(program, typed, callee_slot), program.insts[value - 1]),
+                        false -> Comparison::Unknown
+                    };
+                    transition order {
+                        Comparison::Decreasing -> {},
+                        Comparison::NonIncreasing -> include(@mutable graph.preserving[caller_slot], callee_slot),
+                        Comparison::Unknown -> include(@mutable graph.unproved_callers[callee_slot], caller_slot)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Warshall's recurrence over bit rows. Follow every path, including those
+// crossing a strict edge on the way back to an unproved call.
+machine close(
+    rows: @mutable [MachineSet],
+    via: u64
+)
+    requires via <= rows.length
+    terminates by rows.length - via
+{
+    transition via < rows.length {
+        true -> {
+            let successors: MachineSet = rows[via];
+            match successors.nonempty {
+                true -> extend(rows, via, @successors, 0),
+                false -> {}
+            };
+            close(rows, via + 1)
+        },
+        false -> {}
+    }
+
+    machine extend(
+        rows: @mutable [MachineSet],
+        via: u64,
+        successors: @MachineSet,
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            true -> {
+                match contains (@rows[index], via) {
+                    true -> include_all(@mutable rows[index], successors, 0),
+                    false -> {}
+                };
+                extend(rows, via, successors, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine check(
+    graph: @mutable CallGraph,
+    count: u64,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+{
+    transition {
+        !|checked|::is_ok(verdict) -> {},
+        _ -> {
+            close(@mutable graph.calls[..count], 0);
+            close(@mutable graph.preserving[..count], 0);
+            inspect(graph, 0, count, verdict)
+        }
+    }
+
+    machine inspect(
+        graph: @CallGraph,
+        index: u64,
+        count: u64,
+        verdict: @mutable |checked|::CheckedProgramVerdict
+    )
+        requires index <= count && count <= |ir|::MAX_LOWERED_MACHINES
+        terminates by count - index
+    {
+        transition {
+            index == count -> {},
+            overlaps(@graph.calls[index], @graph.unproved_callers[index], 0) || contains (@graph.preserving[index], index) ->
+                |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1) as u32, 0, 0, 0),
+            _ -> inspect(graph, index + 1, count, verdict)
+        }
+    }
+}

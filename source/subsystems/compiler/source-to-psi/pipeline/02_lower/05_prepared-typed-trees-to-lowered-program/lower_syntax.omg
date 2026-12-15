@@ -3148,6 +3148,7 @@ machine lower_instance(
                         true -> program.block_count - block_start,
                         false -> 0u32
                     };
+                    program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
                     program.machines[mslot] = |lpir|::LoweredMachine {
                         sym_id: machine_sym,
                         spec_id: spec_id,

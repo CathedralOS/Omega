@@ -17,6 +17,7 @@
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
 use branch_bounds.omg;
+use call_progress.omg;
 use collection_bounds.omg;
 use integer_bounds.omg;
 use field_restoration.omg;
@@ -56,6 +57,7 @@ data CrashContract [copy] {
 // Only a closed count discharges an index obligation. An array with a
 // symbolic or unavailable bound still needs the check.
 data MachineCheckWorkspace {
+    calls: |call_progress|::CallGraph;
     unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
@@ -2355,6 +2357,7 @@ machine check_instruction(
                                         verdict
                                     );
                                     check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
+                                    |call_progress|::record(@mutable workspace.calls, program, typed, machine_idx, callee_id, block_idx, inst_id, verdict);
                                     // These are conditional facts on normal continuation. The module
                                     // verdict also checks the selected callee, including recursive exits.
                                     let callee_slot: u64 = (callee_id - 1u32) as u64;
@@ -3044,6 +3047,7 @@ public machine check_lowered_program(
             workspace.unproved_count = 0;
             collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
             loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
+            |call_progress|::check(@mutable workspace.calls, machine_count, verdict);
             transition workspace.unproved_count <= workspace.unproved.length {
                 true -> finalize_canonical_verdict(@workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)

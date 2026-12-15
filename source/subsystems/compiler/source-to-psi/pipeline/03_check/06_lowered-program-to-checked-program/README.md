@@ -1,5 +1,17 @@
 # Checking lowered programs
 
+## Recursive calls
+
+[Call progress](call_progress.omg) checks cycles across all lowered machines,
+including nested helpers. The [lowerer](../../02_lower/05_prepared-typed-trees-to-lowered-program/ranking_inputs.omg)
+supplies the private ranking parameter. The checker recognizes unchanged
+immutable unsigned parameters and proved decrements by positive constants.
+For slice lengths it also recognizes checked windows on the ranked input.
+An established positive start removes at least one element.
+Every cyclic call needs a tail position. Every terminating cycle must include
+a strict decrease, and every edge on it must have a proved comparison.
+Explicit `terminates?` callers may call other machines that opt out.
+
 ## Exact arithmetic
 
 [Instruction checking](check_lowered.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.

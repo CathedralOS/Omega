@@ -1,5 +1,14 @@
 # Lowering prepared typed trees
 
+## Recursive calls
+
+[Ranking inputs](ranking_inputs.omg) retain the termination opt-out and the
+parameter local selected by a direct natural or slice length ranking for
+each specialization. A built-in `length` read retains its receiver's identity.
+The [lowered checker](../../03_check/06_lowered-program-to-checked-program/call_progress.omg)
+uses that local to compare the callee's argument with the caller's rank.
+Computed rankings and custom views do not supply a direct parameter identity.
+
 ## Terminal guards
 
 [Match rows](match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.

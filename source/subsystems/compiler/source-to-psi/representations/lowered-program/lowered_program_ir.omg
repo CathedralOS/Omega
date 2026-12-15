@@ -119,6 +119,13 @@ public data LoweredMachine [copy] {
     local_count: u32;
 }
 
+// Default progress requires termination. A direct natural ranking names
+// the immutable parameter local of this particular specialization.
+public data MachineProgress [copy] {
+    may_diverge: bool;
+    rank_local: u32;
+}
+
 // Conjunctive parameter comparisons, normalized to the closed range that
 // must hold on entry. Writes replace these facts just like ordinary stores.
 public data EntryRange [copy] {
@@ -258,6 +265,7 @@ public data LoweredProgram {
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
+    progress: [MachineProgress; MAX_LOWERED_MACHINES];
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
     zeroable_records: [bool; MAX_RECORD_SYMBOLS];
@@ -314,6 +322,7 @@ public machine init_lowered_program(
     program.field_count = 0;
     program.case_count = 0;
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+    program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;
     program.block_count = 0u32;
