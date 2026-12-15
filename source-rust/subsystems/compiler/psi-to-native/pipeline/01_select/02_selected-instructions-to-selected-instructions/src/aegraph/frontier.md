@@ -123,3 +123,18 @@ uses ordinary selection outside those regions. It must reduce text, file
 or occupied bytes in that priority order without growing text or file.
 Publication independently checks the selected image and decisions.
 A smaller image alone does not establish a runtime improvement.
+
+### Testing a second chain
+
+One function can contain two useful copy chains. With graph probes enabled,
+set `OMEGA_GRAPH_FRONTIER=chain-pairs` to test a second region per machine
+when there is room in the eight-site budget. Keep all first choices, then
+fill spare slots in numeric machine order with the next distinct region
+per machine. Mask 16 measures this extension of mask 8. If there are no
+additional sites the mode performs the same work as `chain` after discovery.
+
+The driver compares mask 16 against the winner of the existing chain and
+literal comparisons. It uses the same size guard and verifies publication
+independently. At most one extra native compilation is needed. The second
+chain can remove an instruction from a path a workload never executes.
+A smaller occupied body does not imply less executed work.
