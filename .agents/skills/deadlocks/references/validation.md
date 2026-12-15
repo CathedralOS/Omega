@@ -82,6 +82,27 @@ An ordered machine directory tells you which machines exist. To test who calls w
 
 Before writing a new decoder, inspect the existing reader for discarded fields. Here the semantic proof scope already lists callees by declaration. Resolve the declaration map before comparing IDs. Check order and duplicates per caller, separately for machine and boundary calls. Those lists can interleave differently in the emitted blocks. To prove individual instruction positions, trace the block and operation IDs through the body decoder. The call summary alone cannot establish them.
 
+## Find the first unread field
+
+When `--control` reports `Unsupported or mismatched Psi machine bodies`, check the saved bytes before rebuilding. An SDK mismatch can change a scalar identity long before any instruction. A missing arithmetic term in a block invariant can prevent the reader from reaching a perfectly supported call.
+
+Use a matching `PsiSiteWire.olean` and imports on `LEAN_PATH`. Set `PROOFS` to the proofs checkout. Take `PROFILE` from the original Build selection. Use `plain` for the ordinary check without a service Build, otherwise use `exit`, `output` or `console`. Set `IMAGE` and `WITNESS` to absolute paths to the suspect publication and a known readable image for that profile.
+
+```bash
+(
+  set -eu
+  cd "$PROOFS/soundness/synchronization"
+  timeout 120 lean -DwarningAsError=true --run PsiSiteWireCheck.lean \
+    --probe "$PROFILE" "$IMAGE" "$WITNESS" </dev/null
+)
+```
+
+- If the witness fails, compare the exact SDK, reader revision, profile and publication first. Retain the original failure. Trying profiles until one passes loses the Build binding.
+- If only the suspect file fails, identify the first rejected field in the pinned encoding. Exercise valid, malformed and truncated versions of that field. Verify the next field starts at the expected position.
+- If both read, compare the control actions and VM indices at the first differing position. A successful read gives no installation credit. Recheck the unchanged pair, the [coordinated edit](#test-a-coordinated-control-change) and the full admission check.
+
+A batch with any refusal must fail even when the last image reads. The probe never launches a guest or grants execution.
+
 ## Test a coordinated control change
 
 Use this when a compiler inlines machines, reorders branches or turns a tail call into a jump. A direct call count can change legitimately. First hold the original publication and source fixed. Require a full source check with `--psi-workload` on `samples/programs/arithmetic/wrapping_collatz_max/main.omg`. Look for `loop-source=checked` on the paired result. A zero obligation count alone gives no control guarantee.
