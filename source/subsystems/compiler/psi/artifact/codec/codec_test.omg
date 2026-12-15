@@ -2303,22 +2303,12 @@ public machine test_canonical_publish_crash_routes(
         }
     );
 
-    // Negative twin 2: guard crashes Trap with crash_mask = 0 (undeclared crash) -> refused.
+    // Restore the caller. A reachable undeclared crash in the callee
+    // must fail during publication, before inspection can see an artifact.
+    bufs.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
     bufs.input.machines[1u64].promises.crash_mask = 0u8;
     let bad_guard: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    let bad_guard_len: u64 = bad_guard.written;
-    require_ok(
-        bad_guard.ok && bad_guard_len <= 8192u64 && match |si|::read_with_arguments(
-                @bufs.artifact[0u64..bad_guard_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.parameters[..],
-                @mutable bufs.operations[..],
-                @mutable bufs.arguments[..]
-            ) {
-            |si|::Inspection::Program { summary as _ } -> false,
-            _ -> true
-        }
-    );
+    require_ok(!bad_guard.ok && bad_guard.written == 0);
 }
 
 public machine test_canonical_publish_structural_types_and_native_layouts(
