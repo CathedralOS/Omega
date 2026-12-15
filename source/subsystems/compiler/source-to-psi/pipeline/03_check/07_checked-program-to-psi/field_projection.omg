@@ -1,5 +1,6 @@
 // A field ordinal addresses its immediate source declaration. The wire
-// operand uses published field IDs, with the leaf separate from the path.
+// operand uses published field IDs. Scalar accesses carry the leaf
+// separately. Replacing a whole structural field includes it in the path.
 use storage_types.omg as storage;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -60,6 +61,16 @@ public machine trace(
     }
 }
 
+// Lifetime-only applications have a nominal declaration too. The storage
+// map admits the instance and validates the binder before any projection.
+public machine nominal(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(pool, ty);
+    kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
+}
+
 machine field_id(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
@@ -72,7 +83,7 @@ machine field_id(
     let slot: u64 = (ty as u64) -| 1;
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
     transition {
-        ty == 0 || slot >= map.ids.length || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_DATA -> 0,
+        ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> 0,
         _ -> {
             let id: u64 = map.ids[slot];
             let index: u64 = id -| 1;
@@ -99,21 +110,26 @@ machine field_id(
     }
 }
 
-public machine append_prefix(
+public machine append_path(
     path: @Projection,
     input: @mutable |codec|::CanonicalPublishInput,
-    remaining: u64
+    remaining: u64,
+    omit_leaf: bool
 ) -> bool
     terminates by remaining
 {
     let at: u64 = input.path_seg_count;
     transition {
-        remaining == 0 -> true,
-        remaining >= path.fields.length || at >= input.path_segs.length -> false,
+        remaining == 0 || (remaining == 1 && omit_leaf) -> true,
+        remaining > path.fields.length || at >= input.path_segs.length -> false,
         _ -> {
-            input.path_segs[at] = |codec|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: path.fields[remaining], .. };
+            input.path_segs[at] = |codec|::PublishedPathSeg {
+                tag: |places|::SEG_FIELD,
+                u64_a: path.fields[remaining - 1],
+                ..
+            };
             input.path_seg_count = at + 1;
-            append_prefix(path, input, remaining - 1)
+            append_path(path, input, remaining - 1, omit_leaf)
         }
     }
 }

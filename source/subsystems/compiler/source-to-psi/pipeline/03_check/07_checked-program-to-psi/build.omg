@@ -11,6 +11,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/structural_field_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/block_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/storage_operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));

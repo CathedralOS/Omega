@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
@@ -1601,6 +1603,37 @@ public machine test_record_parameters_publish_child_storage_once(
     program.locals[0].type_id = borrow;
     program.insts[3].type_id = borrow;
 
+    // A whole child replacement includes the leaf in its path. Its source
+    // is the second parameter, not the scalar value of the preceding load.
+    let replacement: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_LOAD_LOCAL, child, 2, 0, 0);
+    let assignment: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_WRITE, child, root, replacement, 0);
+    let replaced: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let written: u64 = replaced.result.written;
+    require_ok(replaced.result.ok && written > 0 && written <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..written], @replaced.closed_module.identity, 1, 1));
+    let put: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[2];
+    require_ok(put.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE && put.id_a == 1 && put.id_b == 0);
+    require_ok(put.first_a == 2 && put.count_a == 1 && bufs.workspace.input.path_segs[2].u64_a == 2);
+    require_ok(put.first_b == 0 && put.count_b == 1 && bufs.workspace.input.struct_args[0].place_id == 2 && bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_OWNED);
+    require_ok(assignment > 0 && (assignment as u64) <= program.insts.length);
+    program.insts[(assignment - 1) as u64].arg_b = root;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[(assignment - 1) as u64].arg_b = assignment;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[(assignment - 1) as u64].arg_b = replacement;
+    let previous: u8 = resolved.multiplicity[(inner - 1) as u64];
+    resolved.multiplicity[(inner - 1) as u64] = |semantics|::MULTIPLICITY_LINEAR;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.multiplicity[(inner - 1) as u64] = previous;
+
     // The next publication must derive its own storage, even with reused type IDs.
     program.fields[1].symbol = payload;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -1674,6 +1707,54 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     typed.sym_types[(payload - 1) as u64] = |typed_table|::TYPE_U64;
     program.fields[0].type_id = |typed_table|::TYPE_U64;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Replacing a choice in a borrowed record links the literal destination
+    // to its case and the constructed sum to the selected record field.
+    resolved.stored_view_owner[(payload - 1) as u64] = owner;
+    typed.sym_types[(payload - 1) as u64] = bytes;
+    program.fields[0].type_id = bytes;
+    let plan: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Plan");
+    let label: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, plan, "label");
+    let choice: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, plan, "choice");
+    require_ok(plan > 0 && (plan as u64) <= program.records.length && (plan as u64) <= typed.data_parameters.length);
+    require_ok(label > 0 && (label as u64) <= typed.sym_types.length && choice > 0 && (choice as u64) <= typed.sym_types.length);
+    resolved.data_lifetime_count[(plan - 1) as u64] = 1;
+    typed.data_parameters[(plan - 1) as u64].lifetimes = 1;
+    resolved.stored_view_owner[(label - 1) as u64] = plan;
+    typed.sym_types[(label - 1) as u64] = bytes;
+    typed.sym_types[(choice - 1) as u64] = ty;
+    program.records[(plan - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 1, count: 2 };
+    program.fields[1] = |lowered_ir|::SourceField { symbol: label, type_id: bytes, .. };
+    program.fields[2] = |lowered_ir|::SourceField { symbol: choice, type_id: ty, .. };
+    program.field_count = 3;
+    let container: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, plan, 0, 0);
+    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, container, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    program.locals[0].type_id = borrow;
+    let base: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, borrow, 1, 0, 0);
+    let literal: u32 = |lowered_ir|::append_bytes(@mutable program, 1, bytes, "app");
+    require_ok(|lowered_ir|::append_arg(@mutable program, literal));
+    let selected: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CASE_INIT, ty, 0, 1, full as u64);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_WRITE, ty, base, selected, 1);
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let size: u64 = published.result.written;
+    require_ok(published.result.ok && size > 0 && size <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..size], @published.closed_module.identity, 1, 1));
+    require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_arg_count == 2);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_ESTABLISH_STRUCTURAL_CASE);
+    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    require_ok(bufs.workspace.input.struct_args[0].place_id == bufs.workspace.value_places[4]);
+    require_ok(bufs.workspace.input.struct_args[1].place_id == bufs.workspace.value_places[5]);
+    require_ok(bufs.workspace.input.path_segs[0].u64_a == bufs.workspace.input.structural_fields[2].id);
 }
 
 public machine test_sum_parameters_publish_case_payload_partitions(
