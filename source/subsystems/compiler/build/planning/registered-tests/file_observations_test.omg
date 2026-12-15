@@ -862,3 +862,58 @@ public machine test_native_psi_and_wasm_orchestration_contracts()
     require_true(trap_status.engine_status == |ra|::ENGINE_OK && trap_status.exit_kind == |ra|::EXIT_OBS_WASM_TRAP);
     require_true(trap_status.stripped_trap_trailer && trap_status.trimmed_stderr_length == 5u64);
 }
+
+public machine test_registered_tests_fail_closed_and_utf8_parity()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    // 1. Unknown target_profile or host_profile fails closed in plan_test_engines instead of scheduling engines.
+    let bad_profiles: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        99u8,
+        true,
+        99u8,
+        false,
+        false,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::EXECUTION_MODE_COMPARE
+    );
+    require_true(!bad_profiles.psi_scheduled && !bad_profiles.native_scheduled && !bad_profiles.has_native_destination);
+
+    // 2. Failed Psi layouts with ENGINE_OK or invalid error tag never fail open to ENGINE_OK.
+    let bad_layout_ok: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, true, true, false, |ra|::ENGINE_OK, 7u64);
+    require_true(|oc|::resolve_psi_artifact_source(true, bad_layout_ok, true, true, true).engine_status == |ra|::ENGINE_FAILED);
+    let bad_layout_tag: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, true, true, false, 99u8, 7u64);
+    require_true(|oc|::resolve_psi_artifact_source(true, bad_layout_tag, true, true, true).engine_status == |ra|::ENGINE_FAILED);
+
+    // 3. Invalid exit_kind fails closed in assess_native_capture_outcome and reconcile_wasm_observation_status.
+    let native_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, true, false, false, 0u64, true, true, true, true);
+    let bad_native_exit: |oc|::NativeCaptureAssessment = |oc|::assess_native_capture_outcome(
+        native_staged,
+        true,
+        true,
+        |es|::CAPTURE_ERR_NONE,
+        false,
+        true,
+        99u8,
+        0i32,
+        0u64
+    );
+    require_true(bad_native_exit.engine_status == |ra|::ENGINE_FAILED && bad_native_exit.termination_status_kind == |ra|::EXIT_OBS_NONE);
+
+    let empty_err: [u8; 0] = [];
+    let bad_wasm_exit: |oc|::WasmObservationStatus = |oc|::reconcile_wasm_observation_status(99u8, 0i32, @empty_err[..]);
+    require_true(bad_wasm_exit.engine_status == |ra|::ENGINE_FAILED && bad_wasm_exit.exit_kind == |ra|::EXIT_OBS_NONE);
+
+    // 4. Unsorted path keys fail closed in contains_sorted_path_key.
+    let unsorted_keys: [u64; 3] = [40u64, 10u64, 25u64];
+    require_true(!|oc|::contains_sorted_path_key(@unsorted_keys[..], 10u64));
+    require_true(!|oc|::contains_sorted_path_key(@unsorted_keys[..], 40u64));
+
+    // 5. Rust parity: validate_wasi_private_relative_path accepts valid multibyte UTF-8 ("café.txt")
+    //    and rejects invalid UTF-8 sequences.
+    let utf8_cafe: [u8; 9] = [99u8, 97u8, 102u8, 195u8, 169u8, 46u8, 116u8, 120u8, 116u8];
+    require_true(|oc|::validate_wasi_private_relative_path(@utf8_cafe[..]) == |oc|::WASI_PATH_OK);
+    let invalid_utf8: [u8; 3] = [97u8, 195u8, 40u8];
+    require_true(|oc|::validate_wasi_private_relative_path(@invalid_utf8[..]) == |oc|::WASI_PATH_ERR_INVALID_UTF8);
+}

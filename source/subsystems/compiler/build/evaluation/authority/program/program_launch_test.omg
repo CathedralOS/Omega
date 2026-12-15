@@ -271,3 +271,111 @@ public machine test_case_stem_and_host_binding_indexes()
     require_true(l_tail.found && l_tail.kind == |hbc|::BINDING_REQUEST);
     require_true(!l_below.found && !l3.found && !l_above.found);
 }
+
+public machine test_ipc_codec_fail_closed_and_atomic_buffers()
+    satisfies ProgramLaunchTests::run
+    crashes? Trap
+{
+    // 1. encode_request rejects invalid UTF-8 arguments without mutating `out`.
+    let bad_pool: [u8; 4] = [255u8, 128u8, 97u8, 98u8];
+    let bad_args: [|ipc|::ByteSpan; 1] = [|ipc|::ByteSpan { start: 0u64, len: 2u64 }];
+    let empty_spans: [|ipc|::ByteSpan; 0] = [];
+    mutable out_buf: [u8; 64] = [
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8,
+        66u8
+    ];
+    let enc_utf8: |cb|::WriteResult = |ipc|::encode_request(@bad_args[..], @empty_spans[..], @empty_spans[..], @bad_pool[..], 0u32, false, @mutable out_buf[..]);
+    require_true(!enc_utf8.ok && out_buf[0u64] == 66u8 && out_buf[11u64] == 66u8);
+
+    // 2. encode_request leaves `out` untouched when buffer is too small for trailing 5 bytes.
+    let good_args: [|ipc|::ByteSpan; 1] = [|ipc|::ByteSpan { start: 2u64, len: 2u64 }];
+    let enc_small: |cb|::WriteResult = |ipc|::encode_request(
+        @good_args[..],
+        @empty_spans[..],
+        @empty_spans[..],
+        @bad_pool[..],
+        1u32,
+        true,
+        @mutable out_buf[0u64..32u64]
+    );
+    require_true(!enc_small.ok && out_buf[0u64] == 66u8 && out_buf[12u64] == 66u8);
+
+    // 3. decode_request leaves out_args/out_inputs/out_outputs untouched when tail has invalid tag or trailing bytes.
+    let enc_ok: |cb|::WriteResult = |ipc|::encode_request(@good_args[..], @empty_spans[..], @empty_spans[..], @bad_pool[..], 7u32, true, @mutable out_buf[..]);
+    require_true(enc_ok.ok && enc_ok.next_pos == 35u64);
+    // Corrupt admission_probe byte at index 34 -> IPC_ERR_INVALID_TAG.
+    out_buf[34u64] = 9u8;
+    let sentinel: |ipc|::ByteSpan = |ipc|::ByteSpan { start: 999u64, len: 888u64 };
+    mutable d_args: [|ipc|::ByteSpan; 2] = [sentinel, sentinel];
+    mutable d_ins: [|ipc|::ByteSpan; 2] = [sentinel, sentinel];
+    mutable d_outs: [|ipc|::ByteSpan; 2] = [sentinel, sentinel];
+    let dec_bad_tag: |ipc|::DecodeRequestResult = |ipc|::decode_request(@out_buf[0u64..35u64], @mutable d_args[..], @mutable d_ins[..], @mutable d_outs[..]);
+    require_true(dec_bad_tag.err == |ipc|::IPC_ERR_INVALID_TAG && d_args[0u64].start == 999u64 && d_args[0u64].len == 888u64);
+
+    // Fix tag byte but pass 1 trailing byte -> IPC_ERR_TRAILING, d_args still untouched.
+    out_buf[34u64] = 1u8;
+    let dec_trailing: |ipc|::DecodeRequestResult = |ipc|::decode_request(@out_buf[0u64..36u64], @mutable d_args[..], @mutable d_ins[..], @mutable d_outs[..]);
+    require_true(dec_trailing.err == |ipc|::IPC_ERR_TRAILING && d_args[0u64].start == 999u64);
+}
