@@ -1,0 +1,144 @@
+// saved_program/input.rs::read_artifact. Use one descriptor for the size
+// check and the read. Streams can report zero and regular files can grow.
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as err;
+use {omega_source}/source.omg as src;
+use {run_and_saved_program}/run_and_saved_program.omg as policy;
+
+public data ReadError [copy] {
+    case InvalidPath;
+    case Io(kind: |fs|::ErrorKind);
+    case HostLimit(bytes: u64);
+    case WorkspaceFull;
+}
+
+public data Result [copy] {
+    case Ok(length: u64);
+    case Failed(reason: ReadError);
+}
+
+public machine read_artifact(
+    path: @[u8],
+    output: @mutable [u8],
+    has_limit: bool,
+    limit: u64
+) -> Result
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> Result::Failed { reason: ReadError::InvalidPath },
+        true -> {
+            match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+                |fs|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
+                |fs|::OpenResult::Ok { file } -> {
+                    let result: Result = blocks? read_open(file, output, has_limit, limit);
+                    _ = blocks? |fs|::Filesystem::close(file);
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine read_open(
+    file: |fs|::File,
+    output: @mutable [u8],
+    has_limit: bool,
+    limit: u64
+) -> Result
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let window: |policy|::ArtifactReadWindow = |policy|::artifact_read_window(has_limit, limit, output.length);
+    transition has_limit {
+        false -> blocks? fill(file, output, window, 0),
+        true -> {
+            match blocks? |fs|::Filesystem::metadata(file) {
+                |fs|::MetadataResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
+                |fs|::MetadataResult::Ok { meta } -> {
+                    transition meta.length >= 0 && |policy|::check_artifact_read_size(has_limit, limit, meta.length as u64) in |policy|::ArtifactReadStatus::ExceedsLimit {
+                        true -> Result::Failed { reason: ReadError::HostLimit { bytes: limit } },
+                        false -> blocks? fill(file, output, window, 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill(
+    file: |fs|::File,
+    output: @mutable [u8],
+    window: |policy|::ArtifactReadWindow,
+    pos: u64
+) -> Result
+    requires pos <= window.length && window.length <= output.length
+    reaches |auth|::FilesystemContentRead
+    blocks?
+    terminates?
+{
+    // Probe EOF at equality, even for an explicit zero-byte limit.
+    let remaining: u64 = window.length - pos;
+    let step: u64 = match remaining > 65536u64 {
+        true -> 65536u64,
+        false -> remaining
+    };
+    let read: |fs|::IoResult = match step == 0 {
+        true -> {
+            mutable probe: [u8; 1];
+            blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1)
+        },
+        false -> blocks? |fs|::Filesystem::read(file, @mutable output[pos..pos + step], step)
+    };
+    match read {
+        |fs|::IoResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, window, pos),
+                _ -> Result::Failed { reason: ReadError::Io { kind: kind } }
+            },
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count == 0 -> Result::Ok { length: pos },
+                step == 0 && window.host_limited -> Result::Failed { reason: ReadError::HostLimit { bytes: window.length } },
+                step == 0 -> Result::Failed { reason: ReadError::WorkspaceFull },
+                count <= step && count <= remaining -> blocks? fill(file, output, window, pos + count),
+                _ -> Result::Failed {
+                        reason: ReadError::Io { kind: |fs|::ErrorKind::InvalidInput }
+                    }
+            }
+        }
+    }
+}
+
+// The caller supplies its own command prefix and path, where required.
+public machine report(
+    reason: ReadError
+)
+    reaches |process|::StandardError
+{
+    match reason {
+        ReadError::InvalidPath -> |err|::ErrorConsole::write_line("path contains a NUL byte"),
+        ReadError::Io { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> |err|::ErrorConsole::write_line("No such file or directory"),
+                |fs|::ErrorKind::PermissionDenied -> |err|::ErrorConsole::write_line("Permission denied"),
+                |fs|::ErrorKind::IsADirectory -> |err|::ErrorConsole::write_line("Is a directory"),
+                _ -> |err|::ErrorConsole::write_line("could not read file")
+            },
+        ReadError::WorkspaceFull -> |err|::ErrorConsole::write_line("saved Psi exceeds workspace buffer capacity"),
+        ReadError::HostLimit { bytes } -> {
+            mutable decimal: [u8; 20];
+            let length: u64 = |src|::append_u64_decimal(@mutable decimal[..], 0, bytes);
+            |err|::ErrorConsole::write("saved Psi exceeds the host input limit of ");
+            |err|::ErrorConsole::write(@decimal[..length]);
+            |err|::ErrorConsole::write_line(" bytes");
+        }
+    }
+}
