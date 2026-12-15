@@ -361,3 +361,60 @@ machine catalog_preserves_directory_spans(
     require_true(|catalog|::index_catalog("alpha\tfirst\tsecond", @mutable entries[..]) == 0);
     require_true(|catalog|::index_catalog("alpha\tpart/a_directory_longer_than_the_old_fixed_path_buffer_of_sixty_four_bytes\n", @mutable entries[..]) == 1);
 }
+
+// Test 6: Bundled product catalogue isolation (`project/stages.rs`) and
+// import-scoped vs full-tree package-command capture (`prepare_project.rs`).
+machine test_bundled_catalogue_isolation_and_command_capture(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let empty_backing: |bs|::BackingSummary = |bs|::BackingSummary {
+        has_frozen: false,
+        programs_empty: true,
+        directories_empty: true,
+        has_delegated_fs: false,
+        has_network: false
+    };
+    let eligible_child: |bs|::BundledChildInfo = |bs|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: false,
+        backing: empty_backing
+    };
+    let ineligible_child: |bs|::BundledChildInfo = |bs|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: true,
+        backing: empty_backing
+    };
+
+    // Positive: eligible bundled Product without keep-live isolates its Build stages.
+    require_true(|bs|::should_isolate_bundled_product_catalogue(true, |bs|::PURPOSE_PRODUCT, false, eligible_child));
+    // Negative twins: root/workspace (no dependency), Build dependency, keep-live, and ineligible child preserve caller catalogue.
+    require_true(!|bs|::should_isolate_bundled_product_catalogue(false, |bs|::PURPOSE_PRODUCT, false, eligible_child));
+    require_true(!|bs|::should_isolate_bundled_product_catalogue(true, |bs|::PURPOSE_BUILD, false, eligible_child));
+    require_true(!|bs|::should_isolate_bundled_product_catalogue(true, |bs|::PURPOSE_PRODUCT, true, eligible_child));
+    require_true(!|bs|::should_isolate_bundled_product_catalogue(true, |bs|::PURPOSE_PRODUCT, false, ineligible_child));
+
+    // Entry text product detection and capture mode selection.
+    let pkg_entry: @[u8] = "builder.product = BuildProduct::Package { name: \"demo\" };";
+    let ws_entry: @[u8] = "builder.product = BuildProduct::Workspace { name: \"ws\" };";
+    let app_entry: @[u8] = "builder.product = BuildProduct::Application { entry: \"main.omg\" };";
+    require_true(|bs|::entry_declares_full_tree_product(pkg_entry));
+    require_true(|bs|::entry_declares_full_tree_product(ws_entry));
+    require_true(!|bs|::entry_declares_full_tree_product(app_entry));
+
+    require_true(|bs|::select_package_command_capture_mode(true, |bs|::entry_declares_full_tree_product(pkg_entry), true) == |bs|::CAPTURE_MODE_ENTIRE_TREE);
+    require_true(|bs|::select_package_command_capture_mode(true, |bs|::entry_declares_full_tree_product(ws_entry), true) == |bs|::CAPTURE_MODE_ENTIRE_TREE);
+    require_true(|bs|::select_package_command_capture_mode(true, |bs|::entry_declares_full_tree_product(app_entry), true) == |bs|::CAPTURE_MODE_IMPORT_SCOPED);
+    // Missing entry text falls back to canonical-path check; non-canonical entry fails closed to entire tree.
+    require_true(|bs|::select_package_command_capture_mode(false, true, true) == |bs|::CAPTURE_MODE_IMPORT_SCOPED);
+    require_true(|bs|::select_package_command_capture_mode(true, false, false) == |bs|::CAPTURE_MODE_ENTIRE_TREE);
+
+    bufs.targets_in[0] = 2u32;
+    require_true(bufs.targets_in[0] == 2u32);
+}
