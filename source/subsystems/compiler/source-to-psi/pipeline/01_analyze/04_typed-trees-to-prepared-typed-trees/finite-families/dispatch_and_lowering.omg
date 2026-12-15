@@ -110,14 +110,26 @@ machine write_ordinary_arguments(
     }
 }
 
+// Generated field symbols are contiguous. The contract slice supplies
+// the span length for both static projection and runtime dispatch.
+machine field_symbol_at(
+    first_field_symbol: u32,
+    row_index: u32
+) -> u32 {
+    let symbol: u64 = (first_field_symbol as u64) + (row_index as u64);
+    match first_field_symbol != 0u32 && symbol <= 4294967295u64 {
+        true -> symbol as u32,
+        false -> 0u32
+    }
+}
+
 // The caller supplies the ordinary argument slice from the call's own table.
 // Static projection preserves it. Runtime dispatch prefixes the callee and indices.
 public machine plan_call_rewrite(
     type_references: @[|ff|::TypeRefEntry],
     parameters: @[|ff|::FamilyParamSpec],
     roster: @[u64],
-    row_count: u64,
-    field_symbols: @[u32],
+    first_field_symbol: u32,
     row_contracts: @[u32],
     call_arguments: @[|ff|::FamilyCallArg],
     enclosing_parameters: @[|ff|::EnclosingParameter],
@@ -126,14 +138,16 @@ public machine plan_call_rewrite(
     runtime_plans: @mutable [|ff|::RuntimeArgPlan],
     dispatch_arguments: @mutable [u64]
 ) -> CallRewritePlan
-    requires field_symbols.length == row_count, row_contracts.length == row_count
+    requires row_contracts.length <= 4294967295u64
+    requires row_contracts.length == 0u64 || first_field_symbol > 0u32
+    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
     ensures result.new_argument_count <= dispatch_arguments.length
 {
     let classified: |ff|::DispatchClassification = |ff|::classify_call_arguments(
         type_references,
         parameters,
         roster,
-        row_count,
+        row_contracts.length,
         call_arguments,
         enclosing_parameters,
         runtime_plans
@@ -141,12 +155,12 @@ public machine plan_call_rewrite(
     match {
         classified.kind == |ff|::DISPATCH_STATIC_ROW -> {
             let row_index: u64 = classified.row_index;
-            match row_index < row_count {
+            match row_index < row_contracts.length {
                 true ->
                     CallRewritePlan {
                         kind: REWRITE_STATIC_ROW,
                         row_index: row_index,
-                        field_symbol: field_symbols[row_index],
+                        field_symbol: field_symbol_at(first_field_symbol, row_index as u32),
                         row_contract: row_contracts[row_index],
                         ..
                     },
@@ -335,12 +349,13 @@ machine fill_dispatch_parameters(
 
 machine fill_dispatch_arms(
     row_contracts: @[u32],
-    field_symbols: @[u32],
+    first_field_symbol: u32,
     arms: @mutable [DispatchArmPlan],
     position: u64
 )
     requires row_contracts.length <= 4294967295u64
-    requires field_symbols.length == row_contracts.length
+    requires row_contracts.length == 0u64 || first_field_symbol > 0u32
+    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
     requires row_contracts.length <= arms.length
     requires position <= row_contracts.length
     terminates by row_contracts.length - position
@@ -356,9 +371,9 @@ machine fill_dispatch_arms(
                 row_index: position as u32,
                 pattern_kind: pattern_kind,
                 row_contract: row_contracts[position],
-                field_symbol: field_symbols[position]
+                field_symbol: field_symbol_at(first_field_symbol, position as u32)
             };
-            fill_dispatch_arms(row_contracts, field_symbols, arms, position + 1u64)
+            fill_dispatch_arms(row_contracts, first_field_symbol, arms, position + 1u64)
         }
     }
 }
@@ -379,7 +394,7 @@ public machine plan_dispatch_machine_layout(
     free_lifetimes: @[u32],
     declared_lifetimes: @[u32],
     row_contracts: @[u32],
-    field_symbols: @[u32],
+    first_field_symbol: u32,
     parameters_out: @mutable [DispatchParamSlot],
     remaps_out: @mutable [SymbolRemapPair],
     lifetimes_out: @mutable [u32],
@@ -392,7 +407,8 @@ public machine plan_dispatch_machine_layout(
     requires substituted_ordinary_types.length == ordinary_parameter_symbols.length
     requires new_ordinary_symbols.length == ordinary_parameter_symbols.length
     requires row_contracts.length <= 4294967295u64
-    requires field_symbols.length == row_contracts.length
+    requires row_contracts.length == 0u64 || first_field_symbol > 0u32
+    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
 {
     // Rust stores the callee, indices and ordinary parameters in one HandleSpan.
     let ordinary_start: u64 = 1u64 + family_parameter_symbols.length;
@@ -432,7 +448,7 @@ public machine plan_dispatch_machine_layout(
                 @mutable remaps_out[ordinary_start..parameter_count],
                 0u64
             );
-            fill_dispatch_arms(row_contracts, field_symbols, arms_out, 0u64);
+            fill_dispatch_arms(row_contracts, first_field_symbol, arms_out, 0u64);
             let body_kind: u8 = match {
                 row_count == 0u64 -> DISPATCH_BODY_EMPTY,
                 row_count == 1u64 -> DISPATCH_BODY_DIRECT_ROW,

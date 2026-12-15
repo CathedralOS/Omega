@@ -33,7 +33,7 @@ use crate::source_state::state::State;
 use crate::source_state::statement::StatementNode;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use arena::HandleSpan;
-use symbols::{SymbolHandle, SymbolKind};
+use symbols::{Symbol, SymbolHandle, SymbolKind};
 use typed_trees::finite_family::{
     FiniteCallableFamily, FiniteFamilyCarrier, FiniteFamilyMachineRow, FiniteFamilyValue,
 };
@@ -173,9 +173,21 @@ pub(super) fn specialize_machine_value(
 struct LoweredRecord {
     record_symbol: SymbolHandle,
     record_name: Identifier,
-    field_symbols: Vec<SymbolHandle>,
+    field_symbols: HandleSpan<Symbol>,
     field_names: Vec<Identifier>,
     row_contracts: Vec<RuntimeCallableContractHandle>,
+}
+
+impl LoweredRecord {
+    fn row_member(&self, receiver: ExpressionHandle, row_index: usize) -> TableMemberExpression {
+        let offset = u32::try_from(row_index).expect("finite family row exceeds the field span");
+        TableMemberExpression {
+            receiver,
+            selection: MemberSelection::Field(self.field_symbols.handle_at(offset)),
+            member: self.field_names[row_index].clone(),
+            case_variant: None,
+        }
+    }
 }
 
 struct LoweredFamily {
@@ -444,31 +456,26 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 for index in 0..row_contracts.len() {
                     field_names.push(Identifier::generated(format!("row_{index}")));
                 }
-                let field_span = program.symbols.insert_generated_children_from(
+                let field_symbols = program.symbols.insert_generated_children_from(
                     record_symbol,
                     field_names
                         .iter()
                         .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
                 );
-                let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
-                let mut members = Vec::with_capacity(row_contracts.len());
-                for ((&field_symbol, field_name), &row_contract) in
-                    field_symbols.iter().zip(&field_names).zip(&row_contracts)
-                {
-                    let field_type =
-                        program
-                            .type_reference_table
-                            .insert(TypeReferenceNode::Callable {
-                                contract: row_contract,
-                            });
-                    members.push(DataMember::Field(DataField {
-                        symbol: field_symbol,
-                        name: field_name.clone(),
-                        type_reference: field_type,
-                        ..Default::default()
-                    }));
-                }
-                let members_span = program.data_members.insert_many(members);
+                let types = &mut program.tables.type_reference_table;
+                let members = field_symbols
+                    .handles()
+                    .zip(&field_names)
+                    .zip(&row_contracts)
+                    .map(|((symbol, name), &contract)| {
+                        DataMember::Field(DataField {
+                            symbol,
+                            name: name.clone(),
+                            type_reference: types.insert(TypeReferenceNode::Callable { contract }),
+                            ..Default::default()
+                        })
+                    });
+                let members_span = program.tables.data_members.insert_many(members);
                 program.push_data_definition(DataDefinition {
                     symbol: record_symbol,
                     name: record_name.clone(),
@@ -510,6 +517,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     if !program.finite_family_tables.machine_values.is_empty() {
         let machine_value_entries =
             std::mem::take(&mut program.finite_family_tables.machine_values);
+        let mut fields = Vec::new();
         for entry in &machine_value_entries {
             let Some((type_reference, conformance, requirement, requirement_binding, record_index)) =
                 (match program.expression_table.expression(entry.expression) {
@@ -532,12 +540,12 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 continue;
             };
             let record = &records[record_index];
-            let mut fields = Vec::with_capacity(entry.rows.len());
-            for (((row, &row_contract), &field_symbol), field_name) in entry
+            fields.reserve(entry.rows.len());
+            for (((row, &row_contract), field_symbol), field_name) in entry
                 .rows
                 .iter()
                 .zip(&record.row_contracts)
-                .zip(&record.field_symbols)
+                .zip(record.field_symbols.handles())
                 .zip(&record.field_names)
             {
                 let row_type = program
@@ -568,7 +576,9 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     value: row_expr,
                 });
             }
-            let fields_span = program.expression_table.insert_struct_fields(fields);
+            let fields_span = program
+                .expression_table
+                .insert_struct_fields(fields.drain(..));
             *program.expression_table.expression_mut(entry.expression) =
                 ExpressionNode::StructLiteral(TableStructLiteral {
                     application_type: type_reference,
@@ -681,12 +691,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         )? {
             CallDispatchKind::StaticRow(row_index) => {
                 let member = program.expression_table.insert(ExpressionNode::Member(
-                    TableMemberExpression {
-                        receiver: binding.callee,
-                        selection: MemberSelection::Field(record.field_symbols[row_index]),
-                        member: record.field_names[row_index].clone(),
-                        case_variant: None,
-                    },
+                    record.row_member(binding.callee, row_index),
                 ));
                 let runtime_call = match site {
                     Site::Expression(handle) => {
@@ -1107,15 +1112,9 @@ fn ensure_dispatch_machine(
     let make_row_call = |program: &mut TypedTrees, row_index: usize| -> ExpressionHandle {
         let callee_expression =
             insert_parameter_reference(program, callee.name.clone(), callee.symbol);
-        let member_expression =
-            program
-                .expression_table
-                .insert(ExpressionNode::Member(TableMemberExpression {
-                    receiver: callee_expression,
-                    selection: MemberSelection::Field(record.field_symbols[row_index]),
-                    member: record.field_names[row_index].clone(),
-                    case_variant: None,
-                }));
+        let member_expression = program.expression_table.insert(ExpressionNode::Member(
+            record.row_member(callee_expression, row_index),
+        ));
         let mut arguments = HandleSpan::empty();
         for parameter in ordinary_parameters.iter() {
             let argument =
@@ -1293,6 +1292,32 @@ mod tests {
     use crate::source_state::types::{TypeReferenceNode, TypeReferenceTable};
 
     #[test]
+    fn row_member_preserves_field_generation_and_last_symbol() {
+        use super::*;
+        let field_symbols = HandleSpan::from_parts(SymbolHandle::from_parts(u32::MAX - 2, 7), 3);
+        let record = LoweredRecord {
+            record_symbol: SymbolHandle::invalid(),
+            record_name: Identifier::generated_static("TransformFamily"),
+            field_symbols,
+            field_names: (0..3)
+                .map(|position| Identifier::generated(format!("row_{position}")))
+                .collect(),
+            row_contracts: vec![RuntimeCallableContractHandle::invalid(); 3],
+        };
+        let receiver = ExpressionHandle::from_arena_index(1);
+        for (position, symbol) in field_symbols.handles().enumerate() {
+            let member = record.row_member(receiver, position);
+            assert_eq!(member.receiver, receiver);
+            assert_eq!(member.member.as_str(), format!("row_{position}"));
+            assert_eq!(member.selection.field_symbol(), symbol);
+        }
+        assert_eq!(
+            record.row_member(receiver, 2).selection.field_symbol(),
+            SymbolHandle::from_parts(u32::MAX, 7)
+        );
+    }
+
+    #[test]
     fn dispatch_parameters_keep_index_order_and_forward_ordinary_symbols() {
         use super::*;
         use crate::source_state::callable_values::RuntimeCallableContract;
@@ -1313,12 +1338,10 @@ mod tests {
         );
         let origin = declarations.handle_at(0);
         let record_symbol = declarations.handle_at(1);
-        let field = builder
-            .insert_children(
-                record_symbol,
-                [(SymbolKind::Field, SymbolNameRef::Static("row_0"))],
-            )
-            .handle_at(0);
+        let field_symbols = builder.insert_children(
+            record_symbol,
+            [(SymbolKind::Field, SymbolNameRef::Static("row_0"))],
+        );
         let names: Vec<_> = (0..322)
             .map(|position| format!("input_{position}"))
             .collect();
@@ -1386,7 +1409,7 @@ mod tests {
         let record = LoweredRecord {
             record_symbol,
             record_name: Identifier::generated_static("TransformFamily"),
-            field_symbols: vec![field],
+            field_symbols,
             field_names: vec![Identifier::generated_static("row_0")],
             row_contracts: vec![contract],
         };
@@ -1416,6 +1439,12 @@ mod tests {
         let ExpressionNode::Call(call) = expressions.expression(*body) else {
             panic!("expected direct row call")
         };
+        let callee = call.runtime_call.unwrap().callee;
+        let ExpressionNode::Member(selected) = expressions.expression(callee) else {
+            panic!("expected a record field projection");
+        };
+        assert_eq!(selected.selection.field_symbol(), field_symbols.start());
+        assert_eq!(selected.member.as_str(), "row_0");
         let arguments = expressions.expression_handles(call.arguments);
         assert_eq!(arguments.len(), 257);
         for (position, &argument) in arguments.iter().enumerate() {
