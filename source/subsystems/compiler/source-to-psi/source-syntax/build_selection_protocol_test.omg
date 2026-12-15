@@ -112,15 +112,74 @@ machine verify_protocol(
 )
     crashes? Trap
 {
+    verify_pages(entry, installed, operation, error, bytes, 15, true, 0);
+}
+
+public machine test_product_calls_commit_by_ordinary_arity()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product("machine f(b: @mutable Plan) { Build::accept_boundary::<|app|::Roots>(b); }", "select", 0);
+    product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |impl|::Service>(b); }", "select", 0);
+    product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t); }", "select_provider_option", 0);
+    product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t, 9u64); }", "select_provider", 0);
+    product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel>(b) }", "describe_service", 0);
+}
+
+public machine test_product_arguments_obey_the_installed_signatures()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    product("machine f(b: @mutable Plan) { Build::accept_boundary::<|app|::Roots>(b, 3u64); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+    product(
+        "machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, 7u64, 9u64); }",
+        "",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+machine product(
+    entry: @[u8],
+    operation: @[u8],
+    error: u8
+)
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
+    verify_pages(entry, true, operation, error, bytes, 50, true, 0);
+}
+
+public machine test_product_calls_require_the_installed_namespace_and_static_arity()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {}";
+    verify_pages("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", false, "", 0, bytes, 50, false, |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    verify_pages("machine f(b: u64) { Build::select_provider::<|app|::Only>(b); }", false, "", 0, bytes, 50, true, |side|::REFUSAL_INVALID_HANDLE);
+}
+
+machine verify_pages(
+    entry: @[u8],
+    installed: bool,
+    operation: @[u8],
+    error: u8,
+    bytes: @[u8],
+    start: u64,
+    trusted: bool,
+    resolution_error: u8
+)
+    crashes? Trap
+{
     mutable main: |syntax|::ParsedText;
-    mutable pages: [|batch|::ParsedSource; 1];
-    match bytes.length > 15 {
+    mutable pages: [|batch|::ParsedSource; 2];
+    match bytes.length > start && start >= 15 {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    pages[0].file = file(1, 15, bytes.length - 15);
+    pages[0].file = file(1, start, bytes.length - start);
     pages[0].file.path = |custody|::TextSpan { start: 0, len: 15 };
     pages[0].file.origin = match installed {
         true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
@@ -129,64 +188,92 @@ machine verify_protocol(
     pages[0].file.resolution_stratum = |custody|::STRATUM_BASE;
     pages[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_page(@bytes[15..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-    let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    check(|syntax|::parse_page(@bytes[start..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    let count_pages: u64 = match start > 15 {
+        false -> 1,
+        true -> {
+            check(start >= 29 && start < bytes.length);
+            pages[1].file = file(2, 29, start - 29);
+            pages[1].file.path = |custody|::TextSpan { start: 0, len: 29 };
+            pages[1].file.origin = match trusted {
+                true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+                false -> |custody|::SOURCE_ORIGIN_USER
+            };
+            pages[1].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+            pages[1].file.resolution_stratum = |custody|::STRATUM_BASE;
+            check(|syntax|::parse_page(@bytes[29..start], 2, 3, true, @mutable pages[1].parsed) in |syntax|::ParseResult::Complete);
+            selection.namespace_count = 1;
+            selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
+            2
+        }
+    };
+    check(count_pages <= 2);
     let imports: [|sources|::SourceImportBinding; 0] = [];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
-    mutable output: [|type_batch|::TypedPage; 2];
-    check(|resolve_batch|::resolve_imported_with_entry(
+    mutable output: [|type_batch|::TypedPage; 3];
+    let result_resolve: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
         entry,
         file(0, 0, entry.length),
         @main.roots,
         bytes,
-        @pages[..],
+        @pages[..count_pages],
         selection,
         @imports[..],
         @mutable first,
-        @mutable bindings[..],
+        @mutable bindings[..count_pages],
         @mutable symbols
-    ) in |resolve_batch|::ModuleResult::Complete);
-    check((symbols.selection_protocol != 0) == installed && (symbols.selection_receiver != 0) == installed);
-    let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
-        entry,
-        @main.roots,
-        @first,
-        bytes,
-        @pages[..],
-        @bindings[..],
-        @mutable symbols,
-        @mutable typed,
-        @mutable output[..]
     );
-    transition result {
-        |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(error != 0 && source_id == 0 && refusal.kind == error),
-        |type_batch|::ModuleResult::Complete -> {
-            check(error == 0);
-            let count: u64 = main.roots.tables.expressions.count;
-            check(count > 0 && count <= output[0].call_targets.length);
-            let picked: u32 = output[0].call_targets[count - 1];
-            check(picked != 0 && picked == |side|::find_child_by_name_and_kind(
-                @symbols,
-                symbols.selection_protocol,
-                |side|::lookup_name_id(@symbols.names, operation),
-                |side|::KIND_STATE
-            ));
-            mutable prepared: |prep|::PreparedSyntaxSideTable;
-            mutable facts: [|prepare|::PreparedPage; 2];
-            check(|prepare|::prepare_with_entry(
+    transition result_resolve {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(resolution_error != 0 && source_id == 0 && refusal.kind == resolution_error),
+        |resolve_batch|::ModuleResult::Complete -> {
+            check(resolution_error == 0);
+            check((symbols.selection_protocol != 0) == installed && (symbols.selection_receiver != 0) == installed);
+            let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+                entry,
                 @main.roots,
                 @first,
-                @pages[..],
-                @bindings[..],
-                @output[..],
+                bytes,
+                @pages[..count_pages],
+                @bindings[..count_pages],
                 @mutable symbols,
                 @mutable typed,
-                @mutable prepared,
-                @mutable facts[..]
-            ) in |prepare|::ModuleResult::Refused);
+                @mutable output[..count_pages + 1]
+            );
+            transition result {
+                |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(error != 0 && source_id == 0 && refusal.kind == error),
+                |type_batch|::ModuleResult::Complete -> {
+                    check(error == 0);
+                    let count: u64 = main.roots.tables.expressions.count;
+                    check(count > 0 && count <= output[0].call_targets.length);
+                    let picked: u32 = output[0].call_targets[count - 1];
+                    check(picked != 0 && picked == |side|::find_child_by_name_and_kind(
+                        @symbols,
+                        symbols.selection_protocol,
+                        |side|::lookup_name_id(@symbols.names, operation),
+                        |side|::KIND_STATE
+                    ));
+                    mutable prepared: |prep|::PreparedSyntaxSideTable;
+                    mutable facts: [|prepare|::PreparedPage; 3];
+                    check(|prepare|::prepare_with_entry(
+                        @main.roots,
+                        @first,
+                        @pages[..count_pages],
+                        @bindings[..count_pages],
+                        @output[..count_pages + 1],
+                        @mutable symbols,
+                        @mutable typed,
+                        @mutable prepared,
+                        @mutable facts[..count_pages + 1]
+                    ) in |prepare|::ModuleResult::Refused);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
         },
         _ -> {
             crash Trap;

@@ -42,6 +42,7 @@ use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_lowered_expression_index}/lowered_expression_index.omg as expr_idx;
 use {stage03_selections}/equality_preparation.omg as sel_eq;
 use {stage03_selections}/operator_calls.omg as sel_op;
+use {stage03_selections}/call_results_and_build_selections.omg as selections;
 use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as ref_alias;
 use {stage03_type_reference_lowering}/arithmetic_and_constraint_subjects.omg as ref_arith;
 use {stage03_typing_queries}/call_and_field_queries.omg as tq_call;
@@ -3805,9 +3806,9 @@ machine classify_expr_meaning_and_route(
     typed.expr_result_routes[slot] = clamp_u32_to_u8(result_route);
 }
 
-// Root bindings leave the Product names on the syntax page. The runtime
+// Designated calls leave Product names on the syntax page. The runtime
 // values flow through the installed receiver, prepare and commit signatures.
-machine type_root_binding(
+machine type_build_selection(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     args: |rel|::PageHandleSpan,
@@ -3819,42 +3820,95 @@ machine type_root_binding(
     requires slot < resolved.call_routes.length && slot < typed.call_targets.length
 {
     let at: u64 = args.start.arena_index as u64;
-    let description: bool = resolved.call_routes[slot].kind == |rside|::CALL_ROOT_DESCRIPTION;
-    let operation: u8 = match description {
-        true -> |build_ops|::SEL_PROTO_BIND_DESCRIPTION,
-        false -> |build_ops|::SEL_PROTO_BIND
+    let route: |rside|::CallRoute = resolved.call_routes[slot];
+    let root: bool = route.kind != |rside|::CALL_PRODUCT;
+    let description: bool = route.kind == |rside|::CALL_ROOT_DESCRIPTION;
+    let request: |selections|::BuildSelectionRequest = match root {
+        true -> |selections|::BuildSelectionRequest::Entry { description: description },
+        false -> |selections|::BuildSelectionRequest::Product { operation: route.operation }
     };
+    let arity: u32 = match {
+        !root -> args.count,
+        description -> 2,
+        _ -> 1
+    };
+    let plan: |selections|::BuildSelectionPlan = |selections|::plan_build_selection_protocol(request, arity as u64);
     let prepare: u32 = requirement(resolved, |build_ops|::SEL_PROTO_PREPARE);
-    let commit: u32 = requirement(resolved, operation);
+    let commit: u32 = requirement(resolved, plan.protocol_op);
     let receiver: u32 = get_sym_type(typed, resolved.selection_receiver);
     let setup: u32 = get_sym_type(typed, prepare);
     let call: u32 = get_sym_type(typed, commit);
     let input: u32 = parameter(@typed.pool, receiver, 0);
     let shared: u32 = parameter(@typed.pool, setup, 0);
     let activation: u32 = |tside|::type_data_c(@typed.pool, setup);
-    let arity: u32 = match description {
-        true -> 2,
-        false -> 1
-    };
+    let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
+    let last: u64 = at + (args.count as u64);
     transition {
-        at == 0 || args.count != 3 || at + 2 >(expressions.handle_count as u64) || at + 2 > expressions.expression_handles.length ->
+        plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
+        at == 0 || arity == 0 || args.count == 0 || (root && args.count != 3) || last - 1 >(expressions.handle_count as u64) || last - 1 > expressions.expression_handles.length ->
             refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-        !signature(@typed.pool, receiver, 1, input) || !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, |tside|::TYPE_UNIT) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation ->
+        plan.helper0_kind != |selections|::HELPER_RECEIVER || !signature(@typed.pool, receiver, 1, input) || !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, result_type) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation || result_type == |tside|::TYPE_NONE || (result_type != |tside|::TYPE_UNIT) != (plan.protocol_op == |build_ops|::SEL_PROTO_DESCRIBE_SERVICE) ->
             refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
         _ -> {
             let builder: u32 = get_expr_type(typed, expressions.expression_handles[at - 1]);
-            let expected: u32 = parameter(@typed.pool, call, 1);
-            let value: u32 = match description {
-                true -> get_expr_type(typed, expressions.expression_handles[at + 1]),
-                false -> |tside|::TYPE_NONE
-            };
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
-                description && !|tside|::types_compatible(@typed.pool, expected, value) ->
-                    refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, expected, value),
+                !values(expressions, at, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
                 _ -> {
                     typed.call_targets[slot] = commit;
-                    |tside|::TYPE_UNIT
+                    result_type
+                }
+            }
+        }
+    }
+
+    // The first argument becomes the activation. A runtime description
+    // follows the designated slot, which has no runtime argument position.
+    machine values(
+        expressions: @|exprs|::ExpressionTable,
+        at: u64,
+        description: bool,
+        call: u32,
+        plan: |selections|::BuildSelectionPlan,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        index: u32,
+        arity: u32,
+        start: u64,
+        end: u64
+    ) -> bool
+        requires at <= 4294967295u64 && index > 0 && index <= arity
+        terminates by arity - index
+    {
+        let slot: u64 = at + ((index - 1) as u64) + match description {
+            true -> 1u64,
+            false -> 0u64
+        };
+        transition {
+            index == arity -> true,
+            slot >= expressions.expression_handles.length -> {
+                _ = refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+                false
+            },
+            _ -> {
+                let expected: u32 = parameter(@typed.pool, call, index);
+                let actual: u32 = get_expr_type(typed, expressions.expression_handles[slot]);
+                let target: bool = plan.helper1_kind == |selections|::HELPER_TARGET && index == (plan.helper1_pos as u32);
+                let helper: u32 = get_sym_type(typed, resolved.selection_target);
+                let input: u32 = match target {
+                    true -> parameter(@typed.pool, helper, 0),
+                    false -> expected
+                };
+                transition {
+                    target && (!signature(@typed.pool, helper, 1, |tside|::TYPE_U64) || expected != |tside|::TYPE_U64) -> {
+                        _ = refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, helper);
+                        false
+                    },
+                    actual == |tside|::TYPE_NONE || (!|tside|::types_compatible(@typed.pool, input, actual) && |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_GENERIC_PARAM) -> {
+                        _ = refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, actual);
+                        false
+                    },
+                    _ -> values(expressions, at, description, call, plan, resolved, typed, index + 1, arity, start, end)
                 }
             }
         }
@@ -4198,7 +4252,7 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
                             match |rside|::is_selection(resolved.call_routes[slot]) {
-                                true -> type_root_binding(@tables.expressions, resolved, value.arguments, slot, span_start, span_end, typed),
+                                true -> type_build_selection(@tables.expressions, resolved, value.arguments, slot, span_start, span_end, typed),
                                 false -> {
                                     let group: u32 = resolved.expr_syms[slot];
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
