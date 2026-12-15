@@ -534,6 +534,10 @@ public machine test_domain_index_checks_only_the_folded_result()
     require_ok(|envelope|::parse_through_prepare_text(fits, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     overflow(above, @mutable workspace);
     overflow(below, @mutable workspace);
+    let high: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<128>; }";
+    let low: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<-129>; }";
+    overflow(high, @mutable workspace);
+    overflow(low, @mutable workspace);
 
     machine overflow(
         source: @[u8],
@@ -1670,6 +1674,37 @@ public machine test_application_publishes_a_folded_domain_index_over_a_call()
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
 }
 
+public machine test_application_passes_a_signed_domain_index_to_the_predicate_call()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let low: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool = 4u64 in D::<-128>; }";
+    let high: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool = 4u64 in D::<127>; }";
+    check(low, ~127u64, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(high, 127u64, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    machine check(
+        source: @[u8],
+        expected: u64,
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        require_ok(workspace.lowered.arg_count == 2 && workspace.lowered.args[1] == 5);
+        let argument: |lpir|::LoweredInst = workspace.lowered.insts[4];
+        require_ok(argument.type_id == workspace.lowered.insts[1].type_id && argument.imm_u64 == expected);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+        require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+    }
+}
+
 public machine test_application_publishes_scalar_domain_tests()
     satisfies ResolvePipelineTests::run
     crashes? Trap
@@ -1689,6 +1724,8 @@ public machine test_application_publishes_scalar_domain_tests()
     check(nested, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(narrow, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(flag, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let signed: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<3>; }";
+    check(signed, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     machine check(
         source: @[u8],
@@ -1720,10 +1757,12 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     refuse(generic, @mutable workspace, @mutable publication, @mutable bytes[..]);
     let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine main() {}";
     let symbolic: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain<const K: u64> u64::Unused<K> requires self in D::<K>; machine main() {}";
-    let signed: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<3>; }";
+    let signed_carrier: @[u8] = "domain i8::D; machine main() { let ok: bool = 4i8 in D; }";
+    let mixed: @[u8] = "machine compare(x: i8, y: u64) -> bool { x < y } machine main() {}";
     refuse(reversed, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(symbolic, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    refuse(signed, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    refuse(signed_carrier, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    refuse(mixed, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     machine refuse(
         source: @[u8],
