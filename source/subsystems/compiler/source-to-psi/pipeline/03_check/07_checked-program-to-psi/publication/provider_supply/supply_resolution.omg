@@ -196,12 +196,30 @@ public machine choose_supply(
                 },
             false -> {
                 let candidate: ProviderSupplyCandidate = rows[supply_index];
-                transition candidate.authority > best_authority {
-                    true -> scan(rows, count, supply_index + 1u64, candidate.authority, saturate_u64_to_u32(supply_index), 1u32),
+                let authority_valid: bool = candidate.authority >= AUTHORITY_TARGET_DEFAULT && candidate.authority <= AUTHORITY_BUILD;
+                let kind_valid: bool = candidate.selection_kind == SUPPLY_KIND_CHECKED || candidate.selection_kind == SUPPLY_KIND_NATIVE;
+                transition !authority_valid || !kind_valid {
+                    true -> ChooseSupplyResult {
+                            status: CHOOSE_UNSUPPLIED,
+                            winner_authority: 0u8,
+                            winner_index: |validation|::NO_INDEX,
+                            competing_count: 0u32
+                        },
                     false -> {
-                        transition candidate.authority == best_authority && best_count > 0u32 {
-                            true -> scan(rows, count, supply_index + 1u64, best_authority, first_winner_index, best_count +% 1u32),
-                            false -> scan(rows, count, supply_index + 1u64, best_authority, first_winner_index, best_count)
+                        transition candidate.authority > best_authority {
+                            true -> scan(rows, count, supply_index + 1u64, candidate.authority, saturate_u64_to_u32(supply_index), 1u32),
+                            false -> {
+                                transition candidate.authority == best_authority && best_count > 0u32 {
+                                    true -> {
+                                        let next_best_count: u32 = match best_count < 4294967295u32 {
+                                            true -> best_count + 1u32,
+                                            false -> best_count
+                                        };
+                                        scan(rows, count, supply_index + 1u64, best_authority, first_winner_index, next_best_count)
+                                    },
+                                    false -> scan(rows, count, supply_index + 1u64, best_authority, first_winner_index, best_count)
+                                }
+                            }
                         }
                     }
                 }
@@ -308,7 +326,7 @@ machine count_provider_declarations(
     declaration_index: u64,
     counted: u64
 ) -> u64
-    requires declaration_index <= boundary_declarations.length
+    requires declaration_index <= boundary_declarations.length && counted <= declaration_index
     terminates by boundary_declarations.length - declaration_index
 {
     transition declaration_index >= boundary_declarations.length {
@@ -321,7 +339,7 @@ machine count_provider_declarations(
             );
             let next_counted: u64 = match excluded {
                 true -> counted,
-                false -> counted +% 1u64
+                false -> counted + 1u64
             };
             count_provider_declarations(boundary_declarations, accessor_bitmap, declaration_index + 1u64, next_counted)
         }
@@ -548,23 +566,32 @@ machine clear_u32_slice(
     }
 }
 
+data EnqueueOutcome [copy] {
+    queue_tail: u64;
+    overflowed: bool;
+}
+
 machine enqueue_machine_if_unvisited(
     machine_id: u32,
     visited_machines: @mutable [bool],
     machine_queue: @mutable [u32],
     queue_tail: u64
-) -> u64 {
+) -> EnqueueOutcome {
     let machine_slot: u64 = machine_id as u64;
-    match machine_slot < visited_machines.length && queue_tail < machine_queue.length {
-        false -> queue_tail,
+    match machine_slot < visited_machines.length {
+        false -> EnqueueOutcome { queue_tail: queue_tail, overflowed: true },
         true ->
             match visited_machines[machine_slot] {
-                true -> queue_tail,
-                false -> {
-                    visited_machines[machine_slot] = true;
-                    machine_queue[queue_tail] = machine_id;
-                    queue_tail +% 1u64
-                }
+                true -> EnqueueOutcome { queue_tail: queue_tail, overflowed: false },
+                false ->
+                    match queue_tail < machine_queue.length {
+                        false -> EnqueueOutcome { queue_tail: queue_tail, overflowed: true },
+                        true -> {
+                            visited_machines[machine_slot] = true;
+                            machine_queue[queue_tail] = machine_id;
+                            EnqueueOutcome { queue_tail: queue_tail + 1u64, overflowed: false }
+                        }
+                    }
             }
     }
 }
@@ -608,11 +635,12 @@ public machine prepare_target_supply(
     out_demanded_requirements: @mutable [DemandedRequirementRow],
     out_demanded_numeric: @mutable [DemandedNumericRow]
 ) -> PrepareSupplySummary {
+    let purpose_invalid: bool = purpose != PURPOSE_PRODUCT && purpose != PURPOSE_COMPILER_INVOCATION;
     let initial_unplanned: u8 = match purpose == PURPOSE_PRODUCT {
         true -> |validation|::unplanned_demands_mask(demand_summary, callbacks, task_activation_origins),
         false -> |validation|::UNPLANNED_NONE
     };
-    let mut_refusal_start: u32 = match initial_unplanned != |validation|::UNPLANNED_NONE {
+    let mut_refusal_start: u32 = match purpose_invalid || initial_unplanned != |validation|::UNPLANNED_NONE {
         true -> REFUSAL_UNPLANNED_MODULE_DEMAND,
         false -> REFUSAL_NONE
     };
@@ -625,8 +653,19 @@ public machine prepare_target_supply(
     clear_bool_slice(scratch_visited_boundaries, 0u64);
     clear_u32_slice(scratch_resolved_machine_by_boundary, |validation|::NO_INDEX, 0u64);
 
-    let queue_after_roots: u64 = seed_initial_roots(initial_roots, 0u64, scratch_visited_machines, scratch_machine_queue, 0u64);
-    let queue_after_callbacks: u64 = seed_admitted_callbacks(callbacks, 0u64, scratch_visited_machines, scratch_machine_queue, queue_after_roots);
+    let roots_seeded: EnqueueOutcome = seed_initial_roots(initial_roots, 0u64, scratch_visited_machines, scratch_machine_queue, 0u64, false);
+    let callbacks_seeded: EnqueueOutcome = seed_admitted_callbacks(
+        callbacks,
+        0u64,
+        scratch_visited_machines,
+        scratch_machine_queue,
+        roots_seeded.queue_tail,
+        roots_seeded.overflowed
+    );
+    let refusal_after_seed: u32 = match callbacks_seeded.overflowed {
+        true -> refusal_after_count | REFUSAL_CAPACITY_EXCEEDED,
+        false -> refusal_after_count
+    };
     let summary: PrepareSupplySummary = run_reachability_loop(
         purpose,
         requested_target_id,
@@ -659,10 +698,10 @@ public machine prepare_target_supply(
         out_demanded_requirements,
         out_demanded_numeric,
         0u64,
-        queue_after_callbacks,
+        callbacks_seeded.queue_tail,
         0u64,
         0u64,
-        refusal_after_count,
+        refusal_after_seed,
         0u32,
         false,
         256u32
@@ -675,16 +714,17 @@ public machine prepare_target_supply(
         root_index: u64,
         visited_machines: @mutable [bool],
         machine_queue: @mutable [u32],
-        queue_tail: u64
-    ) -> u64
+        queue_tail: u64,
+        overflowed: bool
+    ) -> EnqueueOutcome
         requires root_index <= roots.length
         terminates by roots.length - root_index
     {
         transition root_index >= roots.length {
-            true -> queue_tail,
+            true -> EnqueueOutcome { queue_tail: queue_tail, overflowed: overflowed },
             false -> {
-                let next_tail: u64 = enqueue_machine_if_unvisited(roots[root_index], visited_machines, machine_queue, queue_tail);
-                seed_initial_roots(roots, root_index + 1u64, visited_machines, machine_queue, next_tail)
+                let enq: EnqueueOutcome = enqueue_machine_if_unvisited(roots[root_index], visited_machines, machine_queue, queue_tail);
+                seed_initial_roots(roots, root_index + 1u64, visited_machines, machine_queue, enq.queue_tail, overflowed || enq.overflowed)
             }
         }
     }
@@ -693,20 +733,21 @@ public machine prepare_target_supply(
         callback_index: u64,
         visited_machines: @mutable [bool],
         machine_queue: @mutable [u32],
-        queue_tail: u64
-    ) -> u64
+        queue_tail: u64,
+        overflowed: bool
+    ) -> EnqueueOutcome
         requires callback_index <= callback_rows.length
         terminates by callback_rows.length - callback_index
     {
         transition callback_index >= callback_rows.length {
-            true -> queue_tail,
+            true -> EnqueueOutcome { queue_tail: queue_tail, overflowed: overflowed },
             false -> {
                 let row: |validation|::CallbackApplicationRow = callback_rows[callback_index];
-                let next_tail: u64 = match row.entry_admitted && row.body_machine_id != |validation|::NO_INDEX {
+                let enq: EnqueueOutcome = match row.entry_admitted && row.body_machine_id != |validation|::NO_INDEX {
                     true -> enqueue_machine_if_unvisited(row.body_machine_id, visited_machines, machine_queue, queue_tail),
-                    false -> queue_tail
+                    false -> EnqueueOutcome { queue_tail: queue_tail, overflowed: false }
                 };
-                seed_admitted_callbacks(callback_rows, callback_index + 1u64, visited_machines, machine_queue, next_tail)
+                seed_admitted_callbacks(callback_rows, callback_index + 1u64, visited_machines, machine_queue, enq.queue_tail, overflowed || enq.overflowed)
             }
         }
     }
@@ -998,87 +1039,94 @@ public machine prepare_target_supply(
         refusal_mask: u32
     ) -> BoundaryDecisionState {
         let boundary_slot: u64 = boundary_id as u64;
-        let already_visited: bool = match boundary_slot < scratch_visited_boundaries.length {
-            true -> scratch_visited_boundaries[boundary_slot],
-            false -> true
-        };
-        transition already_visited {
+        transition boundary_slot >= scratch_visited_boundaries.length {
             true ->
                 BoundaryDecisionState {
                     queue_tail: queue_tail,
                     requirement_count: requirement_count,
                     numeric_count: numeric_count,
-                    refusal_mask: refusal_mask
+                    refusal_mask: refusal_mask | REFUSAL_CAPACITY_EXCEEDED
                 },
             false -> {
-                scratch_visited_boundaries[boundary_slot] = true;
-                let declaration_index: u32 = match boundary_slot < declaration_index_by_boundary.length {
-                    true -> declaration_index_by_boundary[boundary_slot],
-                    false -> |validation|::NO_INDEX
-                };
-                let declaration_present: bool = declaration_index != |validation|::NO_INDEX && (declaration_index as u64) < boundary_declarations.length;
-                let declaration: |validation|::BoundaryDeclarationRow = match declaration_present {
-                    true -> boundary_declarations[declaration_index as u64],
-                    false ->
-                        |validation|::BoundaryDeclarationRow {
-                            boundary_id: boundary_id,
-                            identity_id: 0u32,
-                            has_numeric_intrinsic: false,
-                            declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
-                            has_callable_declaration: false,
-                            execution_mode: |validation|::EXECUTION_PROVIDER
-                        }
-                };
-                let is_compiler_direct: bool = declaration_present && (|validation|::is_direct_compiler_primitive(declaration) || |validation|::is_generated_accessor_from_bitmap(
-                    accessor_bitmap,
-                    boundary_id
-                ));
-                transition is_compiler_direct {
+                transition scratch_visited_boundaries[boundary_slot] {
                     true ->
-                        handle_compiler_primitive(
-                            boundary_id,
-                            declaration,
-                            purpose,
-                            requested_target_id,
-                            boundary_source_symbols,
-                            judged_providers,
-                            provider_candidates,
-                            capabilities_present,
-                            capabilities_target_id,
-                            capability_entries,
-                            scratch_visited_machines,
-                            scratch_machine_queue,
-                            scratch_resolved_machine_by_boundary,
-                            out_demanded_numeric,
-                            queue_tail,
-                            requirement_count,
-                            numeric_count,
-                            refusal_mask
-                        ),
-                    false ->
-                        handle_provider_requirement(
-                            boundary_id,
-                            declaration_present,
-                            declaration,
-                            requested_target_id,
-                            declared_requirements,
-                            judged_providers,
-                            provider_candidates,
-                            build_selections,
-                            default_selections,
-                            native_bindings,
-                            operator_family_coordinates,
-                            declared_index_by_boundary,
-                            scratch_visited_machines,
-                            scratch_machine_queue,
-                            scratch_resolved_machine_by_boundary,
-                            scratch_supplies,
-                            out_demanded_requirements,
-                            queue_tail,
-                            requirement_count,
-                            numeric_count,
-                            refusal_mask
-                        )
+                        BoundaryDecisionState {
+                            queue_tail: queue_tail,
+                            requirement_count: requirement_count,
+                            numeric_count: numeric_count,
+                            refusal_mask: refusal_mask
+                        },
+                    false -> {
+                        scratch_visited_boundaries[boundary_slot] = true;
+                        let declaration_index: u32 = match boundary_slot < declaration_index_by_boundary.length {
+                            true -> declaration_index_by_boundary[boundary_slot],
+                            false -> |validation|::NO_INDEX
+                        };
+                        let declaration_present: bool = declaration_index != |validation|::NO_INDEX && (declaration_index as u64) < boundary_declarations.length;
+                        let declaration: |validation|::BoundaryDeclarationRow = match declaration_present {
+                            true -> boundary_declarations[declaration_index as u64],
+                            false ->
+                                |validation|::BoundaryDeclarationRow {
+                                    boundary_id: boundary_id,
+                                    identity_id: 0u32,
+                                    has_numeric_intrinsic: false,
+                                    declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+                                    has_callable_declaration: false,
+                                    execution_mode: |validation|::EXECUTION_PROVIDER
+                                }
+                        };
+                        let is_compiler_direct: bool = declaration_present && (|validation|::is_direct_compiler_primitive(declaration) || |validation|::is_generated_accessor_from_bitmap(
+                            accessor_bitmap,
+                            boundary_id
+                        ));
+                        transition is_compiler_direct {
+                            true ->
+                                handle_compiler_primitive(
+                                    boundary_id,
+                                    declaration,
+                                    purpose,
+                                    requested_target_id,
+                                    boundary_source_symbols,
+                                    judged_providers,
+                                    provider_candidates,
+                                    capabilities_present,
+                                    capabilities_target_id,
+                                    capability_entries,
+                                    scratch_visited_machines,
+                                    scratch_machine_queue,
+                                    scratch_resolved_machine_by_boundary,
+                                    out_demanded_numeric,
+                                    queue_tail,
+                                    requirement_count,
+                                    numeric_count,
+                                    refusal_mask
+                                ),
+                            false ->
+                                handle_provider_requirement(
+                                    boundary_id,
+                                    declaration_present,
+                                    declaration,
+                                    requested_target_id,
+                                    declared_requirements,
+                                    judged_providers,
+                                    provider_candidates,
+                                    build_selections,
+                                    default_selections,
+                                    native_bindings,
+                                    operator_family_coordinates,
+                                    declared_index_by_boundary,
+                                    scratch_visited_machines,
+                                    scratch_machine_queue,
+                                    scratch_resolved_machine_by_boundary,
+                                    scratch_supplies,
+                                    out_demanded_requirements,
+                                    queue_tail,
+                                    requirement_count,
+                                    numeric_count,
+                                    refusal_mask
+                                )
+                        }
+                    }
                 }
             }
         }
@@ -1151,7 +1199,7 @@ public machine prepare_target_supply(
                                     check.checked_machine_identity_id,
                                     0u64
                                 );
-                                let next_tail: u64 = match realization != |validation|::NO_INDEX {
+                                let enq: EnqueueOutcome = match realization != |validation|::NO_INDEX {
                                     true -> {
                                         match boundary_slot < scratch_resolved_machine_by_boundary.length {
                                             true -> {
@@ -1161,7 +1209,11 @@ public machine prepare_target_supply(
                                         };
                                         enqueue_machine_if_unvisited(realization, scratch_visited_machines, scratch_machine_queue, queue_tail)
                                     },
-                                    false -> queue_tail
+                                    false -> EnqueueOutcome { queue_tail: queue_tail, overflowed: false }
+                                };
+                                let refusal_with_enq: u32 = match enq.overflowed {
+                                    true -> refusal_mask | REFUSAL_CAPACITY_EXCEEDED,
+                                    false -> refusal_mask
                                 };
                                 match numeric_count < out_demanded_numeric.length {
                                     true -> {
@@ -1172,18 +1224,18 @@ public machine prepare_target_supply(
                                             realization_machine_id: realization
                                         };
                                         BoundaryDecisionState {
-                                            queue_tail: next_tail,
+                                            queue_tail: enq.queue_tail,
                                             requirement_count: requirement_count,
                                             numeric_count: numeric_count + 1u64,
-                                            refusal_mask: refusal_mask
+                                            refusal_mask: refusal_with_enq
                                         }
                                     },
                                     false ->
                                         BoundaryDecisionState {
-                                            queue_tail: next_tail,
+                                            queue_tail: enq.queue_tail,
                                             requirement_count: requirement_count,
                                             numeric_count: numeric_count,
-                                            refusal_mask: refusal_mask | REFUSAL_CAPACITY_EXCEEDED
+                                            refusal_mask: refusal_with_enq | REFUSAL_CAPACITY_EXCEEDED
                                         }
                                 }
                             }
@@ -1299,7 +1351,7 @@ public machine prepare_target_supply(
                                             judged_providers,
                                             provider_candidates
                                         );
-                                        let next_tail: u64 = match realization != |validation|::NO_INDEX {
+                                        let enq: EnqueueOutcome = match realization != |validation|::NO_INDEX {
                                             true -> {
                                                 match boundary_slot < scratch_resolved_machine_by_boundary.length {
                                                     true -> {
@@ -1309,7 +1361,11 @@ public machine prepare_target_supply(
                                                 };
                                                 enqueue_machine_if_unvisited(realization, scratch_visited_machines, scratch_machine_queue, queue_tail)
                                             },
-                                            false -> queue_tail
+                                            false -> EnqueueOutcome { queue_tail: queue_tail, overflowed: false }
+                                        };
+                                        let refusal_with_enq: u32 = match enq.overflowed {
+                                            true -> refusal_with_native | REFUSAL_CAPACITY_EXCEEDED,
+                                            false -> refusal_with_native
                                         };
                                         match requirement_count < out_demanded_requirements.length {
                                             true -> {
@@ -1324,18 +1380,18 @@ public machine prepare_target_supply(
                                                     realization_machine_id: realization
                                                 };
                                                 BoundaryDecisionState {
-                                                    queue_tail: next_tail,
+                                                    queue_tail: enq.queue_tail,
                                                     requirement_count: requirement_count + 1u64,
                                                     numeric_count: numeric_count,
-                                                    refusal_mask: refusal_with_native
+                                                    refusal_mask: refusal_with_enq
                                                 }
                                             },
                                             false ->
                                                 BoundaryDecisionState {
-                                                    queue_tail: next_tail,
+                                                    queue_tail: enq.queue_tail,
                                                     requirement_count: requirement_count,
                                                     numeric_count: numeric_count,
-                                                    refusal_mask: refusal_with_native | REFUSAL_CAPACITY_EXCEEDED
+                                                    refusal_mask: refusal_with_enq | REFUSAL_CAPACITY_EXCEEDED
                                                 }
                                         }
                                     }
@@ -1379,7 +1435,7 @@ public machine prepare_target_supply(
                             }
                         },
                     false ->
-                        match source_slot < default_selections.length {
+                        match chosen_candidate.authority == AUTHORITY_TARGET_DEFAULT && source_slot < default_selections.length {
                             false -> |validation|::NO_INDEX,
                             true -> {
                                 let selection: |validation|::ProviderSelectionRow = default_selections[source_slot].selection;
@@ -1404,16 +1460,17 @@ public machine prepare_target_supply(
         edge_end: u64,
         visited_machines: @mutable [bool],
         machine_queue: @mutable [u32],
-        queue_tail: u64
-    ) -> u64
+        queue_tail: u64,
+        overflowed: bool
+    ) -> EnqueueOutcome
         requires edge_index <= callee_ids.length
         terminates by callee_ids.length - edge_index
     {
         transition edge_index >= edge_end || edge_index >= callee_ids.length {
-            true -> queue_tail,
+            true -> EnqueueOutcome { queue_tail: queue_tail, overflowed: overflowed },
             false -> {
-                let next_tail: u64 = enqueue_machine_if_unvisited(callee_ids[edge_index], visited_machines, machine_queue, queue_tail);
-                expand_machine_callees(callee_ids, edge_index + 1u64, edge_end, visited_machines, machine_queue, next_tail)
+                let enq: EnqueueOutcome = enqueue_machine_if_unvisited(callee_ids[edge_index], visited_machines, machine_queue, queue_tail);
+                expand_machine_callees(callee_ids, edge_index + 1u64, edge_end, visited_machines, machine_queue, enq.queue_tail, overflowed || enq.overflowed)
             }
         }
     }
@@ -1590,32 +1647,38 @@ public machine prepare_target_supply(
                     true -> {
                         let machine_id: u32 = scratch_machine_queue[queue_head];
                         let machine_slot: u64 = machine_id as u64;
+                        let next_machine_slot: u64 = machine_slot + 1u64;
                         let callee_start: u64 = match machine_slot < machine_callee_offsets.length {
                             true -> machine_callee_offsets[machine_slot] as u64,
                             false -> 0u64
                         };
-                        let callee_end: u64 = match (machine_slot +% 1u64) < machine_callee_offsets.length {
-                            true -> machine_callee_offsets[machine_slot +% 1u64] as u64,
+                        let callee_end: u64 = match next_machine_slot < machine_callee_offsets.length {
+                            true -> machine_callee_offsets[next_machine_slot] as u64,
                             false -> callee_start
                         };
                         let bounded_callee_start: u64 = match callee_start <= machine_callee_ids.length {
                             true -> callee_start,
                             false -> machine_callee_ids.length
                         };
-                        let tail_after_callees: u64 = expand_machine_callees(
+                        let callees_enqueued: EnqueueOutcome = expand_machine_callees(
                             machine_callee_ids,
                             bounded_callee_start,
                             callee_end,
                             scratch_visited_machines,
                             scratch_machine_queue,
-                            queue_tail
+                            queue_tail,
+                            false
                         );
+                        let refusal_after_callees: u32 = match callees_enqueued.overflowed {
+                            true -> refusal_mask | REFUSAL_CAPACITY_EXCEEDED,
+                            false -> refusal_mask
+                        };
                         let boundary_start: u64 = match machine_slot < machine_boundary_offsets.length {
                             true -> machine_boundary_offsets[machine_slot] as u64,
                             false -> 0u64
                         };
-                        let boundary_end: u64 = match (machine_slot +% 1u64) < machine_boundary_offsets.length {
-                            true -> machine_boundary_offsets[machine_slot +% 1u64] as u64,
+                        let boundary_end: u64 = match next_machine_slot < machine_boundary_offsets.length {
+                            true -> machine_boundary_offsets[next_machine_slot] as u64,
                             false -> boundary_start
                         };
                         let bounded_boundary_start: u64 = match boundary_start <= machine_boundary_ids.length {
@@ -1650,11 +1713,15 @@ public machine prepare_target_supply(
                             scratch_supplies,
                             out_demanded_requirements,
                             out_demanded_numeric,
-                            tail_after_callees,
+                            callees_enqueued.queue_tail,
                             requirement_count,
                             numeric_count,
-                            refusal_mask
+                            refusal_after_callees
                         );
+                        let next_rounds: u32 = match rounds_completed < 4294967295u32 {
+                            true -> rounds_completed + 1u32,
+                            false -> rounds_completed
+                        };
                         run_reachability_loop(
                             purpose,
                             requested_target_id,
@@ -1686,12 +1753,12 @@ public machine prepare_target_supply(
                             scratch_supplies,
                             out_demanded_requirements,
                             out_demanded_numeric,
-                            queue_head +% 1u64,
+                            queue_head + 1u64,
                             after_boundaries.queue_tail,
                             after_boundaries.requirement_count,
                             after_boundaries.numeric_count,
                             after_boundaries.refusal_mask,
-                            rounds_completed +% 1u32,
+                            next_rounds,
                             explicit_processed,
                             remaining_steps - 1u32
                         )
@@ -1732,6 +1799,10 @@ public machine prepare_target_supply(
                                     numeric_count,
                                     refusal_mask
                                 );
+                                let next_rounds: u32 = match rounds_completed < 4294967295u32 {
+                                    true -> rounds_completed + 1u32,
+                                    false -> rounds_completed
+                                };
                                 run_reachability_loop(
                                     purpose,
                                     requested_target_id,
@@ -1768,7 +1839,7 @@ public machine prepare_target_supply(
                                     after_explicit.requirement_count,
                                     after_explicit.numeric_count,
                                     after_explicit.refusal_mask,
-                                    rounds_completed +% 1u32,
+                                    next_rounds,
                                     true,
                                     remaining_steps - 1u32
                                 )
@@ -1973,7 +2044,7 @@ public machine collect_reached_native_bindings(
                                             seen_symbols,
                                             seen_count,
                                             out_buffer,
-                                            written_count +% 1u64
+                                            written_count + 1u64
                                         )
                                     },
                                     false -> {
@@ -2075,28 +2146,44 @@ public machine collect_package_review_bindings(
     transition !target_supply_exists {
         true -> PackageReviewBindingsResult { status: REVIEW_BINDINGS_OK, entry_count: 0u64 },
         false -> {
-            let indexed_count: u64 = fill_declaration_indices(declared_requirements.length, 0u64, scratch_sorted_indices);
-            sort_declaration_indices(declared_requirements, scratch_sorted_indices, indexed_count);
-            let has_duplicate: bool = match scratch_sorted_indices.length <= 1u64 {
-                true -> false,
-                false -> any_duplicate_slot_requirement(declared_requirements, scratch_sorted_indices, indexed_count, 1u64)
-            };
-            transition has_duplicate {
+            transition declared_requirements.length > scratch_sorted_indices.length {
                 true -> PackageReviewBindingsResult {
-                        status: REVIEW_BINDINGS_ERR_DUPLICATE_DECLARATION,
+                        status: REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED,
                         entry_count: 0u64
                     },
-                false ->
-                    walk_review_supplies(
-                        requested_target_id,
-                        native_bindings,
-                        declared_requirements,
-                        scratch_sorted_indices,
-                        indexed_count,
-                        0u64,
-                        out_entries,
-                        0u64
-                    )
+                false -> {
+                    let indexed_count: u64 = fill_declaration_indices(declared_requirements.length, 0u64, scratch_sorted_indices);
+                    transition indexed_count > scratch_sorted_indices.length {
+                        true -> PackageReviewBindingsResult {
+                                status: REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED,
+                                entry_count: 0u64
+                            },
+                        false -> {
+                            sort_declaration_indices(declared_requirements, scratch_sorted_indices, indexed_count);
+                            let has_duplicate: bool = match scratch_sorted_indices.length <= 1u64 {
+                                true -> false,
+                                false -> any_duplicate_slot_requirement(declared_requirements, scratch_sorted_indices, indexed_count, 1u64)
+                            };
+                            transition has_duplicate {
+                                true -> PackageReviewBindingsResult {
+                                        status: REVIEW_BINDINGS_ERR_DUPLICATE_DECLARATION,
+                                        entry_count: 0u64
+                                    },
+                                false ->
+                                    walk_review_supplies(
+                                        requested_target_id,
+                                        native_bindings,
+                                        declared_requirements,
+                                        scratch_sorted_indices,
+                                        indexed_count,
+                                        0u64,
+                                        out_entries,
+                                        0u64
+                                    )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2248,24 +2335,20 @@ public machine collect_package_review_bindings(
         high: u64,
         remaining_steps: u64
     ) -> u64
+        requires low <= high && high <= sorted_indices.length
         terminates by remaining_steps
     {
         transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
-                let middle: u64 = low +% ((high -% low) / 2u64);
-                transition middle < sorted_indices.length {
+                let middle: u64 = low + ((high - low) / 2u64);
+                let req_slot: u64 = sorted_indices[middle] as u64;
+                transition req_slot < requirements.length {
                     false -> low,
                     true -> {
-                        let req_slot: u64 = sorted_indices[middle] as u64;
-                        transition req_slot < requirements.length {
-                            false -> low,
-                            true -> {
-                                transition |validation|::compare_symbol_identity(requirements[req_slot].slot_symbol, target_slot) == |validation|::ORDER_LESS {
-                                    true -> slot_partition_point(requirements, sorted_indices, count, target_slot, middle +% 1u64, high, remaining_steps - 1u64),
-                                    false -> slot_partition_point(requirements, sorted_indices, count, target_slot, low, middle, remaining_steps - 1u64)
-                                }
-                            }
+                        transition |validation|::compare_symbol_identity(requirements[req_slot].slot_symbol, target_slot) == |validation|::ORDER_LESS {
+                            true -> slot_partition_point(requirements, sorted_indices, count, target_slot, middle + 1u64, high, remaining_steps - 1u64),
+                            false -> slot_partition_point(requirements, sorted_indices, count, target_slot, low, middle, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -2388,7 +2471,7 @@ public machine collect_package_review_bindings(
         out_buffer: @mutable [PackageReviewBindingEntry],
         written_count: u64
     ) -> PackageReviewBindingsResult
-        requires binding_index <= bindings.length
+        requires binding_index <= bindings.length && count <= sorted_indices.length
         terminates by bindings.length - binding_index
     {
         transition binding_index >= bindings.length {

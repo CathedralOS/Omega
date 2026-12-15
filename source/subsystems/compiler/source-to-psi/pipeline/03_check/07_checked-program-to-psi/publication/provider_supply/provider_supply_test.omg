@@ -695,3 +695,136 @@ public machine test_reached_native_bindings_and_package_review_inventory()
     );
     require_true(review_overflow.status == |resolution|::REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED);
 }
+
+public machine test_choose_supply_and_prepare_fail_closed_on_invalid_tags_and_overflow()
+    satisfies Stage07PublicationProviderSupplyTests::run
+    crashes? Trap
+{
+    // Negative twin: unknown authority (99) must NOT outrank AUTHORITY_BUILD; unknown selection_kind (99) must also fail closed.
+    let bad_authority: [|resolution|::ProviderSupplyCandidate; 2] = [
+        |resolution|::ProviderSupplyCandidate {
+            authority: |resolution|::AUTHORITY_BUILD,
+            selection_kind: |resolution|::SUPPLY_KIND_CHECKED,
+            source_index: 0u32
+        },
+        |resolution|::ProviderSupplyCandidate {
+            authority: 99u8,
+            selection_kind: |resolution|::SUPPLY_KIND_CHECKED,
+            source_index: 1u32
+        }
+    ];
+    let bad_auth_res: |resolution|::ChooseSupplyResult = |resolution|::choose_supply(@bad_authority[..], 2u64);
+    require_true(bad_auth_res.status == |resolution|::CHOOSE_UNSUPPLIED);
+
+    let bad_kind: [|resolution|::ProviderSupplyCandidate; 1] = [|resolution|::ProviderSupplyCandidate { authority: |resolution|::AUTHORITY_BUILD, selection_kind: 99u8, source_index: 0u32 }];
+    let bad_kind_res: |resolution|::ChooseSupplyResult = |resolution|::choose_supply(@bad_kind[..], 1u64);
+    require_true(bad_kind_res.status == |resolution|::CHOOSE_UNSUPPLIED);
+
+    // Negative twin: undersized machine queue and unknown purpose in prepare_target_supply must fail closed.
+    let demand_summary: |validation|::ModuleDemandSummary = |validation|::ModuleDemandSummary {
+        provider_instance_requirement_count: 0u32,
+        boundary_application_candidate_count: 0u32,
+        boundary_application_demand_count: 0u32,
+        installed_interrupt_registration_count: 0u32
+    };
+    let callbacks: [|validation|::CallbackApplicationRow; 0] = [];
+    let origins: [u8; 0] = [];
+    let decls: [|validation|::BoundaryDeclarationRow; 0] = [];
+    let accessor_bitmap: [bool; 0] = [];
+    let declared_reqs: [|validation|::ReachedBoundaryRequirement; 0] = [];
+    let source_syms: [|validation|::SymbolIdentity; 0] = [];
+    let roots: [u32; 2] = [0u32, 1u32];
+    let offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let empty_u32s: [u32; 0] = [];
+    let judged: [|resolution|::JudgedProviderRow; 0] = [];
+    let cands: [|resolution|::ProviderCandidateRow; 0] = [];
+    let build_sels: [|validation|::ProviderSelectionRow; 0] = [];
+    let def_sels: [|resolution|::TargetDefaultSelectionRow; 0] = [];
+    let nat_binds: [|resolution|::NativeBindingRow; 0] = [];
+    let fam_coords: [|validation|::SymbolIdentity; 0] = [];
+    let cap_entries: [|validation|::NumericSupportEntry; 0] = [];
+    mutable visited_machines: [bool; 2] = [false, false];
+    mutable tiny_queue: [u32; 1] = [0u32];
+    mutable visited_boundaries: [bool; 1] = [false];
+    mutable resolved_by_boundary: [u32; 1] = [|validation|::NO_INDEX];
+    mutable supplies_buf: [|resolution|::ProviderSupplyCandidate; 1];
+    mutable out_reqs: [|resolution|::DemandedRequirementRow; 1];
+    mutable out_nums: [|resolution|::DemandedNumericRow; 1];
+
+    let overflow_summary: |resolution|::PrepareSupplySummary = |resolution|::prepare_target_supply(
+        |resolution|::PURPOSE_PRODUCT,
+        1u32,
+        demand_summary,
+        @callbacks[..],
+        @origins[..],
+        @decls[..],
+        @accessor_bitmap[..],
+        @declared_reqs[..],
+        @source_syms[..],
+        @roots[..],
+        @offsets[..],
+        @empty_u32s[..],
+        @offsets[..],
+        @empty_u32s[..],
+        @judged[..],
+        @cands[..],
+        @build_sels[..],
+        @def_sels[..],
+        @nat_binds[..],
+        @fam_coords[..],
+        false,
+        0u32,
+        @cap_entries[..],
+        @empty_u32s[..],
+        @empty_u32s[..],
+        @empty_u32s[..],
+        0u64,
+        @mutable visited_machines[..],
+        @mutable tiny_queue[..],
+        @mutable visited_boundaries[..],
+        @mutable resolved_by_boundary[..],
+        @mutable supplies_buf[..],
+        @mutable out_reqs[..],
+        @mutable out_nums[..]
+    );
+    require_true((overflow_summary.refusal_mask & |resolution|::REFUSAL_CAPACITY_EXCEEDED) != 0u32);
+
+    mutable ok_queue: [u32; 2] = [0u32, 0u32];
+    let bad_purpose_summary: |resolution|::PrepareSupplySummary = |resolution|::prepare_target_supply(
+        99u8,
+        1u32,
+        demand_summary,
+        @callbacks[..],
+        @origins[..],
+        @decls[..],
+        @accessor_bitmap[..],
+        @declared_reqs[..],
+        @source_syms[..],
+        @roots[..],
+        @offsets[..],
+        @empty_u32s[..],
+        @offsets[..],
+        @empty_u32s[..],
+        @judged[..],
+        @cands[..],
+        @build_sels[..],
+        @def_sels[..],
+        @nat_binds[..],
+        @fam_coords[..],
+        false,
+        0u32,
+        @cap_entries[..],
+        @empty_u32s[..],
+        @empty_u32s[..],
+        @empty_u32s[..],
+        0u64,
+        @mutable visited_machines[..],
+        @mutable ok_queue[..],
+        @mutable visited_boundaries[..],
+        @mutable resolved_by_boundary[..],
+        @mutable supplies_buf[..],
+        @mutable out_reqs[..],
+        @mutable out_nums[..]
+    );
+    require_true((bad_purpose_summary.refusal_mask & |resolution|::REFUSAL_UNPLANNED_MODULE_DEMAND) != 0u32);
+}
