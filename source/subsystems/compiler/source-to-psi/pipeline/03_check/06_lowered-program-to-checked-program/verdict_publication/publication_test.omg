@@ -154,6 +154,25 @@ public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
     let defects: [|vp|::RouteVerdictSummary; 4] = [ok_v, empty_rej_v, laws_v, laws_v];
     let d_def: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@defects[..], 1u64, 1u64, @mutable failing_w[..]);
     assert_true(!d_def.accepted && !d_def.witness_only_failure && d_def.defect_count == 2u64);
+
+    // High incomplete failure count (> 1,000,000) must never be dropped into acceptance.
+    let huge_incomplete: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+        kind: |vp|::VERDICT_INCOMPLETE,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 1000001u64,
+        unproved_law_count: 0u64
+    };
+    let huge_verdicts: [|vp|::RouteVerdictSummary; 2] = [ok_v, huge_incomplete];
+    let d_huge: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@huge_verdicts[..], 2u64, 0u64, @mutable failing_w[..]);
+    assert_true(!d_huge.accepted && d_huge.total_diagnostics == 1000001u64);
+
+    // Witness-only failure stays true even when failing_witnesses_out cannot record any index.
+    let d_w_empty_out: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@witness_fail[..], 1u64, 2u64, @mutable failing_w[0u64..0u64]);
+    assert_true(!d_w_empty_out.accepted && d_w_empty_out.witness_only_failure && d_w_empty_out.failing_witness_count == 0u64);
+
+    // Out-of-bounds or wrapping witness range fails closed as a defect.
+    let d_bad_witness_range: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@all_ok[..], 2u64, 5u64, @mutable failing_w[..]);
+    assert_true(!d_bad_witness_range.accepted && d_bad_witness_range.defect_count == 1u64);
 }
 
 public machine test_goal_form_provision_and_optimization_recheck_classification()
@@ -226,6 +245,27 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
     assert_true(total_children == 3u64);
     assert_true(dom_offsets[0u64] == 0u64 && dom_offsets[1u64] == 2u64 && dom_offsets[2u64] == 3u64 && dom_offsets[3u64] == 3u64 && dom_offsets[4u64] == 3u64);
     assert_true(dom_children[0u64] == 10u64 && dom_children[1u64] == 20u64 && dom_children[2u64] == 30u64);
+
+    // Out-of-bounds parent slot and undersized dom_children buffer fail closed.
+    let bad_parents: [u64; 3] = [0u64, 4u64, 1u64];
+    assert_true(|vp|::build_dom_children_csr(
+        4u64,
+        @bad_parents[..],
+        @child_blocks[..],
+        3u64,
+        @mutable dom_offsets[..],
+        @mutable write_cursors[..],
+        @mutable dom_children[..]
+    ) == |vp|::DOM_CSR_INVALID);
+    assert_true(|vp|::build_dom_children_csr(
+        4u64,
+        @parent_slots[..],
+        @child_blocks[..],
+        3u64,
+        @mutable dom_offsets[..],
+        @mutable write_cursors[..],
+        @mutable dom_children[0u64..2u64]
+    ) == |vp|::DOM_CSR_INVALID);
 }
 
 public machine test_dead_scalar_and_loop_param_source_worklists()

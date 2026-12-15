@@ -183,6 +183,14 @@ public machine validate_write_frames_summary(
 // `scc_caller_values[0..edge_count]`, and `remaining_callees[0..scc_count]`.
 // =========================================================================
 
+public const WRITE_FRAMES_U64_MAX: u64 = 18446744073709551615u64;
+public const PACK_SCALAR_SPANS_FAILED: u64 = 18446744073709551615u64;
+
+data SccPrefixSumOutcome [copy] {
+    ok: bool;
+    total: u64;
+}
+
 public machine build_scc_callers_csr(
     scc_count: u64,
     dep_callee_sccs: @[u64],
@@ -204,8 +212,11 @@ public machine build_scc_callers_csr(
             transition counts_ok {
                 false -> false,
                 true -> {
-                    _ = prefix_sum_offsets(scc_count, scc_caller_offsets, write_cursors, 0u64, 0u64);
-                    scatter_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, write_cursors, scc_caller_values, 0u64)
+                    let prefix_res: SccPrefixSumOutcome = prefix_sum_offsets(scc_count, scc_caller_offsets, write_cursors, 0u64, 0u64);
+                    transition prefix_res.ok && prefix_res.total == edge_count {
+                        false -> false,
+                        true -> scatter_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, write_cursors, scc_caller_values, 0u64)
+                    }
                 }
             }
         }
@@ -254,9 +265,24 @@ public machine build_scc_callers_csr(
                         transition next_slot < scc_caller_offsets.length && caller_scc < remaining_callees.length {
                             false -> false,
                             true -> {
-                                scc_caller_offsets[next_slot] = scc_caller_offsets[next_slot] +% 1u64;
-                                remaining_callees[caller_scc] = remaining_callees[caller_scc] +% 1u64;
-                                count_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, scc_caller_offsets, remaining_callees, edge_cursor + 1u64)
+                                let current_offset_count: u64 = scc_caller_offsets[next_slot];
+                                let current_remaining: u64 = remaining_callees[caller_scc];
+                                transition current_offset_count < WRITE_FRAMES_U64_MAX && current_remaining < WRITE_FRAMES_U64_MAX {
+                                    false -> false,
+                                    true -> {
+                                        scc_caller_offsets[next_slot] = current_offset_count + 1u64;
+                                        remaining_callees[caller_scc] = current_remaining + 1u64;
+                                        count_edges(
+                                            scc_count,
+                                            dep_callee_sccs,
+                                            dep_caller_sccs,
+                                            edge_count,
+                                            scc_caller_offsets,
+                                            remaining_callees,
+                                            edge_cursor + 1u64
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -271,19 +297,25 @@ public machine build_scc_callers_csr(
         write_cursors: @mutable [u64],
         scc_cursor: u64,
         running_total: u64
-    ) -> u64
+    ) -> SccPrefixSumOutcome
         requires scc_count < scc_caller_offsets.length && scc_count <= write_cursors.length
         requires scc_cursor <= scc_count
         terminates by scc_count - scc_cursor
     {
         transition scc_cursor < scc_count {
-            false -> running_total,
+            false -> SccPrefixSumOutcome { ok: true, total: running_total },
             true -> {
                 let next_slot: u64 = scc_cursor + 1u64;
-                write_cursors[scc_cursor] = running_total;
-                let next_total: u64 = running_total +% scc_caller_offsets[next_slot];
-                scc_caller_offsets[next_slot] = next_total;
-                prefix_sum_offsets(scc_count, scc_caller_offsets, write_cursors, scc_cursor + 1u64, next_total)
+                let slot_count: u64 = scc_caller_offsets[next_slot];
+                transition slot_count <= WRITE_FRAMES_U64_MAX - running_total {
+                    false -> SccPrefixSumOutcome { ok: false, total: 0u64 },
+                    true -> {
+                        write_cursors[scc_cursor] = running_total;
+                        let next_total: u64 = running_total + slot_count;
+                        scc_caller_offsets[next_slot] = next_total;
+                        prefix_sum_offsets(scc_count, scc_caller_offsets, write_cursors, scc_cursor + 1u64, next_total)
+                    }
+                }
             }
         }
     }
@@ -311,11 +343,11 @@ public machine build_scc_callers_csr(
                     false -> false,
                     true -> {
                         let out_slot: u64 = write_cursors[dep_scc];
-                        transition out_slot < scc_caller_values.length {
+                        transition out_slot < scc_caller_values.length && out_slot < WRITE_FRAMES_U64_MAX {
                             false -> false,
                             true -> {
                                 scc_caller_values[out_slot] = caller_scc;
-                                write_cursors[dep_scc] = out_slot +% 1u64;
+                                write_cursors[dep_scc] = out_slot + 1u64;
                                 scatter_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, write_cursors, scc_caller_values, edge_cursor + 1u64)
                             }
                         }
@@ -341,14 +373,14 @@ public machine count_initial_ready_sccs(
         scc_cursor: u64,
         ready_count: u64
     ) -> u64
-        requires scc_count <= remaining_callees.length && scc_cursor <= scc_count
+        requires scc_count <= remaining_callees.length && scc_cursor <= scc_count && ready_count <= scc_cursor
         terminates by scc_count - scc_cursor
     {
         transition scc_cursor < scc_count {
             false -> ready_count,
             true -> {
                 let next_ready: u64 = match remaining_callees[scc_cursor] == 0u64 {
-                    true -> ready_count +% 1u64,
+                    true -> ready_count + 1u64,
                     false -> ready_count
                 };
                 scan_ready(remaining_callees, scc_count, scc_cursor + 1u64, next_ready)
@@ -371,27 +403,65 @@ public data CalleeScalarSpan [copy] {
     structural_count: u64;
 }
 
-machine copy_callee_scalars_loop(
-    source_scalar_ids: @[u64],
-    source_offset: u64,
-    remaining_count: u64,
-    flat_scalar_ids: @mutable [u64],
-    write_cursor: u64
-) -> u64
-    requires write_cursor <= flat_scalar_ids.length
-    ensures result <= flat_scalar_ids.length
-    terminates by remaining_count
+machine validate_callee_scalar_spans_loop(
+    callee_descriptors: @[CalleeScalarDescriptor],
+    site_callee_indices: @[u64],
+    source_len: u64,
+    flat_capacity: u64,
+    site_cursor: u64,
+    planned_total: u64
+) -> bool
+    requires site_cursor <= site_callee_indices.length
+    requires planned_total <= flat_capacity
+    terminates by site_callee_indices.length - site_cursor
 {
-    transition remaining_count == 0u64 {
-        true -> write_cursor,
+    transition site_cursor >= site_callee_indices.length {
+        true -> true,
         false -> {
-            transition source_offset < source_scalar_ids.length && write_cursor < flat_scalar_ids.length {
-                false -> write_cursor,
+            let callee_slot: u64 = site_callee_indices[site_cursor];
+            transition callee_slot < callee_descriptors.length {
+                false -> false,
                 true -> {
-                    flat_scalar_ids[write_cursor] = source_scalar_ids[source_offset];
-                    copy_callee_scalars_loop(source_scalar_ids, source_offset + 1u64, remaining_count - 1u64, flat_scalar_ids, write_cursor + 1u64)
+                    let descriptor: CalleeScalarDescriptor = callee_descriptors[callee_slot];
+                    let source_offset: u64 = descriptor.source_offset;
+                    let scalar_count: u64 = descriptor.scalar_count;
+                    transition source_offset <= source_len && scalar_count <= source_len - source_offset && scalar_count <= flat_capacity - planned_total {
+                        false -> false,
+                        true ->
+                            validate_callee_scalar_spans_loop(
+                                callee_descriptors,
+                                site_callee_indices,
+                                source_len,
+                                flat_capacity,
+                                site_cursor + 1u64,
+                                planned_total + scalar_count
+                            )
+                    }
                 }
             }
+        }
+    }
+}
+
+machine copy_callee_scalars_loop(
+    source_scalar_ids: @[u64],
+    source_base: u64,
+    scalar_count: u64,
+    offset: u64,
+    flat_scalar_ids: @mutable [u64],
+    dest_base: u64
+) -> u64
+    requires source_base <= source_scalar_ids.length && scalar_count <= source_scalar_ids.length - source_base
+    requires dest_base <= flat_scalar_ids.length && scalar_count <= flat_scalar_ids.length - dest_base
+    requires offset <= scalar_count
+    ensures result <= flat_scalar_ids.length
+    terminates by scalar_count - offset
+{
+    transition offset >= scalar_count {
+        true -> dest_base + scalar_count,
+        false -> {
+            flat_scalar_ids[dest_base + offset] = source_scalar_ids[source_base + offset];
+            copy_callee_scalars_loop(source_scalar_ids, source_base, scalar_count, offset + 1u64, flat_scalar_ids, dest_base)
         }
     }
 }
@@ -408,7 +478,6 @@ machine pack_callee_scalar_spans_loop(
     requires site_cursor <= site_callee_indices.length
     requires site_callee_indices.length <= site_spans.length
     requires write_cursor <= flat_scalar_ids.length
-    ensures result <= flat_scalar_ids.length
     terminates by site_callee_indices.length - site_cursor
 {
     transition site_cursor >= site_callee_indices.length {
@@ -416,45 +485,38 @@ machine pack_callee_scalar_spans_loop(
         false -> {
             let callee_slot: u64 = site_callee_indices[site_cursor];
             transition callee_slot < callee_descriptors.length {
-                false -> {
-                    site_spans[site_cursor] = CalleeScalarSpan {
-                        start_index: write_cursor,
-                        end_index: write_cursor,
-                        structural_count: 0u64
-                    };
-                    pack_callee_scalar_spans_loop(
-                        callee_descriptors,
-                        site_callee_indices,
-                        source_scalar_ids,
-                        site_cursor + 1u64,
-                        flat_scalar_ids,
-                        write_cursor,
-                        site_spans
-                    )
-                },
+                false -> PACK_SCALAR_SPANS_FAILED,
                 true -> {
                     let descriptor: CalleeScalarDescriptor = callee_descriptors[callee_slot];
-                    let next_write_cursor: u64 = copy_callee_scalars_loop(
-                        source_scalar_ids,
-                        descriptor.source_offset,
-                        descriptor.scalar_count,
-                        flat_scalar_ids,
-                        write_cursor
-                    );
-                    site_spans[site_cursor] = CalleeScalarSpan {
-                        start_index: write_cursor,
-                        end_index: next_write_cursor,
-                        structural_count: descriptor.structural_count
-                    };
-                    pack_callee_scalar_spans_loop(
-                        callee_descriptors,
-                        site_callee_indices,
-                        source_scalar_ids,
-                        site_cursor + 1u64,
-                        flat_scalar_ids,
-                        next_write_cursor,
-                        site_spans
-                    )
+                    let source_base: u64 = descriptor.source_offset;
+                    let scalar_count: u64 = descriptor.scalar_count;
+                    transition source_base <= source_scalar_ids.length && scalar_count <= source_scalar_ids.length - source_base && scalar_count <= flat_scalar_ids.length - write_cursor {
+                        false -> PACK_SCALAR_SPANS_FAILED,
+                        true -> {
+                            let next_write_cursor: u64 = copy_callee_scalars_loop(
+                                source_scalar_ids,
+                                source_base,
+                                scalar_count,
+                                0u64,
+                                flat_scalar_ids,
+                                write_cursor
+                            );
+                            site_spans[site_cursor] = CalleeScalarSpan {
+                                start_index: write_cursor,
+                                end_index: next_write_cursor,
+                                structural_count: descriptor.structural_count
+                            };
+                            pack_callee_scalar_spans_loop(
+                                callee_descriptors,
+                                site_callee_indices,
+                                source_scalar_ids,
+                                site_cursor + 1u64,
+                                flat_scalar_ids,
+                                next_write_cursor,
+                                site_spans
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -469,7 +531,16 @@ public machine pack_callee_scalar_spans(
     site_spans: @mutable [CalleeScalarSpan]
 ) -> u64
     requires site_callee_indices.length <= site_spans.length
-    ensures result <= flat_scalar_ids.length
 {
-    pack_callee_scalar_spans_loop(callee_descriptors, site_callee_indices, source_scalar_ids, 0u64, flat_scalar_ids, 0u64, site_spans)
+    transition flat_scalar_ids.length < PACK_SCALAR_SPANS_FAILED && validate_callee_scalar_spans_loop(
+            callee_descriptors,
+            site_callee_indices,
+            source_scalar_ids.length,
+            flat_scalar_ids.length,
+            0u64,
+            0u64
+        ) {
+        false -> PACK_SCALAR_SPANS_FAILED,
+        true -> pack_callee_scalar_spans_loop(callee_descriptors, site_callee_indices, source_scalar_ids, 0u64, flat_scalar_ids, 0u64, site_spans)
+    }
 }
