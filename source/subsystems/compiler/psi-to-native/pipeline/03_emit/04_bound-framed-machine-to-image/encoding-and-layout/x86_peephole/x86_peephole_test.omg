@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -103,4 +102,50 @@ public machine test_sete_movzbl_and_linear_flags_cursor()
     assert_true(step1.dead && step1.cursor.next_event == 2u64);
     let step3: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(step1.cursor, @events[..], 3u64, true);
     assert_true(!step3.dead && step3.cursor.next_event == 4u64);
+}
+
+public machine test_fail_closed_x86_peephole()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. encode_xor_r32_self rejects reg >= 16u8 with len == 0.
+    let bad_xor: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(16u8);
+    assert_true(bad_xor.len == 0u64 && bad_xor.b0 == 0u8 && bad_xor.b1 == 0u8 && bad_xor.b2 == 0u8);
+
+    // 2. match_sete_r8 and match_test_r64_self normalize reg to 0 on mismatch.
+    let sete_ah: [u8; 3] = [0x0fu8, 0x94u8, 0xc4u8];
+    let bad_sete: |xp|::RegMatch = |xp|::match_sete_r8(@sete_ah[..]);
+    assert_true(!bad_sete.matched && bad_sete.reg == 0u8);
+    let test_mismatch: [u8; 3] = [0x4du8, 0x85u8, 0xc1u8];
+    let bad_test: |xp|::RegMatch = |xp|::match_test_r64_self(@test_mismatch[..]);
+    assert_true(!bad_test.matched && bad_test.reg == 0u8);
+
+    // 3. flip_sete_to_setne leaves non-sete bytes untouched.
+    mutable non_sete3: [u8; 3] = [0x48u8, 0x89u8, 0xc0u8];
+    |xp|::flip_sete_to_setne(@mutable non_sete3[..]);
+    assert_true(non_sete3[0u64] == 0x48u8 && non_sete3[1u64] == 0x89u8 && non_sete3[2u64] == 0xc0u8);
+    mutable non_sete4: [u8; 4] = [0x40u8, 0x0fu8, 0x95u8, 0xc0u8];
+    |xp|::flip_sete_to_setne(@mutable non_sete4[..]);
+    assert_true(non_sete4[2u64] == 0x95u8);
+
+    // 4. Unknown flag event tag (>= 3u8) is treated conservatively as live (dead == false).
+    let unknown_ev: [u8; 2] = [3u8, |xp|::FLAG_EVENT_WRITE];
+    let empty_cur: |xp|::FlagsLivenessCursor = |xp|::FlagsLivenessCursor {
+        valid: false,
+        scan_start: 0u64,
+        next_event: 0u64,
+        dead_before_event: false
+    };
+    let unk_step: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(empty_cur, @unknown_ev[..], 0u64, true);
+    assert_true(!unk_step.dead && unk_step.cursor.next_event == 0u64);
+
+    // 5. Out-of-bounds cursor (next_event > events.length) is invalidated and rescanned.
+    let bad_cur: |xp|::FlagsLivenessCursor = |xp|::FlagsLivenessCursor {
+        valid: true,
+        scan_start: 0u64,
+        next_event: 99u64,
+        dead_before_event: true
+    };
+    let rescan: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(bad_cur, @unknown_ev[..], 0u64, true);
+    assert_true(!rescan.dead && rescan.cursor.next_event == 0u64);
 }
