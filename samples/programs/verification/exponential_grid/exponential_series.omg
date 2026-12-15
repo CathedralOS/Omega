@@ -290,7 +290,7 @@ public machine advance_bounds(
 {
 }
 
-// In base 10^8 the second division uses 10^7. The residual is
+// The library uses base 10^9 and a second divisor of 1000. The residual is
 // remainder * base + low. residual_bound proves its strict upper bound.
 public machine split_square(
     whole: |nat|::Nat,

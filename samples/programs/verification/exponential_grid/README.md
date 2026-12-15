@@ -8,7 +8,7 @@ For example, the final line is 7389056099. The guarantee covers this grid only.
 Use `{omega}/language/core/math/exponential.omg` and call `|exponential|::exp_q8_billionths(index)` with a u64. The caller must prove index <= 512. Input 256 represents 1 and returns 2718281828. Keep the result in billionths to preserve the guarantee.
 
 The [library implementation](../../../../source/library/core/math/exponential.omg) evaluates the degree-16 Taylor polynomial at index / 512 using
-integer arithmetic scaled by 10^15 and squares in base 10^9. The independent forward sum in [arithmetic.omg](arithmetic.omg) rounds each term outward and squares the endpoints in base 10^8.
+integer arithmetic scaled by 10^15 and squares in base 10^9. The independent forward sum in [arithmetic.omg](arithmetic.omg) rounds each term outward and squares both endpoints exactly in u128.
 Build checks that the interval falls strictly inside the rounding cell for the original 257 inputs and the new endpoint before
 selecting a product. The executable checks all 513 intervals and checks each term by cross-multiplication and
 prints the results. Neither reads the expected output.
@@ -40,9 +40,9 @@ natural-number identities with nonnegative remainders to express inequalities.
   and the upper bound on its last term to be term + term_room. After clearing
   denominators, both squared errors are sums of products of naturals for
   **every** finite continuation, including the empty one.
-* `split_square` and `residual_bound` justify the integer decomposition used by
-  `square_down`. The remainder is below the product of the two divisors.
-  One extra unit therefore covers the upper endpoint's rounding loss.
+* `split_square` and `residual_bound` describe the library decomposition
+  in base 10^9 with a second divisor of 1000. The independent verifier
+  uses full-width products, avoiding that decomposition.
 * `rounding_cell` transports the two strict margins checked by `inside` to any
   rational in the resulting interval. The executable checks the actual value
   before printing it. Reject any nonzero exit even if a prefix was printed.
@@ -57,7 +57,9 @@ natural-number identities with nonnegative remainders to express inequalities.
 For the executable scale S = 10^15, the center in the squared identities
 is answer × 10^6 × S and half is 500000 × S. A common denominator for
 the exact partial sum and term multiplies both by its square. The check
-in `inside` uses the smaller integer scale after the outward square divisions.
+in `inside` uses the squared scale directly. Its contract proves both strict
+comparisons by exact u128 arithmetic. The accepted endpoint limit of 10^17
+keeps each square below 10^34 + 1, well inside u128.
 
 The sequence of squared partial sums stays inside the same closed interval,
 so its limit does too. This last passage to a real limit and the connection
