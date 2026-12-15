@@ -373,3 +373,97 @@ public machine test_unknown_pointer_writes_and_untracked_copy_escape()
     let big_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@big_insts, 1u64, @ptr_summary.origins, @no_accesses, 0u64);
     require_true(big_w.has_any_write && big_w.has_unknown_write);
 }
+
+public machine test_licm_fail_closed_guards()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // 1. Zero load_width fails closed even for read-only static roots.
+    require_true(!|licm|::is_load_safe_to_hoist(|licm|::ROOT_READ_ONLY_STATIC, 0u32, 0u32, 0u32, 16u64, true, false, false, false, false, false, false, true));
+
+    // 2. Stray out-of-range bits in preds_mask do not pollute dominators or natural loop bodies.
+    let stray_preds: [u64; 3] = [
+        0u64,
+        1u64 | (1u64 << 2u64) | (1u64 << 10u64),
+        2u64 | (1u64 << 12u64)
+    ];
+    mutable doms: [u64; 3];
+    |licm|::compute_dominators(@stray_preds[..], 3u64, 0u64, @mutable doms[..]);
+    let loop_body: u64 = |licm|::collect_natural_loop_body(@stray_preds[..], @doms[..], 3u64, 1u64);
+    require_true(loop_body == 6u64);
+
+    // 3. Cyclic, self-parented, and out-of-range idom fail closed with zeroed Euler intervals.
+    mutable child_counts: [u64; 3];
+    mutable child_offsets: [u64; 4];
+    mutable child_targets: [u64; 3];
+    mutable dom_tin: [u64; 3];
+    mutable dom_tout: [u64; 3];
+    mutable walk_nodes: [u64; 3];
+    mutable walk_cursors: [u64; 3];
+
+    let self_parent_idom: [u64; 3] = [0u64, 1u64, 0u64];
+    require_true(|licm|::build_licm_dominator_euler_from_idom(
+        @self_parent_idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    ) == 0u64);
+    require_true(dom_tin[0u64] == 0u64 && dom_tout[0u64] == 0u64);
+
+    let oob_idom: [u64; 3] = [0u64, 9u64, 0u64];
+    require_true(|licm|::build_licm_dominator_euler_from_idom(
+        @oob_idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    ) == 0u64);
+
+    // 4. Write through PTR_READ_ONLY_STATIC, unknown inst kind_tag, and unknown memory access role all fail closed.
+    mutable origins: [|wpa|::PtrOrigin; 32];
+    origins[1u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_READ_ONLY_STATIC,
+        root_id: 0u32,
+        byte_offset: 0u32
+    };
+    mutable no_accesses: [|wpa|::MemoryAccessEntry; 16];
+
+    mutable ro_write_insts: [|wpa|::PtrAnalysisInst; 16];
+    ro_write_insts[0u64].instruction_id = 1u32;
+    ro_write_insts[0u64].in_loop = true;
+    ro_write_insts[0u64].kind_tag = |wpa|::OP_PTR_STORE;
+    ro_write_insts[0u64].has_operand_0 = true;
+    ro_write_insts[0u64].operand_0 = 1u32;
+    let ro_summary: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@ro_write_insts, 1u64, @origins, @no_accesses, 0u64);
+    require_true(ro_summary.has_any_write && ro_summary.has_unknown_write);
+
+    mutable unknown_op_insts: [|wpa|::PtrAnalysisInst; 16];
+    unknown_op_insts[0u64].instruction_id = 2u32;
+    unknown_op_insts[0u64].in_loop = true;
+    unknown_op_insts[0u64].kind_tag = 99u8;
+    let unknown_op_summary: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@unknown_op_insts, 1u64, @origins, @no_accesses, 0u64);
+    require_true(unknown_op_summary.has_any_write && unknown_op_summary.has_unknown_write);
+
+    mutable safe_insts: [|wpa|::PtrAnalysisInst; 16];
+    safe_insts[0u64].instruction_id = 3u32;
+    safe_insts[0u64].in_loop = true;
+    safe_insts[0u64].kind_tag = |wpa|::OP_PTR_LOAD;
+    mutable unknown_role_accesses: [|wpa|::MemoryAccessEntry; 16];
+    unknown_role_accesses[0u64] = |wpa|::MemoryAccessEntry {
+        instruction_id: 3u32,
+        role: 99u8,
+        slot_id: 0u32,
+        place_id: 0u32
+    };
+    let unknown_role_summary: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@safe_insts, 1u64, @origins, @unknown_role_accesses, 1u64);
+    require_true(unknown_role_summary.has_any_write && unknown_role_summary.has_unknown_write);
+}

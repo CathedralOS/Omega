@@ -630,7 +630,9 @@ machine record_ptr_write_origin(
                                 },
                                 false -> {
                                     match orig.root_kind == PTR_READ_ONLY_STATIC {
-                                        true -> {},
+                                        true -> {
+                                            summary.has_unknown_write = true;
+                                        },
                                         false -> {
                                             match !inst_has_rostered_write(accesses, access_count, 0u64, inst_id) {
                                                 true -> {
@@ -656,6 +658,13 @@ machine record_ptr_write_origin(
             };
         }
     }
+}
+
+machine is_known_non_writing_inst_kind(
+    kind_tag: u8
+) -> bool {
+    kind_tag == OP_OTHER_SAFE || kind_tag == OP_IMAGE_ADDRESS || kind_tag == OP_FRAME_ADDRESS_LOCAL || kind_tag == OP_FRAME_ADDRESS_INCOMING || kind_tag == OP_COPY_I64
+        || kind_tag == OP_ADDRESS_OFFSET || kind_tag == OP_PTR_LOAD || kind_tag == OP_ESCAPING_USE
 }
 
 machine inst_is_in_loop_lookup(
@@ -770,7 +779,15 @@ machine scan_loop_inst_writes_loop(
                                                                 }
                                                             };
                                                         },
-                                                        _ -> {}
+                                                        false -> {
+                                                            match !is_known_non_writing_inst_kind(inst.kind_tag) {
+                                                                true -> {
+                                                                    summary.has_any_write = true;
+                                                                    summary.has_unknown_write = true;
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                        }
                                                     };
                                                 }
                                             };
@@ -848,7 +865,15 @@ machine scan_loop_mem_accesses_loop(
                                                 }
                                             };
                                         },
-                                        _ -> {}
+                                        false -> {
+                                            match entry.role == MEM_ROLE_READ {
+                                                true -> {},
+                                                false -> {
+                                                    summary.has_any_write = true;
+                                                    summary.has_unknown_write = true;
+                                                }
+                                            };
+                                        }
                                     };
                                 }
                             };
