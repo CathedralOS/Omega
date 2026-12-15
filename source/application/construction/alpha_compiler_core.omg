@@ -250,7 +250,7 @@ public data CompilerState {
     used_exit: u64;
     out: [u8; 393216];
     out_len: u64;
-    pending_push: bool;
+    pending_push: u64;
     pos: u64;
     err: u64;
     tok_kind: u64;
@@ -804,10 +804,10 @@ public machine emit_jcmp(
 machine finish_push(
     st: @mutable CompilerState
 ) {
-    match st.pending_push {
+    match st.pending_push != 0 {
         true -> {
             emit_rr(st, OP_ADD, REG_SP, REG_WORD);
-            st.pending_push = false;
+            st.pending_push = 0;
         },
         _ -> {}
     };
@@ -819,20 +819,45 @@ public machine emit_push(
 ) {
     finish_push(st);
     emit_rr(st, OP_STORE, REG_SP, reg);
-    st.pending_push = true;
+    st.pending_push = st.out_len;
 }
 
 public machine emit_pop(
     st: @mutable CompilerState,
     reg: u8
 ) {
-    match st.pending_push {
-        true -> {
-            st.pending_push = false;
+    let at: u64 = st.pending_push;
+    st.pending_push = 0;
+    transition {
+        at == 0 -> {
+            emit_rr(st, OP_SUB, REG_SP, REG_WORD);
+            emit_rr(st, OP_LOAD, reg, REG_SP);
         },
-        _ -> emit_rr(st, OP_SUB, REG_SP, REG_WORD)
-    };
-    emit_rr(st, OP_LOAD, reg, REG_SP);
+        reg == 1 && at >= 3 && at <= LAST_WORD -> pop_operand(st, at),
+        _ -> emit_rr(st, OP_LOAD, reg, REG_SP)
+    }
+}
+
+// The pending store ends at the boundary of the next instruction.
+// A single immediate or move into r0 leaves r1 free unless it reads
+// r1 itself. Replace STORE SP, src with MOV r1, src in place so no
+// existing branch target moves. Calls and branches end the pending push.
+machine pop_operand(
+    st: @mutable CompilerState,
+    at: u64
+)
+    requires at >= 3, at <= LAST_WORD
+{
+    let op: u8 = st.out[at];
+    let literal: bool = op == OP_IMM && st.out_len == at + 10;
+    let copy: bool = op == OP_MOV && st.out_len == at + 3 && st.out[at + 2] != 1;
+    transition (literal || copy) && st.out[at + 1] == 0 {
+        true -> {
+            st.out[at - 3] = OP_MOV;
+            st.out[at - 2] = 1;
+        },
+        _ -> emit_rr(st, OP_LOAD, 1, REG_SP)
+    }
 }
 
 // Only loads and stores can use FP as their address operand. Code

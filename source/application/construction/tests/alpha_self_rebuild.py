@@ -2103,6 +2103,30 @@ def verify_entry_units(native: Path, rebuilt: Path) -> None:
 
 
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
+    # An immediate or constant move between a push and its matching
+    # pop only writes r0. Save the left operand in r1 without touching SP.
+    for expression in ("49 - 7", "43 - 1", "42 + 0", "6 * 7"):
+        source = f"machine main() -> u8 {{ {expression} }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, expression)
+        result = subprocess.run([str(rebuilt)], input=packet, capture_output=True, timeout=30, check=True)
+        assert bytes((2, 1, 0)) in result.stdout, expression
+        assert bytes((11, 253, 0)) not in result.stdout, expression
+        assert bytes((10, 1, 253)) not in result.stdout, expression
+
+    # An intervening call can clobber r1. A nested push and a local load
+    # can also need that register, even though all results fit in a byte.
+    for expression in (
+        "49 > seven()", "49 - (3 + 4) == 42", "49 - y == 42", "49 - y > seven()",
+    ):
+        source = (
+            "machine seven() -> u8 { 3 + 4 } "
+            f"machine main() -> u8 {{ let x:u8=49; let y:u8=7; "
+            f"transition {expression} {{ true -> 42, _ -> 7 }} }}"
+        )
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, expression)
+
     # The first argument must survive a call with no arguments of its own,
     # even when short-circuiting skips the call on one of the two paths.
     helpers = """
