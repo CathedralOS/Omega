@@ -36,6 +36,7 @@ pub(in crate::aegraph::byte_site_replay) enum Calculation {
 
 pub(super) struct Flow<'rows> {
     rows: &'rows [Instruction],
+    invariants: Vec<(usize, address::State, address::State)>,
     differences: Vec<(usize, usize)>,
     joined: Vec<(usize, usize, usize)>,
     branches: Vec<(u64, usize)>,
@@ -58,6 +59,7 @@ impl<'rows> Flow<'rows> {
         Self {
             rows,
             branches,
+            invariants: Vec::new(),
             differences: Vec::new(),
             joined: Vec::new(),
         }

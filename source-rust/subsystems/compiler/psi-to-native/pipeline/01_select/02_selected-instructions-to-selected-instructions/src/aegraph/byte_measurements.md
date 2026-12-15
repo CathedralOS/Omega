@@ -726,10 +726,21 @@ the descriptor supplied after the scalars in a register or stack slot.
 The loop prefix must reach both loads within 256 instructions of the
 frame allocation. Require the unsigned loop guard to compare the next
 cursor with the limit. An equivalent register copy can supply either
-operand. The report counts each loop difference under both
-`loop_entries` and `pending_loop_invariants` because this establishes
-only the initial addresses. Back-edge values still require an
-inductive check.
+operand. For each loop, check the Psi initial arguments and all
+incoming transfers. The three rows and limit must retain their values
+and the cursor must advance by exactly one. Trace forwarded parameters
+through intermediate blocks.
+
+For the decoded loop, identify every direct path back to the header.
+Start with the entry register and spill facts. At each return to the
+header, express the next cursor as the new current cursor and discard
+stale cursor values. At joins, retain only facts shared by every path.
+Continue until no fact changes, then use the surviving values to check
+the loop guard and both byte addresses. Reuse the result for all
+differences with the same header and entry state. The report counts
+verified differences under `checked_loop_invariants`. This establishes
+address inputs under the calling convention and spill assumptions below.
+It does not prove iteration counts, output stores or call effects.
 
 A jump immediately after another jump contributes no path if neither
 a direct branch nor a call enters it. The comparison assumes System V

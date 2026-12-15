@@ -270,7 +270,7 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     assert_eq!(cursor.next_multiple_of(16), text.len());
     assert!(text[cursor..].iter().all(|&byte| byte == 0));
     eprintln!(
-        "DAG image difference_addresses joined={joined} direct_rows={direct_rows} loop_entries={loop_entries} pending_loop_invariants={loop_entries}"
+        "DAG image difference_addresses joined={joined} direct_rows={direct_rows} loop_entries={loop_entries} checked_loop_invariants={loop_entries}"
     );
     eprintln!(
         "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered} indexed={indexed} descriptors={descriptors} overwritten={overwritten} loops={loops} views={views}",

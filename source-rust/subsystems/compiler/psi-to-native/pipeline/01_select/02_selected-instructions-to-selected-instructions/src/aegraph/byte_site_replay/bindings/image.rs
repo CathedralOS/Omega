@@ -131,21 +131,91 @@ impl Input {
     }
 }
 
-// Resolve a loop-header argument to its initializer. This establishes
-// the first iteration only. Later iterations need a back-edge invariant.
-fn entry_terms(machine: &TerminalMachine, value: ValueId, depth: u8) -> (u8, u8) {
-    assert!(depth < 16, "cyclic index initializer");
-    if let Some(slot) = machine
-        .parameters
+// Establish the three rows, limit and current cursor at the Psi header.
+// Back edges may forward these through intermediate block parameters.
+fn loop_inputs(machine: &TerminalMachine) -> [ValueId; 5] {
+    let entry = machine.block(&machine.entry).unwrap();
+    let mut targets = entry.terminator.successor_target_iter();
+    let header = machine.block(&targets.next().unwrap()).unwrap();
+    assert!(targets.next().is_none() && header.id != entry.id);
+    let initial = entry
+        .terminator
+        .scalar_arguments_to(header.id)
+        .next()
+        .unwrap();
+    let inputs: [ValueId; 5] = std::array::from_fn(|slot| {
+        assert_eq!(initial[slot], machine.parameters[slot].id);
+        assert_eq!(
+            header.parameters[slot].scalar_type,
+            machine.parameters[slot].scalar_type
+        );
+        header.parameters[slot].id
+    });
+    let kind = format!("{:?}", machine.parameters[4].scalar_type).replace(' ', "");
+    let next: Vec<_> = header
+        .operations
         .iter()
-        .position(|parameter| parameter.id == value)
+        .filter_map(|operation| {
+            let value = operation.result.as_scalar()?;
+            let OperationKind::ExactIntegerAdd { left, right, .. } = &operation.kind else {
+                return None;
+            };
+            (*left == inputs[4]
+                && matches!(
+                    definition(machine, *right),
+                    Some(OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(1)
+                    })
+                ))
+            .then_some(value.id)
+        })
+        .collect();
+    let terminal_psi::Terminator::Conditional { condition, .. } = &header.terminator else {
+        panic!("missing loop condition")
+    };
+    let guard = definition(machine, *condition);
+    assert!(
+        matches!(guard, Some(OperationKind::IntegerLessOrEqual { left, right }) if *left == inputs[3] && next.contains(right))
+            || matches!(guard, Some(OperationKind::IntegerLessThan { left, right }) if *right == inputs[3] && next.contains(left)),
+        "wrong Psi loop comparison {guard:?}"
+    );
+    let mut returns = 0;
+    for edge in machine
+        .blocks
+        .iter()
+        .filter(|block| block.id != entry.id)
+        .flat_map(|block| block.terminator.scalar_arguments_to(header.id))
     {
-        assert!(slot < 5);
+        for slot in 0..4 {
+            assert!(
+                equivalent(machine, edge[slot], inputs[slot], &kind),
+                "changed loop input {slot}"
+            );
+        }
+        assert!(
+            next.iter()
+                .any(|&increment| equivalent(machine, edge[4], increment, &kind)),
+            "wrong loop advance"
+        );
+        returns += 1;
+    }
+    assert!(returns > 0);
+    inputs
+}
+
+fn loop_terms(
+    machine: &TerminalMachine,
+    inputs: &[ValueId; 5],
+    value: ValueId,
+    depth: u8,
+) -> (u8, u8) {
+    assert!(depth < 16, "cyclic loop expression");
+    if let Some(slot) = inputs.iter().position(|input| *input == value) {
         return (1 << slot, 0);
     }
     if let Some(OperationKind::ExactIntegerAdd { left, right, .. }) = definition(machine, value) {
-        let (first, offset) = entry_terms(machine, *left, depth + 1);
-        let (second, increment) = entry_terms(machine, *right, depth + 1);
+        let (first, offset) = loop_terms(machine, inputs, *left, depth + 1);
+        let (second, increment) = loop_terms(machine, inputs, *right, depth + 1);
         assert_eq!(first & second, 0);
         return (first | second, offset.checked_add(increment).unwrap());
     }
@@ -170,23 +240,17 @@ fn entry_terms(machine: &TerminalMachine, value: ValueId, depth: u8) -> (u8, u8)
             ))
         })
         .expect("unsupported direct index");
-    let mut inputs = machine
+    let mut incoming = machine
         .blocks
         .iter()
         .flat_map(|parent| parent.terminator.scalar_arguments_to(block))
         .map(|edge| edge[slot]);
-    let initial = inputs.next().unwrap();
-    if inputs.next().is_some() {
-        let mut seeds = machine
-            .block(&machine.entry)
-            .unwrap()
-            .terminator
-            .scalar_arguments_to(block);
-        let seed = seeds.next().expect("missing loop initializer")[slot];
-        assert!(seeds.next().is_none());
-        return entry_terms(machine, seed, depth + 1);
-    }
-    entry_terms(machine, initial, depth + 1)
+    let source = incoming.next().unwrap();
+    assert!(
+        incoming.all(|value| value == source),
+        "ambiguous loop expression"
+    );
+    loop_terms(machine, inputs, source, depth + 1)
 }
 
 fn direct_inputs(
@@ -239,10 +303,11 @@ fn direct_inputs(
             lane: joins::row_lane(machine, second),
         }
     } else {
-        let (terms, offset) = entry_terms(machine, second, 0);
+        let inputs = loop_inputs(machine);
+        let (terms, offset) = loop_terms(machine, &inputs, second, 0);
         assert_eq!(offset, 0);
         assert_eq!(terms & (1 << 4), 1 << 4, "missing loop cursor");
-        assert_eq!(entry_terms(machine, first, 0), (terms, 1));
+        assert_eq!(loop_terms(machine, &inputs, first, 0), (terms, 1));
         Inputs::Loop {
             scalars: scalars as u8,
             terms,
