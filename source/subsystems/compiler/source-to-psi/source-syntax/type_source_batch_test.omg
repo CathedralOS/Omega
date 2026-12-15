@@ -384,3 +384,19 @@ public machine test_patterns_check_fields_even_when_the_binding_is_unused()
     let rest: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item { .. } -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(rest, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 }
+
+public machine test_each_match_value_uses_its_subject_type()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let ok: @[u8] = "machine f(x: u8) -> u64 { match x { 1 -> 1u64, 2u8 -> 2u64, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(ok, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let mismatch: @[u8] = "machine f(x: u8) -> u64 { match x { 1u8 -> 1u64, 2u16 -> 2u64, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(mismatch, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    check(workspace.typed.refusal.span_start == 49);
+    let second: @[u8] = "machine f(x: u8, ready: bool) -> u64 { match (x, ready) { (1u8, 2u8) -> 1u64, _ -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(second, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}

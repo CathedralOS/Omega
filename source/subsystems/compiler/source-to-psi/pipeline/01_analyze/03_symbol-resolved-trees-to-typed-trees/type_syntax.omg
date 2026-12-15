@@ -2319,9 +2319,40 @@ machine push_match_children(
                     },
                     false -> {}
                 };
+                push_values(@tables.expressions, arm.patterns, arm.patterns.count, stack, typed);
                 arm_loop(tables, base, offset + 1u64, count, stack, typed)
             },
             false -> {}
+        }
+    }
+
+    // Value patterns are expressions on the same page as the guard and
+    // result. Complete them on the ordinary expression worklist.
+    machine push_values(
+        table: @|exprs|::ExpressionTable,
+        patterns: |rel|::PageHandleSpan,
+        remaining: u32,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let at: u64 = |saved_subjects|::slot(patterns.start, remaining - 1);
+                transition at < table.pattern_count as u64 && at < table.patterns.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    true -> {
+                        let pattern: |exprs|::MatchPattern = table.patterns[at];
+                        match pattern {
+                            |exprs|::MatchPattern::Value { value } -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                            _ -> {}
+                        };
+                        push_values(table, patterns, remaining - 1, stack, typed)
+                    }
+                }
+            }
         }
     }
 }
@@ -2867,10 +2898,31 @@ machine check_patterns(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
         at < tables.expressions.pattern_count as u64 && at < tables.expressions.patterns.length && capture < tables.expressions.subject_count as u64 && capture < tables.expressions.subjects.length -> {
             let component: |exprs|::MatchPattern = tables.expressions.patterns[at];
+            let original: |rel|::PageHandle = tables.expressions.subjects[capture].subject;
+            let subject: u32 = deref_once_if_ref(@typed.pool, get_expr_type(typed, original));
             match component {
+                |exprs|::MatchPattern::Value { value } -> {
+                    let actual: u32 = case_destination_type(tables, resolved, value, subject, typed);
+                    let slot: u64 = |saved_subjects|::slot(value, 0);
+                    match {
+                        value.generation != patterns.start.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                        !|tside|::types_compatible(@typed.pool, subject, actual) ->
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                expr_span_start(tables, value),
+                                expr_span_end(tables, value),
+                                subject,
+                                actual
+                            ),
+                        slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
+                            typed.expr_types[slot] = subject;
+                        },
+                        _ -> {}
+                    };
+                },
                 |exprs|::MatchPattern::Destructure { pattern } -> {
-                    let original: |rel|::PageHandle = tables.expressions.subjects[capture].subject;
-                    let subject: u32 = deref_once_if_ref(@typed.pool, get_expr_type(typed, original));
                     match pattern.subject_binding.arena_index == 0 {
                         true -> check_destructure(source, tables, resolved, pattern, subject, span, typed),
                         false -> {}
