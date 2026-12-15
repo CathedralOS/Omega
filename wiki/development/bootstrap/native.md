@@ -48,10 +48,10 @@ the construction budget, the compiler emitted 5,819,889 bytes of Gamma (SHA-256
 rebuilt Gamma interpreter ran that output and produced `002a000000010200`
 (including guest exit 42), matching both direct Delta execution and the Epsilon
 evaluator.
-[Signature customer](../../../tests/bootstrap/independent/epsilon/signature_main.epsilon)
+[Signature customer](../../../tests/bootstrap/independent/epsilon/values/signature_main.epsilon)
 
 To test the last valid parser frame and the next frame in each profile,
-run `python3 tests/bootstrap/independent/delta_syntax.py DELTA_EXECUTABLE PACKED_SUPPORT`.
+run `python3 tests/bootstrap/independent/delta/delta_syntax.py DELTA_EXECUTABLE PACKED_SUPPORT`.
 
 ## Construction and acceptance
 
@@ -70,7 +70,7 @@ The native test suite rebuilds the compiler, verifies self-rebuild identity,
 and compiles the Alpha-targeting compiler with it:
 
 ```sh
-python3 tests/bootstrap/independent/source_test.py
+python3 tests/bootstrap/independent/native/source_test.py
 ```
 
 The cold build starts from the audited Alpha seed and trusted Beta tape from
@@ -214,11 +214,11 @@ The next test builds the Delta compiler and Epsilon evaluator natively, and
 optionally runs the bootstrap Omega compiler on its fixture:
 
 ```sh
-python3 tests/bootstrap/independent/successor_test.py --omega
+python3 tests/bootstrap/independent/native/successor_test.py --omega
 
 # Explicitly reuse the retained source-constructed native compiler after
 # checking its source and ELF identities against the construction report.
-python3 tests/bootstrap/independent/successor_test.py --reuse-constructed --omega
+python3 tests/bootstrap/independent/native/successor_test.py --reuse-constructed --omega
 ```
 
 By default this repeats the cold build. `--reuse-constructed` verifies that the
@@ -334,14 +334,14 @@ Gamma and Delta compilers. [Linux seed construction](../../../tests/bootstrap/li
 ```sh
 tools=tests/bootstrap/independent
 tests/bootstrap/linux_x86_64/bootstrap --live-pairs --delta . "$work/compiled"
-python3 "$tools/whole_request.py" "$work/raw" --product-cli \
+python3 "$tools/whole_request.py" "$work/raw" \
   --deployment-revision f1d28572a87dd935ff4bec9f2a8cb816bea8d5de
 python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/epsilon" \
   --source "$work/raw/whole.epsilon"
 python3 "$tools/whole_request.py" "$work/raw" --frame-result "$work/epsilon/module.out"
-python3 "$tools/delta_literal_compiler.py" "$work/compiled" "$work/packed" \
+python3 "$tools/delta/delta_literal_compiler.py" "$work/compiled" "$work/packed" \
   --request "$work/raw/omega.dcreq"
-python3 "$tools/linux_image_compiler.py" "$work/compiled" "$work/image"
+python3 "$tools/native/linux_image_compiler.py" "$work/compiled" "$work/image"
 ln -s gamma-image-compiler "$work/image/gamma-compiler"
 python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/native" \
   --application "$work/packed/product.gamma"
@@ -537,7 +537,7 @@ compiler advanced from the diagnostic parameter of `OmegaLexScan::reject` (byte
 64,899) to byte 66,755, where `set_keyword` passes a constructed
 `OmegaTokenKind::Keyword` to `emit`.
 
-`python3 tests/bootstrap/independent/successor_test.py --reuse-constructed --compile-epsilon`
+`python3 tests/bootstrap/independent/native/successor_test.py --reuse-constructed --compile-epsilon`
 tests this using verified native predecessors: passing a record as the first
 argument, mutating it in a later argument, and verifying the original value
 after a state transfer, plus running the lexer methods with valid and invalid
@@ -629,7 +629,7 @@ machines (763,595 Delta bytes, 93,995-byte storage runtime, 5,429-byte pure
 runtime). On the frozen 825,064-byte compiler at `b95769558667`, it advances
 from byte 85,007 past the last lexer machine at byte 108,029 to an injected
 unsupported constructor at byte 108,141 without modifying the lexer.
-[Scanner fixture](../../../tests/bootstrap/independent/epsilon/lexer_digits_main.epsilon)
+[Scanner fixture](../../../tests/bootstrap/independent/epsilon/lexing/lexer_digits_main.epsilon)
 
 ### Public Omega lexer observations
 
@@ -666,7 +666,7 @@ length). A later Alpha backend fits both in the seed, and the gate now requires
 both tapes to run and match native outputs.
 [Public lexer on Alpha](compiled-alpha.md#run-the-public-omega-lexer-on-alpha)
 
-Run `python3 tests/bootstrap/independent/successor_test.py --compile-epsilon`
+Run `python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon`
 from the repository root on Linux x86-64 (pass `--reuse-constructed` to reuse
 the verified Gamma binary). Outputs, inputs, images, tapes, and `result.json`
 go to `build/independent-successors/compiled-epsilon/`.
@@ -710,7 +710,7 @@ compiles with the compact Alpha backend to a 15,398,168-byte tape
 (`e9343bc5219ff0dd30766b242ba3cc2091f5ca788bdc353741bc6d9cb2c73f0a`) that
 produces the exact same eight bytes on the seed. This test feeds prepared syntax
 directly; building the full Omega compiler from Epsilon remains open.
-[Signature customer](../../../tests/bootstrap/independent/epsilon/signature_main.epsilon)
+[Signature customer](../../../tests/bootstrap/independent/epsilon/values/signature_main.epsilon)
 
 Earlier lowering emitted 4,013,215 bytes (4,107,257 Delta bytes with runtime and
 entry, SHA-256 `3a726430d1e02a312dba9a8d68ec54331a474f1dab671c5e6ad3bc394ebebbc6`),
@@ -749,7 +749,7 @@ exact identity and bucket order. The rebuilt native compiler is 28,537,595 bytes
 emitted the identical 1,104,979-byte public lexer output. The grouped receiver
 test covers a call and projections sharing a start offset inside an outer
 expression with a different start.
-[Stored receiver test](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
+[Stored receiver test](../../../tests/bootstrap/independent/epsilon/storage/storage_main.epsilon)
 
 ### Allocation before the parser's first declaration
 
@@ -757,7 +757,7 @@ The Omega parser runs `validate_lexical` on each source unit before parsing
 declarations. Two small Epsilon drivers read `self.console.remaining_input`
 directly—one calling `validate_lexical` and returning `self.scan.accepted`, the
 other calling only the UTF-8 validator and returning `valid`.
-[Parser](../../../bootstrap/omega/compiler/parser.epsilon) · [Scanner](../../../bootstrap/omega/compiler/source-to-tokens/scan.epsilon)
+[Parser](../../../bootstrap/omega/compiler/parser/parser.epsilon) · [Scanner](../../../bootstrap/omega/compiler/source-to-tokens/scan.epsilon)
 
 These Linux peak RSS numbers compare the `e82b9824a5e` compiler with allocating
 machine parameter homes before the state-local root floor (using native Gamma

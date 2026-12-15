@@ -81,7 +81,7 @@ both expected bytes; one more call returned 250 with empty output. The 17-case
 string scanner also ran on Alpha in 4,025,521 tape bytes.
 
 To rebuild this lexer from Epsilon and run its checks, execute
-`python3 tests/bootstrap/independent/successor_test.py --compile-epsilon`.
+`python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon`.
 Outputs go under `build/independent-successors/compiled-epsilon/`.
 
 ### Running the whole Omega constructor on one tape
@@ -133,7 +133,7 @@ and a fresh output directory:
 
 ```sh
 tests/bootstrap/linux_x86_64/bootstrap --alpha . /tmp/omega-packed-alpha /path/to/omega.gamma
-python3 tests/bootstrap/independent/product_wire.py /tmp/omega-packed-wire --constructor /tmp/omega-packed-alpha/program
+python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-packed-wire --constructor /tmp/omega-packed-alpha/program
 ```
 
 To test packed output without building the full Omega constructor, run
@@ -381,9 +381,9 @@ Linux-native constructor (`ccc6eb867203f3250e9025e8f616d07e8b2253582b34499201ffe
 
 ### Compare a production request operation across evaluator hosts
 
-The [Request.clear test](../../../tests/bootstrap/independent/request_clear.py)
-copies the production `Request` type and `clear` machine verbatim from
-[the request package](../../../source/subsystems/compiler/request/request.omg).
+The [Request.clear test](../../../tests/bootstrap/independent/product/request_clear.py)
+uses the original `Request` type and `clear` machine, now preserved in
+[the request fixture](../../../tests/bootstrap/independent/fixtures/prototype/request.omg).
 Its caller sets both metadata words and the last byte of the 64 KiB buffer,
 calls `clear`, verifies both words are zero, and returns that last byte as exit
 code.
@@ -393,7 +393,7 @@ compare them:
 [Linux construction](../../../tests/bootstrap/linux_x86_64/README.md#run-the-compiled-alpha-tape-route)
 
 ```sh
-python3 tests/bootstrap/independent/request_clear.py /tmp/omega-epsilon/successor \
+python3 tests/bootstrap/independent/product/request_clear.py /tmp/omega-epsilon/successor \
     --compare-with /tmp/omega-epsilon-alpha/successor --timeout 1200
 ```
 
@@ -429,7 +429,7 @@ Pass a compiled constructor binary to test the full request storage unit
 (`main.omg` plus unchanged `request.omg` in one package):
 
 ```sh
-python3 tests/bootstrap/independent/request_clear.py --staging-constructor /path/to/constructor --timeout 1800
+python3 tests/bootstrap/independent/product/request_clear.py --staging-constructor /path/to/constructor --timeout 1800
 ```
 
 The caller stages 42 and reads byte 0. Reading byte 1 triggers an Alpha Trap
@@ -568,7 +568,7 @@ Running the 591,392-byte bootstrap compiler plus OCREQ entry under compiled
 Epsilon compiled the 180-byte Omega fixture to 50 Alpha bytes (exit 42, empty
 output) in 95.329s under a 300s limit. No Omega self-rebuild is shown here.
 
-The earlier `tests/bootstrap/conformance/omega/controls_b.epsilon` suite ran on
+The earlier `tests/bootstrap/conformance/omega/matrix/controls_b.epsilon` suite ran on
 compiled Epsilon (575,227-byte compiler) in 159.692s, testing six bitwise/shift
 cases, rejecting literal 256 with empty tape, and recompiling 42 (`C` + 22-byte
 tape -> exit 42). Later review found those anonymous bitwise/shift forms invalid
@@ -837,7 +837,7 @@ Epsilon suite (`8107bea7fa2f8c6370d706037f1cb2418d99493c1239a0201452c957320a9434
 12,406-byte Omega source (`7f89108d7c2191eb7a932159dcec418943b37d672beef81843342787e45e01f8`),
 31,279-byte decoder tape (`ea7052722e423ccd4f6133432482879dd725b6f878d896a649181028dcd92af8`).
 Driver framing lives in [test.py](../../../tests/bootstrap/compiled_vm/test.py),
-also exposed as `python3 tests/bootstrap/independent/successor_test.py --omega-utf8 --seconds 14400`.
+also exposed as `python3 tests/bootstrap/independent/native/successor_test.py --omega-utf8 --seconds 14400`.
 
 - Batch 0 observation: `169b7abb2b2e44dddb65606f27b3568ed40a6e8116c69e79ee230ae3ba404e58`.
 - Batch 1 observation: `f9d78d1b0218c548e48a566feb882deba731ae6364c38a9516254f2d634cb1fb`.
@@ -931,4 +931,4 @@ Review also replaced an unsupported-syntax negative test with a parsed payload
 declaration; that rejection and reset passed an 11.655s model run. A later
 bounded native run completed the classifier, corrected payload/default reset,
 and two-package build; see
-[the bootstrap compiler](../../../bootstrap/omega/compiler/README.md#executed-nominal-values-and-source-set-construction).
+[the bootstrap compiler](../../../bootstrap/omega/compiler/REFERENCE.md#executed-nominal-values-and-source-set-construction).

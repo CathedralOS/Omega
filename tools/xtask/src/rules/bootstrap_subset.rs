@@ -16,7 +16,6 @@ pub(super) const SELF_HOST_SUBSET_ROOTS: &[&str] = &[
     "source/subsystems/compiler",
     "source/subsystems/interpreter",
     "source/subsystems/package-manager",
-    "bootstrap/omega/construction",
 ];
 
 const SUBSET_CONTRACT: &str = "bootstrap/omega/SUBSET.md";

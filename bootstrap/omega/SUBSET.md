@@ -31,7 +31,11 @@ self-hosted compiler closure:
 - [`source/subsystems/compiler/`](../../source/subsystems/compiler/)
 - [`source/subsystems/interpreter/`](../../source/subsystems/interpreter/)
 - [`source/subsystems/package-manager/`](../../source/subsystems/package-manager/)
-- [`bootstrap/omega/construction/`](construction/)
+
+The [hosted application](../../source/application/) is the bootstrap goal.
+Its command domains and host provider declarations exceed this guarded
+subset. Building the application requires supporting those declarations in
+the bootstrap compiler. Passing the subset check alone cannot establish that.
 
 Bundled libraries under [`source/library/`](../../source/library/) (`core`,
 `allocation`, `system`, and others) are **not** restricted to this subset.

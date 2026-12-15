@@ -217,7 +217,7 @@ def main():
         parser.exit(1, f"{parser.prog}: {error}\n")
     args.output.write_bytes(roots)
     if args.embedding:
-        from process_domain import embedding, pack
+        from services.process_domain import embedding, pack
         with TemporaryDirectory() as temporary:
             library = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', Path(temporary) / 'library.epsilon')
             args.embedding.write_bytes(embedding(library, wire, roots))

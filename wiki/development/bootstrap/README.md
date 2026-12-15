@@ -2,6 +2,8 @@
 
 ## Construction status
 
+Follow the [current bootstrap route](../../../bootstrap/README.md) to see what each stage runs. The regular Omega compiler still needs Alpha emission through its shared pipeline. Self-rebuilds of the retired program below are historical measurements.
+
 After the shared Alpha and Beta steps, route names give the Gamma, Delta and Epsilon modes in that order. The lower-rung reconstruction records the seed inputs, compiler hashes and the same Delta program on all three execution modes. [Alpha through Delta](interpreted.md#build-delta-from-the-alpha-seed-on-linux-x86-64)
 
 | What runs | Verified result | Evidence |
@@ -9,7 +11,7 @@ After the shared Alpha and Beta steps, route names give the Gamma, Delta and Eps
 | Omega lexer byte classifier and its wrong-type twin | **23 of 27** routes checked all 256 bytes and refused the twin at byte 2,032. | [Per-route results](#omega-compiler-byte-classifier) |
 | Complete Epsilon-written Omega compiler on the same 111-byte package | **Four named routes** emitted an identical 22-byte Alpha tape that exited 42. The packed Gamma backend completed `alpha/alpha/alpha` on the same compiler and package as `native/native/native`, `native/alpha/native` and `native/native/interpret`. | [Pinned inputs and executions](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#compare-the-complete-omega-compiler-across-routes) · [All-Alpha run](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#the-same-omega-compiler-and-package-entirely-on-alpha) |
 | Complete constructor compiled to Delta at `bcf71f0bbfc` | **Direct Delta passed.** The interpreter ran the 17,272,866-byte program on the 111-byte package. Its output matched the native constructor byte for byte and ran to exit 42 on the seed. | [Direct and native observations](../../../tests/bootstrap/interpreted/delta/interpreter.md#complete-constructor-on-the-111-byte-omega-package) |
-| Omega construction compiler rebuilding itself from `source/` | **Linux x86-64 and macOS ARM64 passed** on separate frozen 368-unit deployments. The optimized hosted rebuild remains open. | [Linux seed run](linux-construction.md) · [macOS run](macos-arm64.md#368-unit-construction-fixed-point) |
+| Retired application rebuilding its own sources | **Linux x86-64 and macOS ARM64 passed** on separate frozen 368-unit deployments. The optimized hosted rebuild remains open. | [Linux seed run](linux-construction.md) · [macOS run](macos-arm64.md#368-unit-construction-fixed-point) |
 
 Four classifier pairs remain open. With both Gamma and Delta interpreted, all three Epsilon modes need a completed pair. On `alpha/interpret/interpret` the refusal passed and the all-256-byte execution remains open.
 
@@ -300,7 +302,7 @@ Linux evaluators. Both returned the complete 311-byte punctuation observation, S
 [Alpha producer](https://github.com/CathedralOS/Omega/pull/4628) · [Linux producer](https://github.com/CathedralOS/Omega/pull/4640) · [Public scanner observations](https://github.com/CathedralOS/Omega/pull/4645)
 
 [Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py) ·
-[Punctuation observations](../../../tests/bootstrap/independent/epsilon/lexer_punctuation_main.epsilon)
+[Punctuation observations](../../../tests/bootstrap/independent/epsilon/lexing/lexer_punctuation_main.epsilon)
 
 On the merged quoted scanner at `8f650128e09`, all three Epsilon choices
 also passed the 90 punctuation scans with Gamma and Delta compiled to
@@ -338,7 +340,7 @@ Running the 256-byte input through the direct Delta interpreter exceeded a
 120-second wall limit on a shared Linux host. The same six-byte input as the Gamma-interpreted comparison (`20 30 5f 61 46 ff`) completed in
 34 seconds, returning exit 42 and the expected 24 result bytes. Both requests
 used the same Delta and Epsilon sources. The portable Omega compilation request reached the 300-second limit with empty output on this direct route. [Lexer source](../../../bootstrap/omega/compiler/source-to-tokens/byte_classes.epsilon) ·
-[Test entry](../../../tests/bootstrap/independent/epsilon/lexical_main.epsilon)
+[Test entry](../../../tests/bootstrap/independent/epsilon/lexing/lexical_main.epsilon)
 
 The [interpreted route](interpreted.md), [compiled Alpha route](compiled-alpha.md), [native route](native.md), and [Windows x64 gate observations](windows-x64.md) record the construction steps, host prerequisites, and limits. The [Gamma host comparison](gamma-hosts.md) gives commands to reproduce the four host/target combinations.
 
@@ -364,6 +366,8 @@ The [interpreted route](interpreted.md), [compiled Alpha route](compiled-alpha.m
 
 ## Whole Omega compiler
 
+These measurements cover the Epsilon bootstrap compiler and earlier application experiments. The [current acceptance criteria](../../../bootstrap/CONTRACT.md) require the hosted product.
+
 ### Rebuilding the construction application
 
 The 305-unit construction application has yet to produce its own compiler
@@ -383,11 +387,7 @@ full Epsilon source to identical Delta in 625 and 85 CPU seconds respectively.
 Running each constructor on the package produced the same 22-byte program,
 which exited 42 on the seed. [Reproduce both matrix rows](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#compare-the-complete-omega-compiler-across-routes)
 
-The first self-build milestone is an Alpha tape for
-`bootstrap/omega/construction/main.omg::entry_start`. Then run that tape
-on the same package graph, and replay its output to check reproducibility.
-The construction driver accepts a framed producer with `--epsilon-compiler`
-and a raw Omega-built tape with `--compiler-tape`. [Construction driver](../../../bootstrap/omega/construction/README.md)
+The [historical driver](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#verify-the-omega-self-rebuild) compared tapes for a separate Omega program. See [hosted Build replay](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build) for the actual product.
 
 For the constructor at `bcf71f0bbfc`, the Alpha compiler emitted 57,004,893
 bytes of ordinary instructions before packing. Independent decoding reproduced
@@ -457,7 +457,7 @@ On the last three snapshots Linux compiled the two-package wire decoder into a
 It exited 42 on the seed. Removing the import edge produced a refusal at
 byte 11 and appending data to the valid packet produced a framing refusal.
 The last executable also refused all 16 one-through-sixteen byte truncations.
-[Wire customer](../../../tests/bootstrap/independent/product_wire.py)
+[Wire customer](../../../tests/bootstrap/independent/product/product_wire.py)
 
 Keeping units 0 and 19 through 25 in their original order, with the same
 packages, dependency edges, paths and entry, reproduces the 105,548-byte
@@ -519,12 +519,6 @@ at `boundary trait`. The updated Epsilon parser reads the entire core
 next ordinary trait in `std/console.omg` at byte 2,259. The scalar compiler
 still refuses the 1,306-byte canonical core package at byte 904 until it can
 resolve a requirement to its provider. [Canonical reproducer](https://github.com/CathedralOS/Omega/pull/4674) · [Parser and refusal controls](https://github.com/CathedralOS/Omega/pull/4681)
-
-The Omega-written compiler's scalar entry lowerer admits a clause-free
-byte-returning machine. Its construction application returns unit,
-reads from `Console`, and ends
-through `ProcessExit`. A second-generation self-build needs lowering for
-that entry and its effects. [Construction entry](../../../bootstrap/omega/construction/main.omg)
 
 <a id="current-305-unit-product"></a>
 
@@ -594,7 +588,7 @@ entry 16,385 with a limit of 16,384. Filling the expression table instead
 reported the following comma, ten bytes later. Only the path-member
 control reproduced the whole-product coordinate. The whole-product result
 itself records status and coordinate.
-[Parser check](https://github.com/CathedralOS/Omega/blob/950caad840a/bootstrap/omega/compiler/parser.epsilon#L6148)
+[Parser check](https://github.com/CathedralOS/Omega/blob/950caad840a/bootstrap/omega/compiler/parser/parser.epsilon#L6148)
 
 <details>
 <summary>Reproduce the source-model inputs</summary>

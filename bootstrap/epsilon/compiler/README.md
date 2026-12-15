@@ -1,5 +1,19 @@
 # Epsilon compiler
 
+[Epsilon](../README.md) · [Interpreter](../interpreter/README.md) · [Next language — Omega](../../omega/)
+
+Start at [entry.delta](entry.delta) and follow [compilation.delta](compilation.delta). The [assembly list](compiler.parts) gives the exact order of shared and compiler sources.
+
+| Question | Where to look |
+| --- | --- |
+| Which names and types are valid? | [Shared checker](../interpreter/checking/) and [records](../interpreter/representations/) |
+| How is an expression lowered? | [Pure functions](pure/) or [storage and effects](storage/) |
+| How are case values and transitions represented? | [Enums](enums/) |
+| How is the Delta text produced? | [Emission](emission/) |
+| What runs alongside the generated program? | [Runtime](runtime/) |
+
+## Lowering
+
 The compiler is written in Delta. It checks Epsilon source and emits a Delta
 module. The compiler reports either `compiled` for its pure calling convention
 or `compiled-storage` for programs that need storage and effects. A refusal
@@ -24,13 +38,13 @@ home is `ha10`. The same offset can name an expression value (`v10`),
 place (`p10`), scalar (`x10`), store (`s10`) and output (`o10`).
 Statement stores and outputs use `u` and `w`. The terminal pattern binds
 `z` only in its own arm. All these names are private to the emitted code.
-[Name encoder](emission.delta) · [Stored expression templates](pool.delta)
+[Name encoder](emission/emission.delta) · [Stored expression templates](emission/pool.delta)
 
 The compiler lifts each nested state into a private Delta function. Both
 calling conventions use `st_` followed by the state's declaration start in
 base 62. Two machines can each declare a state named `step` because those
 declarations start at different bytes in the checked source. Definitions
-and transfers share [one encoder](calls.delta). The original name remains
+and transfers share [one encoder](pure/calls.delta). The original name remains
 available to the checker for diagnostics.
 
 Stored programs emit one Delta selector for each closed enum. Its name
@@ -39,7 +53,7 @@ that enum passes its evaluated value to the same selector. The selector
 checks both ends of each case span and accepts a sparse zero only for the
 first case of the matching owner. The transition retains its arm order and
 diagnostic coordinate. Payload cases use their separate binding path.
-[Stored enum tests](../../../tests/bootstrap/independent/epsilon/stored_enum_selectors.epsilon)
+[Stored enum tests](../../../tests/bootstrap/independent/epsilon/storage/stored_enum_selectors.epsilon)
 
 Stored machines use fixed names for the input store (`e_i`), current
 store (`e_s`), output (`e_o`), receiver (`e_r`) and allocation floor
@@ -54,7 +68,7 @@ both checked spans (owner and member) and the declared type, including
 the canonical owner of a named type. Each access supplies its own base,
 storage and effects. A nested path binds its last descriptor to `e_t`
 so the projected place and its last step share the same type.
-[Stored field tests](../../../tests/bootstrap/independent/epsilon/stored_field_paths.epsilon)
+[Stored field tests](../../../tests/bootstrap/independent/epsilon/storage/stored_field_paths.epsilon)
 
 Field evaluation binds the value, place, store and output as `f_v`, `f_p`,
 `f_s` and `f_o`. A successful case test ignores payloads under `e_p`, and an
@@ -81,7 +95,7 @@ read. The index follows the same rules as a scalar operand. Literals supply
 the integer directly, immutable bindings keep their integer tag check, and
 other expressions run with the store and output left by the base. The index
 operation checks bounds and reads live storage after any index effects.
-[Stored indexing tests](../../../tests/bootstrap/independent/epsilon/stored_index_operands.epsilon)
+[Stored indexing tests](../../../tests/bootstrap/independent/epsilon/storage/stored_index_operands.epsilon)
 
 ## Assemble and run a program
 
@@ -165,14 +179,14 @@ Compiled `Console.write_line` evaluates its argument, then reads the view
 from the resulting store. It uses the interpreter's byte loop for literal
 and borrowed views and appends one LF, including for an empty view.
 [Shared Console output](../interpreter/execution/console/output.delta) ·
-[Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/console_lines.epsilon)
+[Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/programs/console_lines.epsilon)
 
 String lowering copies a Delta-compatible literal directly. For a literal with
 hexadecimal escapes it scans the checked source once more, coalesces quoted
 text and lowers each remaining binary octet to `bytes_single`. Merging groups
 of equal size bounds the generated concatenation depth logarithmically. The
 compiled and interpreted controls compare all 256 byte values and mixed runs.
-[String lowering](text.delta)
+[String lowering](emission/text.delta)
 
 A machine or state taking a read-only view carries its descriptor directly
 through transfers and statement continuations. The descriptor still names its
@@ -181,7 +195,7 @@ the machine and its states never assign to that binding. A local initializer
 runs once. Its output and store flow into the next statement. Reassigned
 integers and aggregate parameters keep their own storage. A call or state
 transfer can forward an immutable integer value directly.
-[Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/forwarded_arguments.epsilon)
+[Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/values/forwarded_arguments.epsilon)
 
 In a stored binary operator or scalar transition, the compiler emits a total
 scalar literal directly wherever the continuation reads the integer. A literal
@@ -194,9 +208,9 @@ read their storage home through `stepI`, which uses the same tag check.
 The six integer comparisons lower directly to Delta equality and signed
 ordering. Both operands run in source order, including when the comparison
 uses reversed values to express `>` or `<=`. A trapping operand preserves
-the output produced before it. [Comparison controls](../../../tests/bootstrap/independent/epsilon/stored_binary_operands.epsilon)
+the output produced before it. [Comparison controls](../../../tests/bootstrap/independent/epsilon/storage/stored_binary_operands.epsilon)
 
 On the forwarding control the stored module shrank from 17,504 to 15,384
 bytes. The seed evaluator and both compiled versions preserve output produced
 before a later argument traps.
-[Storage and live-view tests](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
+[Storage and live-view tests](../../../tests/bootstrap/independent/epsilon/storage/storage_main.epsilon)

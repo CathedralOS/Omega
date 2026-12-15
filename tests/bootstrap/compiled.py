@@ -307,7 +307,7 @@ def epsilon_customer(work, producer, realize=stamp, *, seconds=None):
 def omega_customer(work, timeout, controls=False, *, observe=None):
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    source = closure + (gate / ("controls_b.epsilon" if controls else "main_ocreq.epsilon")).read_bytes()
+    source = closure + (gate / ("matrix/controls_b.epsilon" if controls else "main_ocreq.epsilon")).read_bytes()
     stdin = b"" if controls else ocreq_request((gate / "program.omg").read_bytes(), b"program.omg")
     request = epsilon_request((work / "epsilon.delta").read_bytes(), source, stdin)
     label = "omega-controls" if controls else "omega"
@@ -336,7 +336,7 @@ def omega_customer(work, timeout, controls=False, *, observe=None):
 def omega_values_customer(work, timeout):
     """Execute the source-owned parameter/local/call checks and their tapes."""
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
-    entry = (ROOT / "tests/bootstrap/conformance/omega/controls_values.epsilon").read_bytes()
+    entry = (ROOT / "tests/bootstrap/conformance/omega/values/controls_values.epsilon").read_bytes()
     source = closure + entry
     request = epsilon_request((work / "epsilon.delta").read_bytes(), source, b"")
     (work / "values-source.epsilon").write_bytes(source)
@@ -364,26 +364,28 @@ def omega_values_customer(work, timeout):
     print(f"Omega values customer: thirteen emitted executables and 34 source-owned refusal/reset checks passed; {time.monotonic()-started:.3f}s", flush=True)
 
 
+# These conformance programs use fixed record layouts and helper signatures.
+OMEGA_RECORDS = ROOT / "tests/bootstrap/independent/fixtures/prototype"
+
+
 def omega_control_customer(work, timeout):
-    """Compile the repository lexer predicates and execute scalar controls."""
+    """Compile the lexer predicates and execute scalar controls."""
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    frontend = ROOT / "source/subsystems/compiler/source-to-psi"
-    stage = frontend / "pipeline/source_files_to_tokens"
-    lexer = (stage / "lexer.omg").read_bytes()
-    digits = (stage / "digits.omg").read_bytes()
+    lexer = (OMEGA_RECORDS / "characters.omg").read_bytes()
+    digits = (OMEGA_RECORDS / "digits.omg").read_bytes()
     declarations = []
     for unit, name in ((lexer, b"is_identifier_start"), (lexer, b"is_identifier_continue"),
                        (digits, b"lexer_digit_in_base"), (digits, b"lexer_digit_value")):
         start = unit.index(b"machine " + name + b"(")
         end = unit.index(b"\n}", start) + 2
         declarations.append(unit[start:end])
-    tokens = (frontend / "representations/tokens/numeric.omg").read_bytes()
+    tokens = (OMEGA_RECORDS / "numeric.omg").read_bytes()
     start = tokens.index(b"public data NumericBase ")
     end = tokens.index(b"\n}", start) + 2
     declarations.insert(0, tokens[start:end])
-    program = b"\n".join(declarations) + b"\n" + (gate / "lexer_controls.omg").read_bytes()
-    source = closure + (gate / "controls_control.epsilon").read_bytes()
+    program = b"\n".join(declarations) + b"\n" + (gate / "lexing/lexer_controls.omg").read_bytes()
+    source = closure + (gate / "lexing/controls_control.epsilon").read_bytes()
     request = epsilon_request((work / "epsilon.delta").read_bytes(), source, program)
     (work / "control-source.epsilon").write_bytes(source)
     (work / "control-program.omg").write_bytes(program)
@@ -413,25 +415,22 @@ def omega_control_customer(work, timeout):
 
 def omega_storage_program():
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    source_files = ROOT / "source/subsystems/compiler/source-to-psi/representations/source_files/source.omg"
-    construction = (ROOT / "bootstrap/omega/construction/main.omg").read_bytes()
-    start = construction.index(b"data ConstructionInput {")
-    end = construction.index(b"\n}", start) + 2
     return b"\n\n".join((
-        source_files.read_bytes(),
-        construction[start:end],
-        (gate / "qualified_array_elements.omg").read_bytes(),
-        (gate / "indexed_record_fields.omg").read_bytes(),
-        (gate / "storage_controls.omg").read_bytes(),
+        (OMEGA_RECORDS / "source.omg").read_bytes(),
+        (OMEGA_RECORDS / "source_access.omg").read_bytes(),
+        (OMEGA_RECORDS / "input.omg").read_bytes(),
+        (gate / "storage/qualified_array_elements.omg").read_bytes(),
+        (gate / "storage/indexed_record_fields.omg").read_bytes(),
+        (gate / "storage/storage_controls.omg").read_bytes(),
     ))
 
 
 def omega_storage_customer(work, timeout):
-    """Compile the product storage declarations and exercise indexed reads and writes."""
+    """Compile the storage fixtures and exercise indexed reads and writes."""
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
     program = omega_storage_program()
-    source = closure + (gate / "controls_storage.epsilon").read_bytes()
+    source = closure + (gate / "storage/controls_storage.epsilon").read_bytes()
     request = epsilon_request((work / "epsilon.delta").read_bytes(), source, program)
     (work / "storage-source.epsilon").write_bytes(source)
     (work / "storage-program.omg").write_bytes(program)
@@ -460,11 +459,11 @@ def omega_storage_customer(work, timeout):
 
 
 def omega_utf8_customer(work, timeout, batch=None):
-    """Compile the real UTF-8 decoder and execute arithmetic/trap boundaries."""
+    """Compile the UTF-8 decoder fixture and execute arithmetic/trap boundaries."""
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
-    unit = (ROOT / "source/subsystems/compiler/source-to-psi/representations/source_files/source.omg").read_bytes()
-    lexer = (ROOT / "source/subsystems/compiler/source-to-psi/pipeline/source_files_to_tokens/lexer.omg").read_bytes()
+    unit = (OMEGA_RECORDS / "source.omg").read_bytes() + (OMEGA_RECORDS / "source_access.omg").read_bytes()
+    lexer = (OMEGA_RECORDS / "characters.omg").read_bytes()
     declarations = []
     for source, markers in ((unit, (b"public data SourceId ", b"public data SourceUnit\n",
                                     b"machine source_unit_append(", b"machine source_unit_byte_or_nul(")),
@@ -473,26 +472,26 @@ def omega_utf8_customer(work, timeout, batch=None):
             start = source.index(marker)
             end = source.index(b"\n}", start) + 2
             declarations.append(source[start:end])
-    program = b"\n\n".join(declarations) + b"\n" + (gate / "utf8_controls.omg").read_bytes()
-    source = closure + (gate / "controls_arithmetic.epsilon").read_bytes()
+    program = b"\n\n".join(declarations) + b"\n" + (gate / "lexing/utf8_controls.omg").read_bytes()
+    source = closure + (gate / "lexing/controls_arithmetic.epsilon").read_bytes()
     (work / "utf8-source.epsilon").write_bytes(source)
     (work / "utf8-program.omg").write_bytes(program)
     # Fresh evaluator processes bound cumulative immutable allocation without
     # changing compiler inputs or the lifetime of any refusal/reset sequence.
-    # Batch 13 exercises the hex conversion used by the product lexer.
-    digits = (ROOT / "source/subsystems/compiler/source-to-psi/pipeline/source_files_to_tokens/digits.omg").read_bytes()
+    # Batch 13 exercises the hex digit conversion fixture.
+    digits = (OMEGA_RECORDS / "digits.omg").read_bytes()
     start = digits.index(b"machine hex_digit_value(")
     end = digits.index(b"\n}", start) + 2
-    loans = (ROOT / "source/subsystems/compiler/source-to-psi/pipeline/typed_trees_to_checked_trees/loans.omg").read_bytes()
+    loans = (OMEGA_RECORDS / "reference_walk.omg").read_bytes()
     entry = loans.index(b"public machine holds_references(")
     traversal = loans.index(b"machine walk_reference_types(", entry)
     end_traversal = loans.index(b"\n}", traversal) + 2
     programs = {
         0: program,
-        13: digits[start:end] + b"\n" + (gate / "hex_digit_controls.omg").read_bytes(),
-        15: (gate / "fixed_array_loans.omg").read_bytes(),
+        13: digits[start:end] + b"\n" + (gate / "lexing/hex_digit_controls.omg").read_bytes(),
+        15: (gate / "storage/fixed_array_loans.omg").read_bytes(),
         # Batch 16 assigns the test file this logical path before compiling it.
-        16: b"main.omg" + (gate / "loan_traversal_setup.omg").read_bytes() + b"\n" + loans[entry:end_traversal],
+        16: b"main.omg" + (gate / "storage/loan_traversal_setup.omg").read_bytes() + b"\n" + loans[entry:end_traversal],
     }
     # Each refusal batch runs positives before and after the refusals on the same compiler.
     expected_batches = (

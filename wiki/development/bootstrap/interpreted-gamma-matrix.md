@@ -559,8 +559,8 @@ The existing walker would allocate at least 4,294,967,296 pending pairs across t
 wrappers, above the original Gamma interpreter's 3,422,447,206-pair provision. That
 last count follows from the emitted code. The cross-profile test runs the scaled
 source at eight and ten doublings with
-`python3 tests/bootstrap/independent/delta_profiles.py DELTA_COMPILER GAMMA_COMPILER`.
-[Scaled Delta source](../../../tests/bootstrap/independent/shared_empty_rope.delta) ·
+`python3 tests/bootstrap/independent/delta/delta_profiles.py DELTA_COMPILER GAMMA_COMPILER`.
+[Scaled Delta source](../../../tests/bootstrap/independent/delta/shared_empty_rope.delta) ·
 [Original Gamma capacities](../../../bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md) ·
 [Profile limits and refusals](../../../bootstrap/delta/LANGUAGE.md) ·
-[Legacy receipt and extent controls](../../../tests/bootstrap/independent/delta_profiles.py)
+[Legacy receipt and extent controls](../../../tests/bootstrap/independent/delta/delta_profiles.py)

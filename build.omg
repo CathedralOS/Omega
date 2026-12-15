@@ -8,7 +8,5 @@ machine build(
     members = |workspace|::with_member(plan, members, "source/library/allocation");
     members = |workspace|::with_member(plan, members, "source/library/allocation_bump");
     members = |workspace|::with_member(plan, members, "source/foundation/wire");
-    members = |workspace|::with_member(plan, members, "bootstrap/omega/construction");
-    members = |workspace|::with_member(plan, members, "source/application/ocreq");
     plan.product = BuildProduct::Workspace { members: members };
 }

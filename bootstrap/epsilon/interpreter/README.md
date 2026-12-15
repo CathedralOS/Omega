@@ -124,7 +124,7 @@ mapping, and canonical receipt, tested by
 
 | Area | Entrance and ownership |
 | --- | --- |
-| Compiler source | [`source.delta`](source.delta) validates byte windows and reads source-relative bytes. [`representations/source.delta`](representations/source.delta) defines the private view type; runtime views and Console bytes stay separate. |
+| Compiler source | [`source.delta`](source.delta) validates byte windows and reads source-relative bytes. [`representations/syntax/source.delta`](representations/syntax/source.delta) defines the private view type; runtime views and Console bytes stay separate. |
 | Checking | [`checking/check.delta`](checking/check.delta) runs parsing and checking in order. Subfolders handle declarations, types, catalogs, resolution, calls, expressions, and control flow. |
 | Lexical validation | [`lexical/validation.delta`](lexical/validation.delta) checks source bytes and tokens; [`tokens.delta`](lexical/tokens.delta) provides syntax-token lookahead. |
 | Parsing | [`parsing/machine_declarations.delta`](parsing/machine_declarations.delta) parses top-level declarations. Sibling files parse expressions, transitions, statements, blocks, and data declarations. |
@@ -162,8 +162,8 @@ treating the entry file as the whole program.
 
 The packed library is 12,231 lines / 623,705 bytes (SHA-256
 `cc3cb7ad48a67d84befe2bb6b4cd3fc24135439498bd9584ef4d04ab4975113e`). The manifest
-is 16,780 bytes (SHA-256
-`655e55fd6139cc3a086c572c916ff59643b1d2d40a35afd0be4317aabf45a3e7`).
+is 16,915 bytes (SHA-256
+`88fbfb8101725d570ec2793d005e2ef5e12a02725ebbfab1a0b1948ed7b03423`).
 `tools/bootstrap/epsilon/evaluator_env.sh` verifies both hashes on every build.
 The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks mismatch refusals for every byte of the closure hash. A hash verifies

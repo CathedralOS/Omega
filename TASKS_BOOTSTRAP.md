@@ -39,8 +39,9 @@ implementing them. Keep working while a question is open.
 - **OMEGA-COMPILER-CONSTRUCTION.** (new-scope) Finish the Omega-written compiler
   through source checking, portable lowering and target emission, judged by its
   own sources and end-to-end program behavior. The Rust compiler is a
-  comparator, not a hidden construction stage. Coordinate with
-  OMEGA-PRODUCT-COMPILER-SOURCE in [TASKS.md](TASKS.md).
+  comparator, not a hidden construction stage. Implement `alpha_bootstrap` emission from the shared Psi pipeline
+  under [the product compiler](source/subsystems/compiler/). Exercise the same
+  accepted and rejected sources on Alpha and the hosted targets.
 - **INDEPENDENT-CONSTRUCTION.** (new-scope) Develop the standalone route from the
   [native Gamma backend](bootstrap/gamma/compiler/linux_x86_64/native.gamma) and
   [Epsilon-to-Delta compiler](bootstrap/epsilon/compiler/), using an actual
@@ -101,14 +102,16 @@ product. Listing them gives that variant no priority over the other routes.
     keeping execution of the emitted bytes as the outer acceptance check.
   Acceptance: interpreted D compiles the exact Omega C closure for its ordinary
   `alpha_bootstrap` target and produces `omega0_compiler_bytecode.tape`.
-  Depends on the product-source work in `TASKS.md`.
+  Cover the application command domains and host providers outside the
+  guarded subset. This depends on OMEGA-COMPILER-CONSTRUCTION above.
   Rust Alpha emission is not a dependency: the reference compiler may report
   that selected operation as not implemented, per the
   [bootstrap contract](bootstrap/CONTRACT.md#selected-execution-chain).
 
 - **OMEGA-C.** Once the product source and bootstrap compiler are ready, compile
-  the exact Omega-written sources rooted at `bootstrap/omega/construction/{build.omg,main.omg}`
-  with D, then with `omega0`. This is the only self-hosting step.
+  the [hosted compiler](source/application/build.omg) selected by
+  [product.omg](source/application/product.omg) with D, then with `omega0`.
+  Both generations must use the same product sources and Alpha target.
   Acceptance: `D -> C/omega0 -> C/omega` is deterministic, `omega` recompiles
   C under the same source/target profile, and shared product suites pass.
   For the final optimized Omega-to-Omega rebuild, pin the selected optimization

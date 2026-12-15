@@ -69,22 +69,22 @@ covers proved unsigned ops, checked Trapping `u32` add/sub/mul and `u64`
 add/sub, and Wrapping `u64` add/sub/mul. See the compiler README for exact
 storage and borrow rules.
 
-The compiled peer also provides `--omega-control`. It pulls the exact identifier
-and digit declarations from the real lexer source and appends
-[lexer_controls.omg](../../conformance/omega/lexer_controls.omg) to test ASCII
+The compiled peer also provides `--omega-control`. It combines identifier
+and digit [fixtures](../../independent/fixtures/prototype/README.md) with
+[lexer_controls.omg](../../conformance/omega/lexing/lexer_controls.omg) to test ASCII
 boundary values, high `u32` inputs, all bytes across four numeric bases, and
 digit values at both ends of decimal, uppercase, and lowercase ranges.
-[controls_control.epsilon](../../conformance/omega/controls_control.epsilon)
+[controls_control.epsilon](../../conformance/omega/lexing/controls_control.epsilon)
 compiles that program plus parallel-transfer, comparison, short-circuit, and
 refusal/reset tests, and runs every emitted tape on the Alpha seed. The compiler
 has no special cases for this test.
 
-The peer's `--omega-storage` test extracts the exact SourceId, SourceUnit,
-ModulePath, and clear/append/read declarations from the source package and
-appends [storage_controls.omg](../../conformance/omega/storage_controls.omg).
-[controls_storage.epsilon](../../conformance/omega/controls_storage.epsilon)
+The peer's `--omega-storage` test takes SourceId, SourceUnit, ModulePath
+and their helpers from the same fixtures and
+appends [storage_controls.omg](../../conformance/omega/storage/storage_controls.omg).
+[controls_storage.epsilon](../../conformance/omega/storage/controls_storage.epsilon)
 tests that program along with 11 generic storage programs, 36 rejections, and a
-reset test, then runs all 13 emitted tapes. The real helpers keep their zero and
+reset test, then runs all 13 emitted tapes. The helpers keep their zero and
 full behavior and byte values while stating their guarded bounds explicitly.
 Companion tests check captured index evaluation, pure guarded entry checks,
 reference forwarding, and disjoint mutation. Negative tests cover overlapping
@@ -126,16 +126,16 @@ sh tests/bootstrap/interpreted/omega-executable/run.sh --controls-j
 ```
 
 These ten suites reuse one compiler instance across 83 cases split across
-[controls.epsilon](../../conformance/omega/controls.epsilon),
-[controls_b.epsilon](../../conformance/omega/controls_b.epsilon),
-[controls_c.epsilon](../../conformance/omega/controls_c.epsilon),
-[controls_d.epsilon](../../conformance/omega/controls_d.epsilon),
-[controls_e.epsilon](../../conformance/omega/controls_e.epsilon),
-[controls_f.epsilon](../../conformance/omega/controls_f.epsilon),
-[controls_g.epsilon](../../conformance/omega/controls_g.epsilon),
-[controls_h.epsilon](../../conformance/omega/controls_h.epsilon),
-[controls_i.epsilon](../../conformance/omega/controls_i.epsilon), and
-[controls_j.epsilon](../../conformance/omega/controls_j.epsilon). They cover:
+[controls.epsilon](../../conformance/omega/matrix/controls.epsilon),
+[controls_b.epsilon](../../conformance/omega/matrix/controls_b.epsilon),
+[controls_c.epsilon](../../conformance/omega/matrix/controls_c.epsilon),
+[controls_d.epsilon](../../conformance/omega/matrix/controls_d.epsilon),
+[controls_e.epsilon](../../conformance/omega/matrix/controls_e.epsilon),
+[controls_f.epsilon](../../conformance/omega/matrix/controls_f.epsilon),
+[controls_g.epsilon](../../conformance/omega/matrix/controls_g.epsilon),
+[controls_h.epsilon](../../conformance/omega/matrix/controls_h.epsilon),
+[controls_i.epsilon](../../conformance/omega/matrix/controls_i.epsilon), and
+[controls_j.epsilon](../../conformance/omega/matrix/controls_j.epsilon). They cover:
 zero and max byte outputs; constant-folded arithmetic and rejected anonymous
 bitwise/shift ops; multiple declarations and non-first entry selection;
 duplicate names and missing entry; out-of-range and oversized decimals;
@@ -199,7 +199,7 @@ Omega checking, or a refinement proof. `main_ocreq.epsilon` is the main entry
 for the `alpha_bootstrap_tape` OCREQ/OCOUT slice; `main.epsilon` stays pinned
 for `--diagnostic`.
 
-[controls_values.epsilon](../../conformance/omega/controls_values.epsilon) uses
+[controls_values.epsilon](../../conformance/omega/values/controls_values.epsilon) uses
 an internal entry selector to test parameter, local, and call lowering plus
 negative cases, emitting length-framed tapes for Alpha execution.
 `python3 tests/bootstrap/compiled_vm/source_test.py --omega-values` builds that
@@ -207,11 +207,11 @@ path from source and saves the packed compiler, input, request, and output
 (historical timings stay tied to their original sources). This test is separate
 from public OCREQ validation.
 
-The peer's `--omega-utf8` test copies `DecodedScalar` and `decode_scalar`
-verbatim from the real lexer along with SourceUnit's append/read declarations.
-[utf8_controls.omg](../../conformance/omega/utf8_controls.omg) tests 28 valid
+The peer's `--omega-utf8` test combines the [decoder fixture](../../independent/fixtures/prototype/characters.omg)
+with SourceUnit's append and read operations.
+[utf8_controls.omg](../../conformance/omega/lexing/utf8_controls.omg) tests 28 valid
 and invalid UTF-8 cases plus an out-of-range index.
-[controls_arithmetic.epsilon](../../conformance/omega/controls_arithmetic.epsilon)
+[controls_arithmetic.epsilon](../../conformance/omega/lexing/controls_arithmetic.epsilon)
 tests arithmetic limits, six overflow/underflow traps, left-operand capture
 across a mutating right operand, short-circuiting, reference forwarding, and
 recovery after errors. Wrapping tests cover all 64 bits, preserve the left value
@@ -234,7 +234,7 @@ the full decoder source; each refusal batch reuses one compiler instance and
 ends with a valid build. The harness stamps and runs every emitted tape,
 distinguishing Linux SIGILL from normal exits.
 
-`tests/bootstrap/independent/directory_names.py --case predicate-effects-ordered`
+`tests/bootstrap/independent/cases/directory_names.py --case predicate-effects-ordered`
 tests ordered subjectless Boolean predicates against an executable compiler. The
 `predicate-*` cases test the product's three-field `same_type_form` guard with
 each answer-changing mutation, first-match order, single and short-circuit guard

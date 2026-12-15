@@ -1,5 +1,5 @@
-../interpreter/representations/binary_operators.delta
-../interpreter/representations/scalar_outcomes.delta
+../interpreter/representations/syntax/binary_operators.delta
+../interpreter/representations/execution/scalar_outcomes.delta
 runtime/values.delta
 @module
 ../interpreter/execution/scalars/operators.delta

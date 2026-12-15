@@ -1,5 +1,7 @@
 # Delta
 
+[Bootstrap stages](../README.md) · [Previous — Gamma](../gamma/README.md) · [Next — Epsilon](../epsilon/README.md)
+
 Delta has two Gamma-written implementations. They share the source checker.
 The interpreter evaluates the checked Delta program. The compiler emits a
 Gamma program and leaves the choice of machine code to the Gamma backend.

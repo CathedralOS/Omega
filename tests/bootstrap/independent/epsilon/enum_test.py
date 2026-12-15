@@ -16,7 +16,7 @@ def byte_class_source(root):
     end = declarations.index(b'data OmegaKeywordKind {', start)
     nominal = declarations[start:end]
     lexical = (root / 'bootstrap/omega/compiler/source-to-tokens/byte_classes.epsilon').read_bytes()
-    forwarding = (fixtures / 'enum_forward.epsilon').read_bytes()
+    forwarding = (fixtures / 'values/enum_forward.epsilon').read_bytes()
     console = b'''boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
@@ -43,7 +43,7 @@ def byte_class_output(payload):
 
 def byte_class_case(root):
     _, _, common = byte_class_source(root)
-    main = (root / 'tests/bootstrap/independent/epsilon/enum_main.epsilon').read_bytes()
+    main = (root / 'tests/bootstrap/independent/epsilon/values/enum_main.epsilon').read_bytes()
     payload = bytes(range(256))
     return common + main, payload, b'\0' + struct.pack('<i', 42) + byte_class_output(payload)
 
@@ -90,7 +90,7 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
     (work / 'enum.observation').write_bytes(observation)
     assert observation.startswith(b'compiled\n'), observation[:80]
     generated = observation[len(b'compiled\n'):]
-    target = composition.program_source(generated, (fixtures / 'enum_driver.delta').read_bytes())
+    target = composition.program_source(generated, (fixtures / 'values/enum_driver.delta').read_bytes())
     (work / 'enum-target.delta').write_bytes(target)
     request = b'DCREQ\x01\0\0' + struct.pack('<II', 1, len(target)) + target + support
     (work / 'enum-target.request').write_bytes(request)
@@ -102,7 +102,7 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
     (work / 'enum.output').write_bytes(result)
     expected = byte_class_output(payload)
     assert result == expected, (len(result), len(expected))
-    reference_source = common + (fixtures / 'enum_main.epsilon').read_bytes()
+    reference_source = common + (fixtures / 'values/enum_main.epsilon').read_bytes()
     assert reference(reference_source, payload, 'enum-reference') == b'\0' + struct.pack('<i', 42) + result
     for label, edge in [('empty', b''), ('byte-255', b'\xff')]:
         actual = observe(executable, edge)
@@ -110,7 +110,7 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
         assert reference(reference_source, edge, f'enum-edge-{label}') == b'\0' + struct.pack('<i', 42) + actual
     # The other already constructed source-owned Gamma backend provides a
     # separate realization of this same newly emitted Gamma receipt.
-    spec = importlib.util.spec_from_file_location('enum_native_construction', root / 'tests/bootstrap/independent/source_test.py')
+    spec = importlib.util.spec_from_file_location('enum_native_construction', root / 'tests/bootstrap/independent/native/source_test.py')
     construction = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(construction)
     predecessor = root / 'build/independent-native-reference'

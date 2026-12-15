@@ -1,5 +1,7 @@
 # Alpha tape executor
 
+[Bootstrap stages](../README.md) · [Next — Beta](../beta/README.md)
+
 Alpha is the execution floor: a small virtual machine with byte I/O,
 fixed-width integer ops, bounded flat memory, branches, calls, halt, and trap.
 [`SEMANTICS.md`](SEMANTICS.md) defines the tape machine.

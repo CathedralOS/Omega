@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke the Omega compiler constructor on its actual closed source set.
+"""Capture the hosted Omega compiler and optionally run the Epsilon bootstrap compiler.
 
 This adapter orders exact files and explicit package edges. It performs no
 Omega parsing, import rewriting, interpretation or code generation. Build
@@ -1369,6 +1369,9 @@ CLI_DEPENDENCIES = {
         'checked_program', 'typed_trees_type_system_indices',
     ),
     'build_entry': (
+        'wire', 'omega_interpreter', 'build_evaluation_activation', 'psi_artifact_codec',
+        'psi_publication_records', 'psi_artifact_wire', 'psi_declaration_encoding',
+        'psi_wire_structural_field_wire', 'psi_wire_structural_type_wire',
         'backend_target', 'build_inputs_declarations_and_library', 'compiler_build_manifest_planner',
         'compiler_build_inputs_anonymous_owner', 'syntax_trees_text',
     ),
@@ -1400,6 +1403,7 @@ CLI_DEPENDENCIES = {
     'build_evaluation_host_results': (),
     'build_evaluation_result': ('omega_record_storage',),
     'build_inputs_build_execution_inputs': (
+        'bundled_declarations',
         'build_inputs', 'build_inputs_declarations_and_library', 'build_inputs_import_resolution',
         'compiler_foundation', 'omega_source_text', 'source_admission', 'symbol_table', 'syntax_trees_text',
         'typed_trees_type_system_indices',
@@ -1845,7 +1849,7 @@ CLI_DEPENDENCIES = {
     ),
     'compiler_build_model': ('wire',),
     'source_to_psi_compile_time_invocations': ('compiler_compile_time_calls_arguments', 'compiler_compile_time_calls_execution', 'compiler_compile_time_calls_program', 'compiler_compile_time_calls_round_callers', 'compiler_compile_time_calls_schema_input', 'compiler_compile_time_calls_source_selection', 'compiler_compile_time_calls_typed_call', 'compiler_compile_time_candidates_and_scopes', 'compiler_compile_time_constants_arguments', 'compiler_compile_time_constants_initializers', 'compiler_compile_time_constants_providers', 'compiler_compile_time_constants_validation', 'compiler_compile_time_demand_order', 'compiler_compile_time_demanded_values', 'source_to_psi_demands_and_frontier', 'source_to_psi_domain_access_plans', 'compiler_compile_time_fixed_layouts_inventory', 'compiler_compile_time_fixed_layouts_placements', 'compiler_compile_time_fixed_layouts_recasts', 'compiler_compile_time_fixed_layouts_schema',),
-    'typed_trees': ('typed_trees_application_rows_and_callback_slots', 'typed_trees_applied_domain_applications', 'typed_trees_applied_trait_scopes', 'typed_trees_boundary_and_numeric_declarations', 'typed_trees_boundary_signatures_and_calling', 'typed_trees_byte_predicates_and_boundary_completions', 'typed_trees_call_targets_and_bodyless', 'typed_trees_call_targets_and_invocations', 'typed_trees_callable_and_captured_tables', 'typed_trees_callable_application_substitution', 'typed_trees_callable_copies', 'typed_trees_callable_copies_and_occurrences', 'typed_trees_callable_signature_shapes', 'typed_trees_callable_substitution_payloads', 'typed_trees_canonical_argument_values', 'typed_trees_closed_operands_and_scopes', 'typed_trees_commitments_and_static_env', 'typed_trees_composite_index_and_type_queries', 'typed_trees_const_args_and_data_apps', 'typed_trees_const_eval_and_canonical', 'typed_trees_constraint_and_callable_identities', 'typed_trees_contract_views_and_callbacks', 'typed_trees_contract_views_and_substitution', 'typed_trees_contracts_and_ranking', 'typed_trees_control_flow_and_queries', 'typed_trees_custody_supply_and_recipes', 'typed_trees_data_tables_and_param_queries', 'typed_trees_declaration_index', 'typed_trees_declaration_index_and_tables', 'typed_trees_declaration_reflection', 'typed_trees_declaration_selection_and_closure', 'typed_trees_declaration_tables_and_index', 'typed_trees_declaration_visibility', 'typed_trees_declared_bindings_and_numerics', 'typed_trees_domain_declarations', 'typed_trees_domain_scopes_and_machine_origins', 'typed_trees_domains_invocations_and_static_members', 'typed_trees_evidence_and_refinement_views', 'typed_trees_expression_display_and_equality', 'typed_trees_expression_queries_and_map_captures', 'typed_trees_expression_table_copies', 'typed_trees_finite_family_and_callback_slots', 'typed_trees_finite_family_and_signature_shapes', 'typed_trees_identity_and_dispatch_terms', 'typed_trees_intrinsic_requirements_and_supply', 'typed_trees_layout_storage_and_constructors', 'typed_trees_lifetime_and_storage_identity', 'typed_trees_memberships_custody_and_calling', 'typed_trees_namespaces_and_instances', 'typed_trees_native_locators_and_callable_values', 'typed_trees_native_locators_and_expression_spans', 'typed_trees_operator_calls_and_traits', 'typed_trees_operator_indexing_and_applications', 'typed_trees_operator_matching_and_indexing', 'typed_trees_operator_named_calls_and_signatures', 'typed_trees_operator_spellings', 'typed_trees_primitive_operators_and_visibility', 'typed_trees_product_application_formation', 'typed_trees_product_declaration_lookup', 'typed_trees_product_formation_members_aliases', 'typed_trees_product_operand_captures', 'typed_trees_product_operand_captures_and_selections', 'typed_trees_product_operand_lookup', 'typed_trees_projection_and_statement_buckets', 'typed_trees_projections_and_substitution', 'typed_trees_record_values_and_regions', 'typed_trees_record_values_and_selections', 'typed_trees_region_scopes_and_projection', 'typed_trees_requirement_binding_and_instances', 'typed_trees_requirement_instances_and_operands', 'typed_trees_retained_custody_and_census', 'typed_trees_runtime_callable_identity', 'typed_trees_scoped_occurrences_and_sidecars', 'typed_trees_selection_and_scoped_occurrences', 'typed_trees_selection_census_and_named_calls', 'typed_trees_service_boundary_signatures', 'typed_trees_service_catalog_index', 'typed_trees_service_memberships_and_projection', 'typed_trees_signature_substitution', 'typed_trees_specialization_regions', 'typed_trees_specialization_regions_and_callbacks', 'typed_trees_statement_payloads_and_instances', 'typed_trees_static_environment_capture', 'typed_trees_static_members_and_calls', 'typed_trees_static_operand_binding', 'typed_trees_storage_tables_and_rebinding', 'typed_trees_trait_and_machine_tables', 'typed_trees_trait_applications_and_refinements', 'typed_trees_trait_operators_and_callable_values', 'typed_trees_trait_operators_and_type_matching', 'typed_trees_trait_scopes_and_machine_selection', 'typed_trees_type_identity_methods', 'typed_trees_type_queries_and_access_views', 'typed_trees_type_system_indices', 'typed_trees_witness_sizing_and_predicates',),
+    'typed_trees': ('omega_source_text', 'symbol_table', 'typed_trees_application_rows_and_callback_slots', 'typed_trees_applied_domain_applications', 'typed_trees_applied_trait_scopes', 'typed_trees_boundary_and_numeric_declarations', 'typed_trees_boundary_signatures_and_calling', 'typed_trees_byte_predicates_and_boundary_completions', 'typed_trees_call_targets_and_bodyless', 'typed_trees_call_targets_and_invocations', 'typed_trees_callable_and_captured_tables', 'typed_trees_callable_application_substitution', 'typed_trees_callable_copies', 'typed_trees_callable_copies_and_occurrences', 'typed_trees_callable_signature_shapes', 'typed_trees_callable_substitution_payloads', 'typed_trees_canonical_argument_values', 'typed_trees_closed_operands_and_scopes', 'typed_trees_commitments_and_static_env', 'typed_trees_composite_index_and_type_queries', 'typed_trees_const_args_and_data_apps', 'typed_trees_const_eval_and_canonical', 'typed_trees_constraint_and_callable_identities', 'typed_trees_contract_views_and_callbacks', 'typed_trees_contract_views_and_substitution', 'typed_trees_contracts_and_ranking', 'typed_trees_control_flow_and_queries', 'typed_trees_custody_supply_and_recipes', 'typed_trees_data_tables_and_param_queries', 'typed_trees_declaration_index', 'typed_trees_declaration_index_and_tables', 'typed_trees_declaration_reflection', 'typed_trees_declaration_selection_and_closure', 'typed_trees_declaration_tables_and_index', 'typed_trees_declaration_visibility', 'typed_trees_declared_bindings_and_numerics', 'typed_trees_domain_declarations', 'typed_trees_domain_scopes_and_machine_origins', 'typed_trees_domains_invocations_and_static_members', 'typed_trees_evidence_and_refinement_views', 'typed_trees_expression_display_and_equality', 'typed_trees_expression_queries_and_map_captures', 'typed_trees_expression_table_copies', 'typed_trees_finite_family_and_callback_slots', 'typed_trees_finite_family_and_signature_shapes', 'typed_trees_identity_and_dispatch_terms', 'typed_trees_intrinsic_requirements_and_supply', 'typed_trees_layout_storage_and_constructors', 'typed_trees_lifetime_and_storage_identity', 'typed_trees_memberships_custody_and_calling', 'typed_trees_namespaces_and_instances', 'typed_trees_native_locators_and_callable_values', 'typed_trees_native_locators_and_expression_spans', 'typed_trees_operator_calls_and_traits', 'typed_trees_operator_indexing_and_applications', 'typed_trees_operator_matching_and_indexing', 'typed_trees_operator_named_calls_and_signatures', 'typed_trees_operator_spellings', 'typed_trees_primitive_operators_and_visibility', 'typed_trees_product_application_formation', 'typed_trees_product_declaration_lookup', 'typed_trees_product_formation_members_aliases', 'typed_trees_product_operand_captures', 'typed_trees_product_operand_captures_and_selections', 'typed_trees_product_operand_lookup', 'typed_trees_projection_and_statement_buckets', 'typed_trees_projections_and_substitution', 'typed_trees_record_values_and_regions', 'typed_trees_record_values_and_selections', 'typed_trees_region_scopes_and_projection', 'typed_trees_requirement_binding_and_instances', 'typed_trees_requirement_instances_and_operands', 'typed_trees_retained_custody_and_census', 'typed_trees_runtime_callable_identity', 'typed_trees_scoped_occurrences_and_sidecars', 'typed_trees_selection_and_scoped_occurrences', 'typed_trees_selection_census_and_named_calls', 'typed_trees_service_boundary_signatures', 'typed_trees_service_catalog_index', 'typed_trees_service_memberships_and_projection', 'typed_trees_signature_substitution', 'typed_trees_specialization_regions', 'typed_trees_specialization_regions_and_callbacks', 'typed_trees_statement_payloads_and_instances', 'typed_trees_static_environment_capture', 'typed_trees_static_members_and_calls', 'typed_trees_static_operand_binding', 'typed_trees_storage_tables_and_rebinding', 'typed_trees_trait_and_machine_tables', 'typed_trees_trait_applications_and_refinements', 'typed_trees_trait_operators_and_callable_values', 'typed_trees_trait_operators_and_type_matching', 'typed_trees_trait_scopes_and_machine_selection', 'typed_trees_type_identity_methods', 'typed_trees_type_queries_and_access_views', 'typed_trees_type_system_indices', 'typed_trees_witness_sizing_and_predicates',),
     'typed_trees_application_rows_and_callback_slots': (),
     'typed_trees_applied_domain_applications': (),
     'typed_trees_applied_trait_scopes': (),
@@ -2997,26 +3001,6 @@ CLI_DEPENDENCIES = {
     'text_placement_validation': (),
     'typed_trees_const_eval_and_canonical': (),
 }
-CONSTRUCTION_PACKAGES = (
-    ('omega_construction', 'bootstrap/omega/construction', 0),
-    ('wire', 'source/foundation/wire', 0),
-    ('system', 'source/library/system', 2),
-    ('omega_language_core', 'source/library/core', 1),
-)
-CONSTRUCTION_DEPENDENCIES = 'tests/bootstrap/independent/construction.dependencies'
-
-
-def construction_aliases(snapshot, revision):
-    # Read the explicit adapter inputs from the same revision as the sources.
-    # Deployments before this list existed registered wire and system.
-    contents = deployment_origins.snapshot_file(snapshot, revision, CONSTRUCTION_DEPENDENCIES)
-    if contents is None:
-        return ('wire', 'system')
-    aliases = tuple(contents.decode('ascii').splitlines())
-    allowed = {name for name, _, _ in CONSTRUCTION_PACKAGES[1:-1]}
-    if len(set(aliases)) != len(aliases) or not set(aliases) <= allowed:
-        raise ValueError('unknown or duplicate construction dependency')
-    return aliases
 
 
 def hosted_graph(snapshot, revision):
@@ -3043,19 +3027,8 @@ def hosted_graph(snapshot, revision):
     return graph['CLI_PACKAGES'], graph['CLI_DEPENDENCIES']
 
 
-def package_graph(product_cli, *, snapshot=ROOT, revision=None):
-    if product_cli:
-        packages, dependencies = hosted_graph(snapshot, revision)
-    else:
-        aliases = construction_aliases(snapshot, revision)
-        packages = [row for row in CONSTRUCTION_PACKAGES
-                    if row[0] in ('omega_construction', 'omega_language_core', *aliases)]
-        # Frozen deployments must use the constructor from their own Git tree.
-        if revision is not None:
-            name, root, role = packages[0]
-            if deployment_origins.snapshot_file(snapshot, revision, root + '/build.omg') is None:
-                packages[0] = (name, 'source/application/construction', role)
-        dependencies = {'omega_construction': aliases}
+def package_graph(*, snapshot=ROOT, revision=None):
+    packages, dependencies = hosted_graph(snapshot, revision)
     ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
     edges = [(ordinals[owner], ordinals[alias], alias)
              for owner, aliases in dependencies.items() for alias in aliases]
@@ -3165,11 +3138,11 @@ def committed_sources(snapshot, revision, package, imports=()):
             yield path, read(oid)
 
 
-def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
+def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT):
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
-    package_specs, dependency_edges = package_graph(product_cli, snapshot=snapshot, revision=revision)
-    imports = deployment_origins.hosted_imports(snapshot, revision) if product_cli else {}
+    package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
+    imports = deployment_origins.hosted_imports(snapshot, revision)
     if not imports.keys() <= {root.encode('ascii') for _, root, _ in package_specs}:
         raise ValueError('explicit hosted import belongs to an absent package')
     entry = package_specs[0][1] + '/main.omg'
@@ -3182,7 +3155,7 @@ def compiler_input(with_build_sources=False, *, product_cli=False, revision=None
         files = (working_sources(snapshot, root, extra) if revision is None else
                  committed_sources(snapshot, revision, root, extra))
         build_inputs = {PurePosixPath('build.omg')}
-        if product_cli and package == 0:
+        if package == 0:
             # The outer Build selects this authored interpreted Build entry.
             build_inputs.add(PurePosixPath('product.omg'))
         if role == 1:
@@ -3282,37 +3255,22 @@ def construction_observation(observation, wire, manifest):
     return tape, outcome
 
 
-def stamp_constructor(tape, executable):
-    # The bootstrap helper verifies the seed for this host before stamping.
-    subprocess.run(['sh', '-eu', '-c', '''
-        OMEGA_REPO_ROOT=$1
-        . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-        . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
-        stamp_seed "$2" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$3"
-    ''', 'stamp-constructor', str(ROOT), str(tape), str(executable)], check=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
     parser.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
-    parser.add_argument('--product-cli', action='store_true',
-                        help='capture the hosted CLI instead of the Alpha construction entry')
-    producers = parser.add_mutually_exclusive_group()
-    producers.add_argument('--compiler', type=Path, help='executable Omega constructor that writes raw tape')
-    producers.add_argument('--epsilon-compiler', type=Path,
-                           help='compiled Epsilon constructor that writes a framed guest outcome')
-    producers.add_argument('--compiler-tape', type=Path, help='Omega constructor tape to run on the Alpha seed')
+    parser.add_argument('--epsilon-compiler', type=Path,
+                        help='compiled Epsilon bootstrap compiler that writes a framed guest outcome')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/omega-construction/omega.tape')
     args = parser.parse_args()
-    producer = args.compiler or args.epsilon_compiler or args.compiler_tape
+    producer = args.epsilon_compiler
     if producer is not None:
         paths = [args.input, args.input.with_suffix('.json'), args.input.with_suffix('.result.json'),
                  producer, args.output]
         if len({path.resolve() for path in paths}) != len(paths):
             parser.error('the constructor, input, manifests and output need distinct paths')
-    wire, manifest = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
+    wire, manifest = compiler_input(with_build_sources=args.with_build_sources)
     args.input.parent.mkdir(parents=True, exist_ok=True)
     args.input.write_bytes(wire)
     manifest_path = args.input.with_suffix('.json')
@@ -3325,25 +3283,14 @@ def main():
     compiler_sha = digest(compiler.read_bytes())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with tempfile.TemporaryDirectory() as temp:
-        runner = compiler
-        if args.compiler_tape:
-            runner = Path(temp) / 'constructor'
-            stamp_constructor(compiler, runner)
-        runner_sha = digest(runner.read_bytes()) if args.compiler_tape else compiler_sha
-        result = subprocess.run([str(runner)], input=wire, capture_output=True, check=False)
-    if args.epsilon_compiler:
-        producer_kind = 'epsilon-executable'
-        tape, outcome = construction_observation(result.stdout, wire, manifest)
-    else:
-        producer_kind = 'alpha-tape' if args.compiler_tape else 'executable'
-        tape, outcome = result.stdout, {}
-    current, _ = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
+    result = subprocess.run([str(compiler)], input=wire, capture_output=True, check=False)
+    tape, outcome = construction_observation(result.stdout, wire, manifest)
+    current, _ = compiler_input(with_build_sources=args.with_build_sources)
     unchanged = current == wire and digest(compiler.read_bytes()) == compiler_sha
     accepted = result.returncode == 0 and bool(tape) and unchanged
-    receipt = {'compiler': str(compiler), 'compiler_kind': producer_kind, 'compiler_sha256': compiler_sha,
+    receipt = {'compiler': str(compiler), 'compiler_kind': 'epsilon-executable', 'compiler_sha256': compiler_sha,
                'input_sha256': manifest['input_sha256'], 'elapsed_seconds': time.monotonic() - started,
-               'runner_sha256': runner_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
+               'runner_sha256': compiler_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
                'stdout_sha256': digest(result.stdout), 'stderr': result.stderr.decode(errors='replace'),
                'inputs_unchanged': unchanged, 'published': accepted, **outcome}
     if accepted:
