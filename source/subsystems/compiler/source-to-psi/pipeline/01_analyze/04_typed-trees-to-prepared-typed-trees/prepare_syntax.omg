@@ -310,6 +310,7 @@ machine validate_generic_parameter_binders(
 // Validates that a generic template's interface is copyable and records canonical
 // template flags via `{stage04_template_copy_validation}` and `{stage04_specialization_index}`.
 machine validate_generic_machine_template(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     declaration: |machines|::Machine,
     machine_symbol: u32,
@@ -331,7 +332,7 @@ machine validate_generic_machine_template(
         owned_data_empty: true,
         structural_type_equations_pending: false,
         service_reach_is_installation_bound: declaration.service_reach_is_installation_bound,
-        termination_no_guarantee: !declaration.terminates_guarantee,
+        termination_no_guarantee: |rside|::without_checked_termination(resolved, machine_symbol),
         invokes_span_valid: true,
         plain_satisfies: declaration.satisfies_clause.arena_index == 0u32,
         plain_service_reach: declaration.service_reaches.count == 0u32,
@@ -721,7 +722,7 @@ public machine prepare_machine_spec(
                                     let key_hash: u64 = compute_specialization_key_hash(machine_sym, @empty_type_args[..]);
                                     |pside|::set_spec_hash(prepared, spec_id, key_hash);
                                 },
-                                true -> validate_generic_machine_template(typed, declaration, machine_sym, prepared)
+                                true -> validate_generic_machine_template(resolved, typed, declaration, machine_sym, prepared)
                             };
                             mutable stack: MachinePrepStack;
                             stack.length = 0u64;
@@ -814,7 +815,7 @@ public machine prepare_machine_spec(
                                                 let key_hash: u64 = compute_specialization_key_hash(item.machine_sym, @empty_type_args[..]);
                                                 |pside|::set_spec_hash(prepared, spec_id, key_hash);
                                             },
-                                            true -> validate_generic_machine_template(typed, nested_decl, item.machine_sym, prepared)
+                                            true -> validate_generic_machine_template(resolved, typed, nested_decl, item.machine_sym, prepared)
                                         };
                                         enqueue_nested_specs(
                                             tables,
@@ -1495,6 +1496,25 @@ machine resolve_entered_machine(
     }
 }
 
+// A bare name can also denote a binder or a value. Only closed types
+// can be keyed by the selected declaration alone.
+machine concrete_type_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
+        false -> |rside|::SYMBOL_NONE,
+        true -> {
+            let kind: u8 = resolved.symbol_kind[id - 1];
+            match (kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_DATA) && resolved.type_parameters[id - 1].count == 0 {
+                true -> symbol,
+                false -> |rside|::SYMBOL_NONE
+            }
+        }
+    }
+}
+
 // Extracts concrete type-argument symbols from a call's static machine argument span.
 machine extract_call_static_type_args(
     tables: @|trees|::SyntaxTreeTables,
@@ -1559,6 +1579,11 @@ machine extract_call_static_type_args(
                                     false -> |rside|::SYMBOL_NONE
                                 }
                             },
+                            false -> |rside|::SYMBOL_NONE
+                        },
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        match path.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
+                            true -> concrete_type_symbol(resolved, resolved.static_syms[base_slot + offset]),
                             false -> |rside|::SYMBOL_NONE
                         },
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->

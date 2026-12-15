@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -70,6 +69,19 @@ machine test_executable_entry_receiver_and_bridge_custody()
         has_checked_entry: true
     };
     assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(settled_ram_entry) == |selected_input_and_loop_lengths|::ENTRY_ADMIT_SETTLED);
+
+    // Unknown entry_schema > ENTRY_SCHEMA_LINUX_CLI is refused instead of falling through to direct admission.
+    let unknown_schema_entry: |selected_input_and_loop_lengths|::ExecutableEntryCheck = |selected_input_and_loop_lengths|::ExecutableEntryCheck {
+        target_matches_owner: true,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: 4u8,
+        private_entry_ram_count: 0u64,
+        access_view_establishment_count: 0u64,
+        has_checked_entry: false
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(unknown_schema_entry) == |selected_input_and_loop_lengths|::ENTRY_REJECT_RECEIVER_MISMATCH);
 }
 
 machine test_private_entry_ram_and_geometry_overlay_slots()
@@ -113,6 +125,19 @@ machine test_private_entry_ram_and_geometry_overlay_slots()
     assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 3u64, 2u64) == 1u64);
     assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 3u64, 10u64) == 2u64);
     assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 3u64, 99u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    // Zero type_identifier and duplicate type_identifier rows are rejected.
+    assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 4u64, 0u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    let dup_geometry: [|selected_input_and_loop_lengths|::StructuralGeometryRow; 8] = [
+        |selected_input_and_loop_lengths|::StructuralGeometryRow { type_identifier: 1u64, byte_size: 8u64 },
+        |selected_input_and_loop_lengths|::StructuralGeometryRow { type_identifier: 2u64, byte_size: 16u64 },
+        |selected_input_and_loop_lengths|::StructuralGeometryRow { type_identifier: 2u64, byte_size: 24u64 },
+        empty_geometry,
+        empty_geometry,
+        empty_geometry,
+        empty_geometry,
+        empty_geometry
+    ];
+    assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dup_geometry, 3u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
 }
 
 machine test_loop_length_hoisting_preheader_dominance()
@@ -184,4 +209,51 @@ machine test_loop_length_hoisting_preheader_dominance()
         empty_block
     ];
     assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(mutating_latch_blocks, 3u64, 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+
+    // Dead-end predecessor with predecessor_count == 0 bypassing header refuses hoisting.
+    let bypassing_latch_blocks: [|selected_input_and_loop_lengths|::LoopBlockSummary; 8] = [
+        valid_loop_blocks[0],
+        valid_loop_blocks[1],
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 3u64,
+            is_read_only: true,
+            ends_with_read_only_jump_to_header: true,
+            predecessor_count: 2u8,
+            predecessor_first: 2u64,
+            predecessor_second: 4u64
+        },
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 4u64,
+            is_read_only: true,
+            ends_with_read_only_jump_to_header: false,
+            predecessor_count: 0u8,
+            predecessor_first: 0u64,
+            predecessor_second: 0u64
+        },
+        empty_block,
+        empty_block,
+        empty_block,
+        empty_block
+    ];
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(bypassing_latch_blocks, 4u64, 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+
+    // Duplicate block summary id refuses hoisting instead of taking first match.
+    let dup_block_summaries: [|selected_input_and_loop_lengths|::LoopBlockSummary; 8] = [
+        valid_loop_blocks[0],
+        valid_loop_blocks[1],
+        valid_loop_blocks[2],
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 3u64,
+            is_read_only: false,
+            ends_with_read_only_jump_to_header: false,
+            predecessor_count: 1u8,
+            predecessor_first: 2u64,
+            predecessor_second: 0u64
+        },
+        empty_block,
+        empty_block,
+        empty_block,
+        empty_block
+    ];
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(dup_block_summaries, 4u64, 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
 }

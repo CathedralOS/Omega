@@ -101,6 +101,7 @@ public const TYPE_REFUSAL_DOMAIN_CONSTRAINT: u8 = 26u8;
 public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
 public const TYPE_REFUSAL_INVALID_ARRAY_EXTENT: u8 = 28u8;
+public const TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT: u8 = 29u8;
 
 // type_records/type_system/types.rs::FixedArrayLength. A constant's
 // symbol is global to the resolution batch. An expression belongs to
@@ -162,6 +163,13 @@ public data DomainPredicate [copy] {
     facts: |rel|::PageHandleSpan;
 }
 
+// Indexed by data or domain symbol. The static argument and its resolved
+// binding live on the owner's page. A zero handle means no selection.
+public data CleanupSelection [copy] {
+    application: |rel|::PageHandle;
+    subject: u32;
+}
+
 // Indexed by machine symbol. The handles refer to the declaring page's
 // existing expressions and their corresponding TypedPage rows.
 public data RankingExpressionCustody [copy] {
@@ -180,6 +188,7 @@ public data TypedSyntaxSideTable {
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
+    cleanup_selections: [CleanupSelection; MAX_TYPED_SYMBOLS];
     ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
     fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
@@ -694,6 +703,7 @@ public machine init_typed_side_table(
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
+    typed.cleanup_selections = zero_value::<[CleanupSelection; MAX_TYPED_SYMBOLS]>();
     typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
     typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();

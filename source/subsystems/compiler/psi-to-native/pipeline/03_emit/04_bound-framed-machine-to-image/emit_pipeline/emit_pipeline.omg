@@ -4238,6 +4238,43 @@ machine encode_aarch64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_UBFX || op == |selected_ir|::SEL_OP_SBFX -> {
+            let lsb: u8 = inst.shift_amount;
+            let width: u64 = inst.immediate_value;
+            transition dst > 30u8 || lhs > 30u8 || lsb < 1u8 || lsb > 63u8 || width < 1u64 || width >(64u64 -% (lsb as u64)) {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    // `UBFX/SBFX Xd, Xn, #lsb, #width` = `UBFM/SBFM Xd, Xn, #lsb, #(lsb + width - 1)` (4B, 1 cycle).
+                    let immr: u32 = lsb as u32;
+                    let imms: u32 = ((lsb as u32) +% ((width & 63u64) as u32) -% 1u32) & 63u32;
+                    let base_opc: u32 = match op == |selected_ir|::SEL_OP_UBFX {
+                        true -> ARM64_OPC_UBFM_X,
+                        false -> ARM64_OPC_SBFM_X
+                    };
+                    let word: u32 = base_opc | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         op == |selected_ir|::SEL_OP_CSEL -> {
             transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 {
                 true -> EncodeCursor {

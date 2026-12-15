@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -158,4 +157,68 @@ public machine test_spill_width_live_across_gates_and_emission()
     require_ok(vec256.supported && vec256.store_inst_count == 2u64 && vec256.reload_inst_count == 2u64 && vec256.slot_byte_size == 32u32 && vec256.slot_alignment == 32u32);
     let carrier_refused: |ccs|::ColdEmissionPlan = |ccs|::plan_cold_store_and_reload_emission(|ccs|::TRANSFER_FLOAT_CARRIER_DIRECT_FRAME, false, false);
     require_ok(!carrier_refused.supported);
+}
+
+public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_hot_site()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap
+{
+    // 1. OOB edge and non-reflexive dominance matrix fail closed by clearing cold_out to all false.
+    let bad_edges: [|ccs|::CfgEdge; 7] = [
+        |ccs|::CfgEdge { src: 0u32, dst: 1u32 },
+        |ccs|::CfgEdge { src: 1u32, dst: 2u32 },
+        |ccs|::CfgEdge { src: 1u32, dst: 3u32 },
+        |ccs|::CfgEdge { src: 2u32, dst: 3u32 },
+        |ccs|::CfgEdge { src: 3u32, dst: 1u32 },
+        |ccs|::CfgEdge { src: 3u32, dst: 4u32 },
+        |ccs|::CfgEdge { src: 2u32, dst: 9u32 }
+    ];
+    let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
+    let has_call: [bool; 5] = [false, true, true, true, true];
+    mutable cold: [bool; 5] = [true, true, true, true, true];
+    |ccs|::find_conditional_cold_call_blocks(5u64, @bad_edges[..], @dom[..], @has_call[..], @mutable cold[..]);
+    require_ok(!cold[0u64] && !cold[1u64] && !cold[2u64] && !cold[3u64] && !cold[4u64]);
+
+    let ok_edges: [|ccs|::CfgEdge; 6] = [
+        |ccs|::CfgEdge { src: 0u32, dst: 1u32 },
+        |ccs|::CfgEdge { src: 1u32, dst: 2u32 },
+        |ccs|::CfgEdge { src: 1u32, dst: 3u32 },
+        |ccs|::CfgEdge { src: 2u32, dst: 3u32 },
+        |ccs|::CfgEdge { src: 3u32, dst: 1u32 },
+        |ccs|::CfgEdge { src: 3u32, dst: 4u32 }
+    ];
+    let bad_dom: [u64; 5] = [31u64, 30u64, 0u64, 24u64, 16u64];
+    mutable cold2: [bool; 5] = [true, true, true, true, true];
+    |ccs|::find_conditional_cold_call_blocks(5u64, @ok_edges[..], @bad_dom[..], @has_call[..], @mutable cold2[..]);
+    require_ok(!cold2[0u64] && !cold2[1u64] && !cold2[2u64] && !cold2[3u64] && !cold2[4u64]);
+
+    // 2. Unsorted and duplicate call_indices must return INTERVAL_REJECTED instead of overlapping intervals.
+    let touches: [bool; 6] = [false, false, false, false, false, false];
+    let defs: [bool; 6] = [false, false, false, false, false, false];
+    let unsorted_calls: [u64; 2] = [3u64, 1u64];
+    let dup_calls: [u64; 2] = [2u64, 2u64];
+    let zero_iv: |ccs|::CallInterval = |ccs|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
+    mutable out: [|ccs|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
+    let r_unsorted: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs[..], @unsorted_calls[..], @mutable out[..]);
+    let r_dup: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs[..], @dup_calls[..], @mutable out[..]);
+    require_ok(r_unsorted.status == |ccs|::INTERVAL_REJECTED && r_dup.status == |ccs|::INTERVAL_REJECTED);
+
+    // 3. Hot clobbering call with candidate_live_across=true must fail closed even if component_live_across=false.
+    let gpr_class: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 15u64, hi: 0u64 };
+    let gpr_clobber: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 4u64, hi: 0u64 };
+    let inconsistent_sites: [|ccs|::CallSiteSummary; 2] = [
+        |ccs|::CallSiteSummary {
+            is_cold: false,
+            component_live_across: false,
+            candidate_live_across: true,
+            clobbers: gpr_clobber
+        },
+        |ccs|::CallSiteSummary {
+            is_cold: true,
+            component_live_across: true,
+            candidate_live_across: true,
+            clobbers: gpr_clobber
+        }
+    ];
+    require_ok(!|ccs|::candidate_eligible_for_cold_split(@inconsistent_sites[..], gpr_class));
 }

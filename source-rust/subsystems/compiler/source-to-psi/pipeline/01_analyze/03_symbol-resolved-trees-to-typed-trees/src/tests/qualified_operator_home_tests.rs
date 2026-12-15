@@ -432,8 +432,12 @@ machine difference(time: @Time, earlier: Time) -> u64 in |numeric_policy|::Wrapp
     let owner = program
         .machines()
         .iter()
-        .find(|machine| machine.name.as_str() == "difference")
-        .unwrap()
+        .find(|machine| {
+            machine.name.as_str() == "difference"
+                && program.symbols.symbol_source_origin(machine.symbol)
+                    == Some(source_admission::SourceOrigin::User)
+        })
+        .expect("the user declaration in difference.omg")
         .symbol;
     let owners = crate::source_state::references::collect_program_operand_owners(&program);
     let subtractions = program

@@ -187,6 +187,49 @@ public data StatementTable {
     generated_names: |ids|::IdentifierTextArena;
 }
 
+// A block ending in an unconditional crash has no normal result. Empty
+// blocks and blocks with a tail expression still have an ordinary exit.
+public machine ends_in_crash(
+    table: @StatementTable,
+    block: |values|::TableBlockExpression
+) -> bool {
+    let first: u64 = block.statements.start.arena_index as u64;
+    let count: u64 = block.statements.count as u64;
+    transition {
+        block.tail.arena_index != 0 || first == 0 || count == 0 -> false,
+        _ -> {
+            let last: u64 = (first - 1) + (count - 1);
+            transition last < table.block_statements.length {
+                false -> false,
+                true -> last < table.block_count as u64 && unconditional_crash(table, table.block_statements[last])
+            }
+        }
+    }
+}
+
+machine unconditional_crash(
+    table: @StatementTable,
+    handle: |rel|::PageHandle
+) -> bool {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0 && id <= table.count as u64 {
+        false -> false,
+        true -> {
+            let slot: u64 = id - 1;
+            transition slot < table.statements.length {
+                false -> false,
+                true -> {
+                    let statement: StatementNode = table.statements[slot];
+                    match statement {
+                        StatementNode::Transition { value } -> value.guard in TransitionGuardNode::Always && value.exit in TransitionExit::Crash,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Proof outputs share one statement page. A full page leaves the previous
 // bindings intact so the sequence can rewind to its saved selector count.
 public machine insert_proof_output_selector(

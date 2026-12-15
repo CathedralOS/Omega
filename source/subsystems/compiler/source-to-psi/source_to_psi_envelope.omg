@@ -729,36 +729,6 @@ machine supported_statements(
     }
 }
 
-machine crash_arm(
-    table: @|flow|::StatementTable,
-    value: |values|::TableBlockExpression
-) -> bool {
-    let start: u64 = value.statements.start.arena_index as u64;
-    transition {
-        value.tail.arena_index != 0 || value.statements.count != 1 || start == 0 || start > table.block_count as u64 || start > table.block_statements.length ->
-            false,
-        _ -> {
-            let id: u64 = table.block_statements[start - 1].arena_index as u64;
-            transition id > 0 && id <= table.count as u64 {
-                false -> false,
-                true -> {
-                    let slot: u64 = id - 1;
-                    transition slot < table.statements.length {
-                        false -> false,
-                        true -> {
-                            let statement: |flow|::StatementNode = table.statements[slot];
-                            match statement {
-                                |flow|::StatementNode::Transition { value as exit_stmt } -> exit_stmt.exit in |flow|::TransitionExit::Crash,
-                                _ -> false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine signed_scalar(
     type_id: u32
 ) -> bool {
@@ -915,23 +885,25 @@ machine supported_membership(
     }
 }
 
-machine supported_comparison(
+machine supported_boolean_operation(
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
 ) -> bool {
     let left: u64 = expression.left.arena_index as u64;
     let right: u64 = expression.right.arena_index as u64;
     let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
     let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
         || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
     transition {
-        (!equality && !order) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
+        (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
         left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
         _ -> {
             let lhs: u32 = typed.expr_types[left - 1];
             let rhs: u32 = typed.expr_types[right - 1];
             match {
-                lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality,
+                lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality || logical,
+                logical -> false,
                 lhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
                 rhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(lhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
@@ -993,12 +965,12 @@ machine supported_expressions(
                 },
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
-                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
+                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
                         || supported_integer_operation(typed.expr_types[index], expression)),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (integer_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
-                |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
+                |values|::ExpressionNode::Block { value } -> value.statements.count == 1 && |flow|::ends_in_crash(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
