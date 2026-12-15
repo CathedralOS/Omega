@@ -1959,6 +1959,43 @@ machine encode_x86_saturating_op(
     }
 }
 
+// A narrow wrapping result can still have high bits in its register.
+// Normalize in place before comparing words. The low bits are unchanged
+// for subsequent uses, and neither operand needs a temporary register.
+machine x86_comparison_word(
+    reg: u8,
+    ty: |scalar_body|::ScalarType,
+    out: @mutable [u8]
+) -> |x86_selected|::AppendResult
+    requires reg < 16
+    ensures result.next_len <= out.length
+{
+    transition !is_fixed_integer(ty) || ty.width == 64 {
+        true -> |x86_selected|::AppendResult { ok: true, next_len: 0 },
+        false -> |x86_scalar|::encode_extend_integer_word(reg, reg, ty.width as u8, ty.signed, out)
+    }
+}
+
+machine arm64_comparison_word(
+    reg: u8,
+    ty: |scalar_body|::ScalarType,
+    out: @mutable [u8]
+) -> |arm64_offset|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition !is_fixed_integer(ty) || ty.width == 64 {
+        true -> |arm64_offset|::AppendBytesResult { ok: true, next_len: 0 },
+        false -> {
+            let base: u32 = match ty.signed {
+                true -> ARM64_OPC_SBFM_X,
+                false -> ARM64_OPC_UBFM_X
+            };
+            let imms: u32 = (ty.width - 1u16) as u32;
+            |arm64_scalar|::encode_simple_scalar_form(|arm64_scalar|::SIMPLE_RR, base | (imms << 10u32), 0, 0, 0, reg, reg, 0, 0, out)
+        }
+    }
+}
+
 machine lower_x86_64_operation(
     operation: |scalar_body|::ScalarOperation,
     destination_register: u8,
@@ -2147,8 +2184,7 @@ machine lower_x86_64_operation(
                         true ->
                             |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
                         false ->
-                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.width == 64u16 && right_ty.width == 64u16 && left_ty.signed == right_ty.signed
-                                && |scalar_body|::is_boolean(operation.result.scalar_type)
+                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.signed == right_ty.signed && |scalar_body|::is_boolean(operation.result.scalar_type)
                     };
                     transition types_ok {
                         false -> CodegenResult {
@@ -2158,14 +2194,21 @@ machine lower_x86_64_operation(
                             },
                         true -> {
                             // `cmp left_reg, right_reg` (`0x39 /r`, rm=left, reg=right) sets flags for `left - right`.
+                            let left_word: |x86_selected|::AppendResult = x86_comparison_word(left_lookup.register_code, left_ty, @mutable scratch[..16]);
+                            let right_word: |x86_selected|::AppendResult = x86_comparison_word(
+                                right_lookup.register_code,
+                                right_ty,
+                                @mutable scratch[left_word.next_len..left_word.next_len + 16]
+                            );
+                            let prefix: u64 = left_word.next_len + right_word.next_len;
                             let cmp_enc: |x86_selected|::AppendResult = |x86_selected|::append_rr64(
                                 @mutable scratch[..],
-                                0u64,
+                                prefix,
                                 57u8,
                                 right_lookup.register_code,
                                 left_lookup.register_code
                             );
-                            transition !cmp_enc.ok || cmp_enc.next_len > 64u64 {
+                            transition !left_word.ok || !right_word.ok || !cmp_enc.ok || cmp_enc.next_len > 64u64 {
                                 true -> CodegenResult {
                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                         text_length: 0u64,
@@ -3759,8 +3802,7 @@ machine lower_aarch64_operation(
                         true ->
                             |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
                         false ->
-                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.width == 64u16 && right_ty.width == 64u16 && left_ty.signed == right_ty.signed
-                                && |scalar_body|::is_boolean(operation.result.scalar_type)
+                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.signed == right_ty.signed && |scalar_body|::is_boolean(operation.result.scalar_type)
                     };
                     transition types_ok {
                         false -> CodegenResult {
@@ -3769,6 +3811,13 @@ machine lower_aarch64_operation(
                                 lowered_operation_count: 0u64
                             },
                         true -> {
+                            let left_word: |arm64_offset|::AppendBytesResult = arm64_comparison_word(left_lookup.register_code, left_ty, @mutable scratch[..16]);
+                            let right_word: |arm64_offset|::AppendBytesResult = arm64_comparison_word(
+                                right_lookup.register_code,
+                                right_ty,
+                                @mutable scratch[left_word.next_len..left_word.next_len + 16]
+                            );
+                            let prefix: u64 = left_word.next_len + right_word.next_len;
                             let cmp_enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
                                 |arm64_scalar|::SIMPLE_CMP_REG,
                                 0u32,
@@ -3779,9 +3828,9 @@ machine lower_aarch64_operation(
                                 right_lookup.register_code,
                                 0u8,
                                 0u8,
-                                @mutable scratch[..]
+                                @mutable scratch[prefix..]
                             );
-                            transition !cmp_enc.ok || cmp_enc.next_len != 4u64 {
+                            transition !left_word.ok || !right_word.ok || !cmp_enc.ok || cmp_enc.next_len != 4u64 {
                                 true -> CodegenResult {
                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                         text_length: 0u64,
@@ -3812,12 +3861,12 @@ machine lower_aarch64_operation(
                                         0u8,
                                         0u8,
                                         0u8,
-                                        @mutable scratch[4u64..64u64]
+                                        @mutable scratch[prefix + 4..64u64]
                                     );
                                     match cset_enc.ok && cset_enc.next_len == 4u64 {
                                         true -> CodegenResult {
                                                 status: COMPILE_OK,
-                                                text_length: 8u64,
+                                                text_length: prefix + 8u64,
                                                 lowered_operation_count: 1u64
                                             },
                                         false -> CodegenResult {
