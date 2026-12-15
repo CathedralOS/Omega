@@ -467,10 +467,13 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
 #[derive(Default)]
 pub(crate) struct InferredTypes {
     initial_bindings: usize,
-    base_len: u32,
+    // A judgment may touch only one high-index term from a large local arena.
+    // Index pre-existing terms by full handle and allocate dense slots only
+    // for the suffix created during this judgment. Handles are one-based.
+    existing_terms: usize,
     scopes: FlatOpenMap<(InferenceScope, TermHandle), InferenceScope>,
     active_bindings: Vec<(TermHandle, InferenceScope)>,
-    prefix_scope_zero: FlatOpenMap<TermHandle, TermHandle>,
+    existing_scope_zero: FlatOpenMap<TermHandle, TermHandle>,
     scope_zero: Vec<Option<(u32, TermHandle)>>,
     types: FlatOpenMap<(InferenceScope, TermHandle), TermHandle>,
 }
@@ -478,7 +481,7 @@ pub(crate) struct InferredTypes {
 impl InferredTypes {
     pub(crate) fn for_arena(arena: &TermArena) -> Self {
         Self {
-            base_len: arena.base_len_u32(),
+            existing_terms: arena.len(),
             ..Self::default()
         }
     }
@@ -492,10 +495,10 @@ impl InferredTypes {
 
     pub(crate) fn reset_for_arena(&mut self, arena: &TermArena) {
         self.initial_bindings = 0;
-        self.base_len = arena.base_len_u32();
+        self.existing_terms = arena.len();
         self.scopes.clear();
         self.active_bindings.clear();
-        self.prefix_scope_zero.clear();
+        self.existing_scope_zero.clear();
         self.scope_zero.clear();
         self.types.clear();
     }
@@ -532,7 +535,7 @@ impl InferredTypes {
     fn under_arena(arena: &TermArena, context: &Context) -> Self {
         Self {
             initial_bindings: context.len(),
-            base_len: arena.base_len_u32(),
+            existing_terms: arena.len(),
             ..Self::default()
         }
     }
@@ -540,13 +543,13 @@ impl InferredTypes {
     #[inline]
     fn get(&self, scope: InferenceScope, term: TermHandle) -> Option<TermHandle> {
         if scope.0 == 0 {
-            let idx = term.arena_index();
-            if idx <= self.base_len {
-                return self.prefix_scope_zero.get(term);
+            let index = term.arena_index() as usize;
+            if index <= self.existing_terms {
+                return self.existing_scope_zero.get(term);
             }
             let (generation, ty) = self
                 .scope_zero
-                .get((idx - self.base_len) as usize)
+                .get(index - self.existing_terms - 1)
                 .copied()
                 .flatten()?;
             (generation == term.generation()).then_some(ty)
@@ -558,12 +561,12 @@ impl InferredTypes {
     #[inline]
     fn insert(&mut self, scope: InferenceScope, term: TermHandle, ty: TermHandle) {
         if scope.0 == 0 {
-            let idx = term.arena_index();
-            if idx <= self.base_len {
-                self.prefix_scope_zero.insert(term, ty);
+            let index = term.arena_index() as usize;
+            if index <= self.existing_terms {
+                self.existing_scope_zero.insert(term, ty);
                 return;
             }
-            let slot = (idx - self.base_len) as usize;
+            let slot = index - self.existing_terms - 1;
             if slot >= self.scope_zero.len() {
                 self.scope_zero.resize(slot + 1, None);
             }
@@ -1115,4 +1118,29 @@ impl JudgmentValue {
             }
         }
     }
+}
+
+#[test]
+fn existing_terms_stay_sparse_across_inference_resets() {
+    let mut arena = TermArena::new();
+    let carrier = arena.insert(Term::Two);
+    let mut existing = carrier;
+    for variable in 0..4096 {
+        existing = arena.insert(Term::Variable(variable));
+    }
+    let mut inferred = InferredTypes::under_arena(&arena, &Context::empty());
+    let scope = InferenceScope(0);
+    inferred.insert(scope, existing, carrier);
+    assert_eq!(inferred.get(scope, existing), Some(carrier));
+    assert!(inferred.scope_zero.is_empty());
+    let fresh = arena.insert(Term::TwoZero);
+    inferred.insert(scope, fresh, carrier);
+    assert_eq!(inferred.get(scope, fresh), Some(carrier));
+    assert_eq!(inferred.scope_zero.len(), 1);
+    inferred.reset_for_arena(&arena);
+    assert_eq!(inferred.get(scope, existing), None);
+    assert_eq!(inferred.get(scope, fresh), None);
+    inferred.insert(scope, fresh, carrier);
+    assert!(inferred.scope_zero.is_empty());
+    assert_eq!(inferred.get(scope, fresh), Some(carrier));
 }
