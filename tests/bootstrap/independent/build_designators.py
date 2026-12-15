@@ -34,19 +34,39 @@ def deployments():
 
     # Resolve every formation, including a helper which Build never called.
     requirement = b'public trait Checks { machine exercise(); }'
-    registration = b'_ = builder.tests.group::<|checks|::Checks::exercise>();'
+    imports = b'use main.omg as app; use checks.omg as checks;'
+    group = b'builder.tests.group::<|checks|::Checks::exercise>();'
+    registration = b'_ = ' + group
     invalid = registration.replace(b'::exercise', b'::missing')
+    named = b'let host_tests: TestGroup = ' + group
+    private = b'host_tests.inputs.private_filesystem = true;'
+    missing = (1, b'|checks|::Checks::missing')
+    unsupported = (2, imports)
     for label, call, helper_call, failure in [
             ('reached', registration, b'', None),
             ('inactive', b'', registration, None),
-            ('missing', invalid, b'', b'|checks|::Checks::missing'),
-            ('inactive-missing', b'', invalid, b'|checks|::Checks::missing'),
-            ('duplicate', registration * 2, b'', b'builder.tests.group'),
+            ('missing', invalid, b'', missing),
+            ('inactive-missing', b'', invalid, missing),
+            ('duplicate', registration * 2, b'', (1, b'builder.tests.group')),
             ('wrong-adapter', registration.replace(b'::exercise>', b'::exercise, |checks|::Checks>'),
-             b'', b'|checks|::Checks>')]:
+             b'', (1, b'|checks|::Checks>')),
+            ('named', named, b'', None),
+            ('private-filesystem', named + private, b'', None),
+            ('private-filesystem-false', named + private.replace(b'true', b'false'), b'', None),
+            ('private-filesystem-inactive', b'', named + private, None),
+            ('named-missing', named.replace(b'::exercise', b'::missing') + private, b'', missing),
+            ('named-duplicate', registration + named + private, b'', (1, b'builder.tests.group')),
+            ('wrong-annotation', named.replace(b'TestGroup', b'bool'), b'', unsupported),
+            ('forged', b'let host_tests: TestGroup = true;' + private, b'', unsupported),
+            ('shadowed', (named + private).replace(b'host_tests', b'TestGroup'), b'', unsupported),
+            ('alias', named + b'let copy: TestGroup = host_tests;' + private.replace(b'host_tests', b'copy'),
+             b'', unsupported),
+            ('out-of-scope', named, private, unsupported),
+            ('wrong-field', named + private.replace(b'private_filesystem', b'filesystem'), b'', unsupported),
+            ('wrong-type', named + private.replace(b'true', b'1'), b'', unsupported),
+            ('nonliteral', named + private.replace(b'true', b'true == true'), b'', unsupported)]:
         helper = (b'machine unused(builder:@mutable BuildPlan){' + helper_call + b'}') if helper_call else b''
-        build = (b'use main.omg as app; use checks.omg as checks;'
-                 b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:"app"};'
+        build = (imports + b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:"app"};'
                  + call + b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}' + helper)
         wire, _, _, _ = encode([('app', 0)], [], [(0, main), (0, requirement)], 0, b'entry_start',
                                paths=['main.omg', 'checks.omg'], build_sources=[(0, 'build.omg', build)],
@@ -55,5 +75,6 @@ def deployments():
         if failure is None:
             expected = 42
         else:
-            expected = b'\0' + struct.pack('<II', 1, arena.index(build) + build.rindex(failure))
+            code, at = failure
+            expected = b'\0' + struct.pack('<II', code, arena.index(build) + build.rindex(at))
         yield 'test-group-' + label, wire, b'', expected

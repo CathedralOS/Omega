@@ -202,11 +202,11 @@ def deployments():
     # Epsilon subset) stay out of both Build and Product checking, while unused
     # subject files and demanded dependency files are still checked in full.
     def with_extra(extra_units, extra_paths, *, left_source=b'public machine one()->u8 {42}',
-                   build_uses=b'', registrations=left + right,
+                   build_uses=b'', registrations=left + right, app_helper=b'',
                    left_build_uses=b'', left_build_body=b''):
         units = [(0, main), (1, left_source), (2, b'public machine two(value:u8)->u8 {value}'), *extra_units]
         paths = ['main.omg', 'one.omg', 'two.omg', *extra_paths]
-        files = [(0, 'build.omg', build_uses + prelude + registrations + b'}'),
+        files = [(0, 'build.omg', build_uses + prelude + registrations + b'}' + app_helper),
                  (1, 'build.omg', left_build_uses + b'machine build(builder:@mutable BuildPlan){'
                   b'builder.product=BuildProduct::Package{name:"left"};' + left_build_body + b'}'),
                  (2, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"right"};}'),
@@ -337,11 +337,11 @@ def deployments():
         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, alpha_bootstrap, 0); }'
     )
     def pkg_build_case(left_body, *, extra_units=None, extra_paths=None,
-                       left_uses=b'use extra.omg;', app_uses=b'', app_extra=b''):
+                       left_uses=b'use extra.omg;', app_uses=b'', app_extra=b'', app_helper=b''):
         eu = [(1, pkg_surfaces)] if extra_units is None else extra_units
         ep = ['extra.omg'] if extra_paths is None else extra_paths
         wire, roots, _ = with_extra(eu, ep, build_uses=app_uses,
-                                    registrations=left + right + app_extra,
+                                    registrations=left + right + app_extra, app_helper=app_helper,
                                     left_build_uses=left_uses, left_build_body=left_body)
         size, = struct.unpack_from('<I', wire, 32)
         return wire, roots, wire[-size:].index(app_uses + prelude)
@@ -359,6 +359,38 @@ def deployments():
         left_uses=b'use extra.omg; use bindings.omg;',
     )
     yield 'build-package-system-operations', wire, roots, 42
+
+    # Keep both requirements in the subject package. Only the provider
+    # declarations come from the supplier, through a Build-only import.
+    checks = checked_trait + b' public trait PeerChecks { machine exercise(); }'
+    clocks = pkg_surfaces + b' public SecondClock satisfies Clock { machine now() -> u8 reaches Clock { 2 } }'
+    group = b'let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();'
+    peer = b'let peer_tests: TestGroup = builder.tests.group::<|checks|::PeerChecks::exercise>();'
+    select = b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64, host_tests);'
+    alternate = select.replace(b'LocalClock', b'SecondClock')
+    mismatch = select.replace(b'LocalClock', b'OtherImpl')
+    for name, body, inactive, accepted in [
+        ('isolated', select.replace(b', host_tests', b'') + group + alternate
+         + peer + select.replace(b'host_tests', b'peer_tests'), b'', True),
+        ('distinct-target', group + select + select.replace(b'linux_x86_64', b'linux_arm64'), b'', True),
+        ('distinct-service', group + select + mismatch.replace(b'::Clock,', b'::Other,'), b'', True),
+        ('inactive', group + select, group + select, True),
+        ('missing-handle', select, b'', False),
+        ('forward-handle', select + group, b'', False),
+        ('wrong-handle', select.replace(b'host_tests', b'first'), b'', False),
+        ('mismatch', group + mismatch, b'', False),
+        ('inactive-mismatch', group + select, group + mismatch, False),
+        ('duplicate', group + select + alternate, b'', False),
+        ('hidden-target', group + b'let linux_x86_64: Source = Source::Bundled {name:"system"};'
+         + select, b'', False),
+    ]:
+        helper = b'machine unused(builder:@mutable BuildPlan){' + inactive + b'}' if inactive else b''
+        wire, roots, bstart = pkg_build_case(
+            b'', extra_units=[(1, clocks), (0, checks)], extra_paths=['extra.omg', 'checks.omg'],
+            left_uses=b'', app_uses=b'use {left}/extra.omg; use checks.omg;', app_extra=body, app_helper=helper)
+        expected = 42 if accepted else b'\0' + struct.pack('<II', 2, bstart)
+        yield 'build-group-provider-' + name, wire, roots, expected
+
     for name, body, eu, ep, lu, au, ae in [
         ('build-rejects-enable-unsafe-root',
          b'Build::enable_unsafe::<|extra|::Unsafe>(builder);',

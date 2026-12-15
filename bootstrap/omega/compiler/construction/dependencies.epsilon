@@ -5,6 +5,7 @@ machine OmegaScalarCompiler::build_prelude_name(@mutable self, source: @[u8], na
     return (self.build_spelling(source, name, "Build") == 1) ||
         (self.build_spelling(source, name, "BuildPlan") == 1) ||
         (self.build_spelling(source, name, "BuildProduct") == 1) ||
+        (self.build_spelling(source, name, "TestGroup") == 1) ||
         (self.build_spelling(source, name, "Source") == 1) ||
         (self.build_spelling(source, name, "BoundaryServiceReference") == 1) ||
         (self.build_spelling(source, name, "DependencyDescription") == 1) ||
@@ -159,7 +160,11 @@ machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: Om
         }
     }
     machine local(index: i32) {
-        transition index >= 0 { true -> return self.build.locals[index] _ -> return GroundBuildValue::Invalid }
+        transition index >= 0 { true -> ordinary(self.build.locals[index]) _ -> return GroundBuildValue::Invalid }
+    }
+    // Only a setting on the issuing local can consume a TestGroup handle.
+    machine ordinary(value: GroundBuildValue) {
+        transition value { GroundBuildValue::TestGroup{index} -> return GroundBuildValue::Invalid _ -> return value }
     }
     machine array(first: i32, count: i32, base: i32) {
         transition count <= 16384 - base { true -> reserve(first, count, base) _ -> return GroundBuildValue::Invalid }

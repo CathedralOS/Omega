@@ -137,6 +137,41 @@ machine Main::build_index(@mutable self, source: @[u8]) {
     self.compiler.parser.sources.units[0].path = a;
 }
 
+// Both Builds import the same Product. The first configures the middle
+// registration after issuing its peer. The second reuses its row untouched.
+machine Main::groups(@mutable self, source: @[u8]) {
+    self.compiler.parser.sources.unit_count = 1;
+    self.unit(0, 17, 316);
+    self.compiler.begin_build_preflight();
+    self.compiler.parser.sources.unit_count = 2;
+    self.unit(1, 316, 782);
+    self.compiler.parser.sources.units[1].path.end = 17;
+    let requested: OmegaRelativeSpan = self.compiler.parser.sources.units[0].path;
+    assert self.compiler.check_ground_application(source, 1, 0, requested, 0, 0) == 1;
+    assert self.compiler.build.test_group_count == 3;
+    assert self.compiler.build.test_groups[0].private_filesystem == 0;
+    assert self.compiler.build.test_groups[1].private_filesystem == 1;
+    assert self.compiler.build.test_groups[2].private_filesystem == 0;
+    // Both selections name Clock on linux_arm64. Only the group chooses
+    // TestClock, the second implementation in the Product.
+    assert self.compiler.build.selected_other_count == 1;
+    assert self.compiler.build.selected_other_services[0] == 1;
+    assert self.compiler.build.selected_other_targets[0] == 3;
+    assert self.compiler.build.group_provider_count == 1;
+    let choice: GroundGroupProvider = self.compiler.build.group_providers[0];
+    assert choice.group_index == 1;
+    assert choice.target == 3;
+    assert choice.service_id == 1;
+    assert choice.implementation == 1;
+    self.compiler.parser.sources.units[1].start = 782;
+    self.compiler.parser.sources.units[1].end = source.len;
+    assert self.compiler.check_ground_application(source, 1, 0, requested, 0, 0) == 1;
+    assert self.compiler.build.test_group_count == 2;
+    assert self.compiler.build.test_groups[1].private_filesystem == 0;
+    assert self.compiler.build.group_provider_count == 0;
+    assert self.compiler.build.selected_other_count == 0;
+}
+
 machine Main::main(@mutable self) {
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.packages[0].name.end = 3;
@@ -185,5 +220,6 @@ machine Main::main(@mutable self) {
     self.directory(good, -1);
     self.bindings("appa.omgb.omgc.omgd.omguse b.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 1);
     self.bindings("appa.omgb.omgc.omgd.omguse c.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 2);
+    self.groups("appa.omgbuild.omgpublic trait Checks{machine plain();machine host();machine peer();} public boundary trait Other{} public boundary trait Clock{machine now()->u8 reaches Clock;} public LocalClock satisfies Clock{machine now()->u8 reaches Clock{1}} public TestClock satisfies Clock{machine now()->u8 reaches Clock{2}} use a.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"app\"};Build::select_provider::<|a|::Clock,|a|::LocalClock>(builder,linux_arm64);_ = builder.tests.group::<|a|::Checks::plain>();let host_tests:TestGroup=builder.tests.group::<|a|::Checks::host>();_ = builder.tests.group::<|a|::Checks::peer>();host_tests.inputs.private_filesystem=true;Build::select_provider::<|a|::Clock,|a|::TestClock>(builder,linux_arm64,host_tests);}use a.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"app\"};_ = builder.tests.group::<|a|::Checks::plain>();let host_tests:TestGroup=builder.tests.group::<|a|::Checks::host>();}");
     self.console.exit_process(42);
 }
