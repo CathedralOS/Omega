@@ -371,7 +371,9 @@ mod tests {
                     widened: None,
                 }
             }
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            target::Architecture::Alpha
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => {
                 unreachable!("native-only layout validation test")
             }
         }

@@ -328,7 +328,7 @@ pub(super) fn validate_branch_row(
                 .checked_add(bytes.len() as u64)
                 .ok_or(RelativeBranchError::OffsetOverflow)?,
             Architecture::Aarch64 => candidate.offset,
-            Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                 return Err(RelativeBranchError::ArtifactMismatch);
             }
         };
@@ -386,7 +386,7 @@ pub(super) fn validate_branch_row(
     let reference = match architecture {
         Architecture::X86_64 => end,
         Architecture::Aarch64 => candidate.offset,
-        Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(RelativeBranchError::ArtifactMismatch);
         }
     };

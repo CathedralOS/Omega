@@ -108,7 +108,9 @@ pub(crate) fn validate_image(
             shim_bytes,
         ),
         target::ObjectFormat::Elf => elf_entry_points_to(output, offset),
-        target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => false,
+        target::ObjectFormat::AlphaTape
+        | target::ObjectFormat::WasmModule
+        | target::ObjectFormat::WasmComponent => false,
     };
     if !entry_selected {
         return Err(invalid());

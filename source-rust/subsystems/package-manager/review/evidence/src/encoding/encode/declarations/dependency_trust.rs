@@ -106,6 +106,9 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationTargetProfile::Wasm64Freestanding => {
                 encoder.tag("wasm64_freestanding", 13)
             }
+            PackageReviewRepresentationTargetProfile::AlphaBootstrap => {
+                encoder.tag("alpha_bootstrap", 14)
+            }
         };
         Ok(())
     });
@@ -115,6 +118,7 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationArchitecture::X86_64 => encoder.tag("x86_64", 1),
             PackageReviewRepresentationArchitecture::Wasm32 => encoder.tag("wasm32", 2),
             PackageReviewRepresentationArchitecture::Wasm64 => encoder.tag("wasm64", 3),
+            PackageReviewRepresentationArchitecture::Alpha => encoder.tag("alpha", 4),
         };
         Ok(())
     });
@@ -127,6 +131,7 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationObjectFormat::WasmComponent => {
                 encoder.tag("wasm_component", 4)
             }
+            PackageReviewRepresentationObjectFormat::AlphaTape => encoder.tag("alpha_tape", 5),
         };
         Ok(())
     });
@@ -375,6 +380,10 @@ pub(crate) fn encode_machine_register(
             encoder.tag("aarch64_v", 18);
             let _ = encoder.byte_field("index", index);
         }
+        PackageReviewMachineRegister::Alpha(index) => {
+            encoder.tag("alpha", 19);
+            let _ = encoder.byte_field("index", index);
+        }
     }
 }
 
@@ -389,5 +398,6 @@ pub(crate) const fn calling_policy_tag(policy: PackageReviewBoundaryCallingPolic
         PackageReviewBoundaryCallingPolicy::Wasm32Core => 6,
         PackageReviewBoundaryCallingPolicy::Wasm64Core => 7,
         PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi => 8,
+        PackageReviewBoundaryCallingPolicy::Alpha => 9,
     }
 }

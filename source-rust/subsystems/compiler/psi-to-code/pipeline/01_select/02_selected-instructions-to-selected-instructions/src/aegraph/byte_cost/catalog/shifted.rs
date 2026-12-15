@@ -27,7 +27,10 @@ fn expected_add(arch: Architecture, shift: u32, index: u32) -> Option<Witness> {
             bytes: [0x48, 0x8d, 0x14, ((shift << 6) | (index << 3)) as u8],
             price: Some(4),
         }),
-        Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::X86_64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => None,
     }
 }
 

@@ -4,8 +4,7 @@ target-owned program-entry slot contracts (`ProgramEntrySlotDeclaration`),
 the bundled hosted-syscall provider catalog (`HostedIntrinsicBundle`), and
 the realized native target triples (`NativeTarget`). Recognition in
 `TargetProfile` is distinct from native realization in `NativeTarget`:
-profiles realized outside this compiler (such as `alpha_bootstrap`) remain
-valid catalog identities while refusing native realization.
+the profile also owns target-specific entry contracts and provider behavior.
 */
 
 use diagnostics::Diagnostic;
@@ -41,6 +40,7 @@ pub enum TargetPlatformFamily {
     Windows,
     Uefi,
     Wasm,
+    Alpha,
     CompilerAbstract,
 }
 
@@ -64,6 +64,7 @@ pub enum ProgramEntryCallingConvention {
     SystemVAMD64,
     WasmCore,
     WasmCanonicalAbi,
+    Alpha,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -80,11 +81,13 @@ pub enum ProgramEntryPhysicalContractPackage {
     Wasm32WasiP2,
     Wasm64Wasi,
     Wasm64Freestanding,
+    AlphaBootstrap,
 }
 
 impl ProgramEntryPhysicalContractPackage {
     pub const fn manifest_identity(self) -> &'static str {
         match self {
+            Self::AlphaBootstrap => "omega::language::system::targets::alpha_bootstrap::entry",
             Self::UefiX64 => "omega::language::system::targets::uefi_x86_64::entry",
             Self::MacosArm64 => "omega::language::system::targets::macos_arm64::entry",
             Self::MacosX64 => "omega::language::system::targets::macos_x86_64::entry",
@@ -123,6 +126,7 @@ impl ProgramEntryPhysicalContractPackage {
             };
         }
         match self {
+            Self::AlphaBootstrap => source!("targets/alpha_bootstrap/entry.omg"),
             Self::UefiX64 => source!("targets/uefi_x86_64/entry.omg"),
             Self::MacosArm64 => source!("targets/macos_arm64/entry.omg"),
             Self::MacosX64 => source!("targets/macos_x86_64/entry.omg"),
@@ -140,6 +144,7 @@ impl ProgramEntryPhysicalContractPackage {
 
     pub const fn contract_name(self) -> &'static str {
         match self {
+            Self::AlphaBootstrap => "Alpha bootstrap",
             Self::UefiX64 => "UEFI",
             Self::MacosArm64 => "macOS ARM64",
             Self::MacosX64 => "macOS x86-64",
@@ -353,9 +358,8 @@ impl TargetProfile {
             | Self::Wasm32WasiP2
             | Self::Wasm64Wasi
             | Self::Wasm64Freestanding => TargetPlatformFamily::Wasm,
-            Self::CrossPlatformCli | Self::LocalUnchecked | Self::AlphaBootstrap => {
-                TargetPlatformFamily::CompilerAbstract
-            }
+            Self::AlphaBootstrap => TargetPlatformFamily::Alpha,
+            Self::CrossPlatformCli | Self::LocalUnchecked => TargetPlatformFamily::CompilerAbstract,
         }
     }
 
@@ -559,10 +563,7 @@ impl TargetProfile {
     }
 
     pub fn native_realization(self) -> Option<NativeTarget> {
-        match self {
-            Self::AlphaBootstrap => None,
-            profile => Some(profile.native_target()),
-        }
+        Some(self.native_target())
     }
 
     pub fn layout_target_facts(self) -> Option<layout_plans::LayoutTargetFacts> {
@@ -593,9 +594,7 @@ impl TargetProfile {
             Self::Wasm32WasiP2 => NativeTarget::wasm32_wasi_p2(),
             Self::Wasm64Wasi => NativeTarget::wasm64_wasi(),
             Self::Wasm64Freestanding => NativeTarget::wasm64_freestanding(),
-            Self::AlphaBootstrap => {
-                unreachable!("alpha_bootstrap has no Rust native realization")
-            }
+            Self::AlphaBootstrap => NativeTarget::alpha_bootstrap(),
         }
     }
 
@@ -684,6 +683,15 @@ impl TargetProfile {
                 Some(ProgramEntryPhysicalContractPackage::WindowsArm64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
+            ),
+            Self::AlphaBootstrap => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::alpha_bootstrap::AlphaBootstrapApplication"),
+                Some("targets::alpha_bootstrap::AlphaBootstrapPhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::AlphaBootstrap),
+                Some(ProgramEntryCallingConvention::Alpha),
+                Some(ProgramEntryCallingConvention::Alpha),
             ),
             Self::Wasm32Wasi => (
                 ProgramEntrySchema::HostedApplication,
@@ -864,6 +872,7 @@ pub enum TargetWireIdentityError {
     UnknownArchitecture(u8),
     UnknownObjectFormat(u8),
     LayoutOverflow,
+    InvalidAlphaTarget,
 }
 
 /// The smallest initial-thread stack reserve a Windows executable declares.
@@ -897,6 +906,7 @@ impl NativeTarget {
     /// this native target, or `None` for non-native targets / invalid pairs.
     pub const fn stack_commit_granule_bytes(self) -> Option<u64> {
         match (self.architecture, self.object_format) {
+            (Architecture::Alpha, _) | (_, ObjectFormat::AlphaTape) => None,
             (
                 Architecture::X86_64,
                 ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
@@ -924,6 +934,7 @@ impl NativeTarget {
     /// without adjusting `sp`), and `None` on non-native / mismatched targets.
     pub const fn call_entry_stack_residue_bytes(self) -> Option<u32> {
         match (self.architecture, self.object_format) {
+            (Architecture::Alpha, _) | (_, ObjectFormat::AlphaTape) => None,
             (
                 Architecture::X86_64,
                 ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
@@ -955,6 +966,7 @@ impl NativeTarget {
     /// overflows.
     pub fn loader_stack_supply_bytes(&self, frame_bytes: u64) -> Option<u64> {
         match self.object_format {
+            ObjectFormat::AlphaTape => None,
             ObjectFormat::Coff => frame_bytes
                 .checked_add(LOADER_STACK_HEADROOM_BYTES)?
                 .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)
@@ -974,6 +986,7 @@ impl NativeTarget {
             Architecture::X86_64 => 1,
             Architecture::Wasm32 => 2,
             Architecture::Wasm64 => 3,
+            Architecture::Alpha => 4,
         };
         bytes[1] = match self.object_format {
             ObjectFormat::Elf => 0,
@@ -981,6 +994,7 @@ impl NativeTarget {
             ObjectFormat::Coff => 2,
             ObjectFormat::WasmModule => 3,
             ObjectFormat::WasmComponent => 4,
+            ObjectFormat::AlphaTape => 5,
         };
         crate::codec_bytes::patch_encoded(&mut bytes, 2, (self.pointer_size as u64).to_le_bytes());
         crate::codec_bytes::patch_encoded(
@@ -998,6 +1012,7 @@ impl NativeTarget {
             Architecture::X86_64 => 2,
             Architecture::Wasm32 => 3,
             Architecture::Wasm64 => 4,
+            Architecture::Alpha => 5,
         };
         bytes[1] = match self.object_format {
             ObjectFormat::Elf => 1,
@@ -1005,6 +1020,7 @@ impl NativeTarget {
             ObjectFormat::Coff => 3,
             ObjectFormat::WasmModule => 4,
             ObjectFormat::WasmComponent => 5,
+            ObjectFormat::AlphaTape => 6,
         };
         crate::codec_bytes::patch_encoded(&mut bytes, 2, (self.pointer_size as u64).to_le_bytes());
         crate::codec_bytes::patch_encoded(
@@ -1021,6 +1037,7 @@ impl NativeTarget {
             2 => Architecture::X86_64,
             3 => Architecture::Wasm32,
             4 => Architecture::Wasm64,
+            5 => Architecture::Alpha,
             tag => return Err(TargetWireIdentityError::UnknownArchitecture(tag)),
         };
         let object_format = match encoded[1] {
@@ -1029,6 +1046,7 @@ impl NativeTarget {
             3 => ObjectFormat::Coff,
             4 => ObjectFormat::WasmModule,
             5 => ObjectFormat::WasmComponent,
+            6 => ObjectFormat::AlphaTape,
             tag => return Err(TargetWireIdentityError::UnknownObjectFormat(tag)),
         };
         let pointer_size = usize::try_from(u64::from_le_bytes(
@@ -1039,12 +1057,18 @@ impl NativeTarget {
             encoded[10..18].try_into().expect("a 64-bit pointer field"),
         ))
         .map_err(|_| TargetWireIdentityError::LayoutOverflow)?;
-        Ok(Self {
+        let target = Self {
             architecture,
             object_format,
             pointer_size,
             pointer_alignment,
-        })
+        };
+        if (architecture == Architecture::Alpha || object_format == ObjectFormat::AlphaTape)
+            && target != Self::alpha_bootstrap()
+        {
+            return Err(TargetWireIdentityError::InvalidAlphaTarget);
+        }
+        Ok(target)
     }
 
     pub fn encode_identity(&self, hasher: &mut wire::crypto::blake3::Hasher) {
@@ -1074,13 +1098,9 @@ impl NativeTarget {
                 )
                 .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
             }),
-            Some(target_name) => match TargetProfile::from_omega_target_name(Some(target_name))? {
-                TargetProfile::AlphaBootstrap => Err(Diagnostic::error(format!(
-                    "native realization for target profile `{target_name}` is not implemented"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)),
-                profile => Ok(profile.native_target()),
-            },
+            Some(target_name) => {
+                Ok(TargetProfile::from_omega_target_name(Some(target_name))?.native_target())
+            }
         }
     }
 
@@ -1144,6 +1164,15 @@ impl NativeTarget {
         Self {
             architecture: Architecture::X86_64,
             object_format: ObjectFormat::Coff,
+            pointer_size: 8,
+            pointer_alignment: 8,
+        }
+    }
+
+    pub const fn alpha_bootstrap() -> Self {
+        Self {
+            architecture: Architecture::Alpha,
+            object_format: ObjectFormat::AlphaTape,
             pointer_size: 8,
             pointer_alignment: 8,
         }
@@ -1461,13 +1490,20 @@ mod tests {
         assert_eq!(profile.root_slot_owner_name(), "alpha_bootstrap");
         eq!(profile.identity().as_str() => "omega.target-profile.v1:alpha_bootstrap");
         assert_eq!(profile.build_case_name(), "AlphaBootstrap");
+        assert_eq!(
+            profile.platform_family(),
+            super::TargetPlatformFamily::Alpha
+        );
 
         let slot = profile.program_entry_slot();
         assert_eq!(slot.owner, profile);
         assert_eq!(slot.slot_name, "ProgramEntry");
         assert_eq!(slot.schema, ProgramEntrySchema::HostedApplication);
         assert!(slot.visible_parameters.is_empty());
-        assert_eq!(slot.physical_contract_package, None);
+        assert_eq!(
+            slot.physical_contract_package,
+            Some(ProgramEntryPhysicalContractPackage::AlphaBootstrap)
+        );
         eq!(slot.semantic_arrival_requirement => "ProgramStorageEntry::enter");
         assert_eq!(
             profile
@@ -1478,12 +1514,25 @@ mod tests {
     }
 
     #[test]
-    fn alpha_bootstrap_selection_reports_not_implemented() {
-        let diagnostic = NativeTarget::from_omega_target_name(Some("alpha_bootstrap")).unwrap_err();
+    fn alpha_bootstrap_selects_the_tape_machine() {
+        let target = NativeTarget::from_omega_target_name(Some("alpha_bootstrap")).unwrap();
+        assert_eq!(target, NativeTarget::alpha_bootstrap());
+        assert_eq!(target.architecture, Architecture::Alpha);
+        assert_eq!(target.object_format, ObjectFormat::AlphaTape);
+        assert_eq!(&target.wire_identity_bytes()[..2], &[5, 6]);
         assert_eq!(
-            diagnostic.to_string(),
-            "error: native realization for target profile `alpha_bootstrap` is not implemented"
+            NativeTarget::from_wire_identity_bytes(&target.wire_identity_bytes()).unwrap(),
+            target
         );
+
+        for (field, value) in [(0, 1), (1, 1), (2, 4), (10, 4)] {
+            let mut malformed = target.wire_identity_bytes();
+            malformed[field] = value;
+            assert_eq!(
+                NativeTarget::from_wire_identity_bytes(&malformed),
+                Err(TargetWireIdentityError::InvalidAlphaTarget)
+            );
+        }
 
         for unknown in [
             "alpha",

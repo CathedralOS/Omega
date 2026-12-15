@@ -406,7 +406,8 @@ fn validated_fixed_call(
         calling_conventions::CallingPolicy::MicrosoftX64 => 32,
         _ => 0,
     };
-    if call.policy != expected_policy
+    if expected_policy == calling_conventions::CallingPolicy::Alpha
+        || call.policy != expected_policy
         || call.stack_alignment != 16
         || call.shadow_bytes != expected_shadow
         || call.entry_control != calling_conventions::EntryControl::CallReturn
@@ -427,7 +428,9 @@ const fn fixed_frame_header(
             (None, base, base + 8, base + 16, base + 32)
         }
         target::Architecture::Aarch64 => (Some(0), 16, 24, 32, 48),
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => (None, 0, 8, 16, 32),
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => (None, 0, 8, 16, 32),
     }
 }
 
@@ -462,6 +465,7 @@ fn finalize_fixed_frame(
             )
         }
         target::Architecture::Aarch64
+        | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => (aligned, aligned, u64::from(aligned)),
     };

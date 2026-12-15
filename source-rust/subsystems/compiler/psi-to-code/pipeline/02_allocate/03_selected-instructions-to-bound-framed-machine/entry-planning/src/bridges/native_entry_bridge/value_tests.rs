@@ -423,7 +423,7 @@ fn ordinary_entry_bridge_plans_all_six_hosted_targets_and_refuses_wasm() {
                     "x86-64 sret bridge must reload caller pointer into rax on {target:?}"
                 );
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         }
     }
 

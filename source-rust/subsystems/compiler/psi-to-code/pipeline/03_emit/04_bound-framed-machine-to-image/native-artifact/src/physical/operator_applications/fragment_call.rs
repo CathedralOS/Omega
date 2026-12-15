@@ -44,7 +44,7 @@ pub(super) fn derive(
     let opcode = match target.architecture {
         Architecture::X86_64 => call_offset.checked_sub(1),
         Architecture::Aarch64 => Some(call_offset),
-        Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
     .ok_or("D29 fragment call opcode offset underflow")?;
     let end = call_offset
@@ -183,7 +183,7 @@ fn pure_tail_jump_destination(
             let displacement = ((word << 6) as i32 >> 6) as i64 * 4;
             Some(start as i128 + i128::from(displacement))
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 
@@ -213,8 +213,8 @@ fn decode_destination(
             let displacement = ((word << 6) as i32 >> 6) as i64 * 4;
             Ok(opcode as i128 + i128::from(displacement))
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            Err("WebAssembly does not support native relative call destinations")
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err("target does not support native relative call destinations")
         }
     }
 }

@@ -102,6 +102,7 @@ mod post_allocation;
 #[path = "src/frame_planning/stack_demand/mod.rs"]
 mod stack_demand;
 
+pub use allocation::assign_scalar_homes;
 pub use allocation::{
     AllocationResult, PostAllocationInvariantError, RetainedAllocation,
     verify_frame_layout_disjointness, verify_function_register_homes,
@@ -111,6 +112,9 @@ pub use allocation::{
 pub use instruction_roster::SelectedInstructionRoster;
 pub use post_allocation::{
     OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,
+};
+pub use selected_instruction_analyses::live_ranges::compute::scalar::{
+    ScalarBlock, ScalarInstruction,
 };
 
 use crate::allocation::{

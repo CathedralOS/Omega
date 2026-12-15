@@ -275,7 +275,10 @@ fn a_use_beyond_the_consumer_region_keeps_the_shared_definition() {
         assert_eq!(selected[0].provenance, original[0].provenance);
         let expected = match target.architecture {
             Architecture::X86_64 => WrappingMultiplyI64Immediate { immediate: 4 },
-            Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => original[0].kind,
+            Architecture::Aarch64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => original[0].kind,
         };
         assert_eq!(selected[0].kind, expected);
     }

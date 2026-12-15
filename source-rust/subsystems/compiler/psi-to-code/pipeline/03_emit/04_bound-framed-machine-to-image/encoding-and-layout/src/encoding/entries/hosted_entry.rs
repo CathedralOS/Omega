@@ -1,4 +1,5 @@
 //! Encode hosted entry operations and emit symbolic placement fields.
+use super::adapters::NativeAdapterArch;
 use calling_conventions::MachineRegister as R;
 use machine_code::hosted_entry::{
     EncodedHostedEntry, EntryFixup, EntryFixupKind, EntrySymbol,
@@ -9,11 +10,13 @@ use machine_code::hosted_entry::{
 use physical_recipes::hosted_entry::{
     A64Template, FailureCondition, HostedEntryProgram, Operation, X86Reference, X86Template,
 };
-use target::Architecture;
+
 pub fn encode_hosted_entry<Origin>(
     plan: HostedEntryProgram<Origin>,
 ) -> Result<EncodedHostedEntry, &'static str> {
     let (contract, operations) = plan.into_parts();
+    let architecture = NativeAdapterArch::from_architecture(contract.target.architecture)
+        .map_err(|_| "hosted entry requires x86-64 or AArch64")?;
     let mut bytes = Vec::with_capacity(operations.len() * 8);
     let mut fixups = Vec::new();
     let mut inline_failures = [0usize; 8];
@@ -94,7 +97,7 @@ pub fn encode_hosted_entry<Origin>(
                 bytes.extend(count.to_le_bytes());
             }
             Operation::Failure(condition) => {
-                if contract.target.architecture == Architecture::X86_64 {
+                if architecture == NativeAdapterArch::X86_64 {
                     bytes.extend([
                         0x0f,
                         match condition {
@@ -165,7 +168,7 @@ pub fn encode_hosted_entry<Origin>(
                 ],
             ),
             Operation::Call(destination) => {
-                if contract.target.architecture == Architecture::X86_64 {
+                if architecture == NativeAdapterArch::X86_64 {
                     bytes.push(0xe8);
                     x86_reference(&mut bytes, &mut fixups, destination, 0);
                 } else {
@@ -186,7 +189,7 @@ pub fn encode_hosted_entry<Origin>(
             .iter()
             .chain(overflow_failures.iter())
         {
-            if contract.target.architecture == Architecture::X86_64 {
+            if architecture == NativeAdapterArch::X86_64 {
                 let delta = i32::try_from(target as i128 - offset as i128 - 4)
                     .map_err(|_| "hosted failure branch exceeds rel32")?;
                 bytes[offset..offset + 4].copy_from_slice(&delta.to_le_bytes());

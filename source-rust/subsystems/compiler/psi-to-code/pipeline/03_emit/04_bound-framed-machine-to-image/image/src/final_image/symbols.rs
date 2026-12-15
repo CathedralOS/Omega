@@ -8,21 +8,7 @@ pub fn final_image_symbol_digest(image: &FinalImage) -> FinalImageSymbolDigest {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
         b"omega.final-image-symbol-table.blake3.v1\0",
     );
-    digest.byte(match image.target.architecture {
-        target::Architecture::Aarch64 => 1,
-        target::Architecture::X86_64 => 2,
-        target::Architecture::Wasm32 => 3,
-        target::Architecture::Wasm64 => 4,
-    });
-    digest.byte(match image.target.object_format {
-        target::ObjectFormat::Elf => 1,
-        target::ObjectFormat::MachO => 2,
-        target::ObjectFormat::Coff => 3,
-        target::ObjectFormat::WasmModule => 4,
-        target::ObjectFormat::WasmComponent => 5,
-    });
-    digest.u64(image.target.pointer_size as u64);
-    digest.u64(image.target.pointer_alignment as u64);
+    digest.raw(&image.target.wire_identity_bytes());
     digest_handle(&mut digest, image.symbol_table.entry_symbol);
     digest.u64(image.symbol_table.symbols.len() as u64);
     for (handle, symbol) in image.symbol_table.symbols.iter() {

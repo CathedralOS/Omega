@@ -222,7 +222,7 @@ fn fixture_controls(
                     }
                 }
             }
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
                 unreachable!("native-only frame-application test")
             }
         };

@@ -49,7 +49,9 @@ pub fn instantiate_declaration(
     let byte_count = match physical.model().architecture {
         target::Architecture::Aarch64 => 4,
         target::Architecture::X86_64 => 5,
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return None,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => return None,
     };
     declaration
         .map_alternatives(|alternative| {

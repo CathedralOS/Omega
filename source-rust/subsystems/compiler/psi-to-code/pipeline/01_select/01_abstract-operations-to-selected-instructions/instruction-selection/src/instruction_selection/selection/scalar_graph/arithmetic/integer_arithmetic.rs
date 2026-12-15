@@ -20,7 +20,9 @@ pub(crate) fn bitwise_and_mask_width(mask: u64, architecture: target::Architectu
     let max_width = match architecture {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 31,
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return None,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => return None,
     };
     (1..=max_width).contains(&width).then_some(width)
 }
@@ -36,7 +38,9 @@ pub(crate) fn bitwise_logical_immediate_supported(
             selected_instructions::instructions::aarch64_logical_immediate_encoding(mask).is_some()
         }
         target::Architecture::X86_64 => i32::try_from(mask as i64).is_ok(),
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => false,
     }
 }
 

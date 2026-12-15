@@ -1,0 +1,118 @@
+//! Alpha goes through source publication, retained Psi trust, and normal build output staging.
+use super::project::{omega, stage};
+use std::fs;
+
+#[test]
+fn source_and_trusted_saved_psi_publish_the_same_raw_alpha_tape() {
+    let root = stage(
+        "alpha-tape",
+        &[(
+            "main.omg",
+            r#"
+machine difference(a: u64, b: u64) -> u64 { a -% b }
+machine main() crashes? Trap {
+    transition difference(11u64, 9u64) == 2u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#,
+        )],
+    );
+    let root = root.path();
+    let run = |args: &[&str]| {
+        let result = omega(root, args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    };
+    run(&[
+        "build",
+        "--target",
+        "alpha_bootstrap",
+        "--build-dir",
+        "source",
+        "main.omg",
+    ]);
+    let tape = root.join("source/omega-program.tape");
+    let bytes = fs::read(&tape).unwrap();
+    assert!(!bytes.is_empty());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(tape).unwrap().permissions().mode() & 0o111, 0);
+    }
+    let report = run(&[
+        "--emit-psi",
+        "main.psi",
+        "--target",
+        "alpha_bootstrap",
+        "main.omg",
+    ]);
+    let manifest = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .unwrap();
+    let refused = omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "untrusted",
+            "main.psi",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(!root.join("untrusted/omega-program.tape").exists());
+    run(&[
+        "build",
+        "--target",
+        "alpha_bootstrap",
+        "--trusted-artifact",
+        manifest,
+        "--build-dir",
+        "saved",
+        "main.psi",
+    ]);
+    assert_eq!(
+        fs::read(root.join("saved/omega-program.tape")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn unsupported_alpha_arithmetic_does_not_install_a_partial_tape() {
+    let root = stage(
+        "alpha-refusal",
+        &[(
+            "main.omg",
+            r#"
+machine main() crashes? Trap {
+    mutable value: i8 = 126i8;
+    value = value +| 2i8;
+    transition value == 127i8 { true -> {}, false -> { crash Trap; } }
+}
+"#,
+        )],
+    );
+    let result = omega(
+        root.path(),
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out",
+            "main.omg",
+        ],
+    );
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("saturating"), "{stderr}");
+    assert!(!root.path().join("out/omega-program.tape").exists());
+}

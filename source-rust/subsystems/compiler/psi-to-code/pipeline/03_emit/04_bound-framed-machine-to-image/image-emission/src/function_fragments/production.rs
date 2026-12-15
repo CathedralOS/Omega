@@ -69,6 +69,7 @@ pub fn prepare_object_for_image(
         let linkage = match text.target.architecture {
             target::Architecture::X86_64 => 8,
             target::Architecture::Aarch64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => 0,
         };

@@ -275,7 +275,7 @@ fn a_shared_publication_keeps_target_specific_provider_failures_independent() {
 }
 
 #[test]
-fn a_batch_reports_unavailable_and_unbound_entries_per_target() {
+fn a_batch_emits_alpha_and_linux_while_reporting_an_unbound_windows_entry() {
     let directory = project::stage(
         "different-entry-rows",
         &[
@@ -301,10 +301,15 @@ machine build(builder: @mutable BuildPlan) {
         );
         let text = printed(&result);
         assert_eq!(result.status.code(), Some(1), "{text}");
-        // `windows_x86_64` and `linux_x86_64` share one CPU-feature/address
-        // partition; `alpha_bootstrap` is a distinct partition (#13017).
+        // Linux and Windows share an x86 feature baseline. Alpha has its own
+        // partition even though all three have 64-bit addresses.
         assert_source_publications(&result, 2);
-        assert!(text.contains("no source physical entry contract"), "{text}");
+        assert!(!text.contains("target alpha_bootstrap failed"), "{text}");
+        assert_eq!(
+            out.join("alpha_bootstrap/omega-program.tape").is_file(),
+            mode == "native",
+            "{text}"
+        );
         assert!(text.contains("has no bound required root slot"), "{text}");
         assert!(!text.contains("target linux_x86_64 failed"), "{text}");
         assert_eq!(

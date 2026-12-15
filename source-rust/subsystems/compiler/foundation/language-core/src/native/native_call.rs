@@ -6,6 +6,7 @@ pub enum Architecture {
     X86_64,
     Wasm32,
     Wasm64,
+    Alpha,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub enum ObjectFormat {
     Coff,
     WasmModule,
     WasmComponent,
+    AlphaTape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,10 +40,14 @@ pub enum MachineRegister {
     X86Xmm(u8),
     Aarch64X(u8),
     Aarch64V(u8),
+    Alpha(u8),
 }
 
 impl MachineRegister {
     pub const fn codec_index(self) -> u8 {
+        if let Self::Alpha(index) = self {
+            return index;
+        }
         const BANK_BASE: [u8; 5] = [0, 0, 32, 64, 128];
         const BANK_LANES: [u8; 5] = [1, 16, 16, 32, 32];
         let (class, index) = self.wire_class_index();
@@ -70,6 +76,7 @@ impl MachineRegister {
             Self::X86Xmm(index) => (2, index),
             Self::Aarch64X(index) => (3, index),
             Self::Aarch64V(index) => (4, index),
+            Self::Alpha(index) => (5, index),
         }
     }
 
@@ -93,6 +100,7 @@ impl MachineRegister {
             | Self::X86R15
             | Self::X86Xmm(_) => Architecture::X86_64,
             Self::Aarch64X(_) | Self::Aarch64V(_) => Architecture::Aarch64,
+            Self::Alpha(_) => Architecture::Alpha,
         }
     }
 }
@@ -105,11 +113,16 @@ pub enum NativeCallingConvention {
     DarwinAapcs64,
     WasmCore,
     WasmCanonicalAbi,
+    Alpha,
 }
 
 impl NativeCallingConvention {
     pub const fn for_target(architecture: Architecture, format: ObjectFormat) -> Self {
         match (architecture, format) {
+            (Architecture::Alpha, ObjectFormat::AlphaTape) => Self::Alpha,
+            (Architecture::Alpha, _) | (_, ObjectFormat::AlphaTape) => {
+                panic!("invalid Alpha target")
+            }
             (Architecture::X86_64, ObjectFormat::Coff) => Self::MicrosoftX64,
             (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::MachO) => Self::SystemVAMD64,
             (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => Self::Aapcs64,
@@ -135,6 +148,7 @@ impl NativeCallingConvention {
     pub const fn integer_result_registers(self) -> &'static [MachineRegister] {
         use MachineRegister::*;
         match self {
+            Self::Alpha => &[Alpha(0)],
             Self::MicrosoftX64 => &[X86Rax],
             Self::SystemVAMD64 => &[X86Rax, X86Rdx],
             Self::Aapcs64 | Self::DarwinAapcs64 => &[Aarch64X(0), Aarch64X(1)],
@@ -148,6 +162,7 @@ pub fn target_platform(name: &str) -> Option<(Architecture, ObjectFormat)> {
     use Architecture::*;
     use ObjectFormat::*;
     Some(match name {
+        "alpha_bootstrap" => (Alpha, AlphaTape),
         "linux_x86_64" => (X86_64, Elf),
         "linux_arm64" => (Aarch64, Elf),
         "macos_x86_64" => (X86_64, MachO),

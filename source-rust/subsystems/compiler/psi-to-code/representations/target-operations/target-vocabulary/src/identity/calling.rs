@@ -40,6 +40,7 @@ pub fn encode_call_plan(bytes: &mut Vec<u8>, plan: &CallPlan) {
         CallingPolicy::Wasm32Core => 7,
         CallingPolicy::Wasm64Core => 8,
         CallingPolicy::WasmCanonicalAbi => 9,
+        CallingPolicy::Alpha => 10,
     });
     encode_len(bytes, plan.parameters.len());
     for placement in &plan.parameters {

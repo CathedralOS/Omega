@@ -53,7 +53,9 @@ fn prepared_constraints_share_rows_and_keep_the_receiving_identity() {
                 )
                 .unwrap(),
             ),
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => unreachable!(),
+            target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha => unreachable!(),
         };
         assert!(std::ptr::eq(
             prepared.catalog(),
@@ -161,7 +163,7 @@ fn prepared_constraints_do_not_bypass_supplied_row_validation() {
             target::Architecture::Aarch64 => assert_eq!(error,
                 TargetRegisterEnvironmentValidationError::Aarch64(
                     target_aarch64::Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(call))),
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => unreachable!(),
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 | target::Architecture::Alpha => unreachable!(),
         }
     }
 }
@@ -191,7 +193,9 @@ fn validate_target_register_environment_join(
             target_aarch64::validate_aarch64_register_constraint_catalog(constraints, physical)
                 .map_err(TargetRegisterEnvironmentValidationError::Aarch64)?
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+        target::Architecture::Wasm32
+        | target::Architecture::Wasm64
+        | target::Architecture::Alpha => {
             return Err(
                 TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi,
             );

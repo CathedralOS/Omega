@@ -401,7 +401,7 @@ pub fn validate_row(
                         isa_aarch64::AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET,
                     ),
                 },
-                Architecture::Wasm32 | Architecture::Wasm64 => {
+                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                     return Err(Error::ArtifactMismatch);
                 }
             };
@@ -669,7 +669,9 @@ fn validate_baseline_encoded(
                 footprint
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 
@@ -890,7 +892,9 @@ fn validate_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                return Err(Error::ArtifactMismatch);
+            }
         };
         all_external_operands_resolve(machine, &effects)?;
         if bytes != expected_bytes || !retained_matches_effects(machine, footprint, &effects) {
@@ -989,7 +993,9 @@ fn validate_scalar_call(
                 validated.effects(),
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 
@@ -1045,7 +1051,9 @@ fn validate_normalized_foreign_call(
                 bytes.len(),
                 retained
             ),
-            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Err(Error::ArtifactMismatch)
+            }
         };
     }
     if let Some(binding) = record.call.binding.system_call() {
@@ -1090,7 +1098,9 @@ fn validate_normalized_foreign_call(
                 bytes.len(),
                 footprint
             ),
-            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Err(Error::ArtifactMismatch)
+            }
         };
     }
     let SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup } = &row.state else {
@@ -1206,7 +1216,9 @@ fn validate_normalized_foreign_call(
                 validated.effects(),
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 

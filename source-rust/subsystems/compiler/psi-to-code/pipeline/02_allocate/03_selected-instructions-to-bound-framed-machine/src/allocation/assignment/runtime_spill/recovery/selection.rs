@@ -1609,7 +1609,9 @@ fn rematerializable_kind(
             let cheap = match architecture {
                 target::Architecture::X86_64 => is_cheap_x86_64_immediate(bits),
                 target::Architecture::Aarch64 => is_single_halfword_immediate(bits),
-                target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+                target::Architecture::Alpha
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64 => false,
             };
             if cheap {
                 Some(RematerializableKind::CheapImmediate)

@@ -375,6 +375,7 @@ pub(crate) fn verify_spill_constraints<'source>(
         let x86_alignment_is_one = match environment.target().architecture {
             target::Architecture::X86_64 => descriptor.alignment <= abi_stack_alignment_bytes,
             target::Architecture::Aarch64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => false,
         };

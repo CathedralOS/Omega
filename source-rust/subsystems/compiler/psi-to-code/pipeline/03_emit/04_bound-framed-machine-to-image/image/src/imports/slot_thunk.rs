@@ -26,7 +26,7 @@ impl SlotThunkIsa {
         match architecture {
             Architecture::X86_64 => Some(Self::X86_64),
             Architecture::Aarch64 => Some(Self::Aarch64),
-            Architecture::Wasm32 | Architecture::Wasm64 => None,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
         }
     }
 

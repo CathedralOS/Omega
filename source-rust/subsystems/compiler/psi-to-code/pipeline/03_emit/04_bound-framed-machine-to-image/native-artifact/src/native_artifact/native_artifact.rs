@@ -23,6 +23,7 @@ use terminal_authority_receipts::{
 };
 use terminal_psi::{TerminalIdentityTable, TerminalModule};
 
+mod alpha;
 mod dynamic_elf;
 mod identity;
 mod mixed_structural_scalar;
@@ -30,6 +31,8 @@ pub(crate) mod provider_execution;
 #[cfg(test)]
 mod tests;
 mod wasm;
+
+pub use alpha::{AlphaTape, AlphaTapeIdentity};
 
 pub use crate::physical::NativePhysicalEvidenceDerivation;
 use crate::physical::{
@@ -197,6 +200,7 @@ pub enum RequestedNativeArtifact {
     Direct(NativeArtifact),
     DynamicElf(DynamicElfNativeArtifact),
     Wasm(WasmNativeArtifact),
+    Alpha(AlphaTape),
 }
 
 /// The emitted image paired with runtime provisions for the same program and components.
@@ -206,6 +210,13 @@ pub struct FinishedNativeImage {
 }
 
 impl FinishedNativeImage {
+    pub fn from_alpha(tape: AlphaTape, runtime: Option<crate::TerminalRuntimeProvisions>) -> Self {
+        Self {
+            artifact: RequestedNativeArtifact::Alpha(tape),
+            runtime,
+        }
+    }
+
     pub fn from_wasm(
         artifact: WasmNativeArtifact,
         runtime: Option<crate::TerminalRuntimeProvisions>,
@@ -234,6 +245,7 @@ impl FinishedNativeImage {
                 artifact.image().output().bytes.len() as u64
             }
             RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes().len() as u64,
+            RequestedNativeArtifact::Alpha(tape) => tape.bytes().len() as u64,
         }
     }
 

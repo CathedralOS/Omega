@@ -35,7 +35,7 @@ fn selected_keys_match_machine_effect_catalog_on_every_supported_target() {
                 target_aarch64::aarch64_machine_effect_catalog(target, environment.constraints())
                     .unwrap()
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
         };
         assert_eq!(
             environment.selected_keys(),
@@ -94,7 +94,7 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
                     AARCH64_ADD_I64_IMMEDIATE,
                     AARCH64_SUBTRACT_I64,
                 ),
-                Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
             };
         assert_eq!(environment.selected_keys().copy_i64, expected_copy);
         assert_eq!(environment.selected_keys().add_i64, expected_add);
@@ -188,7 +188,7 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
         let load = match target.architecture {
             Architecture::X86_64 => X86_64_LOAD64,
             Architecture::Aarch64 => target_aarch64::AARCH64_LOAD64,
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
         };
         assert_eq!(environment.selected_keys().load64, Some(load));
         assert_eq!(environment.allocation_constraint_keys().load64, Some(load));
@@ -196,7 +196,7 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
         let indexed_load = match target.architecture {
             Architecture::X86_64 => target_x86_64::X86_64_LOAD8_INDEXED,
             Architecture::Aarch64 => target_aarch64::AARCH64_LOAD8_INDEXED,
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
         };
         eq!(environment.selected_keys().load8_indexed => Some(indexed_load));
         eq!(environment.allocation_constraint_keys().load8_indexed => Some(indexed_load));
@@ -208,7 +208,9 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
                 match target.architecture {
                     Architecture::X86_64 => target_x86_64::X86_64_STORE,
                     Architecture::Aarch64 => target_aarch64::AARCH64_STORE,
-                    Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                    Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+                        unreachable!()
+                    }
                 },
                 2,
             ),
@@ -218,7 +220,9 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
                 match target.architecture {
                     Architecture::X86_64 => target_x86_64::X86_64_ADDRESS_OFFSET,
                     Architecture::Aarch64 => target_aarch64::AARCH64_ADDRESS_OFFSET,
-                    Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                    Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+                        unreachable!()
+                    }
                 },
                 2,
             ),
@@ -228,7 +232,9 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
                 match target.architecture {
                     Architecture::X86_64 => X86_64_STORE64,
                     Architecture::Aarch64 => target_aarch64::AARCH64_STORE64,
-                    Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                    Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+                        unreachable!()
+                    }
                 },
                 2,
             ),
@@ -238,7 +244,9 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
                 match target.architecture {
                     Architecture::X86_64 => X86_64_FRAME_ADDRESS,
                     Architecture::Aarch64 => target_aarch64::AARCH64_FRAME_ADDRESS,
-                    Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                    Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+                        unreachable!()
+                    }
                 },
                 1,
             ),

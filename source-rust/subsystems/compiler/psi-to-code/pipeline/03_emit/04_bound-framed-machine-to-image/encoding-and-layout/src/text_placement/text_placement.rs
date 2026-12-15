@@ -51,7 +51,7 @@ pub(super) fn padded_function_byte_count(
                 .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)
         }
         Architecture::Aarch64 => Ok(byte_count),
-        Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)
         }
     }
@@ -348,7 +348,7 @@ fn pure_tail_call_trampoline_target(
                 && fixup.patch_function_offset == 1
                 && fixup.reference_function_offset == 5
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => false,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => false,
     };
     valid_encoding.then_some(target)
 }

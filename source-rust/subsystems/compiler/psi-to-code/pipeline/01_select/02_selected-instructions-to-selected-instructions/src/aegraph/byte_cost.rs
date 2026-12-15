@@ -41,7 +41,7 @@ pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstructio
     let (target, names) = match arch {
         Architecture::X86_64 => (NativeTarget::linux_x64(), ["rax", "rcx", "rdx", "rbx"]),
         Architecture::Aarch64 => (NativeTarget::linux_arm64(), ["x0", "x1", "x2", "x3"]),
-        Architecture::Wasm32 | Architecture::Wasm64 => return None,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => return None,
     };
     let environment = baseline_target_register_environment(target).ok()?;
     let physical = environment.physical();
@@ -71,7 +71,7 @@ pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstructio
         let vector_names = match arch {
             Architecture::X86_64 => ["xmm0", "xmm1", "xmm2", "xmm3"],
             Architecture::Aarch64 => ["q0", "q1", "q2", "q3"],
-            Architecture::Wasm32 | Architecture::Wasm64 => return None,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => return None,
         };
         let class = physical.model().class(operand.class)?;
         let view = [names[slot], vector_names[slot]]
@@ -110,7 +110,7 @@ pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstructio
                 .bytes()
                 .len()
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return None,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => return None,
     };
     u32::try_from(length).ok()
 }
@@ -292,6 +292,7 @@ mod tests {
     fn unsupported_bindings_have_no_byte_count() {
         let target = NativeTarget::linux_x64();
         let mut product = selected(target, ENode::Mul(EClassId(0), EClassId(1)));
+        assert_eq!(encoded_bytes(Architecture::Alpha, &product), None);
         assert_eq!(encoded_bytes(Architecture::Wasm32, &product), None);
         product.operands[2].tied_to = Some(0);
         assert_eq!(encoded_bytes(target.architecture, &product), None);

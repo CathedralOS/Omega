@@ -166,6 +166,7 @@ pub fn encode_register(bytes: &mut Vec<u8>, register: MachineRegister) {
         MachineRegister::X86Xmm(index) => (16, index),
         MachineRegister::Aarch64X(index) => (17, index),
         MachineRegister::Aarch64V(index) => (18, index),
+        MachineRegister::Alpha(index) => (19, index),
     };
     bytes.push(tag);
     bytes.push(payload);

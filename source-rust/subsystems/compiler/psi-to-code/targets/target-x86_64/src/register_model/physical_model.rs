@@ -184,7 +184,8 @@ pub fn x86_64_fixed_register_view(
         }
         MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
-        | MachineRegister::Aarch64V(_) => {
+        | MachineRegister::Aarch64V(_)
+        | MachineRegister::Alpha(_) => {
             return None;
         }
     };

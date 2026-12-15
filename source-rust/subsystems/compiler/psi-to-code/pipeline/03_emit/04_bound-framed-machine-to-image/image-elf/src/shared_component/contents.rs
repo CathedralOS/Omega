@@ -480,8 +480,8 @@ fn emit_shared_entries(
     let relative_kind = match image.target.architecture {
         Architecture::X86_64 => 8u64,
         Architecture::Aarch64 => 1027u64,
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err(invalid("ELF shared component cannot target WebAssembly"));
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(invalid("ELF shared components require x86-64 or AArch64"));
         }
     };
     for (index, reloc) in data_relatives.iter().enumerate() {
@@ -512,8 +512,8 @@ fn emit_shared_entries(
     let jump_slot_kind = match image.target.architecture {
         Architecture::X86_64 => 7u64,
         Architecture::Aarch64 => 1026u64,
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err(invalid("ELF shared component cannot target WebAssembly"));
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(invalid("ELF shared components require x86-64 or AArch64"));
         }
     };
     for (index, binding) in tables.bindings.iter().enumerate() {
@@ -769,8 +769,8 @@ fn emit_procedure(
                 put32(bytes, index * 4, instruction);
             }
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err(invalid("ELF shared component cannot target WebAssembly"));
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(invalid("ELF shared components require x86-64 or AArch64"));
         }
     }
     Ok(())

@@ -13,7 +13,7 @@ use target::ProgramEntryPhysicalContractPackage as ContractPackage;
 static EMBEDDED_TARGET_CONTRACT_TREE: OnceLock<Result<Arc<CapturedSourceTree>, String>> =
     OnceLock::new();
 
-const ALL_CONTRACT_PACKAGES: [ContractPackage; 12] = [
+const ALL_CONTRACT_PACKAGES: [ContractPackage; 13] = [
     ContractPackage::UefiX64,
     ContractPackage::MacosArm64,
     ContractPackage::MacosX64,
@@ -26,6 +26,7 @@ const ALL_CONTRACT_PACKAGES: [ContractPackage; 12] = [
     ContractPackage::Wasm32WasiP2,
     ContractPackage::Wasm64Wasi,
     ContractPackage::Wasm64Freestanding,
+    ContractPackage::AlphaBootstrap,
 ];
 
 macro_rules! embedded_contract_file {
@@ -99,6 +100,11 @@ const WASM64_FREESTANDING_CLOSURE: &[(&str, &[u8])] = &[
     ENTRY_SHAPES_SOURCE,
     embedded_contract_file!("targets/wasm64_freestanding/entry.omg"),
 ];
+const ALPHA_BOOTSTRAP_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/alpha_bootstrap/entry.omg"),
+];
 const UEFI_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     embedded_contract_file!("targets/windows_x86_64/calling.omg"),
@@ -126,6 +132,7 @@ pub(super) const fn contract_closure_sources(
         ContractPackage::Wasm32WasiP2 => WASM32_WASI_P2_CLOSURE,
         ContractPackage::Wasm64Wasi => WASM64_WASI_CLOSURE,
         ContractPackage::Wasm64Freestanding => WASM64_FREESTANDING_CLOSURE,
+        ContractPackage::AlphaBootstrap => ALPHA_BOOTSTRAP_CLOSURE,
     }
 }
 
@@ -188,6 +195,7 @@ const fn contract_bit(contract: ContractPackage) -> u16 {
         ContractPackage::Wasm32WasiP2 => 9,
         ContractPackage::Wasm64Wasi => 10,
         ContractPackage::Wasm64Freestanding => 11,
+        ContractPackage::AlphaBootstrap => 12,
     }
 }
 

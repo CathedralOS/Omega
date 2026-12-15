@@ -1392,7 +1392,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 #[test]
-fn wasm_targets_bind_program_entry_and_partition_mixed_width_check_targets() {
+fn bound_program_entries_partition_mixed_width_check_targets() {
     configure_library();
     let check_partition = |name: &str,
                            bound_targets: &[(&str, TargetProfile)],
@@ -1455,11 +1455,12 @@ fn wasm_targets_bind_program_entry_and_partition_mixed_width_check_targets() {
 
     // Mixed 32-bit + 64-bit targets partition cleanly by pointer width.
     check_partition(
-        "wasm_mixed_32_64",
+        "mixed_32_64",
         &[
             ("wasm32_wasi", TargetProfile::Wasm32Wasi),
             ("wasm64_wasi", TargetProfile::Wasm64Wasi),
             ("wasm64_freestanding", TargetProfile::Wasm64Freestanding),
+            ("alpha_bootstrap", TargetProfile::AlphaBootstrap),
             ("linux_x86_64", TargetProfile::LinuxX64),
         ],
         false,

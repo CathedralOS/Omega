@@ -471,6 +471,7 @@ pub(crate) fn encode_physical(
             PackageReviewBoundaryCallingPolicy::Wasm32Core => "wasm32_core",
             PackageReviewBoundaryCallingPolicy::Wasm64Core => "wasm64_core",
             PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi => "wasm_canonical_abi",
+            PackageReviewBoundaryCallingPolicy::Alpha => "alpha",
         };
         encoder.tag(name, calling_policy_tag(physical.policy()));
         Ok(())
@@ -516,6 +517,7 @@ pub(in crate::encoding::encode::values) fn encode_state(
             }
             PackagePolicyMachineRegime::Wasm32Linear => encoder.tag("wasm32_linear", 2),
             PackagePolicyMachineRegime::Wasm64Linear => encoder.tag("wasm64_linear", 3),
+            PackagePolicyMachineRegime::Alpha => encoder.tag("alpha", 4),
         };
         Ok(())
     })?;

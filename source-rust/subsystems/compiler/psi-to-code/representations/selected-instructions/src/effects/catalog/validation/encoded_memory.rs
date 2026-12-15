@@ -100,7 +100,9 @@ pub(super) fn validate_encoded_memory_and_stack(
                     MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. }
                 ),
                 target::Architecture::Aarch64 => stack == MachineEncodedStackEffect::UnchangedV1,
-                target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+                target::Architecture::Alpha
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64 => false,
             } => {}
         (
             MachineEncodedMemoryEffect::ReadTableFieldV1 {
@@ -121,7 +123,9 @@ pub(super) fn validate_encoded_memory_and_stack(
                     MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. }
                 ),
                 target::Architecture::Aarch64 => stack == MachineEncodedStackEffect::UnchangedV1,
-                target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+                target::Architecture::Alpha
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64 => false,
             }
             && encoded.control == MachineEncodedControlEffect::IndirectExternalCallV1
             && encoded.external_operand_reads.contains(&pointer_operand) => {}

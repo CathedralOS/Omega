@@ -191,6 +191,7 @@ pub enum PackagePolicyMachineRegime {
     Aarch64A64 { exception_level: u8 },
     Wasm32Linear,
     Wasm64Linear,
+    Alpha,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

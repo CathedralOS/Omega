@@ -184,6 +184,9 @@ pub fn plan_import_program(
             }
             (ObjectFormat::Elf, Architecture::X86_64) => ImportRecipe::X86Elf,
             (ObjectFormat::Elf, Architecture::Aarch64) => ImportRecipe::Aarch64Elf,
+            (ObjectFormat::AlphaTape, _) | (_, Architecture::Alpha) => {
+                return Err("Alpha tapes do not use native import recipes");
+            }
             (ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _)
             | (_, Architecture::Wasm32 | Architecture::Wasm64) => {
                 return Err("WebAssembly target imports do not use native import recipes");

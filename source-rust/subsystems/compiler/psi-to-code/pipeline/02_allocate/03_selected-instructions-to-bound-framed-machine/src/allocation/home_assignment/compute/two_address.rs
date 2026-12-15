@@ -55,7 +55,9 @@ impl PreparedTwoAddressPreferences {
     ) -> Self {
         if matches!(
             architecture,
-            target::Architecture::Wasm32 | target::Architecture::Wasm64
+            target::Architecture::Alpha
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64
         ) {
             return Self::empty();
         }
@@ -210,7 +212,9 @@ impl PreparedTwoAddressPreferences {
                         }
                         _ => {}
                     },
-                    target::Architecture::Wasm32 | target::Architecture::Wasm64 => {}
+                    target::Architecture::Alpha
+                    | target::Architecture::Wasm32
+                    | target::Architecture::Wasm64 => {}
                 }
             }
         }

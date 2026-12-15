@@ -460,6 +460,7 @@ pub enum CallingPolicy {
     Wasm32Core,
     Wasm64Core,
     WasmCanonicalAbi,
+    Alpha,
 }
 
 impl CallingPolicy {
@@ -477,6 +478,7 @@ impl CallingPolicy {
 
     pub const fn callback_field_scratch(self) -> MachineRegister {
         match self.architecture() {
+            Architecture::Alpha => MachineRegister::Alpha(3),
             Architecture::X86_64 => MachineRegister::X86R11,
             Architecture::Aarch64 => MachineRegister::Aarch64X(16),
             Architecture::Wasm32 | Architecture::Wasm64 => {
@@ -487,6 +489,11 @@ impl CallingPolicy {
 
     pub const fn callback_fragment_scratch(self) -> &'static [MachineRegister] {
         match self.architecture() {
+            Architecture::Alpha => &[
+                MachineRegister::Alpha(3),
+                MachineRegister::Alpha(4),
+                MachineRegister::Alpha(5),
+            ],
             Architecture::X86_64 => &[
                 MachineRegister::X86R11,
                 MachineRegister::X86R10,
@@ -511,6 +518,7 @@ impl CallingPolicy {
             }
             Self::Wasm32Core | Self::WasmCanonicalAbi => Architecture::Wasm32,
             Self::Wasm64Core => Architecture::Wasm64,
+            Self::Alpha => Architecture::Alpha,
         }
     }
 
@@ -518,6 +526,7 @@ impl CallingPolicy {
         convention: target::ProgramEntryCallingConvention,
     ) -> Self {
         match convention {
+            target::ProgramEntryCallingConvention::Alpha => Self::Alpha,
             target::ProgramEntryCallingConvention::MicrosoftX64 => Self::MicrosoftX64,
             target::ProgramEntryCallingConvention::Aapcs64 => Self::Aapcs64,
             target::ProgramEntryCallingConvention::SystemVAMD64 => Self::SystemVAMD64,
@@ -531,6 +540,7 @@ impl CallingPolicy {
         convention: target::ProgramEntryCallingConvention,
     ) -> bool {
         match convention {
+            target::ProgramEntryCallingConvention::Alpha => matches!(self, Self::Alpha),
             target::ProgramEntryCallingConvention::MicrosoftX64 => {
                 matches!(self, Self::MicrosoftX64)
             }
@@ -550,6 +560,7 @@ impl CallingPolicy {
     pub const fn native_for_target(target: target::NativeTarget) -> Self {
         use language_core::native_call::NativeCallingConvention as Native;
         match Native::for_target(target.architecture, target.object_format) {
+            Native::Alpha => Self::Alpha,
             Native::MicrosoftX64 => Self::MicrosoftX64,
             Native::SystemVAMD64 => Self::SystemVAMD64,
             Native::Aapcs64 => Self::Aapcs64,
@@ -672,6 +683,12 @@ impl CallingPolicy {
             MachineRegister::Aarch64X(8),
         ];
         match self {
+            Self::Alpha => RegisterSet(
+                (0..=255)
+                    .filter(|r| *r != 1 && *r != 2)
+                    .map(MachineRegister::Alpha)
+                    .collect(),
+            ),
             Self::MicrosoftX64 => RegisterSet(MICROSOFT_X64.to_vec()),
             Self::SystemVAMD64 => RegisterSet(SYSTEM_V_AMD64.to_vec()),
             Self::Aapcs64 | Self::DarwinAapcs64 => RegisterSet(AAPCS64.to_vec()),
@@ -788,6 +805,7 @@ pub enum MachineRegime {
     Aarch64A64 { exception_level: u8 },
     Wasm32Linear,
     Wasm64Linear,
+    Alpha,
 }
 
 impl MachineRegime {
@@ -797,6 +815,7 @@ impl MachineRegime {
             Self::Aarch64A64 { .. } => Architecture::Aarch64,
             Self::Wasm32Linear => Architecture::Wasm32,
             Self::Wasm64Linear => Architecture::Wasm64,
+            Self::Alpha => Architecture::Alpha,
         }
     }
 }
@@ -849,6 +868,7 @@ pub fn encode_state_plan_identity(bytes: &mut Vec<u8>, state: &StatePlan) {
         }
         MachineRegime::Wasm32Linear => bytes.push(3),
         MachineRegime::Wasm64Linear => bytes.push(4),
+        MachineRegime::Alpha => bytes.push(5),
     }
     for set in [
         state.interrupted_state,
@@ -918,7 +938,8 @@ pub const fn is_vector_register(register: MachineRegister) -> bool {
         | MachineRegister::X86R13
         | MachineRegister::X86R14
         | MachineRegister::X86R15
-        | MachineRegister::Aarch64X(_) => false,
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Alpha(_) => false,
     }
 }
 
@@ -958,7 +979,7 @@ pub const fn entry_bridge_scratch_candidates(
             MachineRegister::X86R8,
             MachineRegister::X86R9,
         ]),
-        Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => None,
     }
 }
 
@@ -967,7 +988,10 @@ pub const fn entry_bridge_scratch_candidates(
 pub const fn requires_distinct_address_scratch(architecture: Architecture) -> bool {
     match architecture {
         Architecture::Aarch64 => true,
-        Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => false,
+        Architecture::X86_64
+        | Architecture::Wasm32
+        | Architecture::Wasm64
+        | Architecture::Alpha => false,
     }
 }
 
@@ -976,7 +1000,10 @@ pub const fn requires_distinct_address_scratch(architecture: Architecture) -> bo
 pub const fn link_register(architecture: Architecture) -> Option<MachineRegister> {
     match architecture {
         Architecture::Aarch64 => Some(MachineRegister::Aarch64X(30)),
-        Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::X86_64
+        | Architecture::Wasm32
+        | Architecture::Wasm64
+        | Architecture::Alpha => None,
     }
 }
 
@@ -989,7 +1016,10 @@ pub const fn indirect_result_return_register(
 ) -> Option<MachineRegister> {
     match architecture {
         Architecture::X86_64 => Some(MachineRegister::X86Rax),
-        Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Aarch64
+        | Architecture::Wasm32
+        | Architecture::Wasm64
+        | Architecture::Alpha => None,
     }
 }
 
@@ -1051,7 +1081,7 @@ pub const fn adapter_register_view_name(
                 Some(AARCH64_D[number as usize])
             }
         }
-        MachineRegister::Aarch64V(_) => None,
+        MachineRegister::Aarch64V(_) | MachineRegister::Alpha(_) => None,
     }
 }
 

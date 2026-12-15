@@ -106,7 +106,7 @@ const fn row(
     }
 }
 
-const ARRIVALS: [PhysicalArrival; 12] = [
+const ARRIVALS: [PhysicalArrival; 13] = [
     row(
         Convention::MicrosoftX64,
         CallingPolicy::MicrosoftX64,
@@ -203,6 +203,14 @@ const ARRIVALS: [PhysicalArrival; 12] = [
         Some(ordinary_arrival),
         None,
     ),
+    row(
+        Convention::Alpha,
+        CallingPolicy::Alpha,
+        &[],
+        None,
+        Some(alpha_arrival),
+        None,
+    ),
 ];
 
 pub const fn physical_arrival(package: Package) -> &'static PhysicalArrival {
@@ -219,6 +227,7 @@ pub const fn physical_arrival(package: Package) -> &'static PhysicalArrival {
         Package::Wasm32WasiP2 => 9,
         Package::Wasm64Wasi => 10,
         Package::Wasm64Freestanding => 11,
+        Package::AlphaBootstrap => 12,
     };
     &ARRIVALS[index]
 }
@@ -229,6 +238,14 @@ fn ordinary_arrival(
 ) -> ValidatedBoundaryEntryPlan {
     evaluate_ordinary_boundary_entry_plan(policy, signature)
         .expect("the closed target-authored physical entry plan must remain valid")
+}
+
+fn alpha_arrival(policy: CallingPolicy, signature: &CallSignature) -> ValidatedBoundaryEntryPlan {
+    // The initial tape entry has no caller whose registers could be clobbered.
+    let mut entry = ordinary_arrival(policy, signature).plan().clone();
+    entry.call.ordinary_clobbers = Default::default();
+    validate_boundary_entry_plan(entry, signature)
+        .expect("the target-authored Alpha entry plan must remain valid")
 }
 
 fn linux_x86_64_arrival(

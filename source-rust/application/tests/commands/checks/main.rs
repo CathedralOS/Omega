@@ -3,6 +3,7 @@ mod project;
 #[path = "../../support/mod.rs"]
 mod support;
 
+mod alpha_bootstrap;
 mod hosted_source_checks;
 mod spec_required_refusals;
 mod target_check;

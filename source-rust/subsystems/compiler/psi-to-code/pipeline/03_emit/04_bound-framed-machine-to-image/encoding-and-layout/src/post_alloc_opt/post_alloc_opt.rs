@@ -558,7 +558,7 @@ fn is_region_eligible(
     match architecture {
         Architecture::Aarch64 => row.bytes.len() == 4,
         Architecture::X86_64 => !row.bytes.is_empty(),
-        Architecture::Wasm32 | Architecture::Wasm64 => false,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => false,
     }
 }
 

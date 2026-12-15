@@ -1,4 +1,6 @@
 //! Register machines select instructions and assign homes before emission.
+mod allocation;
+mod alpha;
 pub(crate) mod compile_body;
 
 use super::observations::{NativePipelineObservation, NativePipelineStage};
@@ -30,6 +32,27 @@ pub(super) fn produce(
             }
             eprintln!("DAGPSICHUNK1 {index} {hex}");
         }
+    }
+    if planning.admission.providers.target().architecture == target::Architecture::Alpha {
+        if cohort.is_some()
+            || !components.products.is_empty()
+            || !matches!(
+                image_request,
+                target::ExecutableImageEmissionRequest::Direct { .. }
+            )
+        {
+            return Err(vec![Diagnostic::error(
+                "Alpha requires a single executable without linked components",
+            )]);
+        }
+        let result = alpha::produce(
+            artifact,
+            realization,
+            planning.admission.providers.selected_provider_plans,
+            &observation,
+        )?;
+        observation.complete();
+        return Ok(result);
     }
     if let Some((cohort_entries, on_image)) = cohort {
         let (mut image, hosted_entries) = image::prepare_cohort_program_image(

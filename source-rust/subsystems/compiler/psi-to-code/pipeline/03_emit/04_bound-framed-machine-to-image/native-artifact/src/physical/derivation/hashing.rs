@@ -458,6 +458,10 @@ fn hash_machine_register(
             digest.byte(19);
             digest.byte(index);
         }
+        MachineRegister::Alpha(index) => {
+            digest.byte(20);
+            digest.byte(index);
+        }
     }
 }
 

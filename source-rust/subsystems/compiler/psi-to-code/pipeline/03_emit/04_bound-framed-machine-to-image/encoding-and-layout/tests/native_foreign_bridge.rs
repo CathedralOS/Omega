@@ -162,7 +162,7 @@ fn append_encoded_call(
     let (call_start, call_size, mnemonic) = match target.architecture {
         Architecture::X86_64 => (call_field - 1, 5, "call"),
         Architecture::Aarch64 => (call_field, 4, "bl"),
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
     };
     if use_msvc_toolchain() && target.architecture == Architecture::X86_64 {
         if !assembly.contains(&format!("PUBLIC {symbol}\n")) {
@@ -464,7 +464,7 @@ fn returning_job_bridge_plans_and_encodes_on_all_six_hosted_targets() {
                 assert_eq!(&bytes[call_field..call_field + 4], &[0, 0, 0, 0]);
                 assert_eq!(bridge.frame_bytes() % 16, 8);
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         }
     }
 }

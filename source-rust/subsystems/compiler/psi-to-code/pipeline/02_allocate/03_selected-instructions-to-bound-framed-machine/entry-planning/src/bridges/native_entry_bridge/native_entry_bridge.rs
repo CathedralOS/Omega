@@ -138,7 +138,7 @@ fn select_entry_protocol(request: &NativeEntryBridgeRequest) -> Result<EntryProt
         (Architecture::Aarch64, EntryControl::InterruptReturn)
         | (Architecture::X86_64 | Architecture::Aarch64, EntryControl::SupervisorCall { .. })
         | (
-            Architecture::Wasm32 | Architecture::Wasm64,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64,
             EntryControl::CallReturn
             | EntryControl::InterruptReturn
             | EntryControl::SupervisorCall { .. },
@@ -480,7 +480,7 @@ pub fn plan_native_entry_bridge(
     let model = match request.target.architecture {
         Architecture::Aarch64 => target_aarch64::validated_aarch64_physical_register_model(),
         Architecture::X86_64 => target_x86_64::validated_x86_64_physical_register_model(),
-        Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(Error::UnsupportedValueTransport);
         }
     };

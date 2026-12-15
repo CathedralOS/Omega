@@ -76,7 +76,7 @@ fn named_view<'m>(
         .view_named(match target.architecture {
             Architecture::X86_64 => x86_64,
             Architecture::Aarch64 => aarch64,
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
         })
         .expect(missing)
 }
@@ -179,7 +179,7 @@ fn convention_for(
     let convention = match case.target.architecture {
         Architecture::X86_64 => x86_64_preservation_convention_for_target(model, case.target),
         Architecture::Aarch64 => aarch64_preservation_convention_for_target(model, case.target),
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
     }
     .expect("the supported target selects one preservation convention");
     assert_eq!(convention.name, case.convention);
@@ -214,7 +214,7 @@ fn validated_effects(
             aarch64_machine_effect_catalog(case.target, constraints).unwrap(),
         )
         .expect("the produced effect catalog must validate for the target ABI"),
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
     }
 }
 
@@ -225,7 +225,7 @@ fn produced_effects(
     match case.target.architecture {
         Architecture::X86_64 => x86_64_machine_effect_catalog(case.target, constraints).unwrap(),
         Architecture::Aarch64 => aarch64_machine_effect_catalog(case.target, constraints).unwrap(),
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
     }
 }
 
@@ -391,7 +391,7 @@ fn validate_effects(
             }
             Aarch64EffectError::UnsupportedTargetAbi => EffectRejection::UnsupportedTargetAbi,
         }),
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
     }
 }
 

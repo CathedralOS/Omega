@@ -1416,7 +1416,9 @@ fn placed_scalar_return_has_the_expected_bytes_on_every_hosted_target() {
                 0xb8, 7, 0, 0, 0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0x90,
             ],
             target::Architecture::Aarch64 => &[0xe0, 0, 0x80, 0xd2, 0xc0, 3, 0x5f, 0xd6],
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha => {
                 unreachable!("machine-code ELF/Mach-O/PE object test targets X86_64/Aarch64")
             }
         };

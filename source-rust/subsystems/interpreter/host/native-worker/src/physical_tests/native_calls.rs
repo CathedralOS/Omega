@@ -160,7 +160,7 @@ pub(super) fn compile_shared_library(
         ObjectFormat::Coff => {
             command.arg("-shared");
         }
-        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
             unreachable!("physical native worker tests target hosted native platforms")
         }
     }
@@ -194,7 +194,7 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
         ObjectFormat::MachO => "libomega_retention_fixture.dylib",
         ObjectFormat::Elf => "libomega_retention_fixture.so",
         ObjectFormat::Coff => "omega_retention_fixture.dll",
-        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
             unreachable!("physical native worker tests target hosted native platforms")
         }
     };
@@ -255,7 +255,7 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
                 library: name.as_bytes().to_vec(),
                 export: function.as_bytes().to_vec(),
             },
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
                 unreachable!("physical native worker tests target hosted native platforms")
             }
         };
@@ -374,7 +374,9 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
             Some(match target.architecture {
                 target::Architecture::Aarch64 => 5,
                 target::Architecture::X86_64 => 4,
-                target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                target::Architecture::Wasm32
+                | target::Architecture::Wasm64
+                | target::Architecture::Alpha => {
                     unreachable!("physical native worker tests target hosted native platforms")
                 }
             })
@@ -491,7 +493,10 @@ fn guest_errno_survives_worker_housekeeping() {
         let extension = match target.object_format {
             ObjectFormat::MachO => "dylib",
             ObjectFormat::Elf => "so",
-            ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::Coff
+            | ObjectFormat::WasmModule
+            | ObjectFormat::WasmComponent
+            | ObjectFormat::AlphaTape => {
                 unreachable!("errno control targets POSIX hosts")
             }
         };
@@ -509,7 +514,10 @@ fn guest_errno_survives_worker_housekeeping() {
                     .args(["-shared", "-fPIC"])
                     .arg(format!("-Wl,--version-script={}", version_script.display()));
             }
-            ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::Coff
+            | ObjectFormat::WasmModule
+            | ObjectFormat::WasmComponent
+            | ObjectFormat::AlphaTape => {
                 unreachable!("errno control targets POSIX hosts")
             }
         }
@@ -519,7 +527,10 @@ fn guest_errno_survives_worker_housekeeping() {
     let system = match target.object_format {
         ObjectFormat::MachO => "/usr/lib/libSystem.B.dylib",
         ObjectFormat::Elf => "libc.so.6",
-        ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+        ObjectFormat::Coff
+        | ObjectFormat::WasmModule
+        | ObjectFormat::WasmComponent
+        | ObjectFormat::AlphaTape => {
             unreachable!("errno control targets POSIX hosts")
         }
     };
@@ -551,7 +562,10 @@ fn guest_errno_survives_worker_housekeeping() {
                     b"ERRNO_1.0".to_vec()
                 },
             },
-            ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::Coff
+            | ObjectFormat::WasmModule
+            | ObjectFormat::WasmComponent
+            | ObjectFormat::AlphaTape => {
                 unreachable!("errno control targets POSIX hosts")
             }
         };

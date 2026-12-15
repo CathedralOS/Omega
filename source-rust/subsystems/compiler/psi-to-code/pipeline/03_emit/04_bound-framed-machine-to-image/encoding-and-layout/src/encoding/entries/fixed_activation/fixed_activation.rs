@@ -1,6 +1,6 @@
 //! Encode a cooperative transfer between the stepping caller and its fixed worker.
 mod aarch64;
-use super::adapters::{AdapterEncodingError, encode_operation};
+use super::adapters::{AdapterEncodingError, NativeAdapterArch, encode_operation};
 use calling_conventions::{CallingPolicy, MachineRegister};
 use physical_recipes::fixed_activation::{
     CALLER_CONTEXT, EXECUTION_STACK_TOP, FixedControlLayout, FixedTransfer, LEASE_PAYLOAD,
@@ -1260,8 +1260,9 @@ pub fn encode_call<Origin>(
 ) -> Result<encoded_body::entries::IssuedFixedActivationCall, AdapterEncodingError> {
     use physical_recipes::fixed_activation::FixedActivationAction as Action;
     let call = plan.parts().call();
-    if call.target.architecture == Architecture::Aarch64 {
-        return aarch64::encode_call(plan);
+    match NativeAdapterArch::from_architecture(call.target.architecture)? {
+        NativeAdapterArch::Aarch64 => return aarch64::encode_call(plan),
+        NativeAdapterArch::X86_64 => {}
     }
     let win64 = CallingPolicy::native_for_target(call.target) == CallingPolicy::MicrosoftX64;
     let layout = FixedControlLayout::for_target(call.target);
