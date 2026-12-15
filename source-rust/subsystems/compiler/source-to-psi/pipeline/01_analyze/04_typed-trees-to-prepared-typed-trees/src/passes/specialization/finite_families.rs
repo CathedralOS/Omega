@@ -199,27 +199,29 @@ struct LoweredFamily {
     family: FiniteCallableFamily,
 }
 
+/// Only finite-family contracts have entries. Each arena slot holds a
+/// one-based index into the packed rows, with zero reserved for absence.
 struct ContractTable<T> {
-    slots: Vec<Option<T>>,
-    count: usize,
+    slots: Vec<u32>,
+    entries: Vec<(RuntimeCallableContractHandle, T)>,
 }
 
 impl<T> Default for ContractTable<T> {
     fn default() -> Self {
         Self {
             slots: Vec::new(),
-            count: 0,
+            entries: Vec::new(),
         }
     }
 }
 
 impl<T> ContractTable<T> {
     fn is_empty(&self) -> bool {
-        self.count == 0
+        self.entries.is_empty()
     }
 
     fn len(&self) -> usize {
-        self.count
+        self.entries.len()
     }
 
     fn contains(&self, handle: RuntimeCallableContractHandle) -> bool {
@@ -227,20 +229,27 @@ impl<T> ContractTable<T> {
     }
 
     fn get(&self, handle: RuntimeCallableContractHandle) -> Option<&T> {
-        self.slots
-            .get(handle.arena_index() as usize)
-            .and_then(Option::as_ref)
+        let slot = handle.arena_index().checked_sub(1)? as usize;
+        let position = self.slots.get(slot)?.checked_sub(1)? as usize;
+        let (stored, value) = &self.entries[position];
+        (*stored == handle).then_some(value)
     }
 
     fn insert(&mut self, handle: RuntimeCallableContractHandle, value: T) {
-        let index = handle.arena_index() as usize;
-        if index >= self.slots.len() {
-            self.slots.resize_with(index + 1, || None);
+        if !handle.is_valid() {
+            return;
         }
-        if self.slots[index].is_none() {
-            self.count += 1;
+        let slot = (handle.arena_index() - 1) as usize;
+        if slot >= self.slots.len() {
+            self.slots.resize(slot + 1, 0);
         }
-        self.slots[index] = Some(value);
+        if let Some(position) = self.slots[slot].checked_sub(1) {
+            self.entries[position as usize] = (handle, value);
+        } else {
+            self.entries.push((handle, value));
+            self.slots[slot] = u32::try_from(self.entries.len())
+                .expect("contract table exceeds arena index range");
+        }
     }
 }
 
@@ -1780,6 +1789,29 @@ mod tests {
         table.insert(first, 150);
         assert_eq!(table.len(), 2);
         assert_eq!(table.get(first), Some(&150));
+    }
+
+    #[test]
+    fn contract_table_rejects_absent_handles_and_stale_generations() {
+        let mut table = ContractTable::default();
+        let absent = RuntimeCallableContractHandle::invalid();
+        table.insert(absent, 88);
+        assert!(table.is_empty());
+        assert_eq!(table.get(absent), None);
+
+        let original = RuntimeCallableContractHandle::from_parts(4097, 3);
+        let replacement = RuntimeCallableContractHandle::from_parts(4097, 4);
+        table.insert(original, 0);
+        assert_eq!(table.get(original), Some(&0));
+        assert!(!table.contains(replacement));
+        table.insert(replacement, 91);
+        assert_eq!(table.len(), 1);
+        assert!(!table.contains(original));
+        assert_eq!(table.get(replacement), Some(&91));
+        assert_eq!(
+            table.get(RuntimeCallableContractHandle::from_parts(4096, 4)),
+            None
+        );
     }
 
     #[test]

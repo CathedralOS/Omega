@@ -5,8 +5,8 @@ use {stage04_callable_binder}/callable_binder.omg as s4_03;
 use {stage04_const_value_substitution}/const_value_substitution.omg as s4_04;
 use {stage04_defaults_interrupts_and_math}/interrupts_and_math_definitions.omg as s4_05;
 use {stage04_domain_applications}/domain_applications.omg as s4_06;
-use {stage04_finite_families_core}/dispatch_and_lowering.omg as s4_07;
-use {stage04_finite_families}/finite_families.omg as s4_08;
+use {stage04_finite_families_core}/dispatch_and_lowering.omg as family_dispatch;
+use {stage04_finite_families}/finite_families.omg;
 use {stage04_mathematical_definitions}/mathematical_definitions.omg as s4_09;
 use {stage04_preparation_passes}/domain_applications.omg as s4_10;
 use {stage04_provider_methods}/provider_methods.omg as s4_11;
@@ -99,9 +99,9 @@ public machine validate_stage_envelope(
                 is_demanded: false,
                 has_direct_index_telescope: false
             });
-            _ = |s4_07|::plan_dispatch_lifetime_merge(0u64, 0u64);
-            mutable m_8_0: [|s4_08|::ContractSlotRow; 1] = [|s4_08|::ContractSlotRow { occupied: false, record_id: 0u64, row_start: 0u64, row_count: 0u64 }];
-            _ = |s4_08|::contract_table_insert(@mutable m_8_0[..], 0u64, 0u64, 0u64, 0u64, 0u64);
+            _ = |family_dispatch|::plan_dispatch_lifetime_merge(0u64, 0u64);
+            let type_references: [|finite_families|::TypeReferenceNodeRow; 0] = [];
+            _ = |finite_families|::unwrap_callable_contract(@type_references[..], 0u64, 0u64);
             _ = |s4_09|::symbol_key_equals(
                 |s4_09|::SymbolKey { arena_index: 0u64, generation: 0u64 },
                 |s4_09|::SymbolKey { arena_index: 0u64, generation: 0u64 }

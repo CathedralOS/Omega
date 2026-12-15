@@ -28,16 +28,21 @@ public data TypeRefEntry [copy] {
     payload: u32;
 }
 
-public data ContractSlot [copy] {
-    occupied: bool;
-    record_symbol: u32;
-    row_count: u32;
+public data RuntimeCallableContractHandle [copy] {
+    arena_index: u32;
+    generation: u32;
 }
 
-public data ContractLookupResult [copy] {
-    found: bool;
-    record_symbol: u32;
-    row_count: u32;
+public data ContractEntry [copy] {
+    contract: RuntimeCallableContractHandle;
+    record_index: u64;
+    row_start: u64;
+    row_count: u64;
+}
+
+public data ContractInsertResult [copy] {
+    count: u64;
+    ok: bool;
 }
 
 public data CallableContractResult [copy] {
@@ -81,51 +86,72 @@ public data IdentityKey [copy] {
     count: u32;
 }
 
-// 1:1 port of `ContractTable::get`.
-public machine contract_table_get(
-    slots: @[ContractSlot],
-    contract_index: u32
-) -> ContractLookupResult {
-    let idx: u64 = contract_index as u64;
-    transition idx < slots.length {
-        true -> {
-            let slot: ContractSlot = slots[idx];
-            match slot.occupied {
-                true -> ContractLookupResult {
-                        found: true,
-                        record_symbol: slot.record_symbol,
-                        row_count: slot.row_count
-                    },
-                _ -> ContractLookupResult { found: false, record_symbol: 0u32, row_count: 0u32 }
-            }
-        },
-        _ -> ContractLookupResult { found: false, record_symbol: 0u32, row_count: 0u32 }
+// Slot zero in the arena is invalid. The table starts at the first live
+// index and stores a one-based handle into the packed entry slice.
+machine contract_slot(
+    contract: RuntimeCallableContractHandle,
+    slot_count: u64
+) -> u64 {
+    let index: u64 = contract.arena_index as u64;
+    match index > 0u64 {
+        true -> index - 1u64,
+        false -> slot_count
     }
 }
 
-// 1:1 port of `ContractTable::insert`; returns updated occupied count.
-public machine contract_table_insert(
-    slots: @mutable [ContractSlot],
-    occupied_count: u64,
-    contract_index: u32,
-    record_symbol: u32,
-    row_count: u32
-) -> u64 {
-    let idx: u64 = contract_index as u64;
-    transition idx < slots.length {
+public machine contract_table_get(
+    slots: @[u32],
+    entries: @[ContractEntry],
+    contract: RuntimeCallableContractHandle
+) -> ContractEntry {
+    let slot: u64 = contract_slot(contract, slots.length);
+    let handle: u64 = match slot < slots.length {
+        true -> slots[slot] as u64,
+        false -> 0u64
+    };
+    let position: u64 = match handle > 0u64 {
+        true -> handle - 1u64,
+        false -> entries.length
+    };
+    transition position < entries.length {
+        false -> ContractEntry { .. },
         true -> {
-            let was_occupied: bool = slots[idx].occupied;
-            slots[idx] = ContractSlot {
-                occupied: true,
-                record_symbol: record_symbol,
-                row_count: row_count
-            };
-            match !was_occupied && occupied_count < 0xffffffffffffffffu64 {
-                true -> occupied_count + 1u64,
-                _ -> occupied_count
+            let entry: ContractEntry = entries[position];
+            match entry.contract.arena_index == contract.arena_index && entry.contract.generation == contract.generation {
+                true -> entry,
+                false -> ContractEntry { .. }
             }
-        },
-        _ -> occupied_count
+        }
+    }
+}
+
+public machine contract_table_insert(
+    slots: @mutable [u32],
+    entries: @mutable [ContractEntry],
+    count: u64,
+    entry: ContractEntry
+) -> ContractInsertResult
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    let slot: u64 = contract_slot(entry.contract, slots.length);
+    transition slot < slots.length {
+        false -> ContractInsertResult { count: count, ok: false },
+        true -> {
+            let handle: u64 = slots[slot] as u64;
+            match {
+                handle == 0u64 && count < entries.length && count < 4294967295u64 -> {
+                    entries[count] = entry;
+                    slots[slot] = (count + 1u64) as u32;
+                    ContractInsertResult { count: count + 1u64, ok: true }
+                },
+                handle > 0u64 && handle <= count -> {
+                    entries[handle - 1u64] = entry;
+                    ContractInsertResult { count: count, ok: true }
+                },
+                _ -> ContractInsertResult { count: count, ok: false }
+            }
+        }
     }
 }
 

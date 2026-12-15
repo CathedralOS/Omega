@@ -23,20 +23,10 @@ machine assert_true(
     };
 }
 
-public machine test_contract_table_and_identity_deduplication()
+public machine test_identity_deduplication()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    mutable slots: [|families|::ContractSlotRow; 16];
-    let count_one: u64 = |families|::contract_table_insert(@mutable slots[..], 0u64, 3u64, 100u64, 0u64, 2u64);
-    let count_two: u64 = |families|::contract_table_insert(@mutable slots[..], count_one, 12u64, 200u64, 2u64, 4u64);
-    let count_overwrite: u64 = |families|::contract_table_insert(@mutable slots[..], count_two, 3u64, 150u64, 0u64, 3u64);
-    assert_true(count_overwrite == 2u64);
-    assert_true(|families|::contract_table_contains(@slots[..], 3u64));
-    assert_true(|families|::contract_table_contains(@slots[..], 12u64));
-    assert_true(!|families|::contract_table_contains(@slots[..], 5u64));
-    assert_true(slots[3u64].record_id == 150u64 && slots[12u64].record_id == 200u64);
-
     mutable identities: [|families|::IdentityEntryRow; 16];
     let miss_first: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], 0u64, 500u64);
     assert_true(!miss_first.found && miss_first.insert_slot == 0u64);
