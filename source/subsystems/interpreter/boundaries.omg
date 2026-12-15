@@ -1,6 +1,10 @@
 // Hosted boundary classification and checked provider export resolution for
 // `BoundaryCall` (op tag 35) in the Terminal Psi interpreter.
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {interpreter_host_numerics}/c_integer_word.omg as c_int;
+use {interpreter_host_numerics}/integer_division.omg as c_div;
+use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {psi_artifact_codec}/module_inspection.omg as mi;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
@@ -19,6 +23,16 @@ public const HOST_BOUNDARY_STDERR_WRITE_BYTE: u8 = 6u8;
 public const HOST_BOUNDARY_POSIX_WRITE_FD: u8 = 7u8;
 public const HOST_BOUNDARY_POSIX_WRITE_SLICE_FD: u8 = 8u8;
 public const HOST_BOUNDARY_STDIN_READ_LINE: u8 = 9u8;
+
+public const HOST_C_NUMERIC_NONE: u8 = 0u8;
+public const HOST_C_NUMERIC_ABS: u8 = 1u8;
+public const HOST_C_NUMERIC_TOUPPER: u8 = 2u8;
+public const HOST_C_NUMERIC_LLDIV: u8 = 3u8;
+
+public data NumericBoundaryPlan [copy] {
+    matched: bool;
+    realization: |num_imp|::NumericRealization;
+}
 
 public data BoundaryLookup [copy] {
     found: bool;
@@ -197,5 +211,217 @@ public machine lookup_exported_provider_machine(
     transition counts.provider_export_count <= tables.provider_exports.length {
         false -> ProviderMachineLookup { found: false, machine_id: 0u64 },
         true -> scan_provider_exports(semantic, @tables.provider_exports[..counts.provider_export_count], boundary_id, 0u64)
+    }
+}
+
+machine empty_numeric_boundary_plan(
+) -> NumericBoundaryPlan {
+    NumericBoundaryPlan {
+        matched: false,
+        realization: |num_imp|::NumericRealization {
+            operation: 0u8,
+            format: |ni|::FLOAT_FORMAT_F64,
+            comparison: 0u8,
+            int_carrier: 0u8,
+            int_domain: 0u8,
+            rounding: 0u8,
+            binary_op: 0u8
+        }
+    }
+}
+
+machine matched_numeric_plan(
+    operation: u8,
+    format: u8,
+    comparison: u8,
+    int_carrier: u8,
+    int_domain: u8,
+    rounding: u8,
+    binary_op: u8
+) -> NumericBoundaryPlan {
+    NumericBoundaryPlan {
+        matched: true,
+        realization: |num_imp|::NumericRealization {
+            operation: operation,
+            format: format,
+            comparison: comparison,
+            int_carrier: int_carrier,
+            int_domain: int_domain,
+            rounding: rounding,
+            binary_op: binary_op
+        }
+    }
+}
+
+machine detect_float_format(
+    identity_text: @[u8]
+) -> u8 {
+    transition {
+        contains_subslice(identity_text, "F32::") || contains_subslice(identity_text, "multiply_then_add_f32") || contains_subslice(identity_text, "named(name(f32))") ->
+            |ni|::FLOAT_FORMAT_F32,
+        contains_subslice(identity_text, "F64::") || contains_subslice(identity_text, "multiply_then_add_f64") || contains_subslice(identity_text, "named(name(f64))") ->
+            |ni|::FLOAT_FORMAT_F64,
+        _ -> 255u8
+    }
+}
+
+machine detect_rounding_direction(
+    identity_text: @[u8]
+) -> u8 {
+    transition {
+        contains_subslice(identity_text, "toward_zero") -> |num_imp|::ROUND_TOWARD_ZERO,
+        contains_subslice(identity_text, "toward_positive") -> |num_imp|::ROUND_TOWARD_POSITIVE,
+        contains_subslice(identity_text, "toward_negative") -> |num_imp|::ROUND_TOWARD_NEGATIVE,
+        _ -> 255u8
+    }
+}
+
+machine detect_to_int_domain(
+    identity_text: @[u8]
+) -> u8 {
+    transition {
+        contains_subslice(identity_text, "saturating") -> |num_imp|::TO_INT_SATURATING,
+        contains_subslice(identity_text, "trapping") -> |num_imp|::TO_INT_TRAPPING,
+        _ -> |num_imp|::TO_INT_EXACT
+    }
+}
+
+machine classify_from_integer_boundary(
+    identity_text: @[u8],
+    format: u8
+) -> NumericBoundaryPlan {
+    transition {
+        contains_subslice(identity_text, "::from_i8") -> matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I8, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_i16") ->
+            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I16, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_i32") ->
+            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I32, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_i64") ->
+            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I64, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_u8") -> matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U8, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_u16") ->
+            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U16, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_u32") ->
+            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U32, 0u8, 0u8, 0u8),
+        contains_subslice(identity_text, "::from_u64") ->
+            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U64, 0u8, 0u8, 0u8),
+        _ -> empty_numeric_boundary_plan()
+    }
+}
+
+machine classify_to_integer_boundary(
+    identity_text: @[u8],
+    format: u8
+) -> NumericBoundaryPlan {
+    let domain: u8 = detect_to_int_domain(identity_text);
+    transition {
+        contains_subslice(identity_text, "to_i8") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I8, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_i16") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I16, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_i32") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I32, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_i64") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I64, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_u8") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U8, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_u16") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U16, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_u32") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U32, domain, 0u8, 0u8),
+        contains_subslice(identity_text, "to_u64") ->
+            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U64, domain, 0u8, 0u8),
+        _ -> empty_numeric_boundary_plan()
+    }
+}
+
+// Classify a Psi boundary identity against canonical IEEE 754 numeric imports
+// handled by `{interpreter_numeric_imports}/numeric_imports.omg`.
+public machine classify_numeric_boundary(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity_count: u64,
+    identity_index: u32
+) -> NumericBoundaryPlan {
+    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
+    transition slot.start < slot.end && slot.end <= semantic.length {
+        false -> empty_numeric_boundary_plan(),
+        true -> {
+            let identity_text: @[u8] = @semantic[slot.start..slot.end];
+            let format: u8 = detect_float_format(identity_text);
+            transition format == 255u8 {
+                true -> empty_numeric_boundary_plan(),
+                false -> {
+                    let rounding: u8 = detect_rounding_direction(identity_text);
+                    transition {
+                        rounding != 255u8 && contains_subslice(identity_text, "fused_multiply_add") ->
+                            matched_numeric_plan(|num_imp|::OP_DIRECTED_FUSED_MULTIPLY_ADD, format, 0u8, 0u8, 0u8, rounding, 0u8),
+                        rounding != 255u8 && contains_subslice(identity_text, "square_root") ->
+                            matched_numeric_plan(|num_imp|::OP_DIRECTED_SQUARE_ROOT, format, 0u8, 0u8, 0u8, rounding, 0u8),
+                        rounding != 255u8 && contains_subslice(identity_text, "::add_toward_") ->
+                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_ADD),
+                        rounding != 255u8 && contains_subslice(identity_text, "::subtract_toward_") ->
+                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_SUBTRACT),
+                        rounding != 255u8 && contains_subslice(identity_text, "::multiply_toward_") ->
+                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_MULTIPLY),
+                        rounding != 255u8 && contains_subslice(identity_text, "::divide_toward_") ->
+                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_DIVIDE),
+                        contains_subslice(identity_text, "multiply_then_add") ->
+                            matched_numeric_plan(|num_imp|::OP_MULTIPLY_THEN_ADD, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "fused_multiply_add") ->
+                            matched_numeric_plan(|num_imp|::OP_FUSED_MULTIPLY_ADD, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "square_root") -> matched_numeric_plan(|num_imp|::OP_SQUARE_ROOT, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "F32::from_f64") ->
+                            matched_numeric_plan(|num_imp|::OP_CONVERT_FORMAT, |ni|::FLOAT_FORMAT_F32, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "F64::from_f32") ->
+                            matched_numeric_plan(|num_imp|::OP_CONVERT_FORMAT, |ni|::FLOAT_FORMAT_F64, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::from_") -> classify_from_integer_boundary(identity_text, format),
+                        contains_subslice(identity_text, "to_i") || contains_subslice(identity_text, "to_u") ->
+                            classify_to_integer_boundary(identity_text, format),
+                        contains_subslice(identity_text, "::add") -> matched_numeric_plan(|num_imp|::OP_ADD, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::subtract") -> matched_numeric_plan(|num_imp|::OP_SUBTRACT, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::multiply") -> matched_numeric_plan(|num_imp|::OP_MULTIPLY, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::divide") -> matched_numeric_plan(|num_imp|::OP_DIVIDE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::negate") -> matched_numeric_plan(|num_imp|::OP_NEGATE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::minimum") -> matched_numeric_plan(|num_imp|::OP_MINIMUM, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::maximum") -> matched_numeric_plan(|num_imp|::OP_MAXIMUM, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::is_nan") -> matched_numeric_plan(|num_imp|::OP_IS_NAN, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::is_finite") -> matched_numeric_plan(|num_imp|::OP_IS_FINITE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::is_normal") -> matched_numeric_plan(|num_imp|::OP_IS_NORMAL, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::is_subnormal") -> matched_numeric_plan(|num_imp|::OP_IS_SUBNORMAL, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        contains_subslice(identity_text, "::is_infinite") -> matched_numeric_plan(|num_imp|::OP_IS_INFINITE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
+                        _ -> empty_numeric_boundary_plan()
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify C numeric host library boundaries (`abs`, `toupper`, `lldiv`) backed by
+// `{interpreter_host_numerics}/{c_integer_word,integer_division}.omg`.
+public machine classify_c_numeric_boundary(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity_count: u64,
+    identity_index: u32
+) -> u8 {
+    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
+    transition slot.start < slot.end && slot.end <= semantic.length {
+        false -> HOST_C_NUMERIC_NONE,
+        true -> {
+            let identity_text: @[u8] = @semantic[slot.start..slot.end];
+            let empty_library: [u8; 1] = [0u8];
+            let direct_word_kind: u8 = |c_int|::matches_c_integer_word_locator(|c_int|::PLATFORM_LOCATOR_ELF_LIBC, @empty_library[0u64..0u64], identity_text);
+            transition {
+                direct_word_kind == |c_int|::C_INT_FUNC_ABS || contains_subslice(identity_text, "::abs)") || contains_subslice(identity_text, "::c_abs") ->
+                    HOST_C_NUMERIC_ABS,
+                direct_word_kind == |c_int|::C_INT_FUNC_TOUPPER || contains_subslice(identity_text, "::toupper)") || contains_subslice(identity_text, "::c_toupper") ->
+                    HOST_C_NUMERIC_TOUPPER,
+                |c_div|::matches_lldiv_locator(|c_div|::LLDIV_LOCATOR_ELF_LIBC, @empty_library[0u64..0u64], identity_text) || contains_subslice(identity_text, "::lldiv)") ->
+                    HOST_C_NUMERIC_LLDIV,
+                _ -> HOST_C_NUMERIC_NONE
+            }
+        }
     }
 }

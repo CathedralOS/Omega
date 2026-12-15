@@ -3,6 +3,8 @@
 // All arithmetic uses explicit wrapping limb helpers so every operation is
 // total, zero-heap, and zero-`crashes?`.
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {psi_declaration_encoding}/places.omg;
 
@@ -1059,5 +1061,205 @@ public machine scalar_to_i32(
                 false -> 0i32
             }
         }
+    }
+}
+
+// Convert two's-complement 64-bit integer bits to host `i64`.
+public machine scalar_to_i64(
+    scalar_value: ScalarVal
+) -> i64 {
+    let raw_bits: u64 = scalar_value.lo;
+    transition raw_bits < 9223372036854775808u64 {
+        true -> raw_bits as i64,
+        false -> {
+            let inverted_magnitude: u64 = 18446744073709551615u64 - raw_bits;
+            transition inverted_magnitude <= 9223372036854775807u64 {
+                true -> (0i64 - (inverted_magnitude as i64)) - 1i64,
+                false -> 0i64
+            }
+        }
+    }
+}
+
+// Convert host `i64` to normalized `ScalarVal` of `(target_sign, target_width)`.
+public machine scalar_from_i64(
+    signed_value: i64,
+    target_sign: u8,
+    target_width: u16
+) -> ScalarVal {
+    transition signed_value >= 0i64 {
+        true -> normalize_int(target_sign, target_width, signed_value as u64, 0u64),
+        false -> {
+            let low_bits: u64 = match signed_value == (-9223372036854775807i64 - 1i64) {
+                true -> 9223372036854775808u64,
+                false -> {
+                    let magnitude: u64 = (0i64 - signed_value) as u64;
+                    wadd64(~magnitude, 1u64)
+                }
+            };
+            normalize_int(target_sign, target_width, low_bits, 18446744073709551615u64)
+        }
+    }
+}
+
+// Map integer `(sign, width_bits)` to canonical `numeric_imports` carrier tag, or 255 if unsupported.
+public machine numeric_int_carrier(
+    sign: u8,
+    width_bits: u16
+) -> u8 {
+    match is_signed_int(sign) {
+        true ->
+            match width_bits {
+                8u16 -> |num_imp|::INT_CARRIER_I8,
+                16u16 -> |num_imp|::INT_CARRIER_I16,
+                32u16 -> |num_imp|::INT_CARRIER_I32,
+                64u16 -> |num_imp|::INT_CARRIER_I64,
+                _ -> 255u8
+            },
+        false ->
+            match sign == |places|::INT_WIRE_UNSIGNED {
+                false -> 255u8,
+                true ->
+                    match width_bits {
+                        8u16 -> |num_imp|::INT_CARRIER_U8,
+                        16u16 -> |num_imp|::INT_CARRIER_U16,
+                        32u16 -> |num_imp|::INT_CARRIER_U32,
+                        64u16 -> |num_imp|::INT_CARRIER_U64,
+                        _ -> 255u8
+                    }
+            }
+    }
+}
+
+// Convert interpreter `ScalarVal` into canonical `numeric_imports::NumericScalar`.
+public machine scalar_to_numeric_scalar(
+    scalar_value: ScalarVal
+) -> |num_imp|::NumericScalar {
+    match scalar_value.tag {
+        1u8 -> |num_imp|::scalar_bool(scalar_value.lo != 0u64),
+        3u8 -> |num_imp|::scalar_f32((scalar_value.lo & 4294967295u64) as u32),
+        4u8 -> |num_imp|::scalar_f64(scalar_value.lo),
+        2u8 -> {
+            let carrier: u8 = numeric_int_carrier(scalar_value.sign, scalar_value.width_bits);
+            match is_signed_int(scalar_value.sign) {
+                true -> |num_imp|::scalar_signed(carrier, scalar_to_i64(scalar_value)),
+                false -> |num_imp|::scalar_unsigned(carrier, scalar_value.lo)
+            }
+        },
+        _ -> |num_imp|::scalar_bool(false)
+    }
+}
+
+// Convert canonical `numeric_imports::NumericImportResult` back into `ArithResult`
+// checked against the expected destination `ScalarTypeWire`.
+public machine scalar_from_numeric_result(
+    import_result: |num_imp|::NumericImportResult,
+    target_type: |places|::ScalarTypeWire
+) -> ArithResult {
+    transition {
+        import_result.status == |num_imp|::EFFECT_CRASH_TRAP -> ArithResult { status: ARITH_TRAP, val: zero_val() },
+        import_result.status != |num_imp|::EFFECT_OK_SCALAR -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        _ -> {
+            let produced: |num_imp|::NumericScalar = import_result.scalar;
+            match produced.kind {
+                0u8 ->
+                    match target_type.tag == 1u8 {
+                        true -> ArithResult { status: ARITH_OK, val: bool_val(produced.bool_val) },
+                        false -> ArithResult { status: ARITH_ERR, val: zero_val() }
+                    },
+                1u8 ->
+                    match target_type.tag == 3u8 && target_type.sub_tag == 1u8 {
+                        true -> ArithResult { status: ARITH_OK, val: float32_val(produced.f32_bits) },
+                        false -> ArithResult { status: ARITH_ERR, val: zero_val() }
+                    },
+                2u8 ->
+                    match target_type.tag == 3u8 && target_type.sub_tag == 2u8 {
+                        true -> ArithResult { status: ARITH_OK, val: float64_val(produced.f64_bits) },
+                        false -> ArithResult { status: ARITH_ERR, val: zero_val() }
+                    },
+                5u8 ->
+                    match target_type.tag == 2u8 && is_signed_int(target_type.sub_tag) {
+                        true -> ArithResult {
+                                status: ARITH_OK,
+                                val: scalar_from_i64(produced.int_signed, target_type.sub_tag, target_type.width_bits)
+                            },
+                        false -> ArithResult { status: ARITH_ERR, val: zero_val() }
+                    },
+                6u8 ->
+                    match target_type.tag == 2u8 && !is_signed_int(target_type.sub_tag) {
+                        true -> ArithResult {
+                                status: ARITH_OK,
+                                val: normalize_int(target_type.sub_tag, target_type.width_bits, produced.int_unsigned, 0u64)
+                            },
+                        false -> ArithResult { status: ARITH_ERR, val: zero_val() }
+                    },
+                _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
+            }
+        }
+    }
+}
+
+// Apply `FloatResultPolicy` (tag 99: 1=Trapping, 4=Saturating) using canonical IEEE 754 classification.
+public machine float_result_policy_apply(
+    policy_tag: u8,
+    raw_value: ScalarVal,
+    eligible: bool,
+    target_type: |places|::ScalarTypeWire
+) -> ArithResult {
+    let is_f32: bool = target_type.tag == 3u8 && target_type.sub_tag == 1u8 && raw_value.tag == VAL_FLOAT32;
+    let is_f64: bool = target_type.tag == 3u8 && target_type.sub_tag == 2u8 && raw_value.tag == VAL_FLOAT64;
+    transition is_f32 || is_f64 {
+        false -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        true -> {
+            let classification: |num_imp|::FloatClassification = match is_f32 {
+                true -> |num_imp|::classify_f32_bits((raw_value.lo & 4294967295u64) as u32),
+                false -> |num_imp|::classify_f64_bits(raw_value.lo)
+            };
+            let is_non_finite: bool = classification.class_ordinal == |num_imp|::FLOAT_CLASS_NAN || classification.class_ordinal == |num_imp|::FLOAT_CLASS_INFINITY;
+            match policy_tag {
+                1u8 ->
+                    match is_non_finite {
+                        true -> ArithResult { status: ARITH_TRAP, val: zero_val() },
+                        false -> ArithResult { status: ARITH_OK, val: raw_value }
+                    },
+                4u8 ->
+                    match eligible && classification.class_ordinal == |num_imp|::FLOAT_CLASS_INFINITY {
+                        false -> ArithResult { status: ARITH_OK, val: raw_value },
+                        true ->
+                            match is_f32 {
+                                true -> {
+                                    let clamped_f32: u32 = match classification.negative {
+                                        true -> 0xff7fffffu32,
+                                        false -> 0x7f7fffffu32
+                                    };
+                                    ArithResult { status: ARITH_OK, val: float32_val(clamped_f32) }
+                                },
+                                false -> {
+                                    let clamped_f64: u64 = match classification.negative {
+                                        true -> 0xffefffffffffffffu64,
+                                        false -> 0x7fefffffffffffffu64
+                                    };
+                                    ArithResult { status: ARITH_OK, val: float64_val(clamped_f64) }
+                                }
+                            }
+                    },
+                _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
+            }
+        }
+    }
+}
+
+// Convert `places::ScalarTypeWire` to canonical `compiler_foundation` float format tag, or 255 if non-float.
+public machine float_format_from_wire(
+    scalar_type: |places|::ScalarTypeWire
+) -> u8 {
+    transition scalar_type.tag == 3u8 {
+        false -> 255u8,
+        true ->
+            match scalar_type.sub_tag {
+                1u8 -> |ni|::FLOAT_FORMAT_F32,
+                2u8 -> |ni|::FLOAT_FORMAT_F64,
+                _ -> 255u8
+            }
     }
 }
