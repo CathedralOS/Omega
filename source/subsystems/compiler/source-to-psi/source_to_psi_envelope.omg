@@ -1193,10 +1193,11 @@ machine closed_domain_indices(
                 false -> false,
                 true -> {
                     let argument: u64 = typed.domain_indices[slot].value.arena_index as u64;
-                    transition argument > 0 && argument <= prepared.expr_const.length {
+                    transition argument > 0 {
                         false -> false,
                         true -> {
-                            transition prepared.expr_const[argument - 1].kind != |pside|::CONST_NONE {
+                            let value_slot: u64 = argument - 1;
+                            transition value_slot < prepared.expr_const.length && prepared.expr_const[value_slot].kind != |pside|::CONST_NONE {
                                 true -> closed_domain_indices(typed, prepared, first, remaining - 1),
                                 false -> false
                             }
