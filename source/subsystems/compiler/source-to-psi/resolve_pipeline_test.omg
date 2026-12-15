@@ -353,7 +353,7 @@ public machine test_unused_domain_predicates_are_checked_in_their_own_scope()
         _ -> require_ok(false)
     };
     let leak: @[u8] = "domain u8::Small requires self < 9; machine f() -> u8 { self }";
-    require_ok(|envelope|::parse_resolve_and_type_text(leak, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+    require_ok(|envelope|::parse_resolve_and_type_text(leak, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ParseFailed);
 }
 
 public machine test_domain_membership_facts_keep_separate_targets_for_one_subject()
