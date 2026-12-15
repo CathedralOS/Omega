@@ -1,6 +1,7 @@
 // Syntax page coordinates, subject captures and identifier paths.
 
 use expressions/values.omg;
+use statements/control_flow.omg;
 use identifiers.omg as id;
 use relocation.omg as rel;
 
@@ -50,6 +51,59 @@ machine require_transition_capture(
 {
     require_true(capture.purpose == |values|::SubjectCapturePurpose::Transition);
     require_true(capture.subject.arena_index == subject.arena_index && capture.subject.generation == subject.generation);
+}
+
+public machine test_dispatch_arm_proof_selector_span(
+    buffers: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    let selectors: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+        start: |rel|::PageHandle { arena_index: 7u32, generation: 11u32 },
+        count: 2u32
+    };
+    let patterns: [|control_flow|::DispatchPattern; 3] = [
+        |control_flow|::DispatchPattern { pattern: |values|::MatchPattern::Wildcard, .. },
+        |control_flow|::DispatchPattern {
+            pattern: |values|::MatchPattern::Destructure {
+                pattern: |values|::TableDestructurePattern { proof_selectors: selectors, .. }
+            },
+            ..
+        },
+        |control_flow|::DispatchPattern {
+            pattern: |values|::MatchPattern::Value {
+                value: |rel|::PageHandle { arena_index: 4u32, generation: 3u32 }
+            },
+            ..
+        }
+    ];
+    mutable arm: |control_flow|::DispatchArm;
+    arm.patterns = |rel|::PageHandleSpan {
+        start: |rel|::PageHandle { arena_index: 2u32, generation: 3u32 },
+        count: 1u32
+    };
+    let selected: |rel|::PageHandleSpan = |control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32);
+    require_true(selected.start.arena_index == 7 && selected.start.generation == 11 && selected.count == 2);
+    require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 4u32));
+    require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..1], 3u32));
+    arm.patterns.count = 2u32;
+    require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
+    arm.patterns.count = 1u32;
+    arm.patterns.start.arena_index = 1u32;
+    require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
+    arm.patterns.start.arena_index = 3u32;
+    require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
+    arm.patterns = |rel|::PageHandleSpan { .. };
+    require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
+
+    machine require_empty(
+        span: |rel|::PageHandleSpan
+    )
+        crashes? Trap
+    {
+        require_true(span.count == 0 && span.start.arena_index == 0 && span.start.generation == 0);
+    }
 }
 
 public machine test_transition_subject_capture_span(

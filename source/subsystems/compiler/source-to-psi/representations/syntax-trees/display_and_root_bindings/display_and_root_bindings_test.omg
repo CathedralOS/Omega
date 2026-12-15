@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -75,7 +74,7 @@ public machine test_operator_display_and_direct_path_joining()
     require_true(out[0u64] == 102u8 && out[3u64] == 58u8 && out[4u64] == 58u8 && out[7u64] == 114u8);
 }
 
-public machine test_root_binding_candidate_and_dispatch_selectors()
+public machine test_root_binding_candidate_and_operands()
     satisfies DisplayAndRootBindingsTests::run
     crashes? Trap
 {
@@ -115,9 +114,4 @@ public machine test_root_binding_candidate_and_dispatch_selectors()
     // Applied slot (3) -> InvalidSlotOperand (2); applied impl (3) -> InvalidImplOperand (3)
     require_true(|rbr|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
     require_true(|rbr|::validate_root_binding_declaration(good_call, 0u8, 3u8).status == 3u8);
-
-    // Dispatch arm proof selectors: only single destructure pattern allowed
-    require_true(|rbr|::dispatch_arm_allows_proof_selectors(1u64, true));
-    require_true(!|rbr|::dispatch_arm_allows_proof_selectors(1u64, false));
-    require_true(!|rbr|::dispatch_arm_allows_proof_selectors(2u64, true));
 }

@@ -6,6 +6,41 @@ use crate::statement::{
 use arena::HandleSpan;
 
 #[test]
+fn only_a_single_destructure_exposes_its_proof_selector_span() {
+    use crate::expression::{MatchPattern, TableDestructurePattern};
+    use crate::statement::{DispatchArm, DispatchPattern};
+
+    let selectors = HandleSpan::from_parts(arena::Handle::from_parts(7, 11), 2);
+    let selected = DispatchPattern {
+        pattern: MatchPattern::Destructure(TableDestructurePattern {
+            proof_selectors: selectors,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let wildcard = DispatchPattern::default();
+    let value = DispatchPattern {
+        pattern: MatchPattern::Value(arena::Handle::from_parts(4, 3)),
+        ..Default::default()
+    };
+    let mut arm = DispatchArm {
+        patterns: Box::new([selected]),
+        guard: TransitionGuardNode::Always,
+        target: Default::default(),
+        source_span: Default::default(),
+    };
+    assert_eq!(arm.proof_selectors(), selectors);
+    arm.patterns = Box::new([selected, wildcard]);
+    assert_eq!(arm.proof_selectors(), HandleSpan::empty());
+    arm.patterns = Box::new([value]);
+    assert_eq!(arm.proof_selectors(), HandleSpan::empty());
+    arm.patterns = Box::new([wildcard]);
+    assert_eq!(arm.proof_selectors(), HandleSpan::empty());
+    arm.patterns = Box::default();
+    assert_eq!(arm.proof_selectors(), HandleSpan::empty());
+}
+
+#[test]
 fn statement_table_stores_transition_payloads_as_handles() {
     let mut statements = StatementTable::new();
     let mut expressions = ExpressionTable::new();
