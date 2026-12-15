@@ -608,7 +608,8 @@ impl Coverage {
                     .as_ref()
                     .filter(|outputs| {
                         TARGETS[architecture] == "X86_64"
-                            && outputs.incoming.required(plan.owner, machine)
+                            && (outputs.incoming.required(plan.owner, machine)
+                                || operands.contains("Local(Inlined{"))
                     })
                     .map(|_| plan.owner)
             });
@@ -830,7 +831,13 @@ impl Coverage {
             }
         }
         if let Some(origins) = self.origins.take() {
-            origins.finish(&self.plans, &self.functions, &self.passes, &self.sealed);
+            origins.finish(
+                &self.plans,
+                &self.functions,
+                &self.passes,
+                &self.sealed,
+                self.outputs.as_mut().map(|outputs| &mut outputs.incoming),
+            );
         }
         std::mem::take(&mut self.sealed).finish();
         let final_gaps = self
