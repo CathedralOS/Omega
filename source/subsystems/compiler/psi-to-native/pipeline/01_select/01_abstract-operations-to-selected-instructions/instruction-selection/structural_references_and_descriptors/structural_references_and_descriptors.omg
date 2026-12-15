@@ -232,7 +232,7 @@ machine validate_pointer_chase_loop(
                 load_count: slots.length
             },
         false ->
-            match slots[idx].scalar_descriptor || slots[idx].index_start > slots[idx].index_end || slots[idx].index_end > total_indices {
+            match slots[idx].scalar_descriptor || slots[idx].index_start < leaf_index || slots[idx].index_start > slots[idx].index_end || slots[idx].index_end > total_indices {
                 true -> PointerChaseResult { valid: false, leaf_index_start: 0u64, load_count: 0u64 },
                 false -> validate_pointer_chase_loop(slots, idx + 1u64, total_indices, slots[idx].index_end)
             }
@@ -372,7 +372,7 @@ public machine validate_borrow_at_operands(
             let count_ok: bool = !count_is_address && count_is_unsigned && count_bits == 64u64;
             addr_ok && count_ok
         },
-        false -> addr_is_address && addr_bits == 64u64
+        false -> addr_is_address && addr_is_unsigned && addr_bits == 64u64
     }
 }
 

@@ -293,7 +293,7 @@ public machine extract_tag_chunk_word(
     start_byte: u64,
     width_bytes: u64
 ) -> u64 {
-    match start_byte >= 8u64 || width_bytes == 0u64 || width_bytes > 8u64 {
+    match start_byte >= 8u64 || width_bytes == 0u64 || width_bytes > 8u64 || start_byte > 8u64 - width_bytes {
         true -> 0u64,
         false -> {
             let shifted: u64 = selector >>(start_byte * 8u64);

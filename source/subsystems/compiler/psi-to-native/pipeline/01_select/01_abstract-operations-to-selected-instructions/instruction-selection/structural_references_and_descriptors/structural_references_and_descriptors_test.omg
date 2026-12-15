@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -43,40 +42,35 @@ public machine test_descriptor_tables_and_runtime_address()
 
     let ext64: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 64u64, true);
     match ext64 {
-        |refs|::IndexExtensionKind::Identity64 -> {
-        },
+        |refs|::IndexExtensionKind::Identity64 -> {},
         _ -> {
             crash Trap;
         }
     };
     let ext_u16: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 16u64, true);
     match ext_u16 {
-        |refs|::IndexExtensionKind::ZeroExtendU16 -> {
-        },
+        |refs|::IndexExtensionKind::ZeroExtendU16 -> {},
         _ -> {
             crash Trap;
         }
     };
     let ext_i32: |refs|::IndexExtensionKind = |refs|::classify_index_extension(true, 32u64, true);
     match ext_i32 {
-        |refs|::IndexExtensionKind::SignExtendI32 -> {
-        },
+        |refs|::IndexExtensionKind::SignExtendI32 -> {},
         _ -> {
             crash Trap;
         }
     };
     let ext_bad: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 128u64, true);
     match ext_bad {
-        |refs|::IndexExtensionKind::Invalid -> {
-        },
+        |refs|::IndexExtensionKind::Invalid -> {},
         _ -> {
             crash Trap;
         }
     };
     let ext_mismatch: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 32u64, false);
     match ext_mismatch {
-        |refs|::IndexExtensionKind::Invalid -> {
-        },
+        |refs|::IndexExtensionKind::Invalid -> {},
         _ -> {
             crash Trap;
         }
@@ -84,32 +78,28 @@ public machine test_descriptor_tables_and_runtime_address()
 
     let orig_consume: |refs|::AddressOriginKind = |refs|::classify_address_origin(true, false, 2u64, 0u64, 0u64, 0u64, false);
     match orig_consume {
-        |refs|::AddressOriginKind::RootViewConsumeSlot -> {
-        },
+        |refs|::AddressOriginKind::RootViewConsumeSlot -> {},
         _ -> {
             crash Trap;
         }
     };
     let orig_bad: |refs|::AddressOriginKind = |refs|::classify_address_origin(false, true, 1u64, 8u64, 0u64, 0u64, false);
     match orig_bad {
-        |refs|::AddressOriginKind::InvalidFirstSlot -> {
-        },
+        |refs|::AddressOriginKind::InvalidFirstSlot -> {},
         _ -> {
             crash Trap;
         }
     };
     let orig_slots: |refs|::AddressOriginKind = |refs|::classify_address_origin(false, false, 1u64, 16u64, 0u64, 1u64, false);
     match orig_slots {
-        |refs|::AddressOriginKind::StoragePointerWithSlots -> {
-        },
+        |refs|::AddressOriginKind::StoragePointerWithSlots -> {},
         _ -> {
             crash Trap;
         }
     };
     let orig_direct: |refs|::AddressOriginKind = |refs|::classify_address_origin(false, false, 0u64, 0u64, 0u64, 0u64, false);
     match orig_direct {
-        |refs|::AddressOriginKind::BaseDirect -> {
-        },
+        |refs|::AddressOriginKind::BaseDirect -> {},
         _ -> {
             crash Trap;
         }
@@ -135,6 +125,22 @@ public machine test_descriptor_tables_and_runtime_address()
     let bad_slots: [|refs|::PointerChaseSlot; 1] = [|refs|::PointerChaseSlot { byte_offset: 0u64, index_start: 0u64, index_end: 1u64, scalar_descriptor: true }];
     let chase_bad: |refs|::PointerChaseResult = |refs|::validate_pointer_chase_slots(@bad_slots[..], 2u64);
     assert_true(!chase_bad.valid);
+
+    let overlap_slots: [|refs|::PointerChaseSlot; 2] = [
+        |refs|::PointerChaseSlot {
+            byte_offset: 8u64,
+            index_start: 0u64,
+            index_end: 2u64,
+            scalar_descriptor: false
+        },
+        |refs|::PointerChaseSlot {
+            byte_offset: 16u64,
+            index_start: 1u64,
+            index_end: 3u64,
+            scalar_descriptor: false
+        }
+    ];
+    assert_true(!|refs|::validate_pointer_chase_slots(@overlap_slots[..], 4u64).valid);
 }
 
 public machine test_descriptor_operands_and_reference_establishment()
@@ -143,24 +149,21 @@ public machine test_descriptor_operands_and_reference_establishment()
 {
     let r_empty: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(0u64, |refs|::FootprintWriteKind::None);
     match r_empty {
-        |refs|::MemoryAccessRoleKind::ReadStorage -> {
-        },
+        |refs|::MemoryAccessRoleKind::ReadStorage -> {},
         _ -> {
             crash Trap;
         }
     };
     let w_empty: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(0u64, |refs|::FootprintWriteKind::Scalar);
     match w_empty {
-        |refs|::MemoryAccessRoleKind::WriteStorage -> {
-        },
+        |refs|::MemoryAccessRoleKind::WriteStorage -> {},
         _ -> {
             crash Trap;
         }
     };
     let w_idx: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(2u64, |refs|::FootprintWriteKind::Structural);
     match w_idx {
-        |refs|::MemoryAccessRoleKind::WriteIndexedStructural -> {
-        },
+        |refs|::MemoryAccessRoleKind::WriteIndexedStructural -> {},
         _ -> {
             crash Trap;
         }
@@ -168,8 +171,7 @@ public machine test_descriptor_operands_and_reference_establishment()
 
     let fast: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(true, true, true, false, false, 0u64, false, false, 0u64);
     match fast.kind {
-        |refs|::DescriptorBackingKind::CompletedViewFastPath -> {
-        },
+        |refs|::DescriptorBackingKind::CompletedViewFastPath -> {},
         _ -> {
             crash Trap;
         }
@@ -177,8 +179,7 @@ public machine test_descriptor_operands_and_reference_establishment()
 
     let owned_seq: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(false, false, false, false, true, 16u64, false, false, 24u64);
     match owned_seq.kind {
-        |refs|::DescriptorBackingKind::OwnedSequenceOffset -> {
-        },
+        |refs|::DescriptorBackingKind::OwnedSequenceOffset -> {},
         _ -> {
             crash Trap;
         }
@@ -187,8 +188,7 @@ public machine test_descriptor_operands_and_reference_establishment()
 
     let bounded: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(false, false, false, false, false, 0u64, true, false, 32u64);
     match bounded.kind {
-        |refs|::DescriptorBackingKind::BoundedOwnedOffset8 -> {
-        },
+        |refs|::DescriptorBackingKind::BoundedOwnedOffset8 -> {},
         _ -> {
             crash Trap;
         }
@@ -197,8 +197,7 @@ public machine test_descriptor_operands_and_reference_establishment()
 
     let fixed_arr: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(false, false, false, false, false, 0u64, false, true, 12u64);
     match fixed_arr.kind {
-        |refs|::DescriptorBackingKind::FixedByteArrayOffset0 -> {
-        },
+        |refs|::DescriptorBackingKind::FixedByteArrayOffset0 -> {},
         _ -> {
             crash Trap;
         }
@@ -216,6 +215,7 @@ public machine test_descriptor_operands_and_reference_establishment()
     assert_true(|refs|::validate_borrow_at_operands(true, false, true, 64u64, false, true, 64u64));
     assert_true(!|refs|::validate_borrow_at_operands(true, true, true, 64u64, false, true, 64u64));
     assert_true(|refs|::validate_borrow_at_operands(false, true, true, 64u64, false, false, 0u64));
+    assert_true(!|refs|::validate_borrow_at_operands(false, true, false, 64u64, false, false, 0u64));
     assert_true(!|refs|::validate_borrow_at_operands(false, false, true, 64u64, false, false, 0u64));
 }
 
@@ -225,24 +225,21 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
 {
     let direct: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(true, false, false);
     match direct {
-        |refs|::DisplacedPointerAction::AdmitDirect -> {
-        },
+        |refs|::DisplacedPointerAction::AdmitDirect -> {},
         _ -> {
             crash Trap;
         }
     };
     let reuse: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(false, true, true);
     match reuse {
-        |refs|::DisplacedPointerAction::ReuseBlockOffsetAddress -> {
-        },
+        |refs|::DisplacedPointerAction::ReuseBlockOffsetAddress -> {},
         _ -> {
             crash Trap;
         }
     };
     let emit_work: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(false, false, true);
     match emit_work {
-        |refs|::DisplacedPointerAction::EmitAddressOffset -> {
-        },
+        |refs|::DisplacedPointerAction::EmitAddressOffset -> {},
         _ -> {
             crash Trap;
         }
@@ -251,8 +248,7 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
     // Existing scaled address in block table wins when work is empty.
     let reused_stride: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(8u64, 63u64, true, true);
     match reused_stride.action {
-        |refs|::ScaledStrideAction::ReuseScaledAddress -> {
-        },
+        |refs|::ScaledStrideAction::ReuseScaledAddress -> {},
         _ -> {
             crash Trap;
         }
@@ -261,8 +257,7 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
     // Unit stride adds directly without scaling.
     let unit_stride: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(1u64, 63u64, true, false);
     match unit_stride.action {
-        |refs|::ScaledStrideAction::UnitStrideAdd -> {
-        },
+        |refs|::ScaledStrideAction::UnitStrideAdd -> {},
         _ -> {
             crash Trap;
         }
@@ -272,8 +267,7 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
     // on x86-64 (max_shift=3) it falls back to ShiftThenAdd(4).
     let arm_16: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(16u64, 63u64, true, false);
     match arm_16.action {
-        |refs|::ScaledStrideAction::AddShiftedLeft -> {
-        },
+        |refs|::ScaledStrideAction::AddShiftedLeft -> {},
         _ -> {
             crash Trap;
         }
@@ -282,8 +276,7 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
 
     let x64_16: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(16u64, 3u64, true, false);
     match x64_16.action {
-        |refs|::ScaledStrideAction::ShiftThenAdd -> {
-        },
+        |refs|::ScaledStrideAction::ShiftThenAdd -> {},
         _ -> {
             crash Trap;
         }
@@ -293,8 +286,7 @@ public machine test_displaced_pointer_and_scaled_stride_planning()
     // Non-power-of-two stride 24 requires MultiplyThenAdd.
     let mul_24: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(24u64, 63u64, true, false);
     match mul_24.action {
-        |refs|::ScaledStrideAction::MultiplyThenAdd -> {
-        },
+        |refs|::ScaledStrideAction::MultiplyThenAdd -> {},
         _ -> {
             crash Trap;
         }

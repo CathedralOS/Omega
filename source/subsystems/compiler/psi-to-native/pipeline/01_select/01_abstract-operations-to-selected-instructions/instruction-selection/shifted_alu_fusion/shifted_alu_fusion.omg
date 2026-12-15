@@ -122,8 +122,7 @@ machine zero_u64_loop(
     terminates by buf.length - idx
 {
     match idx >= buf.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = val;
             zero_u64_loop(buf, val, idx + 1u64)
@@ -140,8 +139,7 @@ machine zero_bool_loop(
     terminates by buf.length - idx
 {
     match idx >= buf.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = val;
             zero_bool_loop(buf, val, idx + 1u64)
@@ -154,15 +152,13 @@ machine inc_u64_sat(
     reg: u64
 ) {
     match reg < buf.length {
-        false -> {
-        },
+        false -> {},
         true ->
-            match buf[reg] < 1000000u64 {
+            match buf[reg] < 18446744073709551615u64 {
                 true -> {
                     buf[reg] = buf[reg] + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             }
     }
 }
@@ -179,8 +175,7 @@ machine count_defs_uses_loop(
     terminates by len - idx
 {
     match idx >= len {
-        true -> {
-        },
+        true -> {},
         false -> {
             let inst: SelectedInstRow = insts[idx];
             match inst.has_op0 {
@@ -190,12 +185,10 @@ machine count_defs_uses_loop(
                         true -> {
                             pinned[inst.op0] = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             match inst.has_op1 {
                 true -> {
@@ -204,12 +197,10 @@ machine count_defs_uses_loop(
                         true -> {
                             pinned[inst.op1] = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             match inst.has_dst {
                 true -> {
@@ -218,12 +209,10 @@ machine count_defs_uses_loop(
                         true -> {
                             pinned[inst.dst] = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_defs_uses_loop(insts, len, idx + 1u64, defs, uses, pinned)
         }
@@ -239,8 +228,7 @@ machine add_extra_uses_loop(
     terminates by extra_uses.length - idx
 {
     match idx >= extra_uses.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             inc_u64_sat(uses, extra_uses[idx]);
             add_extra_uses_loop(extra_uses, idx + 1u64, uses)
@@ -390,7 +378,7 @@ machine fuse_block_loop(
                             }
                     }
             };
-            let next_fused: u64 = match did_fuse && fused_count < 1000000u64 {
+            let next_fused: u64 = match did_fuse && fused_count < 18446744073709551615u64 {
                 true -> fused_count + 1u64,
                 false -> fused_count
             };
@@ -401,15 +389,13 @@ machine fuse_block_loop(
                 true -> {
                     eligible_shift_pos[cur.dst] = k;
                 },
-                false -> {
-                }
+                false -> {}
             };
             match cur.has_dst && cur.dst < last_write_pos.length {
                 true -> {
                     last_write_pos[cur.dst] = k;
                 },
-                false -> {
-                }
+                false -> {}
             };
             let next_barrier: u64 = match cur.kind == INST_CALL_BARRIER {
                 true -> k,
