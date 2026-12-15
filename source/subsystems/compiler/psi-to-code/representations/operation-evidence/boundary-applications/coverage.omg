@@ -159,12 +159,12 @@ machine hash_u32_le_bytes(
 
 machine hash_pool_span(
     enc: @mutable |dde|::DomainDigestEncoder,
-    pool: @[u8; 2048],
+    pool: @[u8],
     span: |oa|::TextSpan
 ) {
     let s: u64 = span.start as u64;
     let l: u64 = span.len as u64;
-    match s <= COV_MAX_POOL && l <= COV_MAX_POOL - s {
+    match s <= pool.length && l <= pool.length - s {
         true -> |dde|::dde_bytes(enc, @pool[s..s + l]),
         _ -> |dde|::dde_bytes(enc, @pool[0u64..0u64])
     }
@@ -213,8 +213,8 @@ machine encode_application(
                         |dde|::dde_byte(enc, 1u8);
                         |dde|::dde_raw(enc, @ord_bytes[..]);
                         hash_u32_le_bytes(enc, arg.type_or_carrier_identity);
-                        hash_pool_span(enc, @demands.pool, arg.value_type);
-                        hash_pool_span(enc, @demands.pool, arg.value_encoding);
+                        hash_pool_span(enc, @demands.pool[..], arg.value_type);
+                        hash_pool_span(enc, @demands.pool[..], arg.value_encoding);
                     }
                 };
                 encode_args(enc, demands, base, len, i + 1u64)
@@ -276,7 +276,7 @@ public machine coverage_identity(
     let demand: TerminalBoundaryApplicationDemand = demands.rows[demand_idx];
     |dde|::dde_u64(enc, demand.terminal_operation);
     hash_u32_le_bytes(enc, demand.declaration_identity);
-    hash_pool_span(enc, @demands.pool, demand.overload);
+    hash_pool_span(enc, @demands.pool[..], demand.overload);
     encode_application(enc, demands, @demand);
     match companion.has_selected_plan {
         true -> {

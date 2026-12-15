@@ -173,11 +173,11 @@ public machine validate_frame_layout(
                                 _ -> spec.outgoing_byte_size
                             };
                             mutable sorted_ids: [u32; 32];
-                            let loc_res: LocalWalkRes = walk_locals(spec, locals, @mutable sorted_ids, 0u64, initial_local_end, 0u64, 0u64);
+                            let loc_res: LocalWalkRes = walk_locals(spec, locals, @mutable sorted_ids[..], 0u64, initial_local_end, 0u64, 0u64);
                             match loc_res.status != FRAME_OK {
                                 true -> loc_res.status,
                                 _ -> {
-                                    let loan_status: u8 = check_loans(loans, @sorted_ids, locals.length);
+                                    let loan_status: u8 = check_loans(loans, @sorted_ids[..], locals.length);
                                     match loan_status != FRAME_OK {
                                         true -> loan_status,
                                         _ -> {
@@ -224,12 +224,12 @@ public machine validate_frame_layout(
     }
 
     machine find_id_slot(
-        ids: @[u32; 32],
+        ids: @[u32],
         i: u64,
         n: u64,
         id: u32
     ) -> u64
-        requires n <= MAX_LOCAL_SLOTS && i <= n
+        requires n <= ids.length && i <= n
         ensures result <= n
         terminates by n - i
     {
@@ -244,11 +244,11 @@ public machine validate_frame_layout(
     }
 
     machine shift_ids(
-        ids: @mutable [u32; 32],
+        ids: @mutable [u32],
         slot: u64,
         pos: u64
     )
-        requires slot <= pos && pos < MAX_LOCAL_SLOTS
+        requires slot <= pos && pos < ids.length
         terminates by pos - slot
     {
         transition pos > slot {
@@ -263,13 +263,13 @@ public machine validate_frame_layout(
     machine walk_locals(
         spec: FrameLayoutSpec,
         locals: @[LocalSlotSpec],
-        sorted_ids: @mutable [u32; 32],
+        sorted_ids: @mutable [u32],
         i: u64,
         local_end: u64,
         gap_start: u64,
         gap_end: u64
     ) -> LocalWalkRes
-        requires locals.length <= MAX_LOCAL_SLOTS && i <= locals.length && spec.abi_stack_alignment_bytes > 0u16 && gap_start <= gap_end
+        requires locals.length <= sorted_ids.length && i <= locals.length && spec.abi_stack_alignment_bytes > 0u16 && gap_start <= gap_end
         terminates by locals.length - i
     {
         transition i < locals.length {
@@ -284,7 +284,7 @@ public machine validate_frame_layout(
                                 false
                             },
                             _ -> {
-                                let slot: u64 = find_id_slot(sorted_ids, 0u64, i, loc.id);
+                                let slot: u64 = find_id_slot(@sorted_ids[..], 0u64, i, loc.id);
                                 match slot < i && sorted_ids[slot] == loc.id {
                                     true -> true,
                                     _ -> {
@@ -349,10 +349,10 @@ public machine validate_frame_layout(
     // Two-pointer linear merge verifying loans are strictly sorted and a subset of sorted_ids.
     machine check_loans(
         loans: @[u32],
-        sorted_ids: @[u32; 32],
+        sorted_ids: @[u32],
         id_count: u64
     ) -> u8
-        requires id_count <= MAX_LOCAL_SLOTS
+        requires id_count <= sorted_ids.length
     {
         match loans.length == 0u64 {
             true -> FRAME_OK,
@@ -389,11 +389,11 @@ public machine validate_frame_layout(
         machine merge_subset(
             loans: @[u32],
             li: u64,
-            ids: @[u32; 32],
+            ids: @[u32],
             ii: u64,
             id_count: u64
         ) -> u8
-            requires li <= loans.length && ii <= id_count && id_count <= MAX_LOCAL_SLOTS
+            requires li <= loans.length && ii <= id_count && id_count <= ids.length
             terminates by id_count - ii
         {
             transition li < loans.length {

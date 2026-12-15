@@ -91,11 +91,11 @@ public machine site_node(
 }
 
 machine put_u32_le(
-    buf: @mutable [u8; 13],
+    buf: @mutable [u8],
     off: u64,
     v: u32
 )
-    requires off <= 9u64
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
 {
     buf[off] = (v & 255u32) as u8;
     buf[off + 1u64] = ((v >> 8u32) & 255u32) as u8;
@@ -104,11 +104,11 @@ machine put_u32_le(
 }
 
 machine put_u64_le(
-    buf: @mutable [u8; 13],
+    buf: @mutable [u8],
     off: u64,
     v: u64
 )
-    requires off <= 5u64
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
 {
     buf[off] = (v & 255u64) as u8;
     buf[off + 1u64] = ((v >> 8u64) & 255u64) as u8;
@@ -129,21 +129,21 @@ public machine encode_value_definition_site_identity(
         0u8 -> {
             out.len = 5u64;
             out.bytes[0] = 0u8;
-            put_u32_le(@mutable out.bytes, 1u64, site.position_or_node);
+            put_u32_le(@mutable out.bytes[..], 1u64, site.position_or_node);
             out
         },
         1u8 -> {
             out.len = 13u64;
             out.bytes[0] = 1u8;
-            put_u64_le(@mutable out.bytes, 1u64, site.block);
-            put_u32_le(@mutable out.bytes, 9u64, site.position_or_node);
+            put_u64_le(@mutable out.bytes[..], 1u64, site.block);
+            put_u32_le(@mutable out.bytes[..], 9u64, site.position_or_node);
             out
         },
         2u8 -> {
             out.len = 13u64;
             out.bytes[0] = 2u8;
-            put_u64_le(@mutable out.bytes, 1u64, site.block);
-            put_u32_le(@mutable out.bytes, 9u64, site.position_or_node);
+            put_u64_le(@mutable out.bytes[..], 1u64, site.block);
+            put_u32_le(@mutable out.bytes[..], 9u64, site.position_or_node);
             out
         },
         _ -> {
