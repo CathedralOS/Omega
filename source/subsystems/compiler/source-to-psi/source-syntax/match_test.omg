@@ -124,7 +124,7 @@ public machine test_nested_tuple_subjects_preserve_order_and_enclosing_arguments
     check(table.subject_count == 5 && table.arm_count == 3 && table.pattern_count == 0);
     check(table.handle_count == 3 && table.expression_handles[0].arena_index == 2 && table.expression_handles[2].arena_index == 13);
     check(table.expression_handles[1].arena_index == 12);
-    match table.nodes[11] {
+    match file.roots.tables.expressions.nodes[11] {
         |values|::ExpressionNode::Match { value } -> {
             check(value.subjects.start.arena_index == 3 && value.subjects.count == 3);
             check(value.arms.start.arena_index == 2 && value.arms.count == 2);
@@ -133,7 +133,7 @@ public machine test_nested_tuple_subjects_preserve_order_and_enclosing_arguments
     };
     check(table.subjects[2].purpose in |values|::SubjectCapturePurpose::Match && table.subjects[2].subject.arena_index == 3);
     check(table.subjects[3].subject.arena_index == 7 && table.subjects[4].subject.arena_index == 8);
-    match table.nodes[6] {
+    match file.roots.tables.expressions.nodes[6] {
         |values|::ExpressionNode::Match { value } -> check(value.subjects.start.arena_index == 1 && value.subjects.count == 2),
         _ -> check(false)
     };

@@ -9,6 +9,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 
 public data Phase [copy] {
     case Subject;
+    case TupleSubject(subject_base: u32);
     case Condition;
     case Guard;
     case Value;

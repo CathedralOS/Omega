@@ -183,7 +183,6 @@ data ArgumentsPurpose [copy] {
 
 data Frame [copy] {
     case Match(state: |arms|::Frame);
-    case TupleSubjects(state: |arms|::Frame, subject_base: u64);
     case FieldValue(state: |arms|::Frame, field: |named_fields|::TestField);
     case Arguments(purpose: ArgumentsPurpose, items: |generic|::StaticCallArguments, value_base: u64);
     case StructLiteral(literal_frame: StructLiteralFrame);
@@ -527,28 +526,6 @@ machine chain_operand(
                             }
                         },
                         Frame::Match { state } -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest),
-                        Frame::TupleSubjects { state, subject_base } -> {
-                            let tail: |input|::ParserCursor = after_comma(stream, rest);
-                            transition {
-                                !push_value(@mutable stack.lists, @mutable stack.pending[..], right) -> Step::Stop { result: ExpressionResult::Incomplete },
-                                |input|::cursor_code(stream, tail) == |input|::PUNCT_RIGHT_PAREN ->
-                                    finish_tuple_subjects(
-                                        source,
-                                        stream,
-                                        generation,
-                                        table,
-                                        stack,
-                                        depth - 1,
-                                        state,
-                                        subject_base,
-                                        |input|::cursor_advance(stream, tail)
-                                    ),
-                                code == |input|::PUNCT_COMMA -> Step::Operand { cursor: tail, depth: depth },
-                                _ -> Step::Stop {
-                                        result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
-                                    }
-                            }
-                        },
                         Frame::Arguments { purpose, items, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -1695,7 +1672,6 @@ machine allows_constructor(
                 Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
                 Frame::Prefix { .. } -> allows_constructor(stack, depth - 1),
                 Frame::FieldValue { .. } -> false,
-                Frame::TupleSubjects { .. } -> false,
                 Frame::Match { state } -> state.phase in |arms|::Phase::Value,
                 _ -> true
             }
@@ -1723,8 +1699,14 @@ machine begin_match(
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, start);
     transition {
         |input|::leading_paren_group_has_top_level_comma(stream, first) -> {
-            let subjects: Frame = Frame::TupleSubjects { state: frame, subject_base: stack.lists.pending_count };
-            descend(stack, depth, subjects, |input|::cursor_advance(stream, first))
+            mutable next: |arms|::Frame = frame;
+            transition stack.lists.pending_count <= 4294967295u64 {
+                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                true -> {
+                    next.phase = |arms|::Phase::TupleSubject { subject_base: stack.lists.pending_count as u32 };
+                    descend(stack, depth, Frame::Match { state: next }, |input|::cursor_advance(stream, first))
+                }
+            }
         },
         |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE ->
             match_arms(source, stream, generation, table, stack, depth, frame, |input|::cursor_advance(stream, first)),
@@ -2011,6 +1993,18 @@ machine match_value(
                         result: ExpressionResult::Expected { code: |input|::PUNCT_LEFT_BRACE, site: rest }
                     },
                 _ -> match_arms(source, stream, generation, table, stack, depth, next, |input|::cursor_advance(stream, rest))
+            }
+        },
+        |arms|::Phase::TupleSubject { subject_base } -> {
+            let tail: |input|::ParserCursor = after_comma(stream, rest);
+            transition {
+                !push_value(@mutable stack.lists, @mutable stack.pending[..], value) -> Step::Stop { result: ExpressionResult::Incomplete },
+                |input|::cursor_code(stream, tail) == |input|::PUNCT_RIGHT_PAREN ->
+                    finish_tuple_subjects(source, stream, generation, table, stack, depth, frame, subject_base as u64, |input|::cursor_advance(stream, tail)),
+                code == |input|::PUNCT_COMMA -> descend(stack, depth, Frame::Match { state: frame }, tail),
+                _ -> Step::Stop {
+                        result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
+                    }
             }
         },
         |arms|::Phase::Value -> {
