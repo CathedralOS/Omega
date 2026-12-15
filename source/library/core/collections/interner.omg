@@ -282,8 +282,10 @@ machine rebuild<Tag, const Capacity: u64, const Bytes: u64>(
                 true -> {
                     let result: Result<Tag> = intern::<Tag, Capacity, Bytes>(target, @keys[span.start..span.end]);
                     match result {
-                        Result::Inserted { id } -> rebuild::<Tag,
-                        Capacity, Bytes>(spans, keys, index + 1u64, target), _ -> false
+                        Result::Inserted { id } -> {
+                            rebuild::<Tag, Capacity, Bytes>(spans, keys, index + 1u64, target)
+                        },
+                        _ -> false
                     }
                 },
                 _ -> false

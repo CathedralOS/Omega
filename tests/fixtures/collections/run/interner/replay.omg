@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/growing.omg;
 use {omega}/language/core/cryptography/siphash.omg;
 use {omega}/language/core/types/option.omg;
 use {omega}/language/core/collections/interner.omg;
@@ -207,6 +208,12 @@ machine matrix()
     schedules(@mutable large, |interner|::Policy::Keyed { k0: 3u64, k1: 4u64 });
     schedules(@mutable large, |interner|::Policy::Seeded { seed: 0u64 });
     schedules(@mutable large, |interner|::Policy::Seeded { seed: 1u64 });
+    // The reference empty digest maps to bucket 5 of 7.
+    let secret: |interner|::Policy = |interner|::Policy::Keyed { k0: 0x0706050403020100u64, k1: 0x0f0e0d0c0b0a0908u64 };
+    |interner|::initialize_with_policy(@mutable large, secret);
+    let empty: [u8; 1] = [0u8];
+    let id: |dense|::Id<Symbol> = inserted(|interner|::intern(@mutable large, @empty[0..0]));
+    check(id.index == 0u64 && large.buckets[5] == 1u64);
 }
 
 machine absent(
@@ -427,4 +434,138 @@ machine resized()
     expect_ash(|interner|::lookup(@larger, @batch.names[1][..]));
     let next: |dense|::Id<Symbol> = inserted(|interner|::intern(@mutable larger, @batch.names[0][0..1]));
     check(next.index == 2u64);
+    mutable rows: |dense|::Table<Symbol, u64, 1>;
+    mutable spare: [|option|::Optional<u64>; 4];
+    let first: |dense|::Id<Symbol> = |dense|::append(@mutable rows, 23u64);
+    check(first.index == oak.index);
+    extend_rows(@rows, @mutable spare[..]);
+    check(rows.count == 1u64 && rows.rows[0] == 23u64);
+}
+
+machine extend_rows<'s>(
+    rows: @|dense|::Table<Symbol, u64, 1>,
+    spare: @'s mutable [|option|::Optional<u64>]
+)
+    crashes? Trap
+{
+    transition rows.count == rows.rows.length {
+        true -> {
+            mutable page: |growing|::Page<'s, Symbol, u64> = |growing|::extend_inline(rows, spare);
+            transition page.count < page.rows.length && page.count < 0xffffffffffffffffu64 - page.start {
+                true -> {
+                    let second: |dense|::Id<Symbol> = |growing|::append_row(@mutable page, 29u64);
+                    check(second.index == 1u64 && page.count == 1u64);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+data Ticket {
+    number: u64;
+}
+machine move_only_pages()
+    satisfies Checks::run
+    crashes? Trap
+{
+    exercise_pages();
+}
+machine exercise_pages()
+    crashes? Trap
+{
+    mutable rows: [|option|::Optional<Ticket>; 1];
+    mutable more: [|option|::Optional<Ticket>; 3];
+    run_rows(@mutable rows[..], @mutable more[..]);
+}
+machine run_rows<'a, 'b>(
+    rows: @'a mutable [|option|::Optional<Ticket>],
+    more: @'b mutable [|option|::Optional<Ticket>]
+)
+    crashes? Trap
+{
+    mutable small: |growing|::Page<'a, Symbol, Ticket> = |growing|::Page { rows: rows, start: 0u64, count: 0u64 };
+    let first: |dense|::Id<Symbol> = append_ticket(@mutable small, 42u64);
+    transition small.count == small.rows.length && small.count <= 0xffffffffffffffffu64 - small.start {
+        true -> {
+            mutable large: |growing|::Page<'b, Symbol, Ticket> = |growing|::extend(@small, more);
+            let next: |dense|::Id<Symbol> = append_ticket(@mutable large, 43u64);
+            check(first.index == 0u64 && next.index == 1u64);
+            verify_ticket(@mutable large, next, 43u64);
+            verify_ticket(@mutable small, first, 42u64);
+            verify_ticket(@mutable large, next, 43u64);
+            let third: |dense|::Id<Symbol> = append_ticket(@mutable large, 44u64);
+            check(third.index == 2u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append_ticket<'s>(
+    page: @mutable |growing|::Page<'s, Symbol, Ticket>,
+    number: u64
+) -> |dense|::Id<Symbol>
+    crashes? Trap
+{
+    transition page.count < page.rows.length && page.count < 0xffffffffffffffffu64 - page.start {
+        true -> |growing|::append_row(page, Ticket { number: number }),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_ticket<'s>(
+    page: @mutable |growing|::Page<'s, Symbol, Ticket>,
+    id: |dense|::Id<Symbol>,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition page.start <= id.index && id.index - page.start < page.count && id.index - page.start < page.rows.length {
+        true -> {
+            let old: |option|::Optional<Ticket> = |growing|::exchange_at(page, id, |option|::Optional::<Ticket>::None);
+            transition old {
+                |option|::Optional::Some { value } -> {
+                    check(value.number == expected);
+                    restore(page, id, move value);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+machine restore<'s>(
+    page: @mutable |growing|::Page<'s, Symbol, Ticket>,
+    id: |dense|::Id<Symbol>,
+    value: Ticket
+)
+    crashes? Trap
+{
+    transition page.start <= id.index && id.index - page.start < page.count && id.index - page.start < page.rows.length {
+        true -> {
+            let old: |option|::Optional<Ticket> = |growing|::exchange_at(page, id, |option|::Optional::<Ticket>::Some { value: move value });
+            transition old {
+                |option|::Optional::None -> {},
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
