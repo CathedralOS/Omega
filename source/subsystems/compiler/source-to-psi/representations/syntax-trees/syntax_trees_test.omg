@@ -205,6 +205,24 @@ public machine test_relocation_and_identifier_paths(
     require_true(moved.source_span.source_id == 9u64 && moved.source_span.span.start == 0 && moved.source_span.span.end == 22);
 }
 
+public machine test_owned_identifier_reserves_its_complete_suffix(
+    buffers: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    let authored: |rel|::SyntaxSourceSpan = source_member(14, 21).source_span;
+    let start: u64 = |id|::IDENT_TEXT_CAP - 10;
+    buffers.arena.owned_len = start;
+    let refused: |id|::Identifier = |id|::ident_new_owned_with_suffix(@mutable buffers.arena, "Compare", "#100", authored);
+    require_true(refused.kind == |id|::IDENT_KIND_MISSING && buffers.arena.owned_len == start);
+    require_true(buffers.arena.owned_bytes[start] == 0);
+    let name: |id|::Identifier = |id|::ident_new_owned_with_suffix(@mutable buffers.arena, "Compare", "#10", authored);
+    require_true(name.kind == |id|::IDENT_KIND_OWNED && name.owned_start == start && name.owned_len == 10);
+    require_true(buffers.arena.owned_len == |id|::IDENT_TEXT_CAP && |rel|::same_source_span(name.source_span, authored));
+    require_true(text_matches(@buffers.arena.owned_bytes[start..], "Compare#10", 0));
+}
+
 public machine test_trailing_span_stays_within_the_authored_identifier(
     buffers: @mutable SyntaxTreesTestBufs
 )

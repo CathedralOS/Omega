@@ -325,54 +325,26 @@ fn relation_family_signature(
     family: syntax_trees::item::MathematicalTypeHandle,
 ) -> Result<syntax_trees::item::PropositionParameterSignature, String> {
     use syntax_trees::item::{MathematicalTypeNode, StateParameterNode};
-    let mut domains = Vec::new();
-    let mut at = family;
-    let result = loop {
-        match syntax_trees.items.mathematical_type(at) {
-            MathematicalTypeNode::Arrow {
-                binder,
-                domain,
-                codomain,
-            } => {
-                let domain_handle = *domain;
-                let codomain = *codomain;
-                let MathematicalTypeNode::Ordinary(domain) =
-                    syntax_trees.items.mathematical_type(domain_handle)
-                else {
-                    return Err(format!(
-                        "relation family `{}` takes ordinary types as its domains, \
-                         not functions or applied families",
-                        name.as_str(syntax_trees),
-                    ));
-                };
-                domains.push((binder.clone(), *domain));
-                at = codomain;
-            }
-            MathematicalTypeNode::Ordinary(result) => break *result,
-            MathematicalTypeNode::Application { .. } => {
-                return Err(format!(
-                    "relation family `{}` must end in its result sort, \
-                     like `C -> C -> |proof|::Type`",
-                    name.as_str(syntax_trees),
-                ));
-            }
-        }
-    };
-    if domains.is_empty() {
-        return Err(format!(
-            "`{0}: ...` in a trait declares a relation family, which needs at least \
-             one domain, like `{0}: C -> C -> |proof|::Type`",
-            name.as_str(syntax_trees),
-        ));
-    }
+    // The caller can reuse its trees after an error. Check the arrow chain
+    // before committing any parameters, then follow its handles in order.
+    let result = relation_family_result(syntax_trees, name, family)?;
     let mut parameters = HandleSpan::empty();
-    for (position, (binder, type_reference)) in domains.into_iter().enumerate() {
-        let parameter_name = binder.unwrap_or_else(|| {
-            Identifier::new(
-                format!("{}#{position}", name.as_str(syntax_trees)),
-                name.source_span(),
-            )
-        });
+    let mut current = family;
+    while let MathematicalTypeNode::Arrow {
+        binder,
+        domain,
+        codomain,
+    } = syntax_trees.items.mathematical_type(current)
+    {
+        let MathematicalTypeNode::Ordinary(domain) = syntax_trees.items.mathematical_type(*domain)
+        else {
+            unreachable!("validated relation domain");
+        };
+        let type_reference = *domain;
+        current = *codomain;
+        let parameter_name = binder
+            .clone()
+            .unwrap_or_else(|| positional_name(syntax_trees, name, parameters.count()));
         let handle = syntax_trees
             .items
             .insert_state_parameter_node(StateParameterNode {
@@ -390,4 +362,59 @@ fn relation_family_signature(
         parameters,
         result,
     })
+}
+
+fn relation_family_result(
+    syntax_trees: &SyntaxTrees,
+    name: &Identifier,
+    family: syntax_trees::item::MathematicalTypeHandle,
+) -> Result<syntax_trees::types::TypeReferenceHandle, String> {
+    use syntax_trees::item::MathematicalTypeNode;
+
+    let mut current = family;
+    let result = loop {
+        match syntax_trees.items.mathematical_type(current) {
+            MathematicalTypeNode::Arrow {
+                domain, codomain, ..
+            } => {
+                let MathematicalTypeNode::Ordinary(_) =
+                    syntax_trees.items.mathematical_type(*domain)
+                else {
+                    return Err(format!(
+                        "relation family `{}` takes ordinary types as its domains, \
+                         not functions or applied families",
+                        name.as_str(syntax_trees),
+                    ));
+                };
+                current = *codomain;
+            }
+            MathematicalTypeNode::Ordinary(result) => break *result,
+            MathematicalTypeNode::Application { .. } => {
+                return Err(format!(
+                    "relation family `{}` must end in its result sort, \
+                     like `C -> C -> |proof|::Type`",
+                    name.as_str(syntax_trees),
+                ));
+            }
+        }
+    };
+    if current == family {
+        return Err(format!(
+            "`{0}: ...` in a trait declares a relation family, which needs at least \
+             one domain, like `{0}: C -> C -> |proof|::Type`",
+            name.as_str(syntax_trees),
+        ));
+    }
+    Ok(result)
+}
+
+// Size the owned spelling once, including the separator and decimal ordinal.
+fn positional_name(trees: &SyntaxTrees, family: &Identifier, position: u32) -> Identifier {
+    use std::fmt::Write;
+
+    let prefix = family.as_str(trees);
+    let digits = position.max(1).ilog10() as usize + 1;
+    let mut spelling = String::with_capacity(prefix.len() + 1 + digits);
+    write!(spelling, "{prefix}#{position}").expect("writing to a string");
+    Identifier::new(spelling, family.source_span())
 }

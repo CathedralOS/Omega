@@ -1,10 +1,10 @@
 // parameters/generics.rs::relation_family_signature. The mathematical
 // reader has already reduced the right-associated arrow. Validate each
 // domain as it becomes a parameter and retain the ordinary result sort.
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_text;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/mathematics.omg as math;
-use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg as spans;
 
 public data Issue [copy] {
@@ -21,10 +21,10 @@ public data Result [copy] {
 
 public machine relation_family_signature(
     source: @[u8],
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     family: |spans|::PageHandle,
     page: @mutable |math|::Page,
-    names: @mutable |ids|::IdentifierTextArena
+    names: @mutable |identifiers|::IdentifierTextArena
 ) -> Result {
     let first: u32 = page.used.parameters;
     let fuel: u64 = page.used.types as u64;
@@ -32,10 +32,10 @@ public machine relation_family_signature(
 
     machine domains(
         source: @[u8],
-        name: |ids|::Identifier,
+        name: |identifiers|::Identifier,
         current: |spans|::PageHandle,
         page: @mutable |math|::Page,
-        names: @mutable |ids|::IdentifierTextArena,
+        names: @mutable |identifiers|::IdentifierTextArena,
         first: u32,
         remaining: u64
     ) -> Result
@@ -67,11 +67,11 @@ public machine relation_family_signature(
                             !(page.types[index - 1] in |math|::TypeNode::Ordinary) -> Result::Refused { issue: Issue::Domain },
                             (count as u64) >= page.parameters.length -> Result::Incomplete,
                             _ -> {
-                                let member: |ids|::Identifier = match binder.kind == |ids|::IDENT_KIND_MISSING {
+                                let member: |identifiers|::Identifier = match binder.kind == |identifiers|::IDENT_KIND_MISSING {
                                     true -> positional_name(source, names, name, (count - first) as u64),
                                     false -> binder
                                 };
-                                transition member.kind == |ids|::IDENT_KIND_MISSING {
+                                transition member.kind == |identifiers|::IDENT_KIND_MISSING {
                                     true -> Result::Incomplete,
                                     false -> {
                                         page.parameters[count as u64] = |math|::Parameter { name: member, erased: false, annotation: domain };
@@ -88,28 +88,20 @@ public machine relation_family_signature(
     }
 }
 
-// As in Rust, an unnamed domain gets R#0, R#1, ... at the relation's span.
+// As in Rust, an unnamed domain gets Compare#0, Compare#1, ... at the relation's span.
 machine positional_name(
     source: @[u8],
-    names: @mutable |ids|::IdentifierTextArena,
-    name: |ids|::Identifier,
+    names: @mutable |identifiers|::IdentifierTextArena,
+    name: |identifiers|::Identifier,
     position: u64
-) -> |ids|::Identifier {
+) -> |identifiers|::Identifier {
     let start: u64 = name.source_span.span.start;
     let end: u64 = name.source_span.span.end;
-    mutable text: [u8; |ids|::IDENT_TEXT_CAP];
     mutable suffix: [u8; 21];
     suffix[0] = 35u8;
-    let length: u64 = |src|::append_u64_decimal(@mutable suffix[..], 1, position);
-    transition start < end && end <= source.length && length <= suffix.length && length <= text.length && end - start <= text.length - length {
-        false -> |ids|::ident_missing(),
-        true -> {
-            let base: u64 = |src|::append_bytes(@mutable text[..], 0, @source[start..end]);
-            let written: u64 = |src|::append_bytes(@mutable text[..], base, @suffix[..length]);
-            transition written <= text.length {
-                true -> |ids|::ident_new_owned(names, @text[..written], name.source_span),
-                false -> |ids|::ident_missing()
-            }
-        }
+    let length: u64 = |source_text|::append_u64_decimal(@mutable suffix[..], 1, position);
+    transition start < end && end <= source.length && length <= suffix.length {
+        false -> |identifiers|::ident_missing(),
+        true -> |identifiers|::ident_new_owned_with_suffix(names, @source[start..end], @suffix[..length], name.source_span)
     }
 }

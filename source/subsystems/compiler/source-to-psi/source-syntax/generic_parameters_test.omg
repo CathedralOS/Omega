@@ -130,7 +130,7 @@ public machine test_trait_relations_keep_domain_names_order_and_result_sort()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "use proof.omg; trait Reflexive<C, R: C -> C -> |proof|::Type, S: (x: C) -> C -> Sort> { machine reflexive(value: C) ensures R(value, value); }";
+    let source: @[u8] = "use proof.omg; trait Reflexive<Carrier, Relation: Carrier -> Carrier -> |proof|::Type, Compare: (pivot: Carrier) -> Carrier -> Sort> { machine reflexive(value: Carrier) ensures Relation(value, value); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.generics.type_count == 3 && file.roots.tables.mathematics.used.parameters == 4);
     match file.roots.tables.generics.types[1].kind {
@@ -149,9 +149,29 @@ public machine test_trait_relations_keep_domain_names_order_and_result_sort()
     };
     check(file.roots.tables.mathematics.parameters[0].name.kind == |ids|::IDENT_KIND_OWNED);
     check(file.roots.tables.mathematics.parameters[2].name.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[0..9], "R#0R#1S#1"));
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[0..29], "Relation#0Relation#1Compare#1"));
     check(file.roots.tables.mathematics.parameters[0].annotation.arena_index == 1 && file.roots.tables.mathematics.parameters[1].annotation.arena_index == 2);
     check(file.roots.tables.mathematics.types[0] in |math|::TypeNode::Ordinary && file.roots.tables.mathematics.types[1] in |math|::TypeNode::Ordinary);
+}
+
+public machine test_relation_family_ordinals_include_named_domains()
+    satisfies GenericParameterTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "trait Ordered<Element, Compare: Element -> (pivot: Element) -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Sort> {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.mathematics.used.parameters == 11);
+    let pivot: |ids|::Identifier = file.roots.tables.mathematics.parameters[1].name;
+    check(pivot.kind == |ids|::IDENT_KIND_SOURCE_BACKED && pivot.source_span.span.start == 44 && pivot.source_span.span.end == 49);
+    let last: |ids|::Identifier = file.roots.tables.mathematics.parameters[10].name;
+    check(last.kind == |ids|::IDENT_KIND_OWNED && last.owned_start == 81 && last.owned_len == 10);
+    check(last.source_span.span.start == 23 && last.source_span.span.end == 30);
+    check(file.roots.tables.type_references.generated_names.owned_len == 91);
+    check(|keywords|::lexeme_equals(
+        @file.roots.tables.type_references.generated_names.owned_bytes[..91],
+        "Compare#0Compare#2Compare#3Compare#4Compare#5Compare#6Compare#7Compare#8Compare#9Compare#10"
+    ));
 }
 
 public machine test_invalid_relation_shapes_rewind_the_file_pages()
@@ -159,11 +179,14 @@ public machine test_invalid_relation_shapes_rewind_the_file_pages()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("trait T<C, R: C -> C -> Sort> requires proposition R(x: C, y: C); {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T<C, R: Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T<C, R: (C -> C) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T<C, R: F(x) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T<C, R: C -> F(x)> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text(
+        "trait Ordered<Element, Compare: Element -> Element -> Sort> requires proposition Compare(left: Element, right: Element); {}",
+        @mutable file
+    ) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait Ordered<Element, Compare: Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait Ordered<Element, Compare: (Element -> Element) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait Ordered<Element, Compare: Family(value) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait Ordered<Element, Compare: Element -> Family(value)> {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.generics.type_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
     check(file.roots.tables.mathematics.used.parameters == 0 && file.roots.tables.mathematics.used.types == 0 && file.roots.tables.mathematics.used.arguments == 0);
 }
