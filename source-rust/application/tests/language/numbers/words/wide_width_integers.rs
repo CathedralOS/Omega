@@ -158,6 +158,46 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn runtime_index_keeps_the_displacement_of_a_wide_field() {
+    program::assert_silent_return(
+        r"
+data Row [copy] {
+    before: u128;
+    value: i128;
+    after: u128;
+}
+data Table {
+    prefix: u128;
+    rows: [Row; 2];
+}
+machine read(table: @Table, slot: u64) -> i128
+    requires slot < 2
+{
+    table.rows[slot].value
+}
+machine write(table: @mutable Table, slot: u64, next: i128)
+    requires slot < 2
+{
+    table.rows[slot].value = next;
+}
+machine main() crashes? Trap {
+    let first: Row = Row { before: 11, value: 12, after: 13 };
+    let second: Row = Row { before: 21, value: -18446744073709551617i128, after: 23 };
+    mutable table: Table = Table { prefix: 42, rows: [first, second] };
+    let prior: i128 = read(@table, 1);
+    write(@mutable table, 1, 18446744073709551619i128);
+    match prior == -18446744073709551617i128 && table.prefix == 42 && table.rows[0].value == 12
+        && table.rows[1].before == 21 && table.rows[1].value == 18446744073709551619i128
+        && table.rows[1].after == 23 && read(@table, 1) == 18446744073709551619i128 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+",
+    );
+}
+
+#[test]
 fn wide_width_control_flow_joins_signed_div_rem_and_boundary_widths_agree_natively_and_on_psi() {
     program::assert_silent_return(
         r"
