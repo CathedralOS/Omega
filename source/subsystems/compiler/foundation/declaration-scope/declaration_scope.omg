@@ -74,7 +74,7 @@ public machine declaration_authority_request(
     owner: DeclarationCustody
 ) -> AuthorityRequestResult {
     let zero: |prov|::PackageKeyIdentity = |prov|::package_key_zero();
-    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
+    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING || requester.kind > CUSTODY_TOOLCHAIN_CONTRACT || owner.kind > CUSTODY_TOOLCHAIN_CONTRACT {
         true -> AuthorityRequestResult {
                 status: AUTH_REQ_ERR_MISSING_PROVENANCE,
                 requester: zero,

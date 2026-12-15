@@ -68,16 +68,26 @@ public machine arith_operator_suffix_byte(
     }
 }
 
+public machine arith_is_valid(
+    domain: u8
+) -> bool {
+    domain >= ARITH_EXACT && domain <= ARITH_TRAPPING
+}
+
 public machine arith_combine(
     left: u8,
     right: u8
 ) -> u8 {
-    match left == ARITH_EXACT {
-        true -> right,
+    match arith_is_valid(left) && arith_is_valid(right) {
+        false -> ARITH_NONE,
         _ ->
-            match right == ARITH_EXACT {
-                true -> left,
-                _ -> left
+            match left == ARITH_EXACT {
+                true -> right,
+                _ ->
+                    match right == ARITH_EXACT {
+                        true -> left,
+                        _ -> left
+                    }
             }
     }
 }
