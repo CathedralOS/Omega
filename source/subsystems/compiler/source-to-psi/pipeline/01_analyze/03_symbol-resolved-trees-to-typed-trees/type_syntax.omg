@@ -74,6 +74,7 @@ data ExprWorkItem [copy] {
     handle: |rel|::PageHandle;
     expected_type: u32;
     // Index in the statement, arm or pattern page selected by kind.
+    // A return check carries the base of a direct record cast run.
     // Expression expansion and finish carry the selected contract embed
     // symbol instead, only down binary operators of a machine fact.
     index: u32;
@@ -85,6 +86,7 @@ data ExprWorkStack {
 }
 
 data LocalTypeContext {
+    return_type: |rel|::PageHandle;
     table: |local_ty|::LocalTypeTable;
     rows: [|local_ty|::LocalTypeRow; LOCAL_TYPE_CAPACITY];
     slots: [|local_ty|::LocalTypeSlot; LOCAL_TYPE_CAPACITY];
@@ -118,6 +120,7 @@ machine clamp_u32_to_u8(
 machine init_local_type_context(
     context: @mutable LocalTypeContext
 ) {
+    context.return_type = |rel|::PageHandle { .. };
     context.table = |local_ty|::local_type_table_new();
     clear_slots(@mutable context.slots[..], 0u64);
 
@@ -901,23 +904,56 @@ machine push_condition(
     };
 }
 
+machine check_record_cast(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    destination: |rel|::PageHandle,
+    expected: u32,
+    outer: |rel|::PageHandle,
+    base: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    match |record_casts|::account(source, tables, resolved, destination, expected, outer, base, typed) {
+        true -> {},
+        false -> {
+            let actual: u32 = get_expr_type(typed, base);
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                expr_span_start(tables, outer),
+                expr_span_end(tables, outer),
+                expected,
+                actual
+            );
+        }
+    };
+}
+
 machine push_result(
+    expressions: @|exprs|::ExpressionTable,
     expression: |rel|::PageHandle,
     expected: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    // construction_destinations.rs::land_destination checks an entry run
+    // against the declared destination after typing its actual operand.
+    let operand: |rel|::PageHandle = match expected != |tside|::TYPE_NONE {
+        true -> |record_casts|::operand(expressions, expression),
+        false -> expression
+    };
     match expected != |tside|::TYPE_NONE {
-        true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, expected, 0, typed),
+        true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, expected, operand.arena_index, typed),
         false -> {}
     };
-    push_expr_work(stack, WORK_EXPR_EXPAND, expression, expected, 0, typed);
+    push_expr_work(stack, WORK_EXPR_EXPAND, operand, expected, 0, typed);
 }
 
 // A terminal call has the same receiving type as a value exit. Queue the
 // destination check after the operand, with the guard first on the stack.
 machine push_exit(
-    statements: @|flow|::StatementTable,
+    tables: @|trees|::SyntaxTreeTables,
     guard: |flow|::TransitionGuardNode,
     target: |rel|::PageHandle,
     expected: u32,
@@ -927,13 +963,13 @@ machine push_exit(
     let index: u64 = target.arena_index as u64;
     match {
         index == 0 -> {},
-        index > statements.target_count as u64 || index > statements.targets.length ->
+        index > tables.statements.target_count as u64 || index > tables.statements.targets.length ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let exit: |flow|::TransitionTargetNode = statements.targets[index - 1];
+            let exit: |flow|::TransitionTargetNode = tables.statements.targets[index - 1];
             match exit in |flow|::TransitionTargetNode::Terminal {
                 true -> {},
-                false -> push_result(|flow|::target_expression(exit), expected, stack, typed)
+                false -> push_result(@tables.expressions, |flow|::target_expression(exit), expected, stack, typed)
             };
         }
     };
@@ -1801,25 +1837,17 @@ machine check_struct_literal_fields(
                         seen[field_slot - 1] = true;
                         let expected_ty: u32 = field_type(resolved, typed, receiver, field_sym);
                         let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, field_init.value);
-                        let base_ty: u32 = get_expr_type(typed, operand);
-                        match operand.arena_index != field_init.value.arena_index && !|record_casts|::account(
-                                source,
-                                tables,
-                                resolved,
-                                field_sym,
-                                expected_ty,
-                                field_init.value,
-                                operand,
-                                typed
-                            ) {
+                        match operand.arena_index != field_init.value.arena_index {
                             true ->
-                                |tside|::record_refusal(
-                                    typed,
-                                    |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
-                                    expr_span_start(tables, field_init.value),
-                                    expr_span_end(tables, field_init.value),
+                                check_record_cast(
+                                    source,
+                                    tables,
+                                    resolved,
+                                    |record_casts|::field_destination(tables, resolved, field_sym),
                                     expected_ty,
-                                    base_ty
+                                    field_init.value,
+                                    operand,
+                                    typed
                                 ),
                             false -> {}
                         };
@@ -3457,6 +3485,7 @@ machine drain_expr_worklist(
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.expression, 0u32, 0u32, typed),
                                                 |flow|::StatementNode::Expression { expression } ->
                                                     push_result(
+                                                        @tables.expressions,
                                                         expression,
                                                         match work.kind == WORK_TAIL_STMT {
                                                             true -> work.expected_type,
@@ -3468,7 +3497,7 @@ machine drain_expr_worklist(
                                                 |flow|::StatementNode::ProofOutputBindingStatement { value } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.call, 0u32, 0u32, typed),
                                                 |flow|::StatementNode::Transition { value } -> {
-                                                    push_exit(@tables.statements, value.guard, value.target, work.expected_type, stack, typed);
+                                                    push_exit(tables, value.guard, value.target, work.expected_type, stack, typed);
                                                 },
                                                 // Fail closed until register and operand preparation is ported.
                                                 |flow|::StatementNode::AuthoredAssembly { .. } ->
@@ -3557,6 +3586,13 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == WORK_CHECK_RETURN -> {
+                            match work.index != 0 && work.index != work.handle.arena_index {
+                                true -> {
+                                    let base: |rel|::PageHandle = |rel|::PageHandle { arena_index: work.index, generation: work.handle.generation };
+                                    check_record_cast(source, tables, resolved, local_ctx.return_type, work.expected_type, work.handle, base, typed);
+                                },
+                                false -> {}
+                            };
                             let actual_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             match |tside|::types_compatible(@typed.pool, work.expected_type, actual_ty) {
                                 true -> {},
@@ -3711,7 +3747,7 @@ machine expand_dispatch_arm(
                         true -> push_expr_work(stack, WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1, typed),
                         false -> {}
                     };
-                    push_exit(@tables.statements, arm.guard, arm.target, work.expected_type, stack, typed);
+                    push_exit(tables, arm.guard, arm.target, work.expected_type, stack, typed);
                     push_patterns(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
                 }
             }
@@ -4259,6 +4295,7 @@ public machine type_machine_body(
         push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, @mutable stack, typed);
         mutable local_ctx: LocalTypeContext;
         init_local_type_context(@mutable local_ctx);
+        local_ctx.return_type = declaration.return_type;
         mutable expr_index_ctx: LoweredExprIndexContext;
         init_lowered_expr_index_context(@mutable expr_index_ctx);
         drain_expr_worklist(source, tables, resolved, parameters, @mutable stack, @mutable local_ctx, @mutable expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
