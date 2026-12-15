@@ -1,5 +1,4 @@
 use {omega}/build/dependency.omg;
-use host_cpu_features.omg as host_cpu;
 use run_and_saved_program_test.omg as tests;
 
 machine build(
@@ -8,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "run_and_saved_program" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host_cpu" }));
     _ = builder.tests.group::<|tests|::RunAndSavedProgramTests::run>();
 }

@@ -1,3 +1,5 @@
+use {host_cpu}/host_cpu.omg as native_cpu;
+use {compiler_foundation}/language-core/cpu_features.omg as cpu;
 use {backend_target}/target_profile.omg as targets;
 
 // A guest can observe CPU features only in the environment that supplied them.
@@ -10,4 +12,11 @@ public machine admits_host_observations(
     reaches none
 {
     !contained && host != |targets|::PROFILE_NONE && target == host
+}
+
+public machine capture(
+) -> |cpu|::CpuFeatureSet
+    reaches none
+{
+    |native_cpu|::HostCpu::capture()
 }

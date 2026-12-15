@@ -1,0 +1,67 @@
+use {compiler_foundation}/language-core/cpu_features.omg as cpu;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+// Select the probe for the compiler executable. Each hardware query requires
+// a literal feature case, so map the cases explicitly to the language catalog.
+public boundary trait HostCpu {
+    machine capture(
+    ) -> |cpu|::CpuFeatureSet
+        reaches none;
+}
+
+machine observed(
+    supported: bool,
+    bit: u32
+) -> u32
+    reaches none
+{
+    match supported {
+        true -> bit,
+        false -> 0u32
+    }
+}
+
+public X86HostCpu satisfies HostCpu {
+    machine capture(
+    ) -> |cpu|::CpuFeatureSet
+        reaches none
+    {
+        mutable bits: u32 = 0u32;
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse2), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE2));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse3), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE3));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Ssse3), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSSE3));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse4_1), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE4_1));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse4_2), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE4_2));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx2), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX2));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Fma), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_FMA3));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Pclmulqdq), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_PCLMULQDQ));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512f), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512F));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512bw), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512BW));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512dq), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512DQ));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512vl), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512VL));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::F16c), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_F16C));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::AvxVnni), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX_VNNI));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::AesNi), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AES_NI));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::ShaNi), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SHA_NI));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_CMPXCHG16B));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512Vnni), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512_VNNI));
+        |cpu|::cpu_feature_set_x86_64(|cpu|::X86FeatureSet { bits: bits })
+    }
+}
+
+public Aarch64HostCpu satisfies HostCpu {
+    machine capture(
+    ) -> |cpu|::CpuFeatureSet
+        reaches none
+    {
+        mutable bits: u32 = 0u32;
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Neon), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_NEON));
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::DotProd), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_DOT_PROD));
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Pmull), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_PMULL));
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Sha3), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SHA3));
+        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Sve), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SVE));
+        |cpu|::cpu_feature_set_aarch64(|cpu|::Aarch64FeatureSet { bits: bits })
+    }
+}
